@@ -93,7 +93,7 @@ function build_custom()
         "-DCUSTOM_OPS_PATH=${CUSTOM_OPS_PATH}" \
         "-DCUSTOM_OPS_NAME=${CUSTOM_OPS_NAME}" \
         "-DCUSTOM_OPS_VENDOR=${CUSTOM_OPS_VENDOR}" \
-        ${COMMON_OPTIONS}
+        "${COMMON_OPTIONS[@]}"
     # 编译 AICPU Kernel 包
     build "${BUILD_DEVICE_DIR}" custom_aicpu
 
@@ -104,7 +104,7 @@ function build_custom()
         "-DCUSTOM_OPS_PATH=${CUSTOM_OPS_PATH}" \
         "-DCUSTOM_OPS_NAME=${CUSTOM_OPS_NAME}" \
         "-DCUSTOM_OPS_VENDOR=${CUSTOM_OPS_VENDOR}" \
-        ${COMMON_OPTIONS}
+        "${COMMON_OPTIONS[@]}"
     # 打包 run 包
     build "${BUILD_DIR}" package
 }
@@ -127,6 +127,15 @@ function usage()
     echo "    --clean                    Clean build artifacts"
 }
 
+require_nonempty_eq_value() {
+    local opt="${1%%=*}="
+    local val="${1#*=}"
+    if [ -z "$val" ]; then
+        log "Error: Option ${opt} requires a non-empty value."
+        exit 1
+    fi
+}
+
 # 解析参数
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -139,23 +148,28 @@ while [ $# -gt 0 ]; do
         exit 0
         ;;
     -p=*|--package-path=*)
+        require_nonempty_eq_value "$1"
         ascend_package_path="${1#*=}"
         shift
         ;;
     --ops=*)
+        require_nonempty_eq_value "$1"
         CUSTOM_OPS_NAME="${1#*=}"
         shift
         ;;
     --custom_ops_path=*)
-        CUSTOM_OPS_PATH="$(realpath ${1#*=})"
+        require_nonempty_eq_value "$1"
+        CUSTOM_OPS_PATH="$(realpath -- "${1#*=}")"
         shift
         ;;
     --vendor=*)
+        require_nonempty_eq_value "$1"
         CUSTOM_OPS_VENDOR="${1#*=}"
         shift
         ;;
     --cann-cmake-path=*)
-        CANN_CMAKE_SOURCE_DIR="$(realpath ${1#*=})"
+        require_nonempty_eq_value "$1"
+        CANN_CMAKE_SOURCE_DIR="$(realpath -- "${1#*=}")"
         shift
         ;;
     --enable-sign)
@@ -163,7 +177,8 @@ while [ $# -gt 0 ]; do
         shift
         ;;
     --sign-script=*)
-        CUSTOM_SIGN_SCRIPT="$(realpath ${1#*=})"
+        require_nonempty_eq_value "$1"
+        CUSTOM_SIGN_SCRIPT="$(realpath -- "${1#*=}")"
         shift
         ;;
     *)
@@ -190,15 +205,19 @@ else
     exit 1
 fi
 
-COMMON_OPTIONS="-DCMAKE_INSTALL_PREFIX=${OUTPUT_DIR}"
-COMMON_OPTIONS="${COMMON_OPTIONS} -DASCEND_CANN_PACKAGE_PATH=${ASCEND_CANN_PACKAGE_PATH}"
-COMMON_OPTIONS="${COMMON_OPTIONS} -DCANN_3RD_LIB_PATH=${CANN_3RD_LIB_PATH}"
+COMMON_OPTIONS=(
+    "-DCMAKE_INSTALL_PREFIX=${OUTPUT_DIR}"
+    "-DASCEND_CANN_PACKAGE_PATH=${ASCEND_CANN_PACKAGE_PATH}"
+    "-DCANN_3RD_LIB_PATH=${CANN_3RD_LIB_PATH}"
+)
 if [ -n "${CANN_CMAKE_SOURCE_DIR}" ]; then
-    COMMON_OPTIONS="${COMMON_OPTIONS} -DCANN_CMAKE_SOURCE_DIR=${CANN_CMAKE_SOURCE_DIR}"
+    COMMON_OPTIONS+=("-DCANN_CMAKE_SOURCE_DIR=${CANN_CMAKE_SOURCE_DIR}")
 fi
-COMMON_OPTIONS="${COMMON_OPTIONS} -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
-COMMON_OPTIONS="${COMMON_OPTIONS} -DENABLE_SIGN=${ENABLE_SIGN}"
-COMMON_OPTIONS="${COMMON_OPTIONS} -DCUSTOM_SIGN_SCRIPT=${CUSTOM_SIGN_SCRIPT}"
+COMMON_OPTIONS+=(
+    "-DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
+    "-DENABLE_SIGN=${ENABLE_SIGN}"
+    "-DCUSTOM_SIGN_SCRIPT=${CUSTOM_SIGN_SCRIPT}"
+)
 
 set_env
 
