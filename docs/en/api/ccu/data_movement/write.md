@@ -92,7 +92,7 @@ struct my_kernel_arg {
 };
 
 // Scenario 1: local on-chip memory -> remote on-chip memory
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     auto *params = static_cast<my_kernel_arg *>(arg);  // ccu_kernel_arg is void*, so first cast it to the user input parameter struct.
     ChannelHandle ch = params->channel_handle;
     remote_addr remote;
@@ -102,11 +102,11 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
 
     write(ch, remote, src, len, evt);    // remote comes first, local comes last.
     event_wait(evt);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // Scenario 2: local CCU buffer -> remote on-chip memory
-ccu_result my_kernel2(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel2(ccu_kernel_arg arg) {
     auto *params = static_cast<my_kernel_arg *>(arg);  // ccu_kernel_arg is void*, so first cast it to the user input parameter struct.
     ChannelHandle ch = params->channel_handle;
     remote_addr remote;
@@ -116,6 +116,6 @@ ccu_result my_kernel2(ccu_kernel_arg arg) {
 
     write(ch, remote, buf, len, evt);
     event_wait(evt);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

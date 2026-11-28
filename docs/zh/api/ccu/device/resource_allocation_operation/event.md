@@ -86,7 +86,7 @@ public:
 ```cpp
 using namespace asc::ccu;
 
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     event evt;    // 申请1个event槽位
 
     // 配合数据搬运接口使用：硬件搬运完成时自动将evt中mask对应的标志位设置为1
@@ -95,6 +95,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
     local_copy(dst, src, len, evt);    // mask默认0x1
     event_wait(evt);                    // 等待bit0被设置为1
 
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

@@ -80,22 +80,22 @@ struct my_kernel_arg {
 
 // Scenario: die A notifies die B that data can be read after completing the write operation.
 // Inside the CCU kernel function body of die A.
-ccu_result sender_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void sender_kernel(ccu_kernel_arg arg) {
     auto *params = static_cast<my_kernel_arg *>(arg);  // ccu_kernel_arg is void*, so first cast it to the user argument struct.
     // ... Perform the write operation to write data to the peer memory ...
 
     // Notify slot 3 of die B that bit0 is complete.
     notify_record(params->channel, /*remote_notify_idx=*/3, 0x1);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // Inside the CCU kernel function body of die B, corresponding to the kernel of die A.
-ccu_result receiver_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void receiver_kernel(ccu_kernel_arg arg) {
     auto *params = static_cast<my_kernel_arg *>(arg);  // Cast ccu_kernel_arg, which is void*, to the user input parameter struct.
     // Wait for the signal from die A, bit0 of the local notify slot 3.
     notify_wait(params->channel, /*local_notify_idx=*/3, 0x1);
 
     // After this, the data written by die A can be safely read.
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

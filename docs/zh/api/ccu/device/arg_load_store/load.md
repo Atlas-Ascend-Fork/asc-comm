@@ -98,24 +98,24 @@
 using namespace asc::ccu;
 
 // 场景1：从立即数地址加载1个variable（立即数地址 -> 单个variable）
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     variable v;
     load(0x10000000ULL, v);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // 场景2：从立即数地址批量加载4个variable（立即数地址 -> variable数组）
-ccu_result my_kernel2(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel2(ccu_kernel_arg arg) {
     array<variable> v_arr(4);    // 4个物理连续variable
     load(0x80000000ULL, v_arr, 4);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // 场景3：从variable地址间接加载（variable地址 -> 单个variable，地址由上一步计算得出）
-ccu_result my_kernel3(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel3(ccu_kernel_arg arg) {
     variable src_addr, v;
     load_arg(src_addr, 0);    // host传入地址
     load(src_addr, v);        // 执行期间接寻址
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

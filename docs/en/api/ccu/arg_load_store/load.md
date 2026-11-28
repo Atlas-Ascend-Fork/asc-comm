@@ -100,24 +100,24 @@ The immediate address is determined at compile time and is immutable during the 
 using namespace asc::ccu;
 
 // Scenario 1: Load one variable from an immediate address (immediate address -> single variable).
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     variable v;
     load(0x10000000ULL, v);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // Scenario 2: Load four variables in batch from an immediate address (immediate address -> variable array).
-ccu_result my_kernel2(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel2(ccu_kernel_arg arg) {
     array<variable> v_arr(4);    // Four physically contiguous variables.
     load(0x80000000ULL, v_arr, 4);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // Scenario 3: Load indirectly from a variable address (variable address -> single variable, where the address is computed in the previous step).
-ccu_result my_kernel3(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel3(ccu_kernel_arg arg) {
     variable src_addr, v;
     load_arg(src_addr, 0);    // Address passed in by the host.
     load(src_addr, v);        // Indirect addressing at runtime.
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

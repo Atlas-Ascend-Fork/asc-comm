@@ -85,7 +85,7 @@ public:
 ```cpp
 using namespace asc::ccu;
 
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     event evt;    // Request one event slot.
 
     // When used with data transfer APIs: the flag bit corresponding to mask in evt is automatically set to 1 when hardware transfer completes.
@@ -94,6 +94,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
     local_copy(dst, src, len, evt);    // mask defaults to 0x1.
     event_wait(evt);                    // Wait until bit 0 is set to 1.
 
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

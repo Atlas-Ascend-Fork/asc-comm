@@ -98,27 +98,27 @@
 using namespace asc::ccu;
 
 // 场景1：将1个variable存储到立即数地址（单个variable -> 立即数地址）
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     variable result;
     // ... 对result进行计算 ...
     store(0x20000000ULL, result);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // 场景2：将4个variable批量存储到立即数地址（variable数组 -> 立即数地址）
-ccu_result my_kernel2(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel2(ccu_kernel_arg arg) {
     array<variable> v_arr(4);    // 4个物理连续variable
     // ... 对v_arr进行计算 ...
     store(0x80000000ULL, v_arr, 4);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // 场景3：将variable存储到由variable指定的地址（单个variable -> variable地址）
-ccu_result my_kernel3(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel3(ccu_kernel_arg arg) {
     variable dst_addr, result;
     load_arg(dst_addr, 0);    // host传入目标地址
     // ... 对result进行计算 ...
     store(dst_addr, result);  // 执行期间接寻址写入
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

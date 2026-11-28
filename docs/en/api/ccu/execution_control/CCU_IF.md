@@ -61,7 +61,7 @@ CCU_IF(cond_expr) {
 using namespace asc::ccu;
 
 // Scenario: Select different execution paths based on the value of the stage variable.
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     variable flag;
     load_arg(flag, 0);   // Load the flag value from taskArgs[0] on each dispatch.
 
@@ -72,6 +72,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
         b = 20;
     }
 
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

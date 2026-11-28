@@ -67,7 +67,7 @@ CCU_DO {
 using namespace asc::ccu;
 
 // Scenario: do-while loop, where the body is executed at least once and then the condition determines whether to continue.
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     variable inner, one;
     inner = 0;
     one = 1;
@@ -77,6 +77,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
         inner = inner + one;
     } CCU_WHILE(inner != 5ULL);
 
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

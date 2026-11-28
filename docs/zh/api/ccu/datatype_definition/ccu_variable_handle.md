@@ -46,11 +46,11 @@ kernelArg->var_num = 10;
 
 ```cpp
 // Kernel侧：用预约句柄绑定预约段内资源（为简化示例，省略错误处理）
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     auto* args = static_cast<my_kernel_arg*>(arg);
 
     ccu::array<ccu::variable> vars(args->var_handle, args->var_num);  // array<variable> 预约构造
     ccu::variable reservedVar(args->var_handle, 5);                   // 单对象预约构造，绑定第5个资源
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

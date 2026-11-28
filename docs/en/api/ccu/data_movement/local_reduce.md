@@ -94,7 +94,7 @@ The supported data paths are:
 using namespace asc::ccu;
 
 // Scenario 1: Local on-chip memory -> local on-chip memory reduction (FP16 SUM).
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     local_addr dst, src;
     variable len;
     event evt;
@@ -102,12 +102,12 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
     // dst must be pre-initialized with an initial value (for example, 0.0).
     local_reduce(dst, src, len, HCCL_DATA_TYPE_FP16, HCCL_REDUCE_SUM, evt);
     event_wait(evt);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // Scenario 2: Reduce two ccu_buffers to buffers[0], with INT8 input promoted to FP32 output (a valid "input != output" combination;
 //        INT8 to FP32 = 4x expansion, so two input channels require reserving four ccu_buffers to hold the expanded output; see the `buffers` parameter description)
-ccu_result my_kernel2(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel2(ccu_kernel_arg arg) {
     array<ccu_buffer> bufs(4);    // Two input channels; reserve four physically contiguous ccu_buffers according to the expansion ratio
     variable len;
     event evt;
@@ -118,11 +118,11 @@ ccu_result my_kernel2(ccu_kernel_arg arg) {
                  HCCL_DATA_TYPE_INT8, HCCL_DATA_TYPE_FP32,
                  HCCL_REDUCE_SUM, len, evt);
     event_wait(evt);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // Scenario 3: Regular reduction with the same input and output type (FP16 SUM)
-ccu_result my_kernel3(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel3(ccu_kernel_arg arg) {
     array<ccu_buffer> bufs(4);
     variable len;
     event evt;
@@ -131,6 +131,6 @@ ccu_result my_kernel3(ccu_kernel_arg arg) {
                  HCCL_DATA_TYPE_FP16, HCCL_DATA_TYPE_FP16,
                  HCCL_REDUCE_SUM, len, evt);
     event_wait(evt);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

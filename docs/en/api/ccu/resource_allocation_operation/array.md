@@ -115,7 +115,7 @@ Currently, only the following three specialized types are supported:
 ```cpp
 using namespace asc::ccu;
 
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     // Request four physically contiguous variables in a batch.
     array<variable> v_arr(4);
 
@@ -125,7 +125,7 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
     // Access a single element by subscript.
     v_arr[0] = 1024;    // Assign an immediate value to the 0th variable.
 
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```
 
@@ -143,7 +143,7 @@ struct my_kernel_arg {
     uint32_t event_num;
 };
 
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     auto* args = static_cast<my_kernel_arg*>(arg);
 
     // Bind the var_num scalar registers reserved on the host without requesting new scalar registers. The bound variables are used in the same way as
@@ -159,6 +159,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
         event_record(events[i]);
     }
 
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

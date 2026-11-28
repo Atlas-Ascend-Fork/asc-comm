@@ -83,7 +83,7 @@ struct my_kernel_arg {
 
 // Scenario: the producer sends the progress value to the consumer, and the consumer reads it after receiving the notification.
 // Inside the producer CCU kernel function body (die A).
-ccu_result producer_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void producer_kernel(ccu_kernel_arg arg) {
     auto *params = static_cast<my_kernel_arg *>(arg);  // ccu_kernel_arg is void*, so first cast it to the user argument struct.
     variable progress;
     progress = 100;  // Assign the immediate value 100.
@@ -91,17 +91,17 @@ ccu_result producer_kernel(ccu_kernel_arg arg) {
     // Atomic operation: write to the peer variable slot 2 and notify bit0 of the peer notify slot 3.
     write_variable_with_notify(params->channel, progress,
                                /*remote_var_idx=*/2, /*remote_notify_idx=*/3, 0x1);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // Inside the consumer CCU kernel function body (die B).
-ccu_result consumer_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void consumer_kernel(ccu_kernel_arg arg) {
     auto *params = static_cast<my_kernel_arg *>(arg);  // ccu_kernel_arg is void*, so first cast it to the user argument struct.
     // Wait for the signal from die A.
     notify_wait(params->channel, /*local_notify_idx=*/3, 0x1);
 
     // Safely read the value written by die A (ensuring the write is complete).
     variable received = get_res_by_channel<variable>(params->channel, /*var_idx=*/2);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

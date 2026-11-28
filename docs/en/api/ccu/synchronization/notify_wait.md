@@ -81,7 +81,7 @@ struct my_kernel_arg {
 
 // Scenario: die B waits for die A to complete the write operation before reading data.
 // Inside the CCU kernel function body of die B.
-ccu_result receiver_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void receiver_kernel(ccu_kernel_arg arg) {
     auto *params = static_cast<my_kernel_arg *>(arg);  // ccu_kernel_arg is void*, so first cast it to the user input parameter struct.
     // Wait for the signal from die A, bit0 of local notify slot 3.
     // Corresponds to notify_record(channel, /*remote_notify_idx=*/3, 0x1) on the die A side.
@@ -94,6 +94,6 @@ ccu_result receiver_kernel(ccu_kernel_arg arg) {
     event evt;
     read(params->channel, dst, remote, len, evt);
     event_wait(evt);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

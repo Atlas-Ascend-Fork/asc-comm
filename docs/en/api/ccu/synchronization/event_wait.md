@@ -73,7 +73,7 @@ using namespace asc::ccu;
 
 // Scenario: Wait for the copy from the local on-chip memory to the on-chip memory to complete before continuing.
 // Inside the CCU kernel function body.
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     local_addr src, dst;
     variable len;
     event evt;
@@ -85,6 +85,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
     event_wait(evt, 0x1);
 
     // After this, the data pointed to by dst can be safely used.
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

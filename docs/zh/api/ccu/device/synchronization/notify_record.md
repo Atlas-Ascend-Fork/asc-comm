@@ -79,22 +79,22 @@ struct my_kernel_arg {
 
 // 场景：die A完成写操作后通知die B可以读取数据
 // die A的CCU kernel函数体内
-ccu_result sender_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void sender_kernel(ccu_kernel_arg arg) {
     auto *params = static_cast<my_kernel_arg *>(arg);  // ccu_kernel_arg为void*，先转型为用户入参结构体
     // ... 执行写操作，将数据写入对端内存 ...
 
     // 通知die B的notify槽位3，bit0已完成
     notify_record(params->channel, /*remote_notify_idx=*/3, 0x1);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // die B的CCU kernel函数体内，与die A的kernel对应
-ccu_result receiver_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void receiver_kernel(ccu_kernel_arg arg) {
     auto *params = static_cast<my_kernel_arg *>(arg);  // ccu_kernel_arg为void*，先转型为用户入参结构体
     // 等待来自die A的信号，本端notify槽位3的bit0
     notify_wait(params->channel, /*local_notify_idx=*/3, 0x1);
 
     // 此后可安全读取die A写入的数据
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

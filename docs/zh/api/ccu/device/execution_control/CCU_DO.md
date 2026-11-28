@@ -65,7 +65,7 @@ CCU_DO {
 using namespace asc::ccu;
 
 // 场景：do-while循环，body至少执行一次，然后根据条件决定是否继续
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     variable inner, one;
     inner = 0;
     one = 1;
@@ -75,6 +75,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
         inner = inner + one;
     } CCU_WHILE(inner != 5ULL);
 
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

@@ -93,7 +93,7 @@ struct my_kernel_arg {
     uint64_t local_token;
 };
 
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     auto* params = static_cast<my_kernel_arg*>(arg);  // ccu_kernel_arg is void*. Cast it to the user input parameter struct first.
 
     remote_addr remote;
@@ -113,6 +113,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
     write(ch, remote, local, len, evt);   // Write the local on-chip memory data to the peer on-chip memory
     event_wait(evt);
 
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

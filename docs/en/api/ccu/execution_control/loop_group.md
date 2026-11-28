@@ -121,7 +121,7 @@ None. If construction fails, an exception is thrown (carrying the `ccu_result` e
     using namespace asc::ccu;
 
     // Scenario: two loops share the LoopEngine resource pool.
-    ccu_result my_kernel(ccu_kernel_arg arg) {
+    __ccu_host__ void my_kernel(ccu_kernel_arg arg) {
         variable r1, r2, numA, numB;
         numA = 10; numB = 20;
 
@@ -147,7 +147,7 @@ None. If construction fails, an exception is thrown (carrying the `ccu_result` e
         grp_cfg.event_offset = 0;
         loop_group g(grp_cfg, /*max_loop_num=*/2, {l1, l2});
 
-        return ccu_result::CCU_SUCCESS;
+        return;
     }
     ```
 
@@ -160,7 +160,7 @@ None. If construction fails, an exception is thrown (carrying the `ccu_result` e
         uint64_t numB;
     };
 
-    ccu_result my_kernel(ccu_kernel_arg arg)
+    __ccu_host__ void my_kernel(ccu_kernel_arg arg)
     {
         using namespace ccu;
         auto* args = static_cast<my_kernel_arg*>(arg);  // ccu_kernel_arg is void*. Cast it to the user argument struct first.
@@ -194,6 +194,6 @@ None. If construction fails, an exception is thrown (carrying the `ccu_result` e
 
         loop_group group(var_parallel, var_offset, /*max_loop_num=*/4, {loop1, loop2});
 
-        return ccu_result::CCU_SUCCESS;
+        return;
     }
     ```

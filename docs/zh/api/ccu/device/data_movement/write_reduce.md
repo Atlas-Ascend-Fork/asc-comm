@@ -91,7 +91,7 @@ struct my_kernel_arg {
 };
 
 // 场景：将本端FP16数据写入对端并做SUM归约
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     auto *params = static_cast<my_kernel_arg *>(arg);  // ccu_kernel_arg为void*，先转型为用户入参结构体
     ChannelHandle ch = params->channel_handle;
     remote_addr remote;    // 对端须预先写入初值
@@ -101,6 +101,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
 
     write_reduce(ch, remote, src, len, HCCL_DATA_TYPE_FP16, HCCL_REDUCE_SUM, evt);
     event_wait(evt);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

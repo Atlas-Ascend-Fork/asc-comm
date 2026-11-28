@@ -74,20 +74,20 @@ using namespace asc::ccu;
 
 // Scenario: On the same die, phase_producer_kernel notifies phase_consumer_kernel to continue after completing phase 1.
 // Inside the CCU kernel function body on core 0
-ccu_result phase_producer_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void phase_producer_kernel(ccu_kernel_arg arg) {
     // ... Phase 1 operations ...
 
     // Notify phase_consumer_kernel on the same die that phase 1 is complete (that is, the local_notify_record semantics).
     event_record("phase1_done", 0x1);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // Inside the CCU kernel function body on core 1
-ccu_result phase_consumer_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void phase_consumer_kernel(ccu_kernel_arg arg) {
     // Wait for the phase 1 completion signal sent by phase_producer_kernel.
     event_wait("phase1_done", 0x1);
 
     // The phase 1 result of phase_producer_kernel can now be used safely.
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

@@ -82,16 +82,16 @@ static func add_dbl([](variable x) {
     tmp = x + x;   // Double x.
 });
 
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     variable a, b;
     a = 2;
     b = 5;
 
     // First call: synthesize the function block and append a jump instruction.
     ccu_result ret = call_func<add_dbl>(a);
-    if (ret != ccu_result::CCU_SUCCESS) { return ret; }
+    if (ret != ccu_result::CCU_SUCCESS) { return; }
 
     // Second call: append only a jump instruction and reuse the synthesized function block.
-    return call_func<add_dbl>(b);
+    call_func<add_dbl>(b);
 }
 ```

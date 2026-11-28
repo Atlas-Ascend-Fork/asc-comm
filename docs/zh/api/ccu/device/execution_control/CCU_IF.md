@@ -67,7 +67,7 @@ CCU_IF(cond_expr) {
 using namespace asc::ccu;
 
 // 场景：根据执行期变量值选择不同的执行路径
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     variable flag;
     load_arg(flag, 0);   // 每次下发时从taskArgs[0]加载标志值
 
@@ -78,6 +78,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
         b = 20;
     }
 
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

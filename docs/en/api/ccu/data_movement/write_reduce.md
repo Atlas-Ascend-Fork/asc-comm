@@ -92,7 +92,7 @@ struct my_kernel_arg {
 };
 
 // Scenario: Write local FP16 data to the remote end and perform SUM reduction.
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     auto *params = static_cast<my_kernel_arg *>(arg);  // ccu_kernel_arg is void*. Cast it to the user input parameter struct first.
     ChannelHandle ch = params->channel_handle;
     remote_addr remote;    // The remote end must write the initial value in advance.
@@ -102,6 +102,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
 
     write_reduce(ch, remote, src, len, HCCL_DATA_TYPE_FP16, HCCL_REDUCE_SUM, evt);
     event_wait(evt);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

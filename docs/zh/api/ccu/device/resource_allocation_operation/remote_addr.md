@@ -92,7 +92,7 @@ struct my_kernel_arg {
     uint64_t local_token;
 };
 
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     auto* params = static_cast<my_kernel_arg*>(arg);  // ccu_kernel_arg为void*，先转型为用户入参结构体
 
     remote_addr remote;
@@ -112,6 +112,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
     write(ch, remote, local, len, evt);   // 将本端片上内存数据写入对端片上内存
     event_wait(evt);
 
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

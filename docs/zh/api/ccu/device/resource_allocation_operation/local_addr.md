@@ -92,7 +92,7 @@ struct my_kernel_arg {
     uint64_t src_token;  // 配套的安全token
 };
 
-ccu_result my_kernel(ccu_kernel_arg arg) {  // arg为void*，指向Host传入的my_kernel_arg
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {  // arg为void*，指向Host传入的my_kernel_arg
     auto* params = static_cast<my_kernel_arg*>(arg);
 
     local_addr src;
@@ -108,6 +108,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {  // arg为void*，指向Host传入的
     src2.addr = addrVar;    // 执行期动态地址
     src2.token = tokenVar;
 
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```
