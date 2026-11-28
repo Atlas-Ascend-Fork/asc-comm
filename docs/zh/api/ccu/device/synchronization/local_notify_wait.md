@@ -70,12 +70,12 @@ using namespace asc::ccu;
 
 // 场景：同die内，phase_consumer_kernel等待phase_producer_kernel完成阶段1后才开始阶段2
 // core 1 上的CCU kernel函数体内
-ccu_result phase_consumer_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void phase_consumer_kernel(ccu_kernel_arg arg) {
     // 等待phase_producer_kernel发出"phase1_done"信号的bit0（即local_notify_wait语义）
     event_wait("phase1_done", 0x1);
 
     // 此后可安全使用phase_producer_kernel阶段1的结果
     // ... 阶段2操作 ...
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

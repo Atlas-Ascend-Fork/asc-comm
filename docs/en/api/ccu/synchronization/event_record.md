@@ -73,7 +73,7 @@ ccu_result event_record(event e, uint16_t mask = 1);
 using namespace asc::ccu;
 
 // Inside the CCU kernel function body.
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     event evt;
 
     // After performing some operations, manually mark bit0 as complete.
@@ -81,6 +81,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
 
     // The downstream waits for bit0 to be set.
     event_wait(evt, 0x1);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

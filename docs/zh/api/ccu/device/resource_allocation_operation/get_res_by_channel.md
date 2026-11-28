@@ -86,7 +86,7 @@ struct my_kernel_arg {
 // 端到端场景：对端通过write_variable_with_notify向本端channel的共享variable槽位0写值，
 // 本端kernel通过get_res_by_channel读取该值
 
-ccu_result my_kernel(ccu_kernel_arg arg) {  // arg为void*，指向Host传入的my_kernel_arg
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {  // arg为void*，指向Host传入的my_kernel_arg
     auto* params = static_cast<my_kernel_arg*>(arg);
     ChannelHandle ch = params->channel_handle;
 
@@ -100,6 +100,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {  // arg为void*，指向Host传入的
     variable result;
     result = sync_var;
 
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

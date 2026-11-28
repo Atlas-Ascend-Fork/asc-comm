@@ -88,7 +88,7 @@ struct my_kernel_arg {
 // End-to-end scenario: the peer writes a value to shared variable slot 0 of the local channel through write_variable_with_notify.
 // The local kernel reads the value through get_res_by_channel.
 
-ccu_result my_kernel(ccu_kernel_arg arg) {  // arg is void*, pointing to my_kernel_arg passed from the host.
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {  // arg is void*, pointing to my_kernel_arg passed from the host.
     auto* params = static_cast<my_kernel_arg*>(arg);
     ChannelHandle ch = params->channel_handle;
 
@@ -102,6 +102,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {  // arg is void*, pointing to my_kern
     variable result;
     result = sync_var;
 
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

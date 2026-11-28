@@ -67,7 +67,7 @@ public:
 ```cpp
 using namespace asc::ccu;
 
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     ccu_buffer buf;    // 申请1块4KB CCU Buffer切片
     local_addr src;
     variable len;
@@ -77,6 +77,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
     local_copy(buf, src, len, evt);
     event_wait(evt);
 
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

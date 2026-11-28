@@ -100,27 +100,27 @@ The immediate address is determined at compile time and is immutable during the 
 using namespace asc::ccu;
 
 // Scenario 1: Store one variable to an immediate address (single variable -> immediate address).
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     variable result;
     // ... Compute result ...
     store(0x20000000ULL, result);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // Scenario 2: Store four variables in batch to an immediate address (variable array -> immediate address).
-ccu_result my_kernel2(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel2(ccu_kernel_arg arg) {
     array<variable> v_arr(4);    // Four physically contiguous variables.
     // ... Compute v_arr ...
     store(0x80000000ULL, v_arr, 4);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // Scenario 3: Store a variable to the address specified by a variable (single variable -> variable address).
-ccu_result my_kernel3(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel3(ccu_kernel_arg arg) {
     variable dst_addr, result;
     load_arg(dst_addr, 0);    // The host passes in the destination address.
     // ... Compute result ...
     store(dst_addr, result);  // Write through indirect addressing at runtime.
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

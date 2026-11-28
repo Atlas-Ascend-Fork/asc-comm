@@ -75,7 +75,7 @@ For the definition and generation of `cond_expr`, see [CCU_IF](CCU_IF.md#paramet
 using namespace asc::ccu;
 
 // Scenario: a standalone while loop that iterates the counter 10 times.
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     variable counter, one;
     counter = 0;
     one = 1;
@@ -85,6 +85,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
         counter = counter + one;
     }
 
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

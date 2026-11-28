@@ -105,7 +105,7 @@ public:
 ```cpp
 using namespace asc::ccu;
 
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     address base, dst;
     variable offset, stride;
 
@@ -129,6 +129,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
     address result;
     result = base + dst;
 
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

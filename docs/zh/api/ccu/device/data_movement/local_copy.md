@@ -94,18 +94,18 @@
 using namespace asc::ccu;
 
 // 场景1：本端片上内存→本端片上内存拷贝
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     local_addr src, dst;
     variable len;
     event evt;
 
     local_copy(dst, src, len, evt);    // mask默认0x1
     event_wait(evt);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // 场景2：本端片上内存→本端CCU Buffer拷贝
-ccu_result my_kernel2(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel2(ccu_kernel_arg arg) {
     ccu_buffer buf;
     local_addr src;
     variable len;
@@ -113,11 +113,11 @@ ccu_result my_kernel2(ccu_kernel_arg arg) {
 
     local_copy(buf, src, len, evt);
     event_wait(evt);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // 场景3：本端CCU Buffer→本端片上内存拷贝
-ccu_result my_kernel3(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel3(ccu_kernel_arg arg) {
     local_addr dst;
     ccu_buffer buf;
     variable len;
@@ -125,6 +125,6 @@ ccu_result my_kernel3(ccu_kernel_arg arg) {
 
     local_copy(dst, buf, len, evt);
     event_wait(evt);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

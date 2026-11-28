@@ -78,7 +78,7 @@ CCU_IF(v == 0) {
 ```cpp
 using namespace asc::ccu;
 
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     variable mode;
     load_arg(mode, 0);
 
@@ -92,6 +92,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
         result = 200;
     }
 
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

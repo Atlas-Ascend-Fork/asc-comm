@@ -119,7 +119,7 @@ public:
 ```cpp
 using namespace asc::ccu;
 
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     // 批量申请4个物理连续variable
     array<variable> v_arr(4);
 
@@ -129,7 +129,7 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
     // 下标访问单个元素
     v_arr[0] = 1024;    // 对第0个variable赋立即数
 
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```
 
@@ -147,7 +147,7 @@ struct my_kernel_arg {
     uint32_t event_num;
 };
 
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     auto* args = static_cast<my_kernel_arg*>(arg);
 
     // 绑定Host侧预约的var_num个标量寄存器，不申请新的标量寄存器；绑定后的variable用法与
@@ -163,6 +163,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
         event_record(events[i]);
     }
 
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

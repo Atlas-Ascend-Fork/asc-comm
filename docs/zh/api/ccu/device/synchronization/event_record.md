@@ -75,7 +75,7 @@ ccu_result event_record(event e, uint16_t mask = 1);
 using namespace asc::ccu;
 
 // CCU kernel函数体内
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     event evt;
 
     // 执行某些操作后，手动标记bit0完成
@@ -83,6 +83,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
 
     // 下游等待bit0被置位
     event_wait(evt, 0x1);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

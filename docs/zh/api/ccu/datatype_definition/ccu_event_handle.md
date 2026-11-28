@@ -46,11 +46,11 @@ kernelArg->event_num = 2;
 
 ```cpp
 // Kernel侧：用预约句柄绑定预约段内槽位（为简化示例，省略错误处理）
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     auto* args = static_cast<my_kernel_arg*>(arg);
 
     ccu::array<ccu::event> events(args->event_handle, args->event_num);  // array<event> 预约构造
     ccu::event reservedEvent(args->event_handle, 1);                     // 单对象预约构造，绑定第1个槽位
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

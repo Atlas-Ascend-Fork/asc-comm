@@ -79,7 +79,7 @@ struct my_kernel_arg {
 };
 
 // Scenario: Read from the peer on-chip memory and perform FP16 SUM reduction with the local data.
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     auto *params = static_cast<my_kernel_arg *>(arg);  // ccu_kernel_arg is void*, so first cast it to the user argument struct.
     ChannelHandle ch = params->channel_handle;
     local_addr dst;      // dst must be pre-initialized with an initial value (for example, 0.0).
@@ -89,6 +89,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
 
     read_reduce(ch, dst, remote, len, HCCL_DATA_TYPE_FP16, HCCL_REDUCE_SUM, evt);
     event_wait(evt);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

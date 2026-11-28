@@ -75,7 +75,7 @@ ccu_result load_arg(variable v, uint32_t arg_id);
 using namespace asc::ccu;
 
 // Scenario: the loop count n and the start offset are declared at compile time and passed by the host at launch.
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     variable n, offset;
 
     load_arg(n, 0);        // taskArgs[0] → n on each dispatch
@@ -83,7 +83,7 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
 
     // Use n and offset for the loop and address calculation later.
     // ...
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // Corresponding <<<>>> on the host side (illustrative):

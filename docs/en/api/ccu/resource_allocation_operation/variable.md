@@ -127,7 +127,7 @@ public:
 ```cpp
 using namespace asc::ccu;
 
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     variable n, i, one, step;
 
     // Assign an immediate value (determined during the compile phase).
@@ -152,6 +152,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
         // ...
     }
 
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

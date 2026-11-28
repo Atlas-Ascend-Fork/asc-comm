@@ -73,7 +73,7 @@ ccu_result load_arg(variable v, uint32_t arg_id);
 using namespace asc::ccu;
 
 // 场景：编译时声明循环次数n和起始偏移offset由host在Launch时传入
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     variable n, offset;
 
     load_arg(n, 0);        // 每次下发时taskArgs[0] → n
@@ -81,7 +81,7 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
 
     // 后续使用n和offset进行循环和地址计算
     // ...
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // Host侧对应的<<<>>>（示意）：

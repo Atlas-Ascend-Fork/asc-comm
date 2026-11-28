@@ -82,7 +82,7 @@ struct my_kernel_arg {
 
 // 场景：生产者将进度值发给消费者，消费者收到通知后读取
 // 生产者CCU kernel函数体内（die A）
-ccu_result producer_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void producer_kernel(ccu_kernel_arg arg) {
     auto *params = static_cast<my_kernel_arg *>(arg);  // ccu_kernel_arg为void*，先转型为用户入参结构体
     variable progress;
     progress = 100;  // 赋立即数100
@@ -90,17 +90,17 @@ ccu_result producer_kernel(ccu_kernel_arg arg) {
     // 原子操作：写对端变量槽位2 + 通知对端notify槽位3的bit0
     write_variable_with_notify(params->channel, progress,
                                /*remote_var_idx=*/2, /*remote_notify_idx=*/3, 0x1);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // 消费者CCU kernel函数体内（die B）
-ccu_result consumer_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void consumer_kernel(ccu_kernel_arg arg) {
     auto *params = static_cast<my_kernel_arg *>(arg);  // ccu_kernel_arg为void*，先转型为用户入参结构体
     // 等待来自die A的信号
     notify_wait(params->channel, /*local_notify_idx=*/3, 0x1);
 
     // 安全读取die A写入的值（保证已写入完成）
     variable received = get_res_by_channel<variable>(params->channel, /*var_idx=*/2);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

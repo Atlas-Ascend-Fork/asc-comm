@@ -80,16 +80,16 @@ static func add_dbl([](variable x) {
     tmp = x + x;   // 对x翻倍
 });
 
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     variable a, b;
     a = 2;
     b = 5;
 
     // 首次调用：合成函数块，并追加一条跳转指令
     ccu_result ret = call_func<add_dbl>(a);
-    if (ret != ccu_result::CCU_SUCCESS) { return ret; }
+    if (ret != ccu_result::CCU_SUCCESS) { return; }
 
     // 第二次调用：仅追加跳转指令，复用已合成的函数块
-    return call_func<add_dbl>(b);
+    call_func<add_dbl>(b);
 }
 ```

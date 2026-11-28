@@ -120,7 +120,7 @@ config-based构造的`loop_group_cfg`类型，字段如下：
     using namespace asc::ccu;
 
     // 场景：两个loop共享LoopEngine资源池
-    ccu_result my_kernel(ccu_kernel_arg arg) {
+    __ccu_host__ void my_kernel(ccu_kernel_arg arg) {
         variable r1, r2, numA, numB;
         numA = 10; numB = 20;
 
@@ -146,7 +146,7 @@ config-based构造的`loop_group_cfg`类型，字段如下：
         grp_cfg.event_offset = 0;
         loop_group g(grp_cfg, /*max_loop_num=*/2, {l1, l2});
 
-        return ccu_result::CCU_SUCCESS;
+        return;
     }
     ```
 
@@ -159,7 +159,7 @@ config-based构造的`loop_group_cfg`类型，字段如下：
         uint64_t numB;
     };
 
-    ccu_result my_kernel(ccu_kernel_arg arg)
+    __ccu_host__ void my_kernel(ccu_kernel_arg arg)
     {
         using namespace ccu;
         auto* args = static_cast<my_kernel_arg*>(arg);  // ccu_kernel_arg为void*，先转型为用户入参结构体
@@ -193,6 +193,6 @@ config-based构造的`loop_group_cfg`类型，字段如下：
 
         loop_group group(var_parallel, var_offset, /*max_loop_num=*/4, {loop1, loop2});
 
-        return ccu_result::CCU_SUCCESS;
+        return;
     }
     ```

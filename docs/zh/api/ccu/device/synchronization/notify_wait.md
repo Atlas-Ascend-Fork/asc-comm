@@ -79,7 +79,7 @@ struct my_kernel_arg {
 
 // 场景：die B等待die A完成写操作后再读取数据
 // die B的CCU kernel函数体内
-ccu_result receiver_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void receiver_kernel(ccu_kernel_arg arg) {
     auto *params = static_cast<my_kernel_arg *>(arg);  // ccu_kernel_arg为void*，先转型为用户入参结构体
     // 等待来自die A的信号，本端notify槽位3的bit0
     // 对应die A侧notify_record(channel, /*remote_notify_idx=*/3, 0x1)
@@ -92,6 +92,6 @@ ccu_result receiver_kernel(ccu_kernel_arg arg) {
     event evt;
     read(params->channel, dst, remote, len, evt);
     event_wait(evt);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

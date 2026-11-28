@@ -100,7 +100,7 @@ using namespace asc::ccu;
 
 // 场景：将4个连续4KB数据块依次从片上内存搬到CCU Buffer
 // 硬件Loop每轮按addr_offset更新地址，无需手写地址自增
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     variable r1, numA, numB;
     numA = 10;
     numB = 20;
@@ -120,6 +120,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
     ccu_loop_group_config grp_cfg{};   // 单Loop场景全字段置0即可
     loop_group g(grp_cfg, /*max_loop_num=*/1, {l});
 
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

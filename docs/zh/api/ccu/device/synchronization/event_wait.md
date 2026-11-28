@@ -75,7 +75,7 @@ using namespace asc::ccu;
 
 // 场景：等待本端片上内存→片上内存拷贝完成后再继续
 // CCU kernel函数体内
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     local_addr src, dst;
     variable len;
     event evt;
@@ -87,6 +87,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
     event_wait(evt, 0x1);
 
     // 此后可安全使用dst指向的数据
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

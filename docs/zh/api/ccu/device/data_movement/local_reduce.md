@@ -115,7 +115,7 @@
 using namespace asc::ccu;
 
 // 场景1：本端片上内存 -> 本端片上内存归约（FP16 SUM）
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     local_addr dst, src;
     variable len;
     event evt;
@@ -123,12 +123,12 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
     // dst须预先写入初值（如0.0）
     local_reduce(dst, src, len, HCCL_DATA_TYPE_FP16, HCCL_REDUCE_SUM, evt);
     event_wait(evt);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // 场景2：2个ccu_buffer归约到buffers[0]，输入INT8升精度输出FP32（合法的“输入≠输出”组合；
 //        INT8→FP32 = 4× 膨胀，2路输入须预留4个ccu_buffer以容纳膨胀后的输出，见参数表`buffers`说明）
-ccu_result my_kernel2(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel2(ccu_kernel_arg arg) {
     array<ccu_buffer> bufs(4);    // 2路输入，按膨胀比例预留4个物理连续ccu_buffer
     variable len;
     event evt;
@@ -139,11 +139,11 @@ ccu_result my_kernel2(ccu_kernel_arg arg) {
                  HCCL_DATA_TYPE_INT8, HCCL_DATA_TYPE_FP32,
                  HCCL_REDUCE_SUM, len, evt);
     event_wait(evt);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // 场景3：输入输出同类型的常规归约（FP16 SUM）
-ccu_result my_kernel3(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel3(ccu_kernel_arg arg) {
     array<ccu_buffer> bufs(4);
     variable len;
     event evt;
@@ -152,6 +152,6 @@ ccu_result my_kernel3(ccu_kernel_arg arg) {
                  HCCL_DATA_TYPE_FP16, HCCL_DATA_TYPE_FP16,
                  HCCL_REDUCE_SUM, len, evt);
     event_wait(evt);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

@@ -101,7 +101,7 @@ using namespace asc::ccu;
 
 // Scenario: Move four contiguous 4 KB data blocks from on-chip memory to the CCU Buffer in sequence.
 // The hardware loop updates the address by addr_offset each round, so no manual address increment is required.
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     variable r1, numA, numB;
     numA = 10;
     numB = 20;
@@ -121,6 +121,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {
     ccu_loop_group_config grp_cfg{};   // For a single-loop scenario, set all fields to 0.
     loop_group g(grp_cfg, /*max_loop_num=*/1, {l});
 
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

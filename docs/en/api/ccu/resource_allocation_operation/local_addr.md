@@ -93,7 +93,7 @@ struct my_kernel_arg {
     uint64_t src_token;  // Matching security token.
 };
 
-ccu_result my_kernel(ccu_kernel_arg arg) {  // arg is void*, pointing to my_kernel_arg passed by the host.
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {  // arg is void*, pointing to my_kernel_arg passed by the host.
     auto* params = static_cast<my_kernel_arg*>(arg);
 
     local_addr src;
@@ -109,6 +109,6 @@ ccu_result my_kernel(ccu_kernel_arg arg) {  // arg is void*, pointing to my_kern
     src2.addr = addrVar;    // Dynamic address in the dispatch phase.
     src2.token = tokenVar;
 
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```

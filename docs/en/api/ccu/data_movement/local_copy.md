@@ -95,18 +95,18 @@ The supported data paths are:
 using namespace asc::ccu;
 
 // Scenario 1: local on-chip memory -> local on-chip memory copy
-ccu_result my_kernel(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel(ccu_kernel_arg arg) {
     local_addr src, dst;
     variable len;
     event evt;
 
     local_copy(dst, src, len, evt);    // mask defaults to 0x1.
     event_wait(evt);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // Scenario 2: local on-chip memory → local CCU Buffer copy
-ccu_result my_kernel2(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel2(ccu_kernel_arg arg) {
     ccu_buffer buf;
     local_addr src;
     variable len;
@@ -114,11 +114,11 @@ ccu_result my_kernel2(ccu_kernel_arg arg) {
 
     local_copy(buf, src, len, evt);
     event_wait(evt);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 
 // Scenario 3: local CCU Buffer → local on-chip memory copy
-ccu_result my_kernel3(ccu_kernel_arg arg) {
+__ccu_host__ void my_kernel3(ccu_kernel_arg arg) {
     local_addr dst;
     ccu_buffer buf;
     variable len;
@@ -126,6 +126,6 @@ ccu_result my_kernel3(ccu_kernel_arg arg) {
 
     local_copy(dst, buf, len, evt);
     event_wait(evt);
-    return ccu_result::CCU_SUCCESS;
+    return;
 }
 ```
