@@ -896,6 +896,18 @@ ccu_result ccu_loop_group_create_from_var(
     return ccu_result::CCU_SUCCESS;
 }
 
+ccu_result ccu_loop_group_create_from_var_v2(
+    ccu_loop_group* group, uint32_t max_loop_num, ccu_variable_handle parallel_var_v2,
+    ccu_variable_handle offset_var_v2, ccu_variable_handle var_offset_var)
+{
+    const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
+    auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
+    CCU_CHK_PTR_NULL_ASC(kernel);
+    CCU_CHK_RET_ASC(
+        kernel->loop_group_create_from_var_v2(group, max_loop_num, parallel_var_v2, offset_var_v2, var_offset_var));
+    return ccu_result::CCU_SUCCESS;
+}
+
 ccu_result ccu_loop_group_add_loop(ccu_loop_group group, ccu_loop loop, const ccu_loop_config* config)
 {
     if (config == nullptr) {
@@ -927,6 +939,17 @@ ccu_result ccu_loop_group_add_loop_from_var(ccu_loop_group group, ccu_loop loop,
     auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
     CCU_CHK_PTR_NULL_ASC(kernel);
     CCU_CHK_RET_ASC(kernel->loop_group_add_loop_from_var(group, loop, loop_param_var));
+    return ccu_result::CCU_SUCCESS;
+}
+
+ccu_result ccu_loop_group_add_loop_from_var_v2(
+    ccu_loop_group group, ccu_loop loop, ccu_variable_handle iter_num_var, ccu_variable_handle addr_offset_var,
+    ccu_variable_handle ctx_id_var)
+{
+    const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
+    auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
+    CCU_CHK_PTR_NULL_ASC(kernel);
+    CCU_CHK_RET_ASC(kernel->loop_group_add_loop_from_var_v2(group, loop, iter_num_var, addr_offset_var, ctx_id_var));
     return ccu_result::CCU_SUCCESS;
 }
 

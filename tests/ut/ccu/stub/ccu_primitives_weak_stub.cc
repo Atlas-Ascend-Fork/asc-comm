@@ -446,4 +446,18 @@ ccu_loop_group_add_loop_from_var(ccu_loop_group group, ccu_loop loop, ccu_variab
 {
     return ccu_result::CCU_SUCCESS;
 }
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+__attribute__((weak)) ccu_result ccu_loop_group_create_from_var_v2(
+    ccu_loop_group* group, uint32_t max_loop_num, ccu_variable_handle parallel_var_v2,
+    ccu_variable_handle offset_var_v2, ccu_variable_handle var_offset_var)
+{
+    return ccu_result::CCU_SUCCESS;
+}
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+__attribute__((weak)) ccu_result ccu_loop_group_add_loop_from_var_v2(
+    ccu_loop_group group, ccu_loop loop, ccu_variable_handle iter_num_var, ccu_variable_handle addr_offset_var,
+    ccu_variable_handle ctx_id_var)
+{
+    return ccu_result::CCU_SUCCESS;
+}
 } // namespace asc

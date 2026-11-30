@@ -762,6 +762,27 @@ ccu_result ccu_kernel::loop_group_add_loop_from_var(
     return static_cast<ccu_result>(ut::take_result());
 }
 
+ccu_result ccu_kernel::loop_group_create_from_var_v2(
+    ccu_loop_group* group, uint32_t max_loop_num, ccu_variable_handle parallel_var_v2_handle,
+    ccu_variable_handle offset_var_v2_handle, ccu_variable_handle var_offset_var_handle)
+{
+    ut::record(
+        "loop_group_create_from_var_v2",
+        {max_loop_num, parallel_var_v2_handle, offset_var_v2_handle, var_offset_var_handle});
+    if (group != nullptr) {
+        *group = ut::alloc_handle();
+    }
+    return static_cast<ccu_result>(ut::take_result());
+}
+
+ccu_result ccu_kernel::loop_group_add_loop_from_var_v2(
+    ccu_loop_group group, ccu_loop loop, ccu_variable_handle iter_num_var, ccu_variable_handle addr_offset_var,
+    ccu_variable_handle ctx_id_var)
+{
+    ut::record("loop_group_add_loop_from_var_v2", {group, loop, iter_num_var, addr_offset_var, ctx_id_var});
+    return static_cast<ccu_result>(ut::take_result());
+}
+
 // ---- 函数调用操作 ----
 ccu_result ccu_kernel::func_block_lookup(const void* func_ptr, uint64_t* out_handle)
 {

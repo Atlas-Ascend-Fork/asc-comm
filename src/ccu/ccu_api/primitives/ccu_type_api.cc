@@ -330,15 +330,35 @@ remote_addr::remote_addr() : addr(detail::no_alloc_tag{}), token(detail::no_allo
 loop::loop(variable& loop_cfg, const func& func)
 {
     compose_loop_body(func);
-    is_var_based_ = true;
+    mode_ = mode::var_based;
     loop_param_var_ = &loop_cfg;
 }
 
 loop::loop(const ccu_loop_config& loop_cfg, const func& func)
 {
     compose_loop_body(func);
-    is_var_based_ = false;
-    config_ = loop_cfg;
+    mode_ = mode::config_based;
+    // 旧 config 无扩展字段，归一化为版本化 cfg；版本头由封装统一盖，用户无需关心。
+    ccu_loop_cfg_init(&cfg_);
+    cfg_.addr_offset = loop_cfg.addr_offset;
+    cfg_.iter_num = loop_cfg.iter_num;
+}
+
+loop::loop(const ccu_loop_cfg& loop_cfg, const func& func)
+{
+    compose_loop_body(func);
+    mode_ = mode::config_based;
+    cfg_ = loop_cfg;
+    ccu_loop_cfg_init(&cfg_); // 由封装统一盖版本头，用户无需关心
+}
+
+loop::loop(variable& iter_num, variable& addr_offset, const func& func)
+{
+    compose_loop_body(func);
+    mode_ = mode::var_based_v2;
+    iter_num_var_ = &iter_num;
+    addr_offset_var_ = &addr_offset;
+    ctx_id_var_ = std::make_shared<variable>();
 }
 
 void loop::compose_loop_body(const func& func)
@@ -369,6 +389,17 @@ loop_group::loop_group(
 }
 
 loop_group::loop_group(
+    variable& parallel_cfg_v2, variable& offset_cfg_v2, variable& var_offset_cfg, uint32_t max_loop_num,
+    const std::vector<loop>& loops)
+{
+    CCU_THROW_IF_FAILED(
+        ::asc::ccu_loop_group_create_from_var_v2(
+            &handle_, max_loop_num, parallel_cfg_v2.handle, offset_cfg_v2.handle, var_offset_cfg.handle),
+        "ccu_loop_group_create_from_var_v2 failed");
+    add_loops(loops);
+}
+
+loop_group::loop_group(
     const ccu_loop_group_config& loop_group_cfg, uint32_t max_loop_num, const std::vector<loop>& loops)
 {
     // 旧 config 与版本化 cfg 都归一化为 ccu_loop_group_cfg，统一走 cfg 路径；
@@ -379,13 +410,13 @@ loop_group::loop_group(
     add_loops(loops);
 }
 
-ccu_loop_cfg loop_group::to_cfg(const ccu_loop_config& config)
+loop_group::loop_group(const ccu_loop_group_cfg& loop_group_cfg, uint32_t max_loop_num, const std::vector<loop>& loops)
 {
-    ccu_loop_cfg cfg{};
-    ccu_loop_cfg_init(&cfg);
-    cfg.addr_offset = config.addr_offset;
-    cfg.iter_num = config.iter_num;
-    return cfg;
+    ccu_loop_group_cfg local_cfg = loop_group_cfg;
+    ccu_loop_group_cfg_init(&local_cfg); // 由封装统一盖版本头，用户无需关心
+    CCU_THROW_IF_FAILED(
+        ::asc::ccu_loop_group_create_cfg(&handle_, max_loop_num, &local_cfg), "ccu_loop_group_create_cfg failed");
+    add_loops(loops);
 }
 
 ccu_loop_group_cfg loop_group::to_cfg(const ccu_loop_group_config& config)
@@ -404,7 +435,18 @@ ccu_loop_group_cfg loop_group::to_cfg(const ccu_loop_group_config& config)
 void loop_group::add_loops(const std::vector<loop>& loops)
 {
     for (const auto& l : loops) {
-        if (l.is_var_based()) {
+        if (l.get_mode() == loop::mode::var_based_v2) {
+            auto* iter_num_var = l.iter_num_var();
+            auto* addr_offset_var = l.addr_offset_var();
+            auto* ctx_id_var = l.ctx_id_var();
+            if (iter_num_var == nullptr || addr_offset_var == nullptr || ctx_id_var == nullptr) {
+                throw ::asc::ccu::detail::ccu_exception(ccu_result::CCU_E_PARA, "ccu::loop V2 loop has null parameter");
+            }
+            CCU_THROW_IF_FAILED(
+                ::asc::ccu_loop_group_add_loop_from_var_v2(
+                    handle_, l.handle(), iter_num_var->handle, addr_offset_var->handle, ctx_id_var->handle),
+                "ccu_loop_group_add_loop_from_var_v2 failed");
+        } else if (l.is_var_based()) {
             auto* loop_param_var = l.loop_param_var();
             if (loop_param_var == nullptr) {
                 throw ::asc::ccu::detail::ccu_exception(
@@ -414,9 +456,8 @@ void loop_group::add_loops(const std::vector<loop>& loops)
                 ::asc::ccu_loop_group_add_loop_from_var(handle_, l.handle(), loop_param_var->handle),
                 "ccu_loop_group_add_loop_from_var failed");
         } else {
-            ccu_loop_cfg local_cfg = to_cfg(*l.config());
             CCU_THROW_IF_FAILED(
-                ::asc::ccu_loop_group_add_loop_cfg(handle_, l.handle(), &local_cfg),
+                ::asc::ccu_loop_group_add_loop_cfg(handle_, l.handle(), l.config()),
                 "ccu_loop_group_add_loop_cfg failed");
         }
     }

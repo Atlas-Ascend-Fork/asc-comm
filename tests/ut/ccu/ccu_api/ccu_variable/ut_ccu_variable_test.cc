@@ -23,6 +23,9 @@
 
 #include <gtest/gtest.h>
 
+#include "ccu/ccu_api/ccu_func.h"
+#include "ccu/ccu_api/ccu_loop.h"
+
 namespace ccu = ::asc::ccu;
 using asc::ut::kernel_call;
 
@@ -603,6 +606,149 @@ TEST_F(CcuVariableOperatorTest, Assign_BasicImmediateAndVariable)
     res = varA;
     ASSERT_NE(asc::ut::last_call("variable_assign_var"), nullptr);
     EXPECT_ARGS(asc::ut::last_call("variable_assign_var"), res.handle, varA.handle);
+}
+
+// ==================== loop / loop_group DSL：V2 与版本化 cfg 构造 ====================
+// 覆盖自 hcomm ccu_loop.hpp 迁移的 4 个新构造：loop(iter, addr, func)（VarBasedV2）、
+// loop(const ccu_loop_cfg&, func)、loop_group(p2, o2, varOff, max, loops)（FromVarV2）、
+// loop_group(const ccu_loop_group_cfg&, max, loops)；断言 DSL -> C ABI ->
+// 录制桩 kernel 的全链路实参传递。
+
+TEST_F(CcuVariableOperatorTest, Loop_V2Constructor_ComposesBodyAndAllocsCtxVar)
+{
+    ccu::variable iter_num;
+    ccu::variable addr_offset;
+    ccu::func body([&]() {});
+    asc::ut::clear_calls();
+
+    ccu::loop v2_loop(iter_num, addr_offset, body);
+
+    // body 组装序列
+    EXPECT_EQ(asc::ut::count_of("loop_create"), 1U);
+    EXPECT_EQ(asc::ut::count_of("loop_body_enter"), 1U);
+    EXPECT_EQ(asc::ut::count_of("loop_body_exit"), 1U);
+    // ctx_id 为 loop 内部创建的变量
+    EXPECT_EQ(asc::ut::count_of("variable_alloc"), 1U);
+    // VarBasedV2 不走 V1 变量化判定
+    EXPECT_FALSE(v2_loop.is_var_based());
+    EXPECT_NE(v2_loop.handle(), 0U);
+}
+
+TEST_F(CcuVariableOperatorTest, Loop_CfgConstructor_ComposesBodyWithoutExtraVar)
+{
+    ccu::func body([&]() {});
+    ccu_loop_cfg cfg{};
+    asc::ut::clear_calls();
+
+    ccu::loop cfg_loop(cfg, body);
+
+    EXPECT_EQ(asc::ut::count_of("loop_create"), 1U);
+    EXPECT_EQ(asc::ut::count_of("loop_body_enter"), 1U);
+    EXPECT_EQ(asc::ut::count_of("loop_body_exit"), 1U);
+    // cfg 路径不创建三变量
+    EXPECT_EQ(asc::ut::count_of("variable_alloc"), 0U);
+    EXPECT_FALSE(cfg_loop.is_var_based());
+    EXPECT_NE(cfg_loop.handle(), 0U);
+}
+
+TEST_F(CcuVariableOperatorTest, LoopGroup_FromVarV2_PassesHandlesEndToEnd)
+{
+    ccu::variable parallel;
+    ccu::variable offset;
+    ccu::variable var_offset;
+    ccu::variable iter_num;
+    ccu::variable addr_offset;
+    ccu::func body([&]() {});
+
+    ccu::loop v2_loop(iter_num, addr_offset, body);
+    asc::ut::clear_calls();
+    ccu::loop_group group(parallel, offset, var_offset, /*max_loop_num=*/2, {v2_loop});
+
+    auto* create = asc::ut::last_call("loop_group_create_from_var_v2");
+    ASSERT_NE(create, nullptr);
+    EXPECT_EQ(create->args[0], uint64_t(2)); // max_loop_num
+    EXPECT_EQ(create->args[1], parallel.handle);
+    EXPECT_EQ(create->args[2], offset.handle);
+    EXPECT_EQ(create->args[3], var_offset.handle);
+    EXPECT_NE(group.handle(), 0U);
+
+    auto* add = asc::ut::last_call("loop_group_add_loop_from_var_v2");
+    ASSERT_NE(add, nullptr);
+    EXPECT_EQ(add->args[0], group.handle());
+    EXPECT_EQ(add->args[1], v2_loop.handle());
+    EXPECT_EQ(add->args[2], iter_num.handle);
+    EXPECT_EQ(add->args[3], addr_offset.handle);
+    // ctx_id 为内部创建的变量句柄：非零且独立于用户两变量
+    EXPECT_NE(add->args[4], 0U);
+    EXPECT_NE(add->args[4], iter_num.handle);
+    EXPECT_NE(add->args[4], addr_offset.handle);
+    // V1 通道不应被触发
+    EXPECT_EQ(asc::ut::count_of("loop_group_create_from_var"), 0U);
+    EXPECT_EQ(asc::ut::count_of("loop_group_add_loop_from_var"), 0U);
+    EXPECT_EQ(asc::ut::count_of("loop_group_add_loop"), 0U);
+}
+
+TEST_F(CcuVariableOperatorTest, LoopGroup_MixedModes_DispatchesPerLoopMode)
+{
+    ccu::variable parallel;
+    ccu::variable offset;
+    ccu::variable var_offset;
+    ccu::variable loop_param;
+    ccu::variable iter_num;
+    ccu::variable addr_offset;
+    ccu::func body([&]() {});
+
+    ccu::loop v2_loop(iter_num, addr_offset, body);
+    ccu::loop var_loop(loop_param, body);
+    asc::ut::clear_calls();
+    ccu::loop_group group(parallel, offset, var_offset, /*max_loop_num=*/2, {v2_loop, var_loop});
+
+    // 同一 group 内 VarBasedV2 与 VarBased 各自按模式分发
+    EXPECT_EQ(asc::ut::count_of("loop_group_add_loop_from_var_v2"), 1U);
+    EXPECT_EQ(asc::ut::count_of("loop_group_add_loop_from_var"), 1U);
+    EXPECT_EQ(asc::ut::count_of("loop_group_add_loop"), 0U);
+
+    auto* add = asc::ut::last_call("loop_group_add_loop_from_var");
+    ASSERT_NE(add, nullptr);
+    EXPECT_EQ(add->args[0], group.handle());
+    EXPECT_EQ(add->args[1], var_loop.handle());
+    EXPECT_EQ(add->args[2], loop_param.handle);
+}
+
+TEST_F(CcuVariableOperatorTest, LoopGroup_CfgConstructor_WalksCfgChannel)
+{
+    ccu::func body([&]() {});
+    ccu_loop_cfg loop_cfg{};
+    ccu::loop cfg_loop(loop_cfg, body);
+
+    ccu_loop_group_cfg group_cfg{};
+    asc::ut::clear_calls();
+    ccu::loop_group group(group_cfg, /*max_loop_num=*/1, {cfg_loop});
+
+    // 版本化 cfg 经 create_cfg 归一化后走 kernel::loop_group_create（stub 记录 max_loop_num）
+    auto* create = asc::ut::last_call("loop_group_create");
+    ASSERT_NE(create, nullptr);
+    EXPECT_EQ(create->args[0], uint64_t(1));
+    EXPECT_NE(group.handle(), 0U);
+
+    // cfg 版 loop 走 add_loop_cfg -> kernel::loop_group_add_loop
+    auto* add = asc::ut::last_call("loop_group_add_loop");
+    ASSERT_NE(add, nullptr);
+    EXPECT_EQ(add->args[0], group.handle());
+    EXPECT_EQ(add->args[1], cfg_loop.handle());
+}
+
+TEST_F(CcuVariableOperatorTest, LoopGroup_FromVarV2_FailurePropagatesAsException)
+{
+    ccu::variable parallel;
+    ccu::variable offset;
+    ccu::variable var_offset;
+    ccu::func body([&]() {});
+
+    ccu::loop v2_loop(parallel, offset, body);
+    asc::ut::clear_calls();
+    asc::ut::fail_next(ccu_result::CCU_E_NOT_SUPPORT);
+    EXPECT_THROW(ccu::loop_group group(parallel, offset, var_offset, 1, {v2_loop}), ccu::detail::ccu_exception);
 }
 
 } // namespace
