@@ -28,7 +28,11 @@ constexpr asc::wqe_entry ROCE_MULTI_SGE_NO_CQE_CFG = {
 };
 
 class KernelHcommRoceMultiSge {
+#ifdef ASCCOMM_ROCE_BACKEND_MLX5
+    using AsccommType = asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5>;
+#else
     using AsccommType = asc::asccomm<asc::COMM_PROTOCOL_ROCE>;
+#endif
 
 public:
     __aicore__ inline void Init(GM_ADDR context, AscendC::TPipe* pipe)
@@ -53,7 +57,12 @@ public:
         }
 
         if (context_->submissionMode == KERNEL_SUBMISSION_NORMAL) {
+#ifdef ASCCOMM_ROCE_BACKEND_MLX5
             RunNormal();
+#else
+            // The 1825 data plane does not support the normal multi-SGE path yet.
+            context_->result = KERNEL_NORMAL_UNSUPPORTED;
+#endif
         } else {
             RunBatch();
         }
@@ -63,11 +72,11 @@ public:
     }
 
 private:
-    __aicore__ inline void FillWriteDescs(uint32_t call, asc::buf_desc (&srcDescs)[SGE_COUNT])
+    __aicore__ inline void FillWriteDescs(uint32_t call, asc::buf_desc (&srcDescs)[MAX_SGE_COUNT])
     {
         const uint64_t localBase = reinterpret_cast<uint64_t>(localBuffer_);
-        const uint64_t scatteredOffset = SOURCE_SCATTERED_OFFSET + call * SGE_COUNT * SEGMENT_STRIDE;
-        for (uint32_t segment = 0U; segment < SGE_COUNT; ++segment) {
+        const uint64_t scatteredOffset = SOURCE_SCATTERED_OFFSET + call * MAX_SGE_COUNT * SEGMENT_STRIDE;
+        for (uint32_t segment = 0U; segment < context_->sgeCount; ++segment) {
             srcDescs[segment].addr = reinterpret_cast<GM_ADDR>(localBase + scatteredOffset + segment * SEGMENT_STRIDE);
             srcDescs[segment].len = SEGMENT_SIZE;
         }
@@ -76,14 +85,14 @@ private:
     __aicore__ inline GM_ADDR WriteDestination(uint32_t call)
     {
         const uint64_t remoteBase = reinterpret_cast<uint64_t>(remoteBuffer_);
-        return reinterpret_cast<GM_ADDR>(remoteBase + WRITE_DST_OFFSET + call * MESSAGE_SIZE);
+        return reinterpret_cast<GM_ADDR>(remoteBase + WRITE_DST_OFFSET + call * MAX_SGE_COUNT * SEGMENT_SIZE);
     }
 
-    __aicore__ inline void FillReadDescs(uint32_t call, asc::buf_desc (&dstDescs)[SGE_COUNT])
+    __aicore__ inline void FillReadDescs(uint32_t call, asc::buf_desc (&dstDescs)[MAX_SGE_COUNT])
     {
         const uint64_t localBase = reinterpret_cast<uint64_t>(localBuffer_);
-        const uint64_t scatteredOffset = READ_DST_OFFSET + call * SGE_COUNT * SEGMENT_STRIDE;
-        for (uint32_t segment = 0U; segment < SGE_COUNT; ++segment) {
+        const uint64_t scatteredOffset = READ_DST_OFFSET + call * MAX_SGE_COUNT * SEGMENT_STRIDE;
+        for (uint32_t segment = 0U; segment < context_->sgeCount; ++segment) {
             dstDescs[segment].addr = reinterpret_cast<GM_ADDR>(localBase + scatteredOffset + segment * SEGMENT_STRIDE);
             dstDescs[segment].len = SEGMENT_SIZE;
         }
@@ -92,7 +101,7 @@ private:
     __aicore__ inline GM_ADDR ReadSource(uint32_t call)
     {
         const uint64_t remoteBase = reinterpret_cast<uint64_t>(remoteBuffer_);
-        return reinterpret_cast<GM_ADDR>(remoteBase + SOURCE_CONTIGUOUS_OFFSET + call * MESSAGE_SIZE);
+        return reinterpret_cast<GM_ADDR>(remoteBase + SOURCE_CONTIGUOUS_OFFSET + call * MAX_SGE_COUNT * SEGMENT_SIZE);
     }
 
     __aicore__ inline void RunBatch()
@@ -127,6 +136,7 @@ private:
         }
     }
 
+#ifdef ASCCOMM_ROCE_BACKEND_MLX5
     __aicore__ inline void RunNormal()
     {
         if (context_->operation == KERNEL_WRITE) {
@@ -152,11 +162,12 @@ private:
 
     __aicore__ inline void RunNormalWrite()
     {
-        asc::buf_desc srcDescs[SGE_COUNT];
+        asc::buf_desc srcDescs[MAX_SGE_COUNT];
+        const uint32_t sgeCount = context_->sgeCount;
         FillWriteDescs(NORMAL_CALL_INDEX, srcDescs);
         context_->hcommResult = asccomm_.write_nbi<false>(
             static_cast<AscendC::ChannelHandle>(context_->channel), WriteDestination(NORMAL_CALL_INDEX), srcDescs,
-            SGE_COUNT);
+            sgeCount);
         if (context_->hcommResult != asc::ASCCOMM_SUCCESS) {
             context_->result = KERNEL_WRITE_FAILED;
         }
@@ -164,22 +175,25 @@ private:
 
     __aicore__ inline void RunNormalRead()
     {
-        asc::buf_desc dstDescs[SGE_COUNT];
+        asc::buf_desc dstDescs[MAX_SGE_COUNT];
+        const uint32_t sgeCount = context_->sgeCount;
         FillReadDescs(NORMAL_CALL_INDEX, dstDescs);
         context_->hcommResult = asccomm_.read_nbi<false>(
-            static_cast<AscendC::ChannelHandle>(context_->channel), dstDescs, SGE_COUNT, ReadSource(NORMAL_CALL_INDEX));
+            static_cast<AscendC::ChannelHandle>(context_->channel), dstDescs, sgeCount, ReadSource(NORMAL_CALL_INDEX));
         if (context_->hcommResult != asc::ASCCOMM_SUCCESS) {
             context_->result = KERNEL_READ_FAILED;
         }
     }
+#endif
 
     __aicore__ inline void RunWrite(asc::ubc_batch_handle& batchHandle)
     {
-        asc::buf_desc srcDescs[SGE_COUNT];
+        asc::buf_desc srcDescs[MAX_SGE_COUNT];
+        const uint32_t sgeCount = context_->sgeCount;
         for (uint32_t call = 0U; call + 1U < CALL_COUNT; ++call) {
             FillWriteDescs(call, srcDescs);
             context_->hcommResult =
-                asccomm_.write_nbi<ROCE_MULTI_SGE_NO_CQE_CFG>(batchHandle, WriteDestination(call), srcDescs, SGE_COUNT);
+                asccomm_.write_nbi<ROCE_MULTI_SGE_NO_CQE_CFG>(batchHandle, WriteDestination(call), srcDescs, sgeCount);
             if (context_->hcommResult != asc::ASCCOMM_SUCCESS) {
                 context_->result = KERNEL_WRITE_FAILED;
                 return;
@@ -189,7 +203,7 @@ private:
         const uint64_t lastCall = CALL_COUNT - 1U;
         FillWriteDescs(static_cast<uint32_t>(lastCall), srcDescs);
         GM_ADDR dst = WriteDestination(static_cast<uint32_t>(lastCall));
-        context_->hcommResult = asccomm_.write_nbi(batchHandle, dst, srcDescs, SGE_COUNT);
+        context_->hcommResult = asccomm_.write_nbi(batchHandle, dst, srcDescs, sgeCount);
         if (context_->hcommResult != asc::ASCCOMM_SUCCESS) {
             context_->result = KERNEL_WRITE_FAILED;
         }
@@ -197,11 +211,12 @@ private:
 
     __aicore__ inline void RunRead(asc::ubc_batch_handle& batchHandle)
     {
-        asc::buf_desc dstDescs[SGE_COUNT];
+        asc::buf_desc dstDescs[MAX_SGE_COUNT];
+        const uint32_t sgeCount = context_->sgeCount;
         for (uint32_t call = 0U; call + 1U < CALL_COUNT; ++call) {
             FillReadDescs(call, dstDescs);
             context_->hcommResult =
-                asccomm_.read_nbi<ROCE_MULTI_SGE_NO_CQE_CFG>(batchHandle, dstDescs, SGE_COUNT, ReadSource(call));
+                asccomm_.read_nbi<ROCE_MULTI_SGE_NO_CQE_CFG>(batchHandle, dstDescs, sgeCount, ReadSource(call));
             if (context_->hcommResult != asc::ASCCOMM_SUCCESS) {
                 context_->result = KERNEL_READ_FAILED;
                 return;
@@ -211,7 +226,7 @@ private:
         const uint64_t lastCall = CALL_COUNT - 1U;
         FillReadDescs(static_cast<uint32_t>(lastCall), dstDescs);
         GM_ADDR src = ReadSource(static_cast<uint32_t>(lastCall));
-        context_->hcommResult = asccomm_.read_nbi(batchHandle, dstDescs, SGE_COUNT, src);
+        context_->hcommResult = asccomm_.read_nbi(batchHandle, dstDescs, sgeCount, src);
         if (context_->hcommResult != asc::ASCCOMM_SUCCESS) {
             context_->result = KERNEL_READ_FAILED;
         }

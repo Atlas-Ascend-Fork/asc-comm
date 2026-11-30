@@ -94,6 +94,14 @@ static constexpr wqe_entry ROCE_DEFAULT_CFG = {
     .inline_en = 0,
 };
 
+static constexpr wqe_entry ROCE_INLINE_CFG = {
+    .odr = 0,
+    .fence = 1,
+    .se = 0,
+    .cqe = 1,
+    .inline_en = 1,
+};
+
 typedef enum {
     COMM_ENGINE_RESERVED = -1, ///< 保留的通信引擎
     COMM_ENGINE_CPU = 0,       ///< HOST CPU引擎

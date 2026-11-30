@@ -94,7 +94,7 @@ __aicore__ inline int32_t read_nbi(T& batch_handle, const buf_desc* dst_descs, u
 | `batch_handle` | 输入/输出 | [make_batch_handle](./make_batch_handle.md)创建的单通道批量句柄，或[get_handle_ref](./get_handle_ref.md)返回的batch_handle引用。 |
 | `dst` | 输出 | 本端目的GM（Global Memory，全局内存）绝对地址。 |
 | `src` | 输入 | 远端源GM绝对地址。 |
-| `len` | 输入 | 读取长度，单位为字节。`COMM_PROTOCOL_UB_CTP`协议下不超过256MB（256 * 1024 * 1024字节），`COMM_PROTOCOL_ROCE`协议下小于2GB（2 * 1024 * 1024 * 1024字节）。 |
+| `len` | 输入 | 读取长度，单位为字节。 |
 | `dst_descs` | 输入 | 本端离散内存段描述数组（多SGE接口），每个元素包含`addr`（段起始GM地址）与`len`（段长度，单位为字节）。 |
 | `dst_num` | 输入 | 内存段数量（多SGE接口）。`COMM_PROTOCOL_UB_CTP`协议下取值范围为1-6，`COMM_PROTOCOL_ROCE`协议下为1-24。 |
 
@@ -111,7 +111,7 @@ __aicore__ inline int32_t read_nbi(T& batch_handle, const buf_desc* dst_descs, u
 ## 约束说明
 
 - 支持`COMM_PROTOCOL_UB_CTP`与`COMM_PROTOCOL_ROCE`协议。
-- `len`为传输长度，单位为字节：`COMM_PROTOCOL_UB_CTP`协议下不超过256MB（256 * 1024 * 1024字节）；`COMM_PROTOCOL_ROCE`协议下小于2GB（2 * 1024 * 1024 * 1024字节）。
+- `len`为传输长度，单位为字节：`COMM_PROTOCOL_UB_CTP`协议下不超过256MB（256 * 1024 * 1024字节）；`COMM_PROTOCOL_ROCEV2_MLX5`协议下大于0且不超过1GB（1024 * 1024 * 1024字节）；其他RoCE协议下小于2GB（2 * 1024 * 1024 * 1024字节）。
 
 **普通接口**
 

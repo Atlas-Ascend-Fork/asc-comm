@@ -46,25 +46,55 @@ public:
             return;
         }
 
-        GM_ADDR remoteFaaValue = remoteBuffer_ + FAA_VALUE_OFFSET;
         GM_ADDR localFaaFetch = localBuffer_ + FAA_FETCH_OFFSET;
-        if (asccomm_.atomic_faa_nbi<uint64_t, false>(channel_, remoteFaaValue, localFaaFetch, FAA_ADD_VALUE) !=
+        if (asccomm_.atomic_faa_nbi<uint64_t, false>(
+                channel_, remoteBuffer_ + FAA_VALUE_OFFSET, localFaaFetch, FAA_UINT64_ADD_VALUE) !=
+            asc::ASCCOMM_SUCCESS) {
+            context_->testResult = TEST_HCOMM_ATOMIC_FAA_FAILED;
+            return;
+        }
+        if (asccomm_.atomic_faa_nbi<int64_t, false>(
+                channel_, remoteBuffer_ + FAA_VALUE_OFFSET + 8U, localFaaFetch + 8U, FAA_INT64_ADD_VALUE) !=
             asc::ASCCOMM_SUCCESS) {
             context_->testResult = TEST_HCOMM_ATOMIC_FAA_FAILED;
             return;
         }
 
-        GM_ADDR remoteCasValue = remoteBuffer_ + CAS_VALUE_OFFSET;
         GM_ADDR localCasFetch = localBuffer_ + CAS_FETCH_OFFSET;
         if (asccomm_.atomic_cas_nbi<uint64_t, false>(
-                channel_, remoteCasValue, localCasFetch, CAS_COMPARE_VALUE, CAS_SWAP_VALUE) != asc::ASCCOMM_SUCCESS) {
+                channel_, remoteBuffer_ + CAS_VALUE_OFFSET, localCasFetch, CAS_UINT64_COMPARE_VALUE,
+                CAS_UINT64_SWAP_VALUE) != asc::ASCCOMM_SUCCESS) {
+            context_->testResult = TEST_HCOMM_ATOMIC_CAS_FAILED;
+            return;
+        }
+        if (asccomm_.atomic_cas_nbi<int64_t, false>(
+                channel_, remoteBuffer_ + CAS_VALUE_OFFSET + 8U, localCasFetch + 8U, CAS_INT64_COMPARE_VALUE,
+                CAS_INT64_SWAP_VALUE) != asc::ASCCOMM_SUCCESS) {
             context_->testResult = TEST_HCOMM_ATOMIC_CAS_FAILED;
             return;
         }
 
-        GM_ADDR remoteInlineValue = remoteBuffer_ + INLINE_VALUE_OFFSET;
-        if (asccomm_.write_value_nbi<uint64_t, false>(channel_, remoteInlineValue, INLINE_WRITE_VALUE) !=
-            asc::ASCCOMM_SUCCESS) {
+        GM_ADDR inlineValue = remoteBuffer_ + INLINE_VALUE_OFFSET;
+        if (asccomm_.write_value_nbi<int8_t, false>(channel_, inlineValue, int8_t(-1)) != asc::ASCCOMM_SUCCESS ||
+            asccomm_.write_value_nbi<uint8_t, false>(channel_, inlineValue + 1U, uint8_t(0x81U)) !=
+                asc::ASCCOMM_SUCCESS ||
+            asccomm_.write_value_nbi<int16_t, false>(channel_, inlineValue + 2U, int16_t(-300)) !=
+                asc::ASCCOMM_SUCCESS ||
+            asccomm_.write_value_nbi<uint16_t, false>(channel_, inlineValue + 4U, uint16_t(0xBEEFU)) !=
+                asc::ASCCOMM_SUCCESS ||
+            asccomm_.write_value_nbi<half, false>(channel_, inlineValue + 6U, half(-1.5f)) != asc::ASCCOMM_SUCCESS ||
+            asccomm_.write_value_nbi<bfloat16_t, false>(channel_, inlineValue + 8U, bfloat16_t(-2.0f)) !=
+                asc::ASCCOMM_SUCCESS ||
+            asccomm_.write_value_nbi<int32_t, false>(channel_, inlineValue + 12U, int32_t(-400)) !=
+                asc::ASCCOMM_SUCCESS ||
+            asccomm_.write_value_nbi<uint32_t, false>(channel_, inlineValue + 16U, uint32_t(0x89ABCDEFU)) !=
+                asc::ASCCOMM_SUCCESS ||
+            asccomm_.write_value_nbi<float, false>(channel_, inlineValue + 20U, -1.5f) != asc::ASCCOMM_SUCCESS ||
+            asccomm_.write_value_nbi<int64_t, false>(channel_, inlineValue + 24U, int64_t(-500)) !=
+                asc::ASCCOMM_SUCCESS ||
+            asccomm_.write_value_nbi<uint64_t, false>(channel_, inlineValue + 32U, uint64_t(0x1122334455667788ULL)) !=
+                asc::ASCCOMM_SUCCESS ||
+            asccomm_.write_value_nbi<double, false>(channel_, inlineValue + 40U, -1.25) != asc::ASCCOMM_SUCCESS) {
             context_->testResult = TEST_HCOMM_WRITE_VALUE_FAILED;
             return;
         }
@@ -82,7 +112,7 @@ public:
 private:
     AscendC::TBuf<AscendC::TPosition::VECOUT> hcommBuf_;
     AscendC::LocalTensor<uint8_t> hcommTensor_;
-    asc::asccomm<asc::COMM_PROTOCOL_ROCE> asccomm_;
+    asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5> asccomm_;
     __gm__ CommContext* context_{nullptr};
     AscendC::ChannelHandle channel_{0};
     GM_ADDR localBuffer_{nullptr};

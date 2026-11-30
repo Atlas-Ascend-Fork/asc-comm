@@ -29,11 +29,8 @@
 #if __NPU_ARCH__ == 2201
 #include "platform_v220/asccomm_aiv.h"
 #elif __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201 || __NPU_ARCH__ == 9202
-#if defined(ASCCOMM_ROCE_BACKEND_MLX5)
-#include "platform_v310/asccomm_aiv_roce_mlx5.h"
-#else
 #include "platform_v310/asccomm_aiv_roce.h"
-#endif
+#include "platform_v310/asccomm_aiv_roce_mlx5.h"
 #include "platform_v310/asccomm_aiv_urma.h"
 #endif
 
@@ -52,7 +49,8 @@ __aicore__ inline batch_handle<T> asccomm<comm_protocol>::make_batch_handle(
 {
     static_assert(
         protocol_traits<comm_protocol>::backend == COMM_PROTOCOL_UB_CTP ||
-            protocol_traits<comm_protocol>::backend == COMM_PROTOCOL_ROCE,
+            protocol_traits<comm_protocol>::backend == COMM_PROTOCOL_ROCE ||
+            protocol_traits<comm_protocol>::backend == COMM_PROTOCOL_ROCEV2_MLX5,
         "batch_handle only supports UB_CTP, UBOE, UB_RTP and RoCE");
     auto handle = impl.make_batch_handle(channel, buff, buff_len, remote_addr, local_addr);
     using ExpectedType = batch_handle<T>;
@@ -231,6 +229,7 @@ __aicore__ inline int32_t asccomm<comm_protocol>::lock(ChannelHandle channel)
 {
     static_assert(
         protocol_traits<comm_protocol>::backend == COMM_PROTOCOL_ROCE ||
+            protocol_traits<comm_protocol>::backend == COMM_PROTOCOL_ROCEV2_MLX5 ||
             protocol_traits<comm_protocol>::uses_urma_backend,
         "lock only supports RoCE, UB_CTP, UBOE or UB_RTP");
     return impl.lock(channel);
@@ -241,6 +240,7 @@ __aicore__ inline int32_t asccomm<comm_protocol>::unlock(ChannelHandle channel)
 {
     static_assert(
         protocol_traits<comm_protocol>::backend == COMM_PROTOCOL_ROCE ||
+            protocol_traits<comm_protocol>::backend == COMM_PROTOCOL_ROCEV2_MLX5 ||
             protocol_traits<comm_protocol>::uses_urma_backend,
         "unlock only supports RoCE, UB_CTP, UBOE or UB_RTP");
     return impl.unlock(channel);

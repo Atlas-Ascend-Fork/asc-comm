@@ -110,13 +110,14 @@ __aicore__ inline __gm__ uint32_t* asccomm_get_lock_addr(__gm__ ChannelEntity* c
     uint64_t cq_contexts_addr = ld_dev(cq_contexts_addr_field, 0);
     uint64_t lock_addr_value;
     __gm__ CqContext* cq_context = reinterpret_cast<__gm__ CqContext*>(cq_contexts_addr) + ASCCOMM_DEFAULT_QP_IDX;
-    if constexpr (protocol == COMM_PROTOCOL_ROCE) {
+    if constexpr (protocol == COMM_PROTOCOL_ROCE || protocol == COMM_PROTOCOL_ROCEV2_MLX5) {
         lock_addr_value = cq_context->contextInfo.roceCq.headAddr;
     } else if constexpr (protocol_traits<protocol>::uses_urma_backend) {
         lock_addr_value = cq_context->contextInfo.ubJfc.headAddr;
     } else {
         static_assert(
-            protocol == COMM_PROTOCOL_ROCE || protocol_traits<protocol>::uses_urma_backend,
+            protocol == COMM_PROTOCOL_ROCE || protocol == COMM_PROTOCOL_ROCEV2_MLX5 ||
+                protocol_traits<protocol>::uses_urma_backend,
             "Invalid CommProtocol, it must be RoCE, UB_CTP, UBOE or UB_RTP");
     }
     return reinterpret_cast<__gm__ uint32_t*>(lock_addr_value);

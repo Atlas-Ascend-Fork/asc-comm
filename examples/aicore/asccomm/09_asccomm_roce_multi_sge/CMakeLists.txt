@@ -62,7 +62,7 @@ if(ASCENDC_DEBUG)
     )
 endif()
 
-option(ASCCOMM_ROCE_BACKEND_MLX5 "Enable mlx5" ON)
+option(ASCCOMM_ROCE_BACKEND_MLX5 "Build the multi-SGE normal path with the RoCE backend for the CX7 NIC" OFF)
 if(ASCCOMM_ROCE_BACKEND_MLX5)
     target_compile_definitions(asccomm_roce_multi_sge PRIVATE
         ASCCOMM_ROCE_BACKEND_MLX5

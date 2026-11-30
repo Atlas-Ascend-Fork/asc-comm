@@ -69,24 +69,27 @@ static_assert(sizeof(wqe_entry) == 1, "wqe_entry must stay a packed 1-byte bitfi
  * @brief 通信协议类型枚举
  */
 typedef enum {
-    COMM_PROTOCOL_RESERVED = -1,                  ///< 保留协议类型
-    COMM_PROTOCOL_HCCS = 0,                       ///< HCCS协议
-    COMM_PROTOCOL_ROCE = 1,                       ///< RDMA over Converged Ethernet
-    COMM_PROTOCOL_PCIE = 2,                       ///< PCIE协议
-    COMM_PROTOCOL_SIO = 3,                        ///< SIO协议
-    COMM_PROTOCOL_UB_CTP = 4,                     ///< 华为统一总线UB_CTP
-    COMM_PROTOCOL_UBC_CTP = COMM_PROTOCOL_UB_CTP, ///< 兼容旧协议名UBC_CTP
-    COMM_PROTOCOL_UBC_TP = 5,                     ///< 华为统一总线UBC_TP
-    COMM_PROTOCOL_UB_MEM = 6,                     ///< UB_MEM
-    COMM_PROTOCOL_UBOE = 7,                       ///< UBoE
-    COMM_PROTOCOL_HCCS_ONLY = 8,                  ///< 一卡双DIE使用HCCS
-    COMM_PROTOCOL_UB_RTP = 9,                     ///< UB_RTP
-    COMM_PROTOCOL_UBG = COMM_PROTOCOL_UB_RTP,     ///< 兼容旧协议名UBG
+    COMM_PROTOCOL_RESERVED = -1,                       ///< 保留协议类型
+    COMM_PROTOCOL_HCCS = 0,                            ///< HCCS协议
+    COMM_PROTOCOL_ROCE = 1,                            ///< RDMA over Converged Ethernet
+    COMM_PROTOCOL_PCIE = 2,                            ///< PCIE协议
+    COMM_PROTOCOL_SIO = 3,                             ///< SIO协议
+    COMM_PROTOCOL_UB_CTP = 4,                          ///< 华为统一总线UB_CTP
+    COMM_PROTOCOL_UBC_CTP = COMM_PROTOCOL_UB_CTP,      ///< 兼容旧协议名UBC_CTP
+    COMM_PROTOCOL_UBC_TP = 5,                          ///< 华为统一总线UBC_TP
+    COMM_PROTOCOL_UB_MEM = 6,                          ///< UB_MEM
+    COMM_PROTOCOL_UBOE = 7,                            ///< UBoE
+    COMM_PROTOCOL_HCCS_ONLY = 8,                       ///< 一卡双DIE使用HCCS
+    COMM_PROTOCOL_UB_RTP = 9,                          ///< UB_RTP
+    COMM_PROTOCOL_UBG = COMM_PROTOCOL_UB_RTP,          ///< 兼容旧协议名UBG
+    COMM_PROTOCOL_ROCEV2_HNS1825 = COMM_PROTOCOL_ROCE, ///< RoCE 1825 NIC
+    COMM_PROTOCOL_ROCEV2_MLX5 = 100,                   ///< RoCE backend supporting the CX7 NIC
 } CommProtocol;
 
 // Shared enumerators must stay value-identical to CANN hcomm/hcomm_res_defs.h.
 static_assert(
     COMM_PROTOCOL_RESERVED == -1 && COMM_PROTOCOL_HCCS == 0 && COMM_PROTOCOL_ROCE == 1 && COMM_PROTOCOL_PCIE == 2 &&
+        COMM_PROTOCOL_ROCEV2_HNS1825 == COMM_PROTOCOL_ROCE && COMM_PROTOCOL_ROCEV2_MLX5 == 100 &&
         COMM_PROTOCOL_SIO == 3 && COMM_PROTOCOL_UB_CTP == 4 && COMM_PROTOCOL_UBC_TP == 5 && COMM_PROTOCOL_UB_MEM == 6,
     "asc::CommProtocol shared values must stay aligned with CANN hcomm_res_defs.h");
 

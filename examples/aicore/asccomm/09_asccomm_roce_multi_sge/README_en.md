@@ -2,7 +2,7 @@
 
 ## Overview
 
-This example submits scattered memory segments through the multi-SGE `write_nbi` and `read_nbi` overloads on a RoCE channel. It supports both batch and normal modes, selected by `--mode batch|normal`; batch is the default.
+This example submits scattered memory segments through the multi-SGE `write_nbi` and `read_nbi` overloads on a RoCE channel. It supports both batch and normal modes, selected by `--mode batch|normal`; batch is the default. Use `--sge-counts` to select the SGE counts; the default run covers the boundary values 1, 8, and 24. The 1825 data plane does not support the normal multi-SGE path yet, so `--mode normal` is available only with the RoCE backend for the CX7 NIC.
 MPI manages the processes, exchanges HCCL root information, and synchronizes each phase.
 
 ## Supported Products and CANN Software Versions
@@ -13,10 +13,7 @@ MPI manages the processes, exchanges HCCL root information, and synchronizes eac
 
 ## Example Behavior
 
-- In batch mode, `write_nbi` is called 128 times. Each call passes eight 64-byte scattered segments in
-  `srcDescs` and writes them to one 512-byte contiguous remote `dst`.
-- In batch mode, `read_nbi` is called 128 times. Each call passes eight 64-byte scattered segments in
-  `dstDescs` and reads from one 512-byte contiguous remote `src`.
+- In batch mode, `write_nbi` and `read_nbi` are each called 128 times. For each SGE scenario, every call passes the selected number of 64-byte scattered segments, and the remote region is contiguous.
 - In batch mode, all calls except the last `write_nbi` and the last `read_nbi` use the `cqe=0`
   configuration to suppress completion events. Those two calls use the default config template
   parameter, whose `cqe` is `1`, so the write path and read path each produce one CQE. The `poll_cq`
@@ -41,16 +38,16 @@ MPI manages the processes, exchanges HCCL root information, and synchronizes eac
 
 ## Data Layout
 
-Each rank registers a 393216-byte communication buffer divided into four regions:
+Each rank registers a 1179648-byte communication buffer reserved for the maximum of 24 SGEs and divided into four regions:
 
 | Offset | Size | Purpose |
 | --- | ---: | --- |
-| `[0, 131072)` | 131072B | Local scattered source data: 128 calls × 8 segments, 64B each with 128B stride |
-| `[131072, 196608)` | 65536B | Contiguous source data: 128 messages of 512B; initialized by the lower rank and read by the higher rank in each pair |
-| `[196608, 262144)` | 65536B | Destination on the higher rank for the 128 contiguous 512B messages written by the lower rank |
-| `[262144, 393216)` | 131072B | Local scattered result of `read_nbi`: 64B segments with 128B stride |
+| `[0, 393216)` | 393216B | Local scattered source data: 128 calls × 24 segments, 64B each with 128B stride |
+| `[393216, 590016)` | 196608B | Contiguous source data: 128 messages of up to 1536B; initialized by the lower rank and read by the higher rank in each pair |
+| `[590016, 786816)` | 196608B | Destination on the higher rank for the 128 contiguous messages of up to 1536B written by the lower rank |
+| `[786816, 1179648)` | 393216B | Local scattered result of `read_nbi`: 64B segments with 128B stride |
 
-The `128 * 3 * 64` byte VECOUT UB buffer is the contiguous WQE staging area in batch mode and the single-WQE construction area in normal mode.
+The `128 * 7 * 64` byte VECOUT UB buffer is reserved for seven WQEBBs at the maximum of 24 SGEs. It is the contiguous WQE staging area in batch mode and the single-WQE construction area in normal mode.
 
 ## Build
 
@@ -69,7 +66,13 @@ make -j
 
 To enable `ASCENDC_DEBUG`, use `cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 -DASCENDC_DEBUG=ON ..`.
 
-The RoCE backend is selected with the `ASCCOMM_ROCE_BACKEND_MLX5` CMake option: when the option is disabled, the default 1825 NIC is used; when the option is enabled, the mlx5 NIC is used. The option is enabled by default and can be set explicitly with `-DASCCOMM_ROCE_BACKEND_MLX5=OFF` or `-DASCCOMM_ROCE_BACKEND_MLX5=ON`.
+The kernel side defaults to the 1825 NIC with `asc::asccomm<asc::COMM_PROTOCOL_ROCE>` (`COMM_PROTOCOL_ROCEV2_HNS1825` is its alias). The host side always creates communication channels with `COMM_PROTOCOL_ROCE`, independent of the NIC type. The 1825 data plane does not support normal multi-SGE yet, so `--mode normal` returns `KERNEL_NORMAL_UNSUPPORTED`.
+
+To enable the RoCE backend for the CX7 NIC and normal multi-SGE, reconfigure CMake:
+
+```bash
+cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 -DASCCOMM_ROCE_BACKEND_MLX5=ON ..
+```
 
 ## Enable MPI Environment Variables
 
@@ -87,6 +90,10 @@ export LD_LIBRARY_PATH="${MPI_HOME}/lib:${LD_LIBRARY_PATH:-}"
 cd examples/aicore/asccomm/09_asccomm_roce_multi_sge
 source ${install_path}/cann/set_env.sh
 mpirun -n 4 $(pwd)/build/asccomm_roce_multi_sge
+
+Cover the boundary scenarios explicitly:
+
+mpirun -n 4 $(pwd)/build/asccomm_roce_multi_sge --sge-counts=1,8,24
 
 Use the normal path:
 

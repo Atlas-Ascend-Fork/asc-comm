@@ -26,19 +26,27 @@ constexpr int32_t FAIL = -1;
 constexpr uint32_t CALL_COUNT = 128U;
 constexpr uint32_t NORMAL_CALL_INDEX = 0U;
 constexpr uint32_t NORMAL_CALL_COUNT = 1U;
-constexpr uint32_t SGE_COUNT = 8U;
+constexpr uint32_t MIN_SGE_COUNT = 1U;
+constexpr uint32_t DEFAULT_SGE_COUNT = 8U;
+constexpr uint32_t MAX_SGE_COUNT = 24U;
+// Adjust this list to change the default multi-SGE count coverage.
+constexpr uint32_t TEST_SGE_COUNTS[] = {
+    MIN_SGE_COUNT,
+    DEFAULT_SGE_COUNT,
+    MAX_SGE_COUNT,
+};
 constexpr uint32_t SEGMENT_SIZE = 64U;
 constexpr uint32_t SEGMENT_STRIDE = 128U;
-constexpr uint32_t MESSAGE_SIZE = SGE_COUNT * SEGMENT_SIZE;
+constexpr uint32_t MAX_MESSAGE_SIZE = MAX_SGE_COUNT * SEGMENT_SIZE;
 constexpr uint32_t WQEBB_SIZE = 64U;
-// One multi-SGE WQE contains a 48-byte SQE and eight 16-byte SGEs. Its 176-byte
-// size is padded to three WQEBBs.
-constexpr uint32_t WQEBB_PER_CALL = 3U;
-constexpr uint32_t BATCH_BUFFER_SIZE = CALL_COUNT * WQEBB_PER_CALL * WQEBB_SIZE;
+// The largest WQE contains a 48-byte SQE and 24 16-byte SGEs. Its 432-byte size
+// is padded to seven WQEBBs.
+constexpr uint32_t MAX_WQEBB_PER_CALL = 7U;
+constexpr uint32_t BATCH_BUFFER_SIZE = CALL_COUNT * MAX_WQEBB_PER_CALL * WQEBB_SIZE;
 
 constexpr uint64_t SOURCE_SCATTERED_OFFSET = 0U;
-constexpr uint64_t SCATTERED_SPAN = static_cast<uint64_t>(CALL_COUNT) * SGE_COUNT * SEGMENT_STRIDE;
-constexpr uint64_t CONTIGUOUS_SPAN = static_cast<uint64_t>(CALL_COUNT) * SGE_COUNT * SEGMENT_SIZE;
+constexpr uint64_t SCATTERED_SPAN = static_cast<uint64_t>(CALL_COUNT) * MAX_SGE_COUNT * SEGMENT_STRIDE;
+constexpr uint64_t CONTIGUOUS_SPAN = static_cast<uint64_t>(CALL_COUNT) * MAX_SGE_COUNT * SEGMENT_SIZE;
 constexpr uint64_t SOURCE_CONTIGUOUS_OFFSET = SOURCE_SCATTERED_OFFSET + SCATTERED_SPAN;
 constexpr uint64_t WRITE_DST_OFFSET = SOURCE_CONTIGUOUS_OFFSET + CONTIGUOUS_SPAN;
 constexpr uint64_t READ_DST_OFFSET = WRITE_DST_OFFSET + CONTIGUOUS_SPAN;
@@ -60,6 +68,8 @@ enum KernelResult : uint32_t {
     KERNEL_SUCCESS = 0U,
     KERNEL_INIT_FAILED,
     KERNEL_MAKE_BATCH_HANDLE_FAILED,
+    KERNEL_INVALID_SGE_COUNT,
+    KERNEL_NORMAL_UNSUPPORTED,
     KERNEL_WRITE_FAILED,
     KERNEL_READ_FAILED,
     KERNEL_COMMIT_FAILED,
@@ -72,6 +82,7 @@ struct KernelContext {
     uint64_t remoteBuffer;
     uint32_t operation;
     uint32_t submissionMode;
+    uint32_t sgeCount;
     KernelResult result;
     int32_t hcommResult;
 };

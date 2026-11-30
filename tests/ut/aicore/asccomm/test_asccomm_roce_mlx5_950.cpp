@@ -8,7 +8,6 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#define ASCCOMM_ROCE_BACKEND_MLX5 1
 #include <gtest/gtest.h>
 #include <cstring>
 #include <vector>
@@ -69,7 +68,7 @@ protected:
         addr_ = (uint64_t)(tempTensor_.GetPhyAddr());
         channel_.sqNum = 1;
         channel_.cqNum = 1;
-        channel_.protocol = COMM_PROTOCOL_ROCE;
+        channel_.protocol = asc::COMM_PROTOCOL_ROCEV2_MLX5;
         sqCtx_.contextInfo.roceSq.sqVa = (uint64_t)sqVa_;
         sqCtx_.contextInfo.roceSq.dbHwVa = (uint64_t)dbVa_;
         sqCtx_.contextInfo.roceSq.dbSwVa = (uint64_t)dbrVa_;
@@ -152,7 +151,7 @@ private:
 
 TEST_F(AsccommMlx5RoCETestSuite, InitReadWriteAndDrain)
 {
-    asc::asccomm<asc::COMM_PROTOCOL_ROCE> asccomm;
+    asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5> asccomm;
     ASSERT_EQ(
         asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr()), ASCCOMM_UB_BUF_SIZE),
         ASCCOMM_SUCCESS);
@@ -173,7 +172,7 @@ TEST_F(AsccommMlx5RoCETestSuite, InitReadWriteAndDrain)
 
 TEST_F(AsccommMlx5RoCETestSuite, ReadNbiUsesRemoteSourceAndLocalDestination)
 {
-    asc::asccomm<asc::COMM_PROTOCOL_ROCE> asccomm;
+    asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5> asccomm;
     ASSERT_EQ(
         asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr()), ASCCOMM_UB_BUF_SIZE),
         ASCCOMM_SUCCESS);
@@ -196,7 +195,7 @@ TEST_F(AsccommMlx5RoCETestSuite, ReadNbiUsesRemoteSourceAndLocalDestination)
 
 TEST_F(AsccommMlx5RoCETestSuite, ReadNbiRejectsInvalidLocalAddress)
 {
-    asc::asccomm<asc::COMM_PROTOCOL_ROCE> asccomm;
+    asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5> asccomm;
     ASSERT_EQ(
         asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr()), ASCCOMM_UB_BUF_SIZE),
         ASCCOMM_SUCCESS);
@@ -214,7 +213,7 @@ TEST_F(AsccommMlx5RoCETestSuite, ReadNbiRejectsInvalidLocalAddress)
 
 TEST_F(AsccommMlx5RoCETestSuite, PostSendAcceptsZeroLength)
 {
-    asc::asccomm<asc::COMM_PROTOCOL_ROCE> asccomm;
+    asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5> asccomm;
     ASSERT_EQ(
         asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr()), ASCCOMM_UB_BUF_SIZE),
         ASCCOMM_SUCCESS);
@@ -232,7 +231,7 @@ TEST_F(AsccommMlx5RoCETestSuite, PostSendAcceptsZeroLength)
 
 TEST_F(AsccommMlx5RoCETestSuite, SqWatermarkUsesForwardDeltaAcrossWrap)
 {
-    asc::asccomm<asc::COMM_PROTOCOL_ROCE> asccomm;
+    asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5> asccomm;
     ASSERT_EQ(
         asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr()), ASCCOMM_UB_BUF_SIZE),
         ASCCOMM_SUCCESS);
@@ -252,7 +251,7 @@ TEST_F(AsccommMlx5RoCETestSuite, SqWatermarkUsesForwardDeltaAcrossWrap)
 
 TEST_F(AsccommMlx5RoCETestSuite, CqeTailUpdatesAcrossSqWrap)
 {
-    asc::asccomm<asc::COMM_PROTOCOL_ROCE> asccomm;
+    asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5> asccomm;
     ASSERT_EQ(
         asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr()), ASCCOMM_UB_BUF_SIZE),
         ASCCOMM_SUCCESS);
@@ -273,7 +272,7 @@ TEST_F(AsccommMlx5RoCETestSuite, CqeTailUpdatesAcrossSqWrap)
 
 TEST_F(AsccommMlx5RoCETestSuite, CommitRejectsEmptyAndRepeatedCommits)
 {
-    asc::asccomm<asc::COMM_PROTOCOL_ROCE> asccomm;
+    asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5> asccomm;
     ASSERT_EQ(
         asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr()), ASCCOMM_UB_BUF_SIZE),
         ASCCOMM_SUCCESS);
@@ -327,7 +326,7 @@ TEST_F(AsccommMlx5RoCETestSuite, CommitRejectsEmptyAndRepeatedCommits)
 
 TEST_F(AsccommMlx5RoCETestSuite, DeferredPostDoesNotUseUnpublishedWqesForCqReclaim)
 {
-    asc::asccomm<asc::COMM_PROTOCOL_ROCE> asccomm;
+    asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5> asccomm;
     ASSERT_EQ(
         asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr()), ASCCOMM_UB_BUF_SIZE),
         ASCCOMM_SUCCESS);
@@ -350,7 +349,7 @@ TEST_F(AsccommMlx5RoCETestSuite, DeferredPostDoesNotUseUnpublishedWqesForCqRecla
 
 TEST_F(AsccommMlx5RoCETestSuite, BatchCommitUsesLastWqeControlWordAsDoorbell)
 {
-    asc::asccomm<asc::COMM_PROTOCOL_ROCE> asccomm;
+    asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5> asccomm;
     ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
     auto batchHandle = asccomm.make_batch_handle(
         channelHandle, reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr()), 256,
@@ -379,7 +378,7 @@ TEST_F(AsccommMlx5RoCETestSuite, BatchCommitUsesLastWqeControlWordAsDoorbell)
 
 TEST_F(AsccommMlx5RoCETestSuite, InlineWriteEncodesWqe)
 {
-    asc::asccomm<asc::COMM_PROTOCOL_ROCE> asccomm;
+    asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5> asccomm;
     ASSERT_EQ(
         asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr()), ASCCOMM_UB_BUF_SIZE),
         ASCCOMM_SUCCESS);
@@ -402,7 +401,7 @@ TEST_F(AsccommMlx5RoCETestSuite, InlineWriteEncodesWqe)
 
 TEST_F(AsccommMlx5RoCETestSuite, InlineWriteEncodesUint32Value)
 {
-    asc::asccomm<asc::COMM_PROTOCOL_ROCE> asccomm;
+    asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5> asccomm;
     ASSERT_EQ(
         asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr()), ASCCOMM_UB_BUF_SIZE),
         ASCCOMM_SUCCESS);
@@ -418,9 +417,42 @@ TEST_F(AsccommMlx5RoCETestSuite, InlineWriteEncodesUint32Value)
     EXPECT_EQ(*reinterpret_cast<const uint32_t*>(inl + 1), 0x12345678U);
 }
 
+TEST_F(AsccommMlx5RoCETestSuite, InlineWriteEncodesNarrowValueBits)
+{
+    asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5> asccomm;
+    ASSERT_EQ(
+        asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr()), ASCCOMM_UB_BUF_SIZE),
+        ASCCOMM_SUCCESS);
+    ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
+
+    const int8_t int8Value = -1;
+    ASSERT_EQ(asccomm.write_value_nbi(channelHandle, reinterpret_cast<GM_ADDR>(0x200), int8Value), ASCCOMM_SUCCESS);
+    auto* inl = reinterpret_cast<asc::roce_mlx5_wqe_inl_data_seg*>(
+        sqVa_ + sizeof(asc::roce_mlx5_wqe_ctrl_seg) + sizeof(asc::roce_mlx5_wqe_raddr_seg));
+    auto* payload = reinterpret_cast<const uint8_t*>(inl + 1);
+    EXPECT_EQ(asc::hto_nl(inl->byte_count), sizeof(int8_t) | asc::ASCCOMM_MLX5_INLINE_SEG);
+    EXPECT_EQ(payload[0], 0xffU);
+
+    // Reuse slot 0 only after the first request has completed. The serial
+    // producer/consumer indexes then remain self-consistent, and post_send
+    // does not try to reclaim a CQE that the CPU-debug test never supplies.
+    channel_.sqHead = 0U;
+    channel_.sqTail = 1U;
+    channel_.cqHead = 0U;
+    channel_.cqTail = 0U;
+    const uint16_t uint16Value = 0xaabbU;
+    ASSERT_EQ(asccomm.write_value_nbi(channelHandle, reinterpret_cast<GM_ADDR>(0x200), uint16Value), ASCCOMM_SUCCESS);
+    inl = reinterpret_cast<asc::roce_mlx5_wqe_inl_data_seg*>(
+        sqVa_ + sizeof(asc::roce_mlx5_wqe_ctrl_seg) + sizeof(asc::roce_mlx5_wqe_raddr_seg));
+    payload = reinterpret_cast<const uint8_t*>(inl + 1);
+    EXPECT_EQ(asc::hto_nl(inl->byte_count), sizeof(uint16_t) | asc::ASCCOMM_MLX5_INLINE_SEG);
+    EXPECT_EQ(payload[0], 0xbbU);
+    EXPECT_EQ(payload[1], 0xaaU);
+}
+
 TEST_F(AsccommMlx5RoCETestSuite, InlineWritePreservesFloatBits)
 {
-    asc::asccomm<asc::COMM_PROTOCOL_ROCE> asccomm;
+    asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5> asccomm;
     ASSERT_EQ(
         asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr()), ASCCOMM_UB_BUF_SIZE),
         ASCCOMM_SUCCESS);
@@ -436,7 +468,7 @@ TEST_F(AsccommMlx5RoCETestSuite, InlineWritePreservesFloatBits)
 
 TEST_F(AsccommMlx5RoCETestSuite, AtomicWqeEncoding)
 {
-    asc::asccomm<asc::COMM_PROTOCOL_ROCE> asccomm;
+    asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5> asccomm;
     ASSERT_EQ(
         asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr()), ASCCOMM_UB_BUF_SIZE),
         ASCCOMM_SUCCESS);
@@ -456,7 +488,7 @@ TEST_F(AsccommMlx5RoCETestSuite, AtomicWqeEncoding)
 
 TEST_F(AsccommMlx5RoCETestSuite, BatchMultiSgeAndCommit)
 {
-    asc::asccomm<asc::COMM_PROTOCOL_ROCE> asccomm;
+    asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5> asccomm;
     ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
     auto batchHandle = asccomm.make_batch_handle(
         channelHandle, reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr()), 256,
@@ -479,7 +511,7 @@ TEST_F(AsccommMlx5RoCETestSuite, BatchMultiSgeAndCommit)
 
 TEST_F(AsccommMlx5RoCETestSuite, BatchPostSendAcceptsZeroLength)
 {
-    asc::asccomm<asc::COMM_PROTOCOL_ROCE> asccomm;
+    asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5> asccomm;
     ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
     auto batchHandle = asccomm.make_batch_handle(
         channelHandle, reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr()), 256,
@@ -501,7 +533,7 @@ TEST_F(AsccommMlx5RoCETestSuite, BatchPostSendAcceptsZeroLength)
 
 TEST_F(AsccommMlx5RoCETestSuite, CqeOwnerAndTail)
 {
-    asc::asccomm<asc::COMM_PROTOCOL_ROCE> asccomm;
+    asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5> asccomm;
     ASSERT_EQ(
         asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr()), ASCCOMM_UB_BUF_SIZE),
         ASCCOMM_SUCCESS);
@@ -514,4 +546,35 @@ TEST_F(AsccommMlx5RoCETestSuite, CqeOwnerAndTail)
     ASSERT_EQ(asccomm.drain(channelHandle), ASCCOMM_SUCCESS);
     EXPECT_EQ(channel_.cqTail, 1U);
     EXPECT_EQ(channel_.sqTail, 1U);
+}
+
+// Both NIC implementations must be usable in one translation unit without backend macros.
+TEST_F(AsccommMlx5RoCETestSuite, ProtocolTemplatesCoexist)
+{
+    asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_HNS1825> hns1825;
+    asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5> cx7;
+    auto* buff = reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr());
+    ASSERT_EQ(hns1825.init(buff, ASCCOMM_UB_BUF_SIZE), ASCCOMM_SUCCESS);
+    ASSERT_EQ(cx7.init(buff, ASCCOMM_UB_BUF_SIZE), ASCCOMM_SUCCESS);
+    ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
+    ASSERT_EQ(
+        cx7.write_nbi<false>(channelHandle, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x100), 10),
+        ASCCOMM_SUCCESS);
+    EXPECT_EQ(
+        asc::hto_nl(reinterpret_cast<asc::roce_mlx5_wqe_ctrl_seg*>(sqVa_)->opmod_idx_opcode),
+        asc::ASCCOMM_MLX5_OPCODE_RDMA_WRITE);
+    EXPECT_EQ(cx7.lock(channelHandle), ASCCOMM_SUCCESS);
+    EXPECT_EQ(cx7.unlock(channelHandle), ASCCOMM_SUCCESS);
+    EXPECT_TRUE(cx7.impl.check_channel_param(&channel_));
+    EXPECT_FALSE(hns1825.impl.check_channel_param(&channel_));
+    channel_.protocol = asc::COMM_PROTOCOL_ROCEV2_HNS1825;
+    EXPECT_FALSE(cx7.impl.check_channel_param(&channel_));
+    EXPECT_TRUE(hns1825.impl.check_channel_param(&channel_));
+    EXPECT_EQ(hns1825.lock(channelHandle), ASCCOMM_SUCCESS);
+    EXPECT_EQ(hns1825.unlock(channelHandle), ASCCOMM_SUCCESS);
+    channel_.sqHead = 0;
+    ASSERT_EQ(
+        hns1825.write_nbi<false>(channelHandle, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x100), 10),
+        ASCCOMM_SUCCESS);
+    EXPECT_EQ(reinterpret_cast<asc::roce_wqe_entry*>(sqVa_)->ctrl.owner_sl, asc::ROCE_1825_WQE_CTRL_VALUE);
 }

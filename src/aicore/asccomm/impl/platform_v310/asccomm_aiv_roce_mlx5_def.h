@@ -31,7 +31,7 @@ constexpr uint32_t ASCCOMM_MLX5_WQEBB_U32_NUM = ASCCOMM_MLX5_WQEBB_SIZE / sizeof
 constexpr uint32_t ASCCOMM_MLX5_ADDR_ALIGNMENT = 32U;
 constexpr uint32_t ASCCOMM_MLX5_SQ_INDEX_MASK = 0xffffU;
 constexpr uint32_t ASCCOMM_MLX5_MAX_SGE_NUM = 24U;
-constexpr uint64_t ASCCOMM_MLX5_MAX_DATA_LEN = 1ULL << 31U;
+constexpr uint64_t ASCCOMM_MLX5_MAX_DATA_LEN = 1ULL << 30U;
 
 constexpr uint32_t ASCCOMM_MLX5_OPCODE_RDMA_WRITE = 0x08U;
 constexpr uint32_t ASCCOMM_MLX5_OPCODE_RDMA_READ = 0x10U;
@@ -163,7 +163,7 @@ static_assert(
     "RoCE MR key and MLX5 batch state must not grow ubc_batch_handle");
 
 template <>
-class asccomm_impl<COMM_PROTOCOL_ROCE> {
+class asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5> {
 public:
     __aicore__ inline asccomm_impl() = default;
     __aicore__ inline ~asccomm_impl() = default;
@@ -189,7 +189,7 @@ public:
     __aicore__ inline int32_t read_nbi(ChannelHandle channel, const buf_desc* dst_descs, uint32_t dst_num, GM_ADDR src);
     template <
         typename T, bool commit = true, pipe_t commit_pipe = PIPE_S, pipe_t req_pipe = PIPE_MTE3,
-        auto const& config = URMA_INLINE_CFG>
+        auto const& config = ROCE_INLINE_CFG>
     __aicore__ inline int32_t write_value_nbi(ChannelHandle channel, GM_ADDR dst, T value);
     template <
         bool commit = true, pipe_t commit_pipe = PIPE_S, pipe_t req_pipe = PIPE_MTE3,

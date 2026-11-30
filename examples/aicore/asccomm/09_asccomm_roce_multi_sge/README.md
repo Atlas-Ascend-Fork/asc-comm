@@ -2,7 +2,7 @@
 
 ## 概述
 
-本样例演示在 RoCE 通道上通过多 SGE 版本 `write_nbi` 和 `read_nbi` 连续提交离散内存段，并支持 Batch 版和普通版两种执行方式。用户通过 `--mode batch|normal` 选择执行方式，默认值为 batch。MPI 负责多进程管理、HCCL root info 交换和各阶段同步。
+本样例演示在 RoCE 通道上通过多 SGE 版本 `write_nbi` 和 `read_nbi` 连续提交离散内存段，并支持 Batch 版和普通版两种执行方式。用户通过 `--mode batch|normal` 选择执行方式，默认值为 batch；通过 `--sge-counts` 指定每轮使用的 SGE 数量，默认覆盖边界值 1、8 和 24。当前 1825 网卡数据面暂不支持普通版多 SGE，`--mode normal` 仅适用于 支持 CX7 网卡的 RoCE 后端。MPI 负责多进程管理、HCCL root info 交换和各阶段同步。
 
 ## 本样例支持的产品及CANN软件版本
 
@@ -12,10 +12,7 @@
 
 ## 样例行为
 
-- Batch 模式下，`write_nbi` 调用 128 次。每次调用的 `srcDescs` 包含 8 个 64B 离散数据段，远端
-  `dst` 是一个 512B 连续数据区。
-- Batch 模式下，`read_nbi` 调用 128 次。每次调用的 `dstDescs` 包含 8 个 64B 离散数据段，远端
-  `src` 是一个 512B 连续数据区。
+- Batch 模式下，`write_nbi` 和 `read_nbi` 各调用 128 次。每个 SGE 场景中，每次调用包含指定数量的 64B 离散数据段，远端是相应大小的连续数据区。
 - Batch 模式下，除最后一次 `write_nbi` 和最后一次 `read_nbi` 外，其余调用均通过 `cqe=0` 配置关闭
   完成事件生成；最后两次调用使用默认 config 模板参数，其 `cqe=1`。因此写侧和读侧各产生 1 个
   CQE，`drain` 内的 `poll_cq` 只需处理对应的完成事件。
@@ -39,16 +36,16 @@
 
 ## 数据布局
 
-每个rank注册一块393216字节通信内存，分为四个区域：
+每个rank注册一块1179648字节通信内存，按最大24个SGE预留布局，分为四个区域：
 
 | 偏移 | 大小 | 用途 |
 | --- | ---: | --- |
-| `[0, 131072)` | 131072B | 本地离散源数据，128次调用 × 8段，每段64B、步长128B |
-| `[131072, 196608)` | 65536B | 连续源数据，128条512B消息；每个pair的低rank初始化，高rank通过 `read_nbi` 读取 |
-| `[196608, 262144)` | 65536B | 每个pair的高rank接收低rank通过 `write_nbi` 写入的128条512B连续消息 |
-| `[262144, 393216)` | 131072B | 保存 `read_nbi` 写回的本地离散结果，每段64B、步长128B |
+| `[0, 393216)` | 393216B | 本地离散源数据，128次调用 × 24段，每段64B、步长128B |
+| `[393216, 590016)` | 196608B | 连续源数据，128条最大1536B消息；每个pair的低rank初始化，高rank通过 `read_nbi` 读取 |
+| `[590016, 786816)` | 196608B | 每个pair的高rank接收低rank通过 `write_nbi` 写入的128条最大1536B连续消息 |
+| `[786816, 1179648)` | 393216B | 保存 `read_nbi` 写回的本地离散结果，每段64B、步长128B |
 
-批量WQE缓冲区位于Kernel的VECOUT UB，大小为 `128 * 3 * 64` 字节。batch版将其作为连续WQE staging buffer；普通版将其作为单条WQE构造区。
+批量WQE缓冲区位于Kernel的VECOUT UB，按最大24 SGE的7个WQEBB预留，大小为 `128 * 7 * 64` 字节。batch版将其作为连续WQE staging buffer；普通版将其作为单条WQE构造区。
 
 ## 编译
 
@@ -67,7 +64,13 @@ make -j
 
 如果要使能 `ASCENDC_DEBUG`，请使用 `cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 -DASCENDC_DEBUG=ON ..`。
 
-RoCE 后端通过 CMake 选项 `ASCCOMM_ROCE_BACKEND_MLX5` 选择：不开启该选项时，使用默认的 1825 网卡；开启该选项时，使用 mlx5 网卡。该选项默认开启，可通过 `-DASCCOMM_ROCE_BACKEND_MLX5=OFF` 或 `-DASCCOMM_ROCE_BACKEND_MLX5=ON` 显式指定。
+Kernel 侧默认使用 1825 网卡：`asc::asccomm<asc::COMM_PROTOCOL_ROCE>`（`COMM_PROTOCOL_ROCEV2_HNS1825` 为其别名）。Host 侧创建通信通道固定使用 `COMM_PROTOCOL_ROCE`，与实际网卡类型无关。当前 1825 数据面暂不支持普通版多 SGE，`--mode normal` 会返回 `KERNEL_NORMAL_UNSUPPORTED`。
+
+如需启用 支持 CX7 网卡的 RoCE 后端和普通版多 SGE，重新配置 CMake：
+
+```bash
+cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 -DASCCOMM_ROCE_BACKEND_MLX5=ON ..
+```
 
 ## 使能MPI环境变量
 
@@ -85,6 +88,10 @@ export LD_LIBRARY_PATH="${MPI_HOME}/lib:${LD_LIBRARY_PATH:-}"
 cd examples/aicore/asccomm/09_asccomm_roce_multi_sge
 source ${install_path}/cann/set_env.sh
 mpirun -n 4 $(pwd)/build/asccomm_roce_multi_sge
+
+显式覆盖边界值场景：
+
+mpirun -n 4 $(pwd)/build/asccomm_roce_multi_sge --sge-counts=1,8,24
 
 使用普通版流程：
 

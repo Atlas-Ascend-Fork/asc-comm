@@ -60,10 +60,3 @@ if(ASCENDC_DEBUG)
         ASCENDC_DEBUG
     )
 endif()
-
-option(ASCCOMM_ROCE_BACKEND_MLX5 "Enable mlx5" ON)
-if(ASCCOMM_ROCE_BACKEND_MLX5)
-    target_compile_definitions(asccomm_roce_atomic_inline PRIVATE
-        ASCCOMM_ROCE_BACKEND_MLX5
-    )
-endif()

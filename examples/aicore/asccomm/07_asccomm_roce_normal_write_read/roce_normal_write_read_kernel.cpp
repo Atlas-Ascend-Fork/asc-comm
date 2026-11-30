@@ -15,13 +15,15 @@
 
 #include <cstdint>
 
-#include "hcomm_roce_rw_def.h"
+#include "roce_normal_rw_def.h"
 #include "kernel_operator.h"
 #include "asccomm/asccomm.h"
 
 namespace HcommRoceExample {
 
 class KernelHcommRoceWriteRead {
+    using AsccommType = asc::asccomm<asc::COMM_PROTOCOL_ROCE>;
+
 public:
     __aicore__ inline void Init(GM_ADDR context, AscendC::TPipe* pipe)
     {
@@ -51,16 +53,16 @@ public:
             return;
         }
 
-        GM_ADDR writeSrc = localBuffer_ + SEND_DATA_OFFSET;
-        GM_ADDR writeDst = remoteBuffer_ + WRITE_RESULT_OFFSET;
-        if (asccomm_.write_nbi<false>(channel_, writeDst, writeSrc, DATA_SIZE) != asc::ASCCOMM_SUCCESS) {
+        GM_ADDR writeSrc = localBuffer_;
+        GM_ADDR writeDst = remoteBuffer_ + context_->dataSize;
+        if (asccomm_.write_nbi<false>(channel_, writeDst, writeSrc, context_->dataSize) != asc::ASCCOMM_SUCCESS) {
             context_->testResult = TEST_HCOMM_WRITE_FAILED;
             return;
         }
 
-        GM_ADDR readDst = localBuffer_ + READ_RESULT_OFFSET;
-        GM_ADDR readSrc = remoteBuffer_ + SEND_DATA_OFFSET;
-        if (asccomm_.read_nbi<false>(channel_, readDst, readSrc, DATA_SIZE) != asc::ASCCOMM_SUCCESS) {
+        GM_ADDR readDst = localBuffer_ + 2U * context_->dataSize;
+        GM_ADDR readSrc = remoteBuffer_;
+        if (asccomm_.read_nbi<false>(channel_, readDst, readSrc, context_->dataSize) != asc::ASCCOMM_SUCCESS) {
             context_->testResult = TEST_HCOMM_READ_FAILED;
             return;
         }
@@ -83,7 +85,7 @@ public:
 private:
     AscendC::TBuf<AscendC::TPosition::VECOUT> hcommBuf_;
     AscendC::LocalTensor<uint8_t> hcommTensor_;
-    asc::asccomm<asc::COMM_PROTOCOL_ROCE> asccomm_;
+    AsccommType asccomm_;
     __gm__ CommContext* context_{nullptr};
     AscendC::ChannelHandle channel_{0};
     GM_ADDR localBuffer_{nullptr};

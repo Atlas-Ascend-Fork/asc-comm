@@ -2,7 +2,7 @@
 
 ## Overview
 
-This sample calls the ordinary Asccomm RoCE interfaces directly in an Ascend C AIV kernel, covering `atomic_faa_nbi`, `atomic_cas_nbi`, `write_value_nbi`, `init`, `commit`, and `drain`. MPI manages the host processes. Each process initializes an HCCL communicator, registers communication memory, creates a RoCE P2P channel, and validates the result after the kernel completes.
+This sample calls the ordinary Asccomm RoCE interfaces directly in an Ascend C AIV kernel, covering `atomic_faa_nbi`, `atomic_cas_nbi`, `write_value_nbi`, `init`, `commit`, and `drain`. `atomic_faa_nbi` and `atomic_cas_nbi` validate `int64_t` and `uint64_t`. `write_value_nbi` validates all supported types: `int8_t`, `uint8_t`, `int16_t`, `uint16_t`, `half`, `bfloat16_t`, `int32_t`, `uint32_t`, `float`, `int64_t`, `uint64_t`, and `double`. MPI manages the host processes. Each process initializes an HCCL communicator, registers communication memory, creates a RoCE P2P channel, and validates the result after the kernel completes.
 
 ## Supported Products and CANN Software Versions
 
@@ -32,24 +32,18 @@ The kernel calls the interfaces in this order:
 asccomm.init(...);                                  // Initialize the Asccomm UB workspace
 asccomm.atomic_faa_nbi<uint64_t, false>(...);      // Post a deferred remote fetch-and-add
 asccomm.atomic_cas_nbi<uint64_t, false>(...);      // Post a deferred remote compare-and-swap
-asccomm.write_value_nbi<uint64_t, false>(...);    // Post a deferred inline scalar write
+asccomm.write_value_nbi<int8_t, false>(...);       // Cover all 12 inline scalar types
+// ...
+asccomm.write_value_nbi<double, false>(...);
 asccomm.commit<PIPE_S>(channel);                   // Trigger the doorbell once
 asccomm.drain<PIPE_MTE3>(channel);                // Wait for CQE completion
 ```
 
 ## Data Layout
 
-Each rank registers a 4096-byte communication buffer. The first 40 bytes are used:
+Each rank registers a 4096-byte communication buffer. Bytes `0-15` hold the `atomic_faa_nbi<int64_t/uint64_t>` results, bytes `16-31` hold the `atomic_cas_nbi<int64_t/uint64_t>` results, bytes `32-77` hold the 12 `write_value_nbi` results, bytes `128-191` and `320-383` are atomic fetch-buffer areas, and offsets from `384` hold the inline-write result area.
 
-| Offset | Initial | Expected after operation | Purpose |
-| --- | ---: | ---: | --- |
-| 0 | 0 | 100 | Remote result written by the peer's `atomic_faa_nbi` |
-| 8 | any | any | Old value fetched into this rank by the peer's `atomic_faa_nbi` |
-| 16 | 200 | 300 | Remote result written by the peer's `atomic_cas_nbi` |
-| 24 | any | any | Old value fetched into this rank by the peer's `atomic_cas_nbi` |
-| 32 | any | 400 | Remote result written by the peer's `write_value_nbi` |
-
-After the kernel, the host validates offsets 0, 16, and 32 in the local communication buffer.
+After the kernel, the host validates the atomic results, the 64-bit inline-write slots, and the byte order of every narrow inline type.
 
 ## Build
 
@@ -65,7 +59,7 @@ make -j
 
 To enable `ASCENDC_DEBUG`, use `cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 -DASCENDC_DEBUG=ON ..`.
 
-The RoCE backend is selected with the `ASCCOMM_ROCE_BACKEND_MLX5` CMake option: when the option is disabled, the default 1825 NIC is used; when the option is enabled, the mlx5 NIC is used. The option is enabled by default and can be set explicitly with `-DASCCOMM_ROCE_BACKEND_MLX5=OFF` or `-DASCCOMM_ROCE_BACKEND_MLX5=ON`.
+Select the RoCE backend with the kernel template argument: `asc::asccomm<asc::COMM_PROTOCOL_ROCE>` uses the default 1825 NIC (`COMM_PROTOCOL_ROCEV2_HNS1825` is its alias), and `asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5>` uses the RoCE backend for the CX7 NIC. This example defaults to the RoCE backend for the CX7 NIC on the kernel side because the 1825 data plane does not yet support atomic/inline APIs. The host side still creates communication channels with `COMM_PROTOCOL_ROCE`, independent of the NIC type.
 
 ## Enable MPI Environment Variables
 
@@ -88,16 +82,16 @@ mpirun -n 4 $(pwd)/build/asccomm_roce_atomic_inline
 A successful run prints:
 
 ```text
-[rank 0] asccomm_roce_atomic_inline | peer=2 | PASS
-[rank 1] asccomm_roce_atomic_inline | peer=3 | PASS
-[rank 2] asccomm_roce_atomic_inline | peer=0 | PASS
-[rank 3] asccomm_roce_atomic_inline | peer=1 | PASS
+[rank 0] asccomm_roce_atomic_inline | peer=2 | atomic_faa_nbi=int64_t/uint64_t | atomic_cas_nbi=int64_t/uint64_t | write_value_nbi=int8_t/uint8_t/int16_t/uint16_t/half/bfloat16_t/int32_t/uint32_t/float/int64_t/uint64_t/double | PASS
+[rank 1] asccomm_roce_atomic_inline | peer=3 | atomic_faa_nbi=int64_t/uint64_t | atomic_cas_nbi=int64_t/uint64_t | write_value_nbi=int8_t/uint8_t/int16_t/uint16_t/half/bfloat16_t/int32_t/uint32_t/float/int64_t/uint64_t/double | PASS
+[rank 2] asccomm_roce_atomic_inline | peer=0 | atomic_faa_nbi=int64_t/uint64_t | atomic_cas_nbi=int64_t/uint64_t | write_value_nbi=int8_t/uint8_t/int16_t/uint16_t/half/bfloat16_t/int32_t/uint32_t/float/int64_t/uint64_t/double | PASS
+[rank 3] asccomm_roce_atomic_inline | peer=1 | atomic_faa_nbi=int64_t/uint64_t | atomic_cas_nbi=int64_t/uint64_t | write_value_nbi=int8_t/uint8_t/int16_t/uint16_t/half/bfloat16_t/int32_t/uint32_t/float/int64_t/uint64_t/double | PASS
 RESULT | Example=asccomm_roce_atomic_inline | Status=PASS
 ```
 
 ## Notes
 
 - Running the sample requires at least two NPUs; the rank count must be even and must not exceed the available NPU count.
-- The channel must use COMM_PROTOCOL_ROCE, matching `asc::asccomm<asc::COMM_PROTOCOL_ROCE>` on the kernel side.
+- The host channel must use `COMM_PROTOCOL_ROCE`; the kernel-side `asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5>` selects the RoCE backend for the CX7 NIC.
 - All three data-plane interfaces use `commit=false`, so `commit` is required. Data is validated only after `drain` returns.
 - This sample validates the remote results modified by the peer; it does not validate the fetch buffers.
