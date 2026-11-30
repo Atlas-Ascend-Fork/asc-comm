@@ -1,10 +1,10 @@
-# Jetty Write样例
+# WORK QUEUE WRITE样例
 
 ## 概述
 
-本样例演示如何在AIV Kernel中直接向Jetty SQ提交WQE，完成多卡间的点对点单边通信。样例采用多rank
+本样例演示如何在AIV Kernel中直接向SQ提交WQE，完成多卡间的点对点单边通信。样例采用多rank
 对称执行方式：每个rank向其余所有rank各执行一次`asccomm_work_queue::write_nbi`和一次
-`asccomm_work_queue::write_value_nbi`，再通过`asccomm_work_queue::drain`等待整批WQE完成。Host侧准备通信域、注册内存并建立URMA Channel，数据面
+`asccomm_work_queue::write_value_nbi`，并逐peer通过`asccomm_work_queue::drain`等待对应WQE完成。Host侧准备通信域、注册内存并建立URMA Channel，数据面
 执行期间不需要Host逐次参与；各rank随后校验收到的数据与marker，主进程最后汇总所有rank的执行结果。
 
 ## 本样例支持的产品及CANN软件版本
@@ -16,9 +16,9 @@
 ## 目录结构介绍
 
 ```text
-01_asccomm_work_queue
+01_asccomm_work_queue_urma
 ├── CMakeLists.txt          // 编译工程文件
-├── asccomm_work_queue.asc   // Host侧资源准备、AIV Kernel侧Jetty调用与共享定义
+├── asccomm_work_queue.asc  // Host侧资源准备、AIV Kernel侧asccomm_work_queue调用与共享定义
 ├── README.md               // 中文样例说明
 └── README_en.md            // 英文样例说明
 ```
@@ -29,7 +29,7 @@
 
 每个rank把本端一段数据写入其余所有rank的接收槽位，并向独立的marker地址写入一个标识值。Kernel侧
 用`asccomm_peer<COMM_PROTOCOL_UB_CTP>`和`asccomm_work_queue<COMM_PROTOCOL_UB_CTP>`直接构造并提交WQE：
-`write_nbi`搬运256字节数据，`write_value_nbi`写入8字节marker，`drain`等待本rank提交的全部WQE完成。
+`write_nbi`搬运256字节数据，`write_value_nbi`写入8字节marker，每个peer提交两笔写后调用`drain`等待完成。
 所有rank的写入落地后，各rank校验来自每个peer的数据槽与marker是否与约定值一致。
 
 ### 样例规格
@@ -50,7 +50,7 @@
    创建通信域。
 2. 各rank准备待发送数据、注册通信内存，并为每个peer构造`COMM_PROTOCOL_UBC_CTP`的Channel描述后
    建立Channel。
-3. 各rank把全部Jetty handle写入一张device侧表，并按peer下发context：本端buffer地址、远端数据
+3. 各rank把全部work queue handle写入一张device侧表，并按peer下发context：本端buffer地址、远端数据
    槽地址、远端marker地址与marker值。
 4. 全体建链完成后下发kernel，Kernel侧逐个peer调用`write_nbi`、`write_value_nbi`，并用`drain`等待完成。
 5. 各rank回读通信buffer，校验所有peer写入的数据槽与marker，主进程汇总所有rank的执行结果。
@@ -113,7 +113,7 @@
   RESULT | Example=asccomm_work_queue | Status=PASS
   ```
 
-  主进程输出`Status=FAIL`或任一rank报错时，表示本次Jetty写入或数据校验未通过。
+  主进程输出`Status=FAIL`或任一rank报错时，表示本次work queue写入或数据校验未通过。
 
 ## 注意事项
 

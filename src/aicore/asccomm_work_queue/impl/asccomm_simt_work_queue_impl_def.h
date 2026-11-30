@@ -13,8 +13,8 @@
  * \brief Declarations the public SIMT work-queue header needs before class asccomm_work_queue.
  */
 
-#ifndef IMPL_COMM_API_AICORE_JETTY_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_DEF_H
-#define IMPL_COMM_API_AICORE_JETTY_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_DEF_H
+#ifndef IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_DEF_H
+#define IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_DEF_H
 
 #include "../../asccomm/common/asccomm_simt_utils.h"
 
@@ -26,4 +26,4 @@
 #include "platform_v310/asccomm_simt_urma_work_queue_def.h"
 #endif
 
-#endif // IMPL_COMM_API_AICORE_JETTY_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_DEF_H
+#endif // IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_DEF_H

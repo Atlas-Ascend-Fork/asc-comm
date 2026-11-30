@@ -8,8 +8,8 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#ifndef IMPL_COMM_API_AICORE_JETTY_IMPL_PLATFORM_V310_ASCCOMM_AIV_URMA_WORK_QUEUE_H
-#define IMPL_COMM_API_AICORE_JETTY_IMPL_PLATFORM_V310_ASCCOMM_AIV_URMA_WORK_QUEUE_H
+#ifndef IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_PLATFORM_V310_ASCCOMM_AIV_URMA_WORK_QUEUE_H
+#define IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_PLATFORM_V310_ASCCOMM_AIV_URMA_WORK_QUEUE_H
 
 // Requires CANN 9.2.0 or later (excluding 9.2.0 beta releases):
 // c_api/utils/sys_var.h and ReadGmBypassDCache/WriteGmBypassDCache are SDK dependencies.
@@ -266,6 +266,9 @@ __aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::post_wr
     GM_ADDR notify_addr, uint64_t notify_value, uint32_t num_wqebbs)
 {
     ASCCOMM_DEBUG_TRAP_IF(!ready(), "asccomm_work_queue write on an unready work queue\n");
+    ASCCOMM_DEBUG_TRAP_IF(
+        num_bytes == 0U || num_bytes > ASCCOMM_URMA_MAX_TRANSFER_BYTES,
+        "asccomm_work_queue write num_bytes is 0 or larger than 256MB\n");
     build_write_sqe<with_notify>(peer, dst_addr, src_addr, num_bytes, notify_addr, notify_value);
     return post_sqe<timeout_cycles, do_commit>(num_wqebbs);
 }

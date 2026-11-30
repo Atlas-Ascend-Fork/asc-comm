@@ -1,10 +1,10 @@
-# Jetty Write Sample
+# WORK QUEUE WRITE Sample
 
 ## Overview
 
-This sample demonstrates how to submit WQEs directly to the Jetty SQ from an AIV Kernel to perform point-to-point one-sided communication between multiple NPUs. The sample adopts a multi-rank
+This sample demonstrates how to submit WQEs directly to the SQ from an AIV Kernel to perform point-to-point one-sided communication between multiple NPUs. The sample adopts a multi-rank
 symmetric execution model: each rank calls `asccomm_work_queue::write_nbi` and `asccomm_work_queue::write_value_nbi` once for each of the other ranks,
-then waits for the whole batch of WQEs with `asccomm_work_queue::drain`. The Host side prepares the communication domain, registers memory, and creates the URMA channels; the data plane
+and waits for the WQEs of each peer with `asccomm_work_queue::drain`. The Host side prepares the communication domain, registers memory, and creates the URMA channels; the data plane
 does not require Host involvement for each operation. Each rank then verifies the received data and markers, and the parent process finally aggregates the results of all ranks.
 
 ## Supported Products and CANN Software Versions
@@ -16,9 +16,9 @@ does not require Host involvement for each operation. Each rank then verifies th
 ## Directory Structure
 
 ```text
-01_asccomm_work_queue
+01_asccomm_work_queue_urma
 ├── CMakeLists.txt          // CMake build file
-├── asccomm_work_queue.asc   // Host resource setup, AIV Kernel-side Jetty calls, and shared definitions
+├── asccomm_work_queue.asc   // Host resource setup, AIV Kernel-side asccomm_work_queue calls, and shared definitions
 ├── README.md               // Chinese sample documentation
 └── README_en.md            // English sample documentation
 ```
@@ -29,7 +29,7 @@ does not require Host involvement for each operation. Each rank then verifies th
 
 Each rank writes a block of local data into the receive slot of every other rank, and writes an identifier value to a separate marker address. On the Kernel side,
 `asccomm_peer<COMM_PROTOCOL_UB_CTP>` and `asccomm_work_queue<COMM_PROTOCOL_UB_CTP>` are used to build and submit WQEs directly: `write_nbi` moves 256 bytes of data, `write_value_nbi` writes an 8-byte
-marker, and `drain` waits for all WQEs submitted by this rank. After all ranks' writes land, each rank checks the data
+marker, and `drain` waits for the two writes of each peer to complete. After all ranks' writes land, each rank checks the data
 slot and marker from every peer against the agreed values.
 
 ### Sample Specifications
@@ -50,7 +50,7 @@ slot and marker from every peer against the agreed values.
    create the communication domain.
 2. Each rank prepares the data to send, registers the communication memory, and builds a `COMM_PROTOCOL_UBC_CTP` channel description for every peer, then
    creates the channels.
-3. Each rank writes all Jetty handles into a device-side table and downloads a per-peer context: the local buffer address, the remote data
+3. Each rank writes all work queue handles into a device-side table and downloads a per-peer context: the local buffer address, the remote data
    slot address, the remote marker address, and the marker value.
 4. After all channels are established, the kernel is launched; on the Kernel side it calls `write_nbi` and `write_value_nbi` for each peer in turn, and waits for completion with `drain`.
 5. Each rank reads back the communication buffer, verifies the data slots and markers written by all peers, and the parent process reports the overall result.
@@ -113,7 +113,7 @@ Follow the steps below in the root directory of this sample to compile and run i
   RESULT | Example=asccomm_work_queue | Status=PASS
   ```
 
-  A `Status=FAIL` in the parent-process output or an error from any rank means that this Jetty write or data verification did not pass.
+  A `Status=FAIL` in the parent-process output or an error from any rank means that this work queue write or data verification did not pass.
 
 ## Notes
 

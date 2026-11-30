@@ -74,6 +74,10 @@ constexpr uint32_t ASCCOMM_LOCK_FREE = 0U;
 constexpr uint32_t ASCCOMM_LOCK_HELD = 1U;
 constexpr uint32_t ASCCOMM_UB_BUF_SIZE = 512;
 constexpr uint32_t ASCCOMM_POLLCQ_MAX_RETRY_TIMES = 1000000;
+// Transfer-length ceilings per protocol family, inclusive: URMA-family transports accept up to
+// 256MB; ROCE-family transports accept less than 2GB.
+constexpr uint64_t ASCCOMM_URMA_MAX_TRANSFER_BYTES = 256ULL * 1024ULL * 1024ULL;
+constexpr uint64_t ASCCOMM_ROCE_MAX_TRANSFER_BYTES = (2ULL * 1024ULL * 1024ULL * 1024ULL) - 1ULL;
 constexpr uint32_t ASCCOMM_POLL_CQ_THRESHOLD = 10;
 constexpr uint32_t ASCCOMM_NUM_CQE_PER_POLL_CQ = 100;
 // HCCL guarantees buffer 0 covers all URMA buffers and shares their protection metadata.

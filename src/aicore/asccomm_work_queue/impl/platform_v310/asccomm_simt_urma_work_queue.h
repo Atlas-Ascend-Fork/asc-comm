@@ -16,8 +16,8 @@
  * up to four WQEBBs for twelve SGEs. SIMT fills the SQ; publication can be
  * finalized by ring_doorbell().
  */
-#ifndef IMPL_COMM_API_AICORE_JETTY_IMPL_PLATFORM_V310_ASCCOMM_SIMT_URMA_WORK_QUEUE_H
-#define IMPL_COMM_API_AICORE_JETTY_IMPL_PLATFORM_V310_ASCCOMM_SIMT_URMA_WORK_QUEUE_H
+#ifndef IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_PLATFORM_V310_ASCCOMM_SIMT_URMA_WORK_QUEUE_H
+#define IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_PLATFORM_V310_ASCCOMM_SIMT_URMA_WORK_QUEUE_H
 
 #include <cstddef>
 #include <cstdint>
@@ -27,6 +27,7 @@
 #include <simt_api/cooperative_groups.h>
 
 #include "asccomm_simt_urma_work_queue_def.h"
+#include "../../../asccomm/common/asccomm_inner_def.h"
 #include "../../../asccomm/common/asccomm_simt_utils.h"
 #include "../../../utils/simt_utils.h"
 
@@ -156,7 +157,7 @@ template <int64_t timeout_cycles, bool do_commit, typename coop_group>
 __simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::write_nbi(
     const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes) const
 {
-    if (num_bytes == 0U || num_bytes > 0xFFFFFFFFULL)
+    if (num_bytes == 0U || num_bytes > ASCCOMM_URMA_MAX_TRANSFER_BYTES)
         return -1;
     if constexpr (asccomm_coop_traits<coop_group>::warp_capable) {
         const asccomm_sge sges[] = {{reinterpret_cast<uint64_t>(src_addr), static_cast<uint32_t>(num_bytes)}};
@@ -184,7 +185,7 @@ __simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB
     const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes,
     GM_ADDR notify_addr, uint64_t notify_value) const
 {
-    if (num_bytes == 0U || num_bytes > 0xFFFFFFFFULL)
+    if (num_bytes == 0U || num_bytes > ASCCOMM_URMA_MAX_TRANSFER_BYTES)
         return -1;
     const asccomm_sge sges[] = {{reinterpret_cast<uint64_t>(src_addr), static_cast<uint32_t>(num_bytes)}};
     return post_send<timeout_cycles, 1U, asccomm_post_opcode::WRITE_WITH_NOTIFY, do_commit>(

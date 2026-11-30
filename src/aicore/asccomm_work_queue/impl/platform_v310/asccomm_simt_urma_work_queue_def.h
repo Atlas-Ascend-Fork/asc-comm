@@ -13,15 +13,22 @@
  * \brief asccomm_work_queue_impl class skeleton shared by the public header and the v310 implementation.
  */
 
-#ifndef IMPL_COMM_API_AICORE_JETTY_IMPL_PLATFORM_V310_ASCCOMM_SIMT_URMA_WORK_QUEUE_DEF_H
-#define IMPL_COMM_API_AICORE_JETTY_IMPL_PLATFORM_V310_ASCCOMM_SIMT_URMA_WORK_QUEUE_DEF_H
+#ifndef IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_PLATFORM_V310_ASCCOMM_SIMT_URMA_WORK_QUEUE_DEF_H
+#define IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_PLATFORM_V310_ASCCOMM_SIMT_URMA_WORK_QUEUE_DEF_H
 
 #include <cstdint>
 
-#include "../../../asccomm/impl/platform_v310/asccomm_simt_urma_def.h"
+#include "../../../asccomm/common/asccomm_inner_def.h"
 #include "../../../utils/simt_utils.h"
 
 namespace asc::simt {
+
+// v310 URMA wire-contract geometry (previously defined in asccomm_simt_urma_def.h, which has been
+// removed; work_queue is the sole consumer). Values anchor the hardware contract: a WQEBB is 64B,
+// a publication DWQE is 128B and is copied to dbVa - 0x80.
+constexpr uint32_t ASCCOMM_URMA_WQE_BB_SIZE = 64U;
+constexpr uint32_t ASCCOMM_URMA_DWQE_BB_CNT = 2U;
+constexpr uint32_t ASCCOMM_URMA_DWQE_DB_OFFSET = 0x80U;
 
 struct asccomm_sge;
 
@@ -179,7 +186,7 @@ private:
 
     // Poll one CQE and advance the local SQ completion tail. The caller owns CQ tail and
     // doorbell updates so this helper can serve both drain and the incremental reservation path.
-    template <int64_t timeout_cycles = ASCCOMM_SIMT_MAX_CQ_RETRY>
+    template <int64_t timeout_cycles = ASCCOMM_POLLCQ_MAX_RETRY_TIMES>
     __simt_callee__ __forceinline__ int32_t poll_cq_entry(const uint32_t current, uint32_t& released) const;
 
     // Reap one completed CQE, matching the SIMD PullCq behavior. This is used only by
@@ -213,4 +220,4 @@ private:
 
 } // namespace asc::simt
 
-#endif // IMPL_COMM_API_AICORE_JETTY_IMPL_PLATFORM_V310_ASCCOMM_SIMT_URMA_WORK_QUEUE_DEF_H
+#endif // IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_PLATFORM_V310_ASCCOMM_SIMT_URMA_WORK_QUEUE_DEF_H

@@ -25,7 +25,7 @@
 
 头文件路径：`"asccomm/asccomm.h"`。
 
-将数据从本端`src`写入远端`dst`。接口提供普通`channel`重载和批量`batch_handle`重载：普通重载直接向通道添加写任务；批量重载将写任务添加到当前批次，后续由[batch_commit](./batch_commit.md)统一提交。
+将本端数据写入远端`dst`。写任务支持连续写和多SGE（Scatter-Gather Element，离散内存段描述）离散写两种模式：连续写模式将本端`src`起始的单段连续数据写入远端`dst`；多SGE离散写模式将`src_descs`给出的多个离散内存段写入远端`dst`，写入数据为各源段依次拼接的结果。接口提供普通`channel`重载和批量`batch_handle`重载：普通重载直接向通道添加写任务；批量重载将写任务添加到当前批次，后续由[batch_commit](./batch_commit.md)统一提交。
 
 ## 函数原型
 

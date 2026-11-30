@@ -25,7 +25,7 @@
 
 头文件路径：`"asccomm/asccomm.h"`。
 
-将数据从远端`src`读取到本端`dst`。接口提供普通`channel`重载和批量`batch_handle`重载：普通重载直接向通道添加读任务；批量重载将读任务添加到当前批次，后续由[batch_commit](./batch_commit.md)统一提交。
+将远端`src`数据读取到本端。读任务支持连续读和多SGE（Scatter-Gather Element，离散内存段描述）离散读两种模式：连续读模式将远端`src`起始的单段连续数据读取到本端`dst`；多SGE离散读模式将远端`src`起始的连续数据依次读取到`dst_descs`给出的多个离散内存段。接口提供普通`channel`重载和批量`batch_handle`重载：普通重载直接向通道添加读任务；批量重载将读任务添加到当前批次，后续由[batch_commit](./batch_commit.md)统一提交。
 
 ## 函数原型
 

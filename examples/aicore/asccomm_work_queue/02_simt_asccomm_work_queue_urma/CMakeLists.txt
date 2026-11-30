@@ -18,7 +18,7 @@ project(simt_work_queue LANGUAGES ASC CXX)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 option(HCOMM_CCE_RES_USAGE "Print CCE stack and register usage" OFF)
-set(SIMT_WORK_QUEUE_SGE_NUM "12" CACHE STRING "Compile-time SGE count for warp/group/dispatch/mixed modes (1 to 12)")
+set(SIMT_WORK_QUEUE_SGE_NUM "12" CACHE STRING "Compile-time SGE count for the warp-level write/write-sge modes (1 to 12)")
 if(NOT SIMT_WORK_QUEUE_SGE_NUM MATCHES "^[1-9]$|^1[0-2]$")
     message(FATAL_ERROR "SIMT_WORK_QUEUE_SGE_NUM must be an integer in [1, 12]")
 endif()

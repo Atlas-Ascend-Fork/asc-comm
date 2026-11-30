@@ -8,8 +8,8 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#ifndef IMPL_COMM_API_AICORE_JETTY_IMPL_ASCCOMM_WORK_QUEUE_IMPL_H
-#define IMPL_COMM_API_AICORE_JETTY_IMPL_ASCCOMM_WORK_QUEUE_IMPL_H
+#ifndef IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_ASCCOMM_WORK_QUEUE_IMPL_H
+#define IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_ASCCOMM_WORK_QUEUE_IMPL_H
 
 #if defined(__NPU_ARCH__) && (__NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201 || __NPU_ARCH__ == 9202)
 #include "platform_v310/asccomm_aiv_urma_work_queue.h"
@@ -68,12 +68,6 @@ template <int64_t timeout_cycles>
 __aicore__ inline int32_t asccomm_work_queue<comm_protocol>::drain()
 {
     return impl.template drain<timeout_cycles>();
-}
-
-template <CommProtocol comm_protocol>
-__aicore__ inline void asccomm_work_queue<comm_protocol>::advance_sq(uint32_t num_wqebbs)
-{
-    impl.advance_sq(num_wqebbs);
 }
 
 template <CommProtocol comm_protocol>

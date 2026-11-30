@@ -1,10 +1,10 @@
-# SIMT Jetty WRITE Sample
+# SIMT WORK QUEUE WRITE Sample
 
 ## Overview
 
-This sample demonstrates Jetty point-to-point communication from an AscendC SIMT Kernel through the `asccomm_work_queue/asccomm_work_queue_simt.h` interface. It keeps only warp-level WRITE calls: `write` uses the contiguous-source interface and `write-sge` uses the multi-SGE interface.
+This sample demonstrates work queue point-to-point communication from an AscendC SIMT Kernel through the `asccomm_work_queue/asccomm_work_queue_simt.h` interface. It keeps only warp-level WRITE calls: `write` uses the contiguous-source interface and `write-sge` uses the multi-SGE interface.
 
-The Kernel side resolves queue and remote metadata directly from the GM Jetty table through the `asccomm_peer` and `asccomm_work_queue` interfaces and submits data-plane communication tasks. Both modes move the same compile-time SGE count of data, so `write` and `write-sge` can be compared directly.
+The Kernel side resolves queue and remote metadata directly from the GM work queue table through the `asccomm_peer` and `asccomm_work_queue` interfaces and submits data-plane communication tasks. Both modes move the same compile-time SGE count of data, so `write` and `write-sge` can be compared directly.
 
 Both modes build the WQE, write the SQ, and publish the DWQE within one `write` call. After `write` returns, the warp calls the cooperative `drain` interface to wait for completion.
 
@@ -19,10 +19,10 @@ This is a point-to-point verification: `<nranks>` may be >= 2, but only rank 0 (
 ## Directory Structure
 
 ```text
-02_simt_asccomm_work_queue
+02_simt_asccomm_work_queue_urma
 ├── CMakeLists.txt          // Build project file
 ├── simt_work_queue.asc          // Host-side communicator, memory registration, and verification flow
-├── op_kernel.cpp           // Kernel-side SIMT Jetty calls
+├── op_kernel.cpp           // Kernel-side asccomm_work_queue calls
 ├── simt_work_queue_common.h     // Definitions shared by host and kernel
 ├── README.md               // Chinese README
 └── README_en.md            // English README
@@ -30,7 +30,7 @@ This is a point-to-point verification: `<nranks>` may be >= 2, but only rank 0 (
 
 ## Sample Description
 
-### Functions
+### Functionality Description
 
 The sample provides two warp-level test modes, both of which can be run sequentially through `all` (default):
 
@@ -41,15 +41,13 @@ The sample provides two warp-level test modes, both of which can be run sequenti
 
 **Correctness and stress verification**: in every round rank 0 launches the kernel once, and the receiver verifies all slots (slots outside the written range must stay zeroed) and then zeroes the target buffer before the next round. Therefore `--iterations N` is also the number of repeated stress rounds on the same channel/SQ, and a later round that fails to submit cannot be masked by earlier results.
 
-**Performance test**: `--timing` uses the device-side `clock()`. The timed loop calls `write` to build the WQE and records `write_cycles` when `write` returns, then performs the commit and records `commit_cycles` separately, and finally records the full completion time `completion_cycles` after `drain` returns, so `average_write_us` excludes the commit time. The warmup and all timed iterations run inside a single kernel; every round drains so the SQ tail keeps advancing. Host launch and synchronization time is not included in the device cycles above. The cycles in the results are converted to microseconds on the assumption of a 1 GHz device clock, matching the statistics of `simt_urma_perftest`.
-
 ### Specifications
 
 | Item | Description |
 | --- | --- |
-| Communication mode | Point-to-point SIMT Jetty: only rank 0 sends and rank 1 receives |
+| Communication mode | SIMT point-to-point communication: only rank 0 sends and rank 1 receives |
 | Communication protocol | `COMM_PROTOCOL_UBC_CTP` |
-| Invocation | Jetty interfaces called directly inside the SIMT Kernel |
+| Invocation | asccomm_work_queue interfaces called directly inside the SIMT Kernel |
 | Test modes | `write`, `write-sge`, `all` (default) |
 | Supported ranks | Any >= 2 (rank 2 and above do not participate) |
 
@@ -59,10 +57,10 @@ The sample provides two warp-level test modes, both of which can be run sequenti
    rank 2 and above exit immediately, while rank 0 and rank 1 exchange root info over the TCP control channel
    specified on the command line (`examples/aicore/utils/rank_sync.h`) and create the communicator.
 2. Rank 0 and rank 1 each register `send_buf` and `recv_buf`, create a UBC_CTP channel, and write the channel
-   handle into a device-side Jetty table for the kernel to resolve.
+   handle into a device-side work queue table for the kernel to resolve.
 3. In correctness mode the kernel is launched round by round; each round goes through the `written`/`checked`
    barriers: the sender waits for its WQEs to land, and the receiver verifies and re-zeroes the buffer before the
-   next round is released. In timing mode the warmup and all timed iterations run inside a single kernel.
+   next round is released.
 4. The receiver verifies every slot of `recv_buf` against the expected values and outputs PASS/FAIL; the parent
    process aggregates the results of all modes.
 
@@ -107,13 +105,11 @@ Perform the following steps in the root directory of this sample to compile and 
   ./simt_work_queue tcp://127.0.0.1:29628 2 write-sge
   ```
 
-  Stress verification and performance test:
+  Stress verification:
 
   ```bash
   # Repeat the check 100 times on the same channel/SQ
   ./simt_work_queue tcp://127.0.0.1:29628 2 write-sge --iterations 100
-  # Device-side timing: 100 warmup rounds, 1000 timed rounds
-  ./simt_work_queue tcp://127.0.0.1:29628 2 write --timing --warmup 100 --iterations 1000
   ```
 
 - Launch parameter description
@@ -128,8 +124,6 @@ Perform the following steps in the root directory of this sample to compile and 
   | `<nranks>` | None | Number of rank processes to launch; must be an integer >= 2 (only rank 0/1 participate) |
   | `[mode]` | `all` | Test mode, see the sample description; `all` runs both write modes in order; an unrecognized mode is rejected instead of silently falling back |
   | `--iterations` | `1` | Correctness verification rounds per mode |
-  | `--warmup` | `0` | Warmup rounds for timing mode; must be used together with `--timing` |
-  | `--timing` | Disabled | Device-side timing mode: all iterations run inside one kernel and per-stage cycles are reported |
 
 - Build options description
 
@@ -149,13 +143,6 @@ Perform the following steps in the root directory of this sample to compile and 
   RESULT | Example=simt_work_queue Mode=write | Status=PASS
   ```
 
-  Timing mode additionally reports the per-stage device cycles:
-
-  ```text
-  PERF | mode=write | iterations=1000 | warmup=100 | write_cycles=... | average_write_cycles=... | average_write_us=... | commit_cycles=... | average_commit_cycles=... | average_commit_us=... | completion_cycles=... | average_completion_cycles=... | average_completion_us=... | completed=1000
-  RESULT | Example=simt_work_queue Mode=write | Status=PASS
-  ```
-
   The sample succeeds when every requested mode prints `PASS` and the final status is `Status=PASS`.
 
 ## Notes
@@ -167,5 +154,4 @@ Perform the following steps in the root directory of this sample to compile and 
   index into the channel buffer table, not the `memHandles` array index: local table index 0 is reserved for the
   CCL buffer and the first explicitly registered buffer uses index 1; the remote buffer index is looked up by tag
   through `HcclChannelGetRemoteMems`.
-- `--warmup` must be used together with `--timing`.
-- The build relies on the CANN ASC CMake utilities and links against the CANN `asccomm` library.
+- The build relies on the CANN ASC CMake utilities and links against the CANN `hcomm` library.

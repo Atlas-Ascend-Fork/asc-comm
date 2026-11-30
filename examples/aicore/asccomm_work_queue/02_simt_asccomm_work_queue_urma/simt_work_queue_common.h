@@ -10,7 +10,7 @@
 
 /*!
  * \file simt_work_queue_common.h
- * \brief Constants shared by the SIMT Jetty example host and device code
+ * \brief Constants shared by the SIMT work_queue example host and device code
  */
 
 #ifndef EXAMPLES_SIMT_WORK_QUEUE_SIMT_WORK_QUEUE_COMMON_H
@@ -51,14 +51,6 @@ constexpr uint32_t expected_slot_count(uint32_t mode)
 {
     return mode == MODE_WRITE || mode == MODE_WRITE_SGE ? CONFIGURED_SGE_NUM : 0U;
 }
-
-// ---------------------------------------------------------------------------------------------
-// Timing buffer layout (--timing模式下kernel写回的设备侧计时结果)
-constexpr uint32_t WRITE_CYCLES_INDEX = 0U;
-constexpr uint32_t COMMIT_CYCLES_INDEX = 1U;
-constexpr uint32_t COMPLETION_CYCLES_INDEX = 2U;
-constexpr uint32_t COMPLETED_INDEX = 3U;
-constexpr uint32_t TIMING_WORDS = 4U;
 
 } // namespace simt_work_queue
 

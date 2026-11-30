@@ -13,8 +13,8 @@
  * \brief Definitions of the public SIMT work-queue member functions.
  */
 
-#ifndef IMPL_COMM_API_AICORE_JETTY_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_H
-#define IMPL_COMM_API_AICORE_JETTY_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_H
+#ifndef IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_H
+#define IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_H
 
 #include "asccomm_simt_work_queue_impl_def.h"
 
@@ -88,4 +88,4 @@ __simt_callee__ __forceinline__ int32_t asccomm_work_queue<comm_protocol>::drain
 
 } // namespace asc::simt
 
-#endif // IMPL_COMM_API_AICORE_JETTY_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_H
+#endif // IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_H

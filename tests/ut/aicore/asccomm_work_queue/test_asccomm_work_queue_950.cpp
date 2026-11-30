@@ -142,7 +142,7 @@ TEST_F(asccomm_jetty_test_suite, AIV_JETTY_ADVANCE_SQ_AND_RING_DOORBELL)
     channel.set_packed_head(3U, 7U);
     asccomm_work_queue<COMM_PROTOCOL_UB_CTP> workQueue = make_work_queue();
 
-    workQueue.advance_sq(2U);
+    workQueue.impl.advance_sq(2U);
     EXPECT_EQ(static_cast<uint32_t>(jetty_info.packed_head), 5U);
     EXPECT_EQ(static_cast<uint32_t>(jetty_info.packed_head >> 32U), 8U);
     EXPECT_EQ(channel.get_packed_head(), (5U | (8ULL << 32U)));
@@ -156,7 +156,7 @@ TEST_F(asccomm_jetty_test_suite, AIV_JETTY_ADVANCE_SQ_WRAPS_HEAD)
     channel.set_packed_head(0xFFFFFFFFU, 1U);
     asccomm_work_queue<COMM_PROTOCOL_UB_CTP> workQueue = make_work_queue();
 
-    workQueue.advance_sq(1U);
+    workQueue.impl.advance_sq(1U);
     EXPECT_EQ(static_cast<uint32_t>(jetty_info.packed_head), 0U);
     EXPECT_EQ(static_cast<uint32_t>(jetty_info.packed_head >> 32U), 2U);
     EXPECT_EQ(channel.get_packed_head(), (0U | (2ULL << 32U)));

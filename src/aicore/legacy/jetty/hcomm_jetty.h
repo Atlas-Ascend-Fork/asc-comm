@@ -11,8 +11,9 @@
 // Deprecated Jetty SIMD interfaces, kept for source compatibility of 9.2.0-era code. The
 // implementation now lives in asccomm_work_queue.h (namespace asc): the PascalCase structs below are
 // field-for-field mirrors of their snake_case replacements, and the deprecated HcommJetty class
-// wraps an asc::asccomm_work_queue instance and forwards every call. All symbols are removed after
-// 2027/12/31; new code must use asccomm_work_queue.h directly.
+// drives an asc::asccomm_work_queue_impl instance directly (the public wrapper no longer exposes
+// advance_sq) and forwards every call. All symbols are removed after 2027/12/31; new code must use
+// asccomm_work_queue.h directly.
 
 #ifndef INCLUDE_LEGACY_JETTY_HCOMM_JETTY_H
 #define INCLUDE_LEGACY_JETTY_HCOMM_JETTY_H
@@ -111,9 +112,9 @@ static_assert(
 
 /*!
  * @class HcommJetty
- * @brief Deprecated PascalCase Jetty SIMD interface. Wraps an asc::asccomm_work_queue instance and
- *        forwards every call; removed after 2027/12/31. New code must use asccomm_work_queue.h
- *        (namespace asc) directly.
+ * @brief Deprecated PascalCase Jetty SIMD interface. Drives an asc::asccomm_work_queue_impl
+ *        instance directly and forwards every call; removed after 2027/12/31. New code must use
+ *        asccomm_work_queue.h (namespace asc) directly.
  * @note HcommJetty requires CANN 9.2.0 or later. CANN 9.2.0 beta releases are not supported.
  */
 class ASC_DEPRECATED(9.3.0, "2027/12/31", asccomm_work_queue) HcommJetty {
@@ -139,8 +140,9 @@ public:
     template <int64_t timeoutCycles, bool doCommit = true>
     __aicore__ inline int32_t Write(const HcommPeer& peer, GM_ADDR dstAddr, GM_ADDR srcAddr, uint64_t numBytes)
     {
-        return impl.template write_nbi<timeoutCycles, doCommit>(
-            reinterpret_cast<const asc::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>&>(peer), dstAddr, srcAddr, numBytes);
+        return impl.template post_write<timeoutCycles, false, doCommit>(
+            reinterpret_cast<const asc::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>&>(peer), dstAddr, srcAddr, numBytes,
+            nullptr, 0U, asc::detail::num_write_wqebbs);
     }
 
     /*!
@@ -149,8 +151,9 @@ public:
     template <int64_t timeoutCycles, typename T, bool doCommit = true>
     __aicore__ inline int32_t WriteValue(const HcommPeer& peer, GM_ADDR dstAddr, T value)
     {
-        return impl.template write_value_nbi<timeoutCycles, T, doCommit>(
-            reinterpret_cast<const asc::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>&>(peer), dstAddr, value);
+        return impl.template post_write_value<timeoutCycles, T, doCommit>(
+            reinterpret_cast<const asc::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>&>(peer), dstAddr, value,
+            asc::detail::num_write_wqebbs);
     }
 
     /*!
@@ -161,9 +164,9 @@ public:
         const HcommPeer& peer, GM_ADDR dstAddr, GM_ADDR srcAddr, uint64_t numBytes, GM_ADDR notifyAddr,
         uint64_t notifyValue)
     {
-        return impl.template write_with_notify_nbi<timeoutCycles>(
+        return impl.template post_write<timeoutCycles, true, true>(
             reinterpret_cast<const asc::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>&>(peer), dstAddr, srcAddr, numBytes,
-            notifyAddr, notifyValue);
+            notifyAddr, notifyValue, asc::detail::num_write_with_notify_wqebbs);
     }
 
     /*!
@@ -186,7 +189,7 @@ public:
     }
 
 private:
-    asc::asccomm_work_queue<asc::COMM_PROTOCOL_UB_CTP> impl;
+    asc::asccomm_work_queue_impl<asc::COMM_PROTOCOL_UB_CTP> impl;
 };
 
 } // namespace AscendC

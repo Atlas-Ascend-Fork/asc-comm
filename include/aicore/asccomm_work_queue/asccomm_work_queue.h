@@ -11,11 +11,9 @@
 /*!
  * \file asccomm_work_queue.h
  * \brief Low-level AIV work-queue primitives for point-to-point writes.
- * \note asccomm_peer and asccomm_work_queue require CANN 9.2.0 or later.
- *       CANN 9.2.0 beta releases are not supported. SIMT Jetty requires CANN 9.3.0 or later.
  */
-#ifndef INCLUDE_COMM_API_AICORE_JETTY_ASCCOMM_WORK_QUEUE_H
-#define INCLUDE_COMM_API_AICORE_JETTY_ASCCOMM_WORK_QUEUE_H
+#ifndef INCLUDE_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_ASCCOMM_WORK_QUEUE_H
+#define INCLUDE_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_ASCCOMM_WORK_QUEUE_H
 
 #include <cstddef>
 
@@ -25,7 +23,7 @@
 namespace asc {
 
 // Protocol-specific peer metadata. The primary templates are intentionally undefined so an
-// unsupported protocol fails at compile time. UB_CTP currently describes the remote Jetty peer.
+// unsupported protocol fails at compile time. UB_CTP currently describes the remote peer.
 template <CommProtocol comm_protocol>
 struct asccomm_peer_entity;
 
@@ -88,11 +86,11 @@ struct asccomm_peer<COMM_PROTOCOL_UB_CTP> {
     bool valid = false;
 
     /*!
-     * @brief Resolve the remote jetty metadata of a peer into user-allocated UB memory.
+     * @brief Resolve the remote peer metadata of a channel into user-allocated UB memory.
      * @param [out] entity: The user-allocated 48-byte UB_CTP peer descriptor in UB.
      * @param [in] channels: The device-side channel table published by the host.
      * @param [in] channel_idx: The index of the channel in the table.
-     * @note Must be called after the jetty is initialized; violations trap in debug builds.
+     * @note Must be called after the channel is initialized; violations trap in debug builds.
      */
     __aicore__ inline asccomm_peer(__ubuf__ peer_entity* entity, GM_ADDR channels, uint32_t channel_idx);
 };
@@ -122,7 +120,7 @@ public:
      * @brief Bind a work queue to user-allocated UB bookkeeping and WQE staging buffers.
      * @param [out] wq_buff: The user-allocated 80-byte work-queue descriptor in UB.
      * @param [out] wqe_buff: The user-allocated WQE staging buffer in UB, at least 128 bytes.
-     * @param [in] channels: The device-side jetty table published by the host.
+     * @param [in] channels: The device-side work queue table published by the host.
      * @param [in] channel_idx: The index of the channel in the table.
      * @note Must be called after the work queue is initialized; violations trap in debug builds.
      */
@@ -184,14 +182,6 @@ public:
     __aicore__ inline int32_t drain();
 
     /*!
-     * @brief Advance the SQ head by num_wqebbs and publish it to the device-side head address.
-     * @param [in] num_wqebbs: The number of WQEBBs to advance.
-     * @note The built-in write path synchronizes the WQE data to device memory before advancing;
-     *       external callers must ensure their WQE writes are visible before calling this.
-     */
-    __aicore__ inline void advance_sq(uint32_t num_wqebbs);
-
-    /*!
      * @brief Ring the SQ doorbell to publish all SQ entries enqueued so far.
      * @note Supports the scenario where SIMT composes WQEs while SIMD rings the doorbell: the SIMT
      *       side must complete its WQE writes before the SIMD side rings the doorbell, since the
@@ -213,4 +203,4 @@ private:
 #undef ASCCOMM_UNDEF_INCLUDE_INTERNAL_HEADERS_ASCCOMM_WORK_QUEUE_H
 #endif
 
-#endif // INCLUDE_COMM_API_AICORE_JETTY_ASCCOMM_WORK_QUEUE_H
+#endif // INCLUDE_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_ASCCOMM_WORK_QUEUE_H

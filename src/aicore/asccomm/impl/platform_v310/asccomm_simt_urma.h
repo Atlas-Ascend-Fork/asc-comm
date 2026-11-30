@@ -1058,8 +1058,8 @@ __simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::post_wqe(
     if (!initialized) {
         return ASCCOMM_FAILED;
     }
-    // asccomm_urma_sge_ctx::len is 32-bit.
-    if (desc.target_len > 0xFFFFFFFFULL) {
+    // asccomm_urma_sge_ctx::len is 32-bit; URMA transfers cap at 256MB.
+    if (desc.target_len > ASCCOMM_URMA_MAX_TRANSFER_BYTES) {
         return ASCCOMM_FAILED;
     }
 
