@@ -13,6 +13,10 @@
 
 #include "ccu/experimental/ccu_runtime.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef struct ccu_image_descriptor_t {
     const char* target;
     const uint8_t* ccuobj;
@@ -24,6 +28,46 @@ typedef struct ccu_kernel_descriptor_t {
     uint32_t communicator_size;
     const uint32_t* kernel_indices;
     uint32_t task_arg_count;
+    /* Occupies padding in the legacy 32-byte descriptor. */
+    uint32_t descriptor_flags;
+    const struct ccu_jit_plan_entry_t* jit_plans;
+    uint32_t jit_plan_count;
+    uint32_t reserved;
 } ccu_kernel_descriptor_t;
+
+enum { CCU_KERNEL_DESCRIPTOR_FLAG_JIT_PLAN = 1u };
+
+typedef struct ccu_jit_plan_entry_t {
+    uint32_t kernel_index;
+    uint32_t plan_size;
+    const uint8_t* plan;
+} ccu_jit_plan_entry_t;
+
+typedef struct ccu_external_arg_t {
+    uint32_t kind;
+    uint32_t count;
+    void* set;
+    uint64_t reserved[2];
+} ccu_external_arg_t;
+
+/* Parsed internally from the Host ELF JITPLAN; never passed by the Host wrapper. */
+typedef struct ccu_jit_action_t {
+    uint32_t kernel_index;
+    uint32_t source_instruction;
+    uint32_t constant_instruction;
+    uint32_t target_instruction;
+    uint32_t argument_index;
+    uint16_t sqe_argument_id;
+    uint16_t reserved;
+    uint64_t expected_constant;
+} ccu_jit_action_t;
+
+#ifdef __cplusplus
+static_assert(sizeof(ccu_jit_action_t) == 32, "ccu_jit_action_t ABI layout changed");
+#endif
+
+#ifdef __cplusplus
+} /* extern "C" */
+#endif
 
 #endif /* CCU_RUNTIME_ABI_H */

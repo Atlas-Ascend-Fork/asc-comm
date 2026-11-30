@@ -41,6 +41,7 @@
 // The reader owns .ccuobj parsing; the adapter consumes its validated result.
 #include "detail/ccuobj_reader.h"
 #include "detail/ccu_resource_encoding.h"
+#include "detail/jit_patch.h"
 #include "ccu_runtime_external.h"
 
 // ACL
@@ -1529,7 +1530,8 @@ static void logOverrideSuccess(const CcuobjParsed& parsed, const ResBase& resBas
 static CcuAotError overrideKernelInstructions(
     CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed,
     const ExternalRelocCtx::ResolvedArg* externalArgs = nullptr, uint32_t externalArgCount = 0,
-    CcuAotResourceBase* recordedBase = nullptr)
+    CcuAotResourceBase* recordedBase = nullptr, const ccu_jit_action_t* jitActions = nullptr,
+    uint32_t jitActionCount = 0, const uint64_t* taskArgs = nullptr, uint32_t taskArgCount = 0)
 {
     ResBase resBase;
     if (!initializeOverrideResBase(ctx, rank, parsed, recordedBase, resBase))
@@ -1543,11 +1545,21 @@ static CcuAotError overrideKernelInstructions(
         return CCU_AOT_E_REGISTER;
 
     std::vector<uint8_t> instrBytes = copyInstructions(parsed);
-    if (!parsed.relocs.empty()) {
-        if (!applyRelocPhases(ctx, rank, parsed, externalArgs, externalArgCount, resBase, instrBytes))
+    CcuobjParsed relocatedParsed = parsed;
+    // 先用本次 launch 的 SQE 参数特化私有指令副本，再执行 relocation。补丁器也会删除改写后已不存在的操作数 relocation。
+    if (jitActionCount != 0 && !ccu::runtime::detail::applyJitAddConstantActions(
+                                   instrBytes, parsed.kernelIndex, jitActions, jitActionCount, taskArgs, taskArgCount,
+                                   relocatedParsed.relocs)) {
+        CCU_AOT_LOGE("rank=%u kernel[%u] JIT action validation failed\n", rank, parsed.kernelIndex);
+        return CCU_AOT_E_PARAM;
+    }
+    // 资源和外部地址 relocation 必须作用于最终指令布局。两步都成功后，下面才会申请指令空间并提交代码。
+    if (!relocatedParsed.relocs.empty()) {
+        if (!applyRelocPhases(ctx, rank, relocatedParsed, externalArgs, externalArgCount, resBase, instrBytes))
             return CCU_AOT_E_REGISTER;
         CCU_AOT_LOGI(
-            "rank=%u kernel[%u] reloc: table-driven (%zu entries)\n", rank, parsed.kernelIndex, parsed.relocs.size());
+            "rank=%u kernel[%u] reloc: table-driven (%zu entries)\n", rank, parsed.kernelIndex,
+            relocatedParsed.relocs.size());
     } else {
         CCU_AOT_LOGI("rank=%u kernel[%u] reloc: no relocation entries\n", rank, parsed.kernelIndex);
     }
@@ -1562,7 +1574,8 @@ static CcuAotError overrideKernelInstructions(
 static CcuAotError overrideOneKernel(
     CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed, CcuKernelHandle handle,
     const ExternalRelocCtx::ResolvedArg* externalArgs = nullptr, uint32_t externalArgCount = 0,
-    CcuAotResourceBase* recordedBase = nullptr)
+    CcuAotResourceBase* recordedBase = nullptr, const ccu_jit_action_t* jitActions = nullptr,
+    uint32_t jitActionCount = 0, const uint64_t* taskArgs = nullptr, uint32_t taskArgCount = 0)
 {
     // The normal HComm POD path already owns the callback-created kernel
     // repository.  Relocation and instruction loading are local AOT work and
@@ -1570,7 +1583,9 @@ static CcuAotError overrideOneKernel(
     // instruction-info cache.  Keep the handle in the AOT record, and use the
     // The saved resource record and POD callbacks are the only cross-SO state here.
     (void)handle;
-    return overrideKernelInstructions(ctx, rank, parsed, externalArgs, externalArgCount, recordedBase);
+    return overrideKernelInstructions(
+        ctx, rank, parsed, externalArgs, externalArgCount, recordedBase, jitActions, jitActionCount, taskArgs,
+        taskArgCount);
 }
 
 static bool validRecordedResourceBase(
@@ -1898,7 +1913,8 @@ static void logRegisteredKernel(
 
 static void registerRankKernel(
     CcuAotContext* ctx, uint32_t rank, uint32_t newKernelId, CcuAotKernelState::RegisteredKernel& kernel,
-    CcuAotKernelState::RegisteredKernel::RankKernelRecord& rankRecord, CcuAotError& status)
+    CcuAotKernelState::RegisteredKernel::RankKernelRecord& rankRecord, CcuAotError& status,
+    const ccu_jit_action_t* jitActions, uint32_t jitActionCount, const uint64_t* taskArgs, uint32_t taskArgCount)
 {
     aclrtSetDevice(ctx->devices[rank]);
     rankRecord.handle = static_cast<CcuKernelHandle>(newKernelId + 1);
@@ -1924,7 +1940,9 @@ static void registerRankKernel(
     }
     rankRecord.resources.base = materializedBase;
 
-    status = overrideOneKernel(ctx, rank, kernel.parsed, rankRecord.handle, nullptr, 0, &rankRecord.resources.base);
+    status = overrideOneKernel(
+        ctx, rank, kernel.parsed, rankRecord.handle, nullptr, 0, &rankRecord.resources.base, jitActions, jitActionCount,
+        taskArgs, taskArgCount);
     if (status != CCU_AOT_SUCCESS) {
         CCU_AOT_LOGE(
             "rank=%u kernel[%u] AOT registration "
@@ -1948,14 +1966,17 @@ static void registerRankKernel(
 static CcuAotError rollbackRegisteredKernel(CcuAotContext* ctx, uint32_t kernelId);
 
 static CcuAotError registerRanksInParallel(
-    CcuAotContext* ctx, uint32_t newKernelId, CcuAotKernelState::RegisteredKernel& kernel)
+    CcuAotContext* ctx, uint32_t newKernelId, CcuAotKernelState::RegisteredKernel& kernel,
+    const ccu_jit_action_t* jitActions, uint32_t jitActionCount, const uint64_t* taskArgs, uint32_t taskArgCount)
 {
     std::vector<CcuAotError> statuses(ctx->ndev, CCU_AOT_SUCCESS);
     std::vector<std::thread> threads;
     CCU_AOT_LOGI("AOT registration stage=materialize-launch-record begin ranks=%u\n", ctx->ndev);
     for (uint32_t rank = 0; rank < ctx->ndev; ++rank) {
         threads.emplace_back([&, rank]() {
-            registerRankKernel(ctx, rank, newKernelId, kernel, kernel.rankRecords[rank], statuses[rank]);
+            registerRankKernel(
+                ctx, rank, newKernelId, kernel, kernel.rankRecords[rank], statuses[rank], jitActions, jitActionCount,
+                taskArgs, taskArgCount);
         });
     }
     for (auto& thread : threads)
@@ -1981,13 +2002,16 @@ static CcuAotError rollbackRegisteredKernel(CcuAotContext* ctx, uint32_t kernelI
     return releaseRc;
 }
 
-CcuAotError ccu_aot_register_kernel_with_external(
+CcuAotError ccu_aot_register_kernel_with_jit(
     CcuAotContext* ctx, const void* ccuobj, size_t size, uint32_t kernelIndex, const CcuAotExternalArg* externalArgs,
-    uint32_t externalArgCount, uint32_t* kernelId)
+    uint32_t externalArgCount, const uint64_t* taskArgs, uint32_t taskArgCount, const ccu_jit_action_t* jitActions,
+    uint32_t jitActionCount, uint32_t* kernelId)
 {
     if (!ctx || !ccuobj || size == 0)
         return CCU_AOT_E_PARAM;
     if (externalArgCount != 0 && !externalArgs)
+        return CCU_AOT_E_PARAM;
+    if (jitActionCount != 0 && (!jitActions || !taskArgs))
         return CCU_AOT_E_PARAM;
     if (!validExternalRegistrationArgs(externalArgs, externalArgCount))
         return CCU_AOT_E_PARAM;
@@ -1999,6 +2023,12 @@ CcuAotError ccu_aot_register_kernel_with_external(
     std::vector<CcuobjParsed> parsedKernels;
     if (!parseRegisteredKernelBlob(ccuobj, size, kernelIndex, entry, parsedKernels))
         return kernelIndex >= parsedKernels.size() ? CCU_AOT_E_PARAM : CCU_AOT_E_REGISTER;
+    if (jitActionCount != 0 && taskArgCount != entry.parsed.taskArgCount)
+        return CCU_AOT_E_PARAM;
+    for (uint32_t index = 0; index < jitActionCount; ++index) {
+        if (jitActions[index].kernel_index != kernelIndex)
+            return CCU_AOT_E_PARAM;
+    }
     if (!registrationSupportsExternalArgs(externalArgCount))
         return CCU_AOT_E_REGISTER;
     if (!registrationHasRequiredChannels(ctx, entry.parsed))
@@ -2009,7 +2039,8 @@ CcuAotError ccu_aot_register_kernel_with_external(
     auto& kernel = ctx->kernelState->registeredKernels.back();
     logRegisteredKernel(parsedKernels, newKernelId, kernel);
 
-    const CcuAotError status = registerRanksInParallel(ctx, newKernelId, kernel);
+    const CcuAotError status =
+        registerRanksInParallel(ctx, newKernelId, kernel, jitActions, jitActionCount, taskArgs, taskArgCount);
     if (status != CCU_AOT_SUCCESS)
         return status;
 
@@ -2021,6 +2052,14 @@ CcuAotError ccu_aot_register_kernel_with_external(
         *kernelId = newKernelId;
     CCU_AOT_LOGI("register kernelId=%u OK (live=%zu)\n", newKernelId, ctx->kernelState->registeredKernels.size());
     return CCU_AOT_SUCCESS;
+}
+
+CcuAotError ccu_aot_register_kernel_with_external(
+    CcuAotContext* ctx, const void* ccuobj, size_t size, uint32_t kernelIndex, const CcuAotExternalArg* externalArgs,
+    uint32_t externalArgCount, uint32_t* kernelId)
+{
+    return ccu_aot_register_kernel_with_jit(
+        ctx, ccuobj, size, kernelIndex, externalArgs, externalArgCount, nullptr, 0, nullptr, 0, kernelId);
 }
 
 CcuAotError ccu_aot_unregister_kernel(CcuAotContext* ctx, uint32_t kernelId)

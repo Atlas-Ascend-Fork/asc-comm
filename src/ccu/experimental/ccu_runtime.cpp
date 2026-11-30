@@ -9,6 +9,7 @@
  */
 
 #include "detail/ccuobj_reader.h"
+#include "detail/jit_plan.h"
 #include "ccu_runtime_backend.h"
 #include "ccu_runtime_external.h"
 
@@ -35,13 +36,6 @@ struct ccu_external_event_set;
 struct ccu_external_xn_set;
 using ccu_external_event_set_t = ccu_external_event_set;
 using ccu_external_xn_set_t = ccu_external_xn_set;
-
-struct ccu_external_arg_t {
-    uint32_t kind;
-    uint32_t count;
-    void* set;
-    uint64_t reserved[2];
-};
 
 namespace {
 
@@ -89,6 +83,7 @@ struct OwnedDescriptor {
     ccu_image_descriptor_t image{};
     ccu_kernel_descriptor_t descriptor{};
     uint32_t selectedKernelIndex = 0;
+    uint32_t selectedInstructionCount = 0;
     std::string target;
     std::vector<uint8_t> blob;
     std::vector<uint32_t> kernelIndices;
@@ -160,6 +155,35 @@ ccu_status_t validateRanks(const ccu_kernel_descriptor_t* source, uint32_t conte
     return CCU_STATUS_SUCCESS;
 }
 
+ccu_status_t validateJitPlanTable(const ccu_kernel_descriptor_t* source, const ValidatedDescriptor& validated)
+{
+    if (source->descriptor_flags == 0)
+        return CCU_STATUS_SUCCESS;
+    if (source->descriptor_flags != CCU_KERNEL_DESCRIPTOR_FLAG_JIT_PLAN || source->reserved != 0 ||
+        source->jit_plan_count > source->communicator_size || (source->jit_plan_count != 0 && !source->jit_plans))
+        return invalidObject("jit-plan-table-header");
+    for (uint32_t index = 0; index < source->jit_plan_count; ++index) {
+        const ccu_jit_plan_entry_t& entry = source->jit_plans[index];
+        if (!entry.plan || entry.plan_size < ccu::experimental::detail::kJitPlanHeaderSize ||
+            entry.kernel_index >= validated.parsed.kernels.size())
+            return invalidObject("jit-plan-table-entry");
+        bool belongsToDescriptor = false;
+        for (uint32_t rank = 0; rank < source->communicator_size; ++rank) {
+            if (source->kernel_indices[rank] == entry.kernel_index) {
+                belongsToDescriptor = true;
+                break;
+            }
+        }
+        if (!belongsToDescriptor)
+            return invalidObject("jit-plan-kernel-not-in-descriptor");
+        for (uint32_t prior = 0; prior < index; ++prior) {
+            if (source->jit_plans[prior].kernel_index == entry.kernel_index)
+                return invalidObject("jit-plan-table-duplicate-kernel");
+        }
+    }
+    return CCU_STATUS_SUCCESS;
+}
+
 void copyOwnedArrays(
     OwnedDescriptor& result, const ccu_kernel_descriptor_t* source, const ccu_image_descriptor_t& image,
     uint32_t selectedKernelIndex)
@@ -168,7 +192,16 @@ void copyOwnedArrays(
     result.target = image.target;
     result.image = image;
     result.image.ccuobj_size = result.blob.size();
-    result.descriptor = *source;
+    result.descriptor.image = source->image;
+    result.descriptor.communicator_size = source->communicator_size;
+    result.descriptor.kernel_indices = source->kernel_indices;
+    result.descriptor.task_arg_count = source->task_arg_count;
+    result.descriptor.descriptor_flags = source->descriptor_flags;
+    if (source->descriptor_flags == CCU_KERNEL_DESCRIPTOR_FLAG_JIT_PLAN) {
+        result.descriptor.jit_plans = source->jit_plans;
+        result.descriptor.jit_plan_count = source->jit_plan_count;
+        result.descriptor.reserved = source->reserved;
+    }
 
     result.kernelIndices.assign(source->kernel_indices, source->kernel_indices + source->communicator_size);
     result.selectedKernelIndex = selectedKernelIndex;
@@ -181,6 +214,7 @@ ccu_status_t makeOwnedDescriptor(
     try {
         auto result = std::make_unique<OwnedDescriptor>();
         copyOwnedArrays(*result, source, image, validated.selectedKernelIndex);
+        result->selectedInstructionCount = validated.parsed.kernels[validated.selectedKernelIndex].instrCount;
         result->finalizePointers();
         owned = std::move(result);
     } catch (const std::bad_alloc&) {
@@ -211,6 +245,9 @@ ccu_status_t copyAndValidateDescriptorImpl(
     if (status != CCU_STATUS_SUCCESS)
         return status;
     status = validateRanks(source, contextRank, validated);
+    if (status != CCU_STATUS_SUCCESS)
+        return status;
+    status = validateJitPlanTable(source, validated);
     if (status != CCU_STATUS_SUCCESS)
         return status;
     return makeOwnedDescriptor(source, image, validated, owned);
@@ -637,6 +674,25 @@ ccu_status_t ccu_compiler_submit_with_schedule(
             return status;
         if (argumentCount != owned->descriptor.task_arg_count)
             return CCU_STATUS_SCHEMA_MISMATCH;
+        std::vector<ccu_jit_action_t> descriptorActions;
+        if (owned->descriptor.jit_plan_count != 0) {
+            // Host ELF descriptor 为各个编译 kernel 保存计划表；先按本次 launch 选中的 kernel 找到对应计划，
+            // 再把动作交给负责注册 kernel 的 backend。
+            const ccu_jit_plan_entry_t* selectedPlan = nullptr;
+            for (uint32_t index = 0; index < owned->descriptor.jit_plan_count; ++index) {
+                const ccu_jit_plan_entry_t& candidate = owned->descriptor.jit_plans[index];
+                if (candidate.kernel_index == owned->selectedKernelIndex) {
+                    selectedPlan = &candidate;
+                    break;
+                }
+            }
+            if (!selectedPlan || !ccu::experimental::detail::parseJitPlan(
+                                     *selectedPlan, argumentCount, owned->selectedInstructionCount, descriptorActions))
+                return invalidObject("jit-plan-parse");
+        }
+        // descriptorActions 必须存活到 backend->launch 返回，因为 backend 注册 kernel 时会同步读取这个视图。
+        const ccu_jit_action_t* jitActions = descriptorActions.empty() ? nullptr : descriptorActions.data();
+        const uint32_t jitActionCount = static_cast<uint32_t>(descriptorActions.size());
         std::vector<rt::BackendExternalArg> backendExternalArguments;
         status = buildBackendExternalArgs(context, externalArguments, externalArgumentCount, backendExternalArguments);
         if (status != CCU_STATUS_SUCCESS)
@@ -652,7 +708,8 @@ ccu_status_t ccu_compiler_submit_with_schedule(
         status = normalizeStatus(context->backend->launch(
             context->backendContext, &kernel->owned->descriptor, kernel->owned->selectedKernelIndex, stream, schd,
             arguments, argumentCount, backendExternalArguments.empty() ? nullptr : backendExternalArguments.data(),
-            static_cast<uint32_t>(backendExternalArguments.size()), &launch->backendLaunch));
+            static_cast<uint32_t>(backendExternalArguments.size()), jitActions, jitActionCount,
+            &launch->backendLaunch));
         if (!launch->backendLaunch) {
             return status == CCU_STATUS_SUCCESS ? CCU_STATUS_RUNTIME_ERROR : status;
         }

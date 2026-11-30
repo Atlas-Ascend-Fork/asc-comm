@@ -67,7 +67,8 @@ public:
     virtual ccu_status_t launch(
         void* context, const ccu_kernel_descriptor_t* descriptor, uint32_t kernelIndex, void* stream, HcomCcuSchd schd,
         const uint64_t* arguments, uint32_t argumentCount, const BackendExternalArg* externalArguments,
-        uint32_t externalArgumentCount, void** launch) noexcept = 0;
+        uint32_t externalArgumentCount, const ccu_jit_action_t* jitActions, uint32_t jitActionCount,
+        void** launch) noexcept = 0;
     virtual BackendSyncResult synchronize(void* launch, uint64_t syncTimeoutMs, uint64_t abortTimeoutMs) noexcept = 0;
     virtual ccu_status_t launchDestroy(void* launch) noexcept = 0;
 };

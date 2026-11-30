@@ -30,15 +30,16 @@ Host与kernel可以写在一个C++源文件中，也可以分别写在Host源文
 | 输入和命令 | 结果 |
 | --- | --- |
 | `ccuc source.cc -o app` | 编译单文件中的Host和kernel，生成可执行文件 |
-| `ccuc -c kernel.cc -o kernel.o` | 生成包含CCU kernel的对象文件 |
+| `ccuc --ccu-only -c kernel.cc -o kernel.o` | 生成包含CCU kernel及Host链接元数据的对象文件 |
 | `ccuc host.cc kernel.o -o app` | 将Host与kernel对象组合，生成可执行文件 |
 
 ## 编译CCU kernel
 
-单独编译kernel源文件：
+分文件编译时，kernel源文件单独生成CCU对象。请使用`--ccu-only`，这样对象中会包含Host合并和
+launch所需的kernel元数据：
 
 ```bash
-ccuc -std=c++17 -c kernel.cc -o kernel.o
+ccuc --ccu-only -std=c++17 -c kernel.cc -o kernel.o
 ```
 
 `ccuc`支持混合Host/CCU源文件，也可以显式选择编译侧：
@@ -63,20 +64,15 @@ allgather_host.cc
 allgather_kernel.cc
 ```
 
-先编译kernel，再由`ccuc`编译Host并链接。下面的命令在包含样例源文件的目录执行：
+Host源文件声明kernel并直接使用`<<<...>>>`调用。先用`--ccu-only`编译kernel，再由`ccuc`
+编译Host并链接：
 
 ```bash
-ccuc -std=c++17 -c allgather_kernel.cc -o allgather_kernel.o
+ccuc --ccu-only -std=c++17 -c allgather_kernel.cc -o allgather_kernel.o
 ccuc -std=c++17 allgather_host.cc allgather_kernel.o -o allgather
 ```
 
-也可以让`ccuc`在一条命令中处理两个源文件；编译器先编译kernel，再处理Host和链接：
-
-```bash
-ccuc -std=c++17 allgather_host.cc allgather_kernel.cc -o allgather
-```
-
-上述命令由`ccuc`查找已安装CANN包中的头文件和链接库；输入若还依赖其他库，可用
+`ccuc`会查找已安装CANN包中的头文件和链接库；输入若还依赖其他库，可用
 `-I`、`-L`和`-l`补充路径或库。`-c`只生成对象文件，不生成可执行文件。
 
 常用选项如下；具体支持情况以当前安装包的`ccuc --help`为准。

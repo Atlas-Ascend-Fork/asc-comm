@@ -179,12 +179,14 @@ ccu_status_t convertExternalArguments(
 
 ccu_status_t registerKernel(
     HcommContext* context, const ccu_kernel_descriptor_t* descriptor, uint32_t kernelIndex,
-    const std::vector<CcuAotExternalArg>& externalArguments, uint32_t& kernelId)
+    const std::vector<CcuAotExternalArg>& externalArguments, const std::vector<uint64_t>& taskArguments,
+    const std::vector<ccu_jit_action_t>& jitActions, uint32_t& kernelId)
 {
-    CcuAotError error = ccu_aot_register_kernel_with_external(
+    CcuAotError error = ccu_aot_register_kernel_with_jit(
         context->runtime, descriptor->image->ccuobj, descriptor->image->ccuobj_size, kernelIndex,
         externalArguments.empty() ? nullptr : externalArguments.data(), static_cast<uint32_t>(externalArguments.size()),
-        &kernelId);
+        taskArguments.empty() ? nullptr : taskArguments.data(), static_cast<uint32_t>(taskArguments.size()),
+        jitActions.empty() ? nullptr : jitActions.data(), static_cast<uint32_t>(jitActions.size()), &kernelId);
     return mapCoreError(error);
 }
 
@@ -277,7 +279,8 @@ public:
     ccu_status_t launch(
         void* context, const ccu_kernel_descriptor_t* descriptor, uint32_t kernelIndex, void* stream, HcomCcuSchd schd,
         const uint64_t* arguments, uint32_t argumentCount, const BackendExternalArg* externalArguments,
-        uint32_t externalArgumentCount, void** launchHandle) noexcept override
+        uint32_t externalArgumentCount, const ccu_jit_action_t* jitActions, uint32_t jitActionCount,
+        void** launchHandle) noexcept override
     {
         auto* hcommContext = static_cast<HcommContext*>(context);
         const ccu_status_t argumentStatus = validateLaunchArguments(
@@ -309,6 +312,14 @@ public:
             auto created = std::make_unique<HcommLaunch>();
             created->context = hcommContext;
             const std::vector<uint64_t> taskArguments = collectTaskArguments(arguments, argumentCount);
+            std::vector<ccu_jit_action_t> selectedJitActions;
+            // 一个 descriptor 可能包含多个 kernel 的计划；这里只传递本次 launch 所选 kernel 的动作。
+            for (uint32_t index = 0; index < jitActionCount; ++index)
+                if (jitActions[index].kernel_index == kernelIndex)
+                    selectedJitActions.push_back(jitActions[index]);
+            // 命中缓存会复用已经注册的指令，不能再把另一次 launch 的 JIT 参数应用到这份指令上。
+            if (!selectedJitActions.empty() && schd.cacheTag != 0)
+                return CCU_STATUS_INVALID_ARGUMENT;
             std::vector<CcuAotExternalArg> externalAotArguments;
             const ccu_status_t externalStatus =
                 convertExternalArguments(hcommContext, externalArguments, externalArgumentCount, externalAotArguments);
@@ -327,8 +338,9 @@ public:
                 created->kernelId = entry.kernelId;
                 created->cachedKernel = true;
             } else {
-                const ccu_status_t registerStatus =
-                    registerKernel(hcommContext, descriptor, kernelIndex, externalAotArguments, created->kernelId);
+                const ccu_status_t registerStatus = registerKernel(
+                    hcommContext, descriptor, kernelIndex, externalAotArguments, taskArguments, selectedJitActions,
+                    created->kernelId);
                 if (registerStatus != CCU_STATUS_SUCCESS)
                     return registerStatus;
                 if (schd.cacheTag != 0) {

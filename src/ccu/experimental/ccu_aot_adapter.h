@@ -31,6 +31,7 @@
 #include <stddef.h>
 
 #include "ccu/experimental/ccu_runtime.h"
+#include "ccu_runtime_abi.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -93,6 +94,13 @@ CcuAotError ccu_aot_bind_instance(CcuAotContext* ctx, uint32_t rank, uint64_t in
 CcuAotError ccu_aot_register_kernel_with_external(
     CcuAotContext* ctx, const void* ccuobj, size_t size, uint32_t kernelIndex, const CcuAotExternalArg* externalArgs,
     uint32_t externalArgCount, uint32_t* kernelId);
+
+/** Register one kernel and apply launch-specific JIT actions before instruction
+ * relocation and loading. Actions and taskArgs are borrowed only for this call. */
+CcuAotError ccu_aot_register_kernel_with_jit(
+    CcuAotContext* ctx, const void* ccuobj, size_t size, uint32_t kernelIndex, const CcuAotExternalArg* externalArgs,
+    uint32_t externalArgCount, const uint64_t* taskArgs, uint32_t taskArgCount, const ccu_jit_action_t* jitActions,
+    uint32_t jitActionCount, uint32_t* kernelId);
 
 /** Unregister one terminal kernel and release its instruction/resource lease. */
 CcuAotError ccu_aot_unregister_kernel(CcuAotContext* ctx, uint32_t kernelId);
