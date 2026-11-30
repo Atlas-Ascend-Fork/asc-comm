@@ -21,8 +21,16 @@ static ge::graphStatus AllGatherCustomTilingFunc(gert::TilingContext* context)
     if (CheckPerfTensor(context) != ge::GRAPH_SUCCESS) {
         return ge::GRAPH_FAILED;
     }
-    const char* group = context->GetAttrs()->GetAttrPointer<char>(0);
-    const int rank_size = *context->GetAttrs()->GetAttrPointer<int>(1);
+    const auto* attrs = context->GetAttrs();
+    if (attrs == nullptr) {
+        return ge::GRAPH_FAILED;
+    }
+    const char* group = attrs->GetAttrPointer<char>(0);
+    const auto* rank_size_attr = attrs->GetAttrPointer<int64_t>(1);
+    if (rank_size_attr == nullptr) {
+        return ge::GRAPH_FAILED;
+    }
+    const int64_t rank_size = *rank_size_attr;
     if (group == nullptr || rank_size <= 0) {
         return ge::GRAPH_FAILED;
     }
@@ -58,9 +66,26 @@ namespace ge {
 
 static graphStatus InferShape(gert::InferShapeContext* context)
 {
+    if (context == nullptr) {
+        return GRAPH_FAILED;
+    }
     const auto* input = context->GetInputShape(0);
-    const int rank_size = *context->GetAttrs()->GetAttrPointer<int>(1);
+    const auto* attrs = context->GetAttrs();
+    if (attrs == nullptr) {
+        return ge::GRAPH_FAILED;
+    }
+    const auto* rank_size_attr = attrs->GetAttrPointer<int64_t>(1);
+    if (rank_size_attr == nullptr) {
+        return ge::GRAPH_FAILED;
+    }
+    const int64_t rank_size = *rank_size_attr;
     auto* output = context->GetOutputShape(0);
+    if (input == nullptr || output == nullptr || input->GetDimNum() != 2) {
+        return GRAPH_FAILED;
+    }
+    if (rank_size <= 0 || input->GetDim(0) > INT64_MAX / rank_size) {
+        return GRAPH_FAILED;
+    }
     output->SetDimNum(0);
     output->AppendDim(input->GetDim(0) < 0 ? input->GetDim(0) : input->GetDim(0) * rank_size);
     output->AppendDim(input->GetDim(1));

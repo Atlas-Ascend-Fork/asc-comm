@@ -27,11 +27,23 @@ static ge::graphStatus AllToAllVCustomTilingFunc(gert::TilingContext* context)
     if (CheckPerfTensor(context) != ge::GRAPH_SUCCESS) {
         return ge::GRAPH_FAILED;
     }
-    const char* group = context->GetAttrs()->GetAttrPointer<char>(0);
-    const int step_size = *context->GetAttrs()->GetAttrPointer<int>(1);
-    const int rank_size = *context->GetAttrs()->GetAttrPointer<int>(2);
-    const bool sqrt1_flag = *context->GetAttrs()->GetAttrPointer<bool>(4);
-    const bool sqrt2_flag = *context->GetAttrs()->GetAttrPointer<bool>(5);
+    const auto* attrs = context->GetAttrs();
+    if (attrs == nullptr) {
+        return ge::GRAPH_FAILED;
+    }
+    const char* group = attrs->GetAttrPointer<char>(0);
+    const auto* step_size_attr = attrs->GetAttrPointer<int64_t>(1);
+    const auto* rank_size_attr = attrs->GetAttrPointer<int64_t>(2);
+    const auto* sqrt1_flag_attr = attrs->GetAttrPointer<bool>(4);
+    const auto* sqrt2_flag_attr = attrs->GetAttrPointer<bool>(5);
+    if (step_size_attr == nullptr || rank_size_attr == nullptr || sqrt1_flag_attr == nullptr ||
+        sqrt2_flag_attr == nullptr) {
+        return ge::GRAPH_FAILED;
+    }
+    const int64_t step_size = *step_size_attr;
+    const int64_t rank_size = *rank_size_attr;
+    const bool sqrt1_flag = *sqrt1_flag_attr;
+    const bool sqrt2_flag = *sqrt2_flag_attr;
     const uint64_t input_count = GetInputElementCount(context);
     if (group == nullptr || rank_size <= 0 || rank_size > MAX_RANK_DIM || step_size != 0 || sqrt1_flag || sqrt2_flag ||
         input_count % static_cast<uint64_t>(rank_size) != 0) {
@@ -72,9 +84,23 @@ namespace ge {
 
 static graphStatus InferShape(gert::InferShapeContext* context)
 {
+    if (context == nullptr) {
+        return GRAPH_FAILED;
+    }
     const auto* input = context->GetInputShape(0);
-    const int out_dim0 = *context->GetAttrs()->GetAttrPointer<int>(2);
+    const auto* attrs = context->GetAttrs();
+    if (attrs == nullptr) {
+        return ge::GRAPH_FAILED;
+    }
+    const auto* out_dim0_attr = attrs->GetAttrPointer<int64_t>(2);
+    if (out_dim0_attr == nullptr) {
+        return ge::GRAPH_FAILED;
+    }
+    const int64_t out_dim0 = *out_dim0_attr;
     auto* output = context->GetOutputShape(0);
+    if (input == nullptr || output == nullptr || input->GetDimNum() != 2) {
+        return GRAPH_FAILED;
+    }
     output->SetDimNum(0);
     output->AppendDim(input->GetDim(0) < 0 ? input->GetDim(0) : out_dim0);
     output->AppendDim(input->GetDim(1));
