@@ -25,8 +25,16 @@ static ge::graphStatus AllToAllCustomTilingFunc(gert::TilingContext* context)
     if (CheckPerfTensor(context) != ge::GRAPH_SUCCESS) {
         return ge::GRAPH_FAILED;
     }
-    const char* group = context->GetAttrs()->GetAttrPointer<char>(0);
-    const int rank_size = *context->GetAttrs()->GetAttrPointer<int>(1);
+    const auto* attrs = context->GetAttrs();
+    if (attrs == nullptr) {
+        return ge::GRAPH_FAILED;
+    }
+    const char* group = attrs->GetAttrPointer<char>(0);
+    const auto* rank_size_attr = attrs->GetAttrPointer<int64_t>(1);
+    if (rank_size_attr == nullptr) {
+        return ge::GRAPH_FAILED;
+    }
+    const int64_t rank_size = *rank_size_attr;
     const uint64_t input_count = GetInputElementCount(context);
     if (group == nullptr || rank_size <= 0 || input_count % static_cast<uint64_t>(rank_size) != 0) {
         ERROR_LOG("AllToAll requires a valid group and inputCount divisible by rankSize");

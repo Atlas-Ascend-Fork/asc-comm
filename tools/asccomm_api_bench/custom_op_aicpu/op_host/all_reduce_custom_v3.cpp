@@ -21,8 +21,16 @@ static ge::graphStatus AllReduceCustomTilingFunc(gert::TilingContext* context)
     if (CheckPerfTensor(context) != ge::GRAPH_SUCCESS) {
         return ge::GRAPH_FAILED;
     }
-    const char* group = context->GetAttrs()->GetAttrPointer<char>(0);
-    const int reduce_type = *context->GetAttrs()->GetAttrPointer<int>(1);
+    const auto* attrs = context->GetAttrs();
+    if (attrs == nullptr) {
+        return ge::GRAPH_FAILED;
+    }
+    const char* group = attrs->GetAttrPointer<char>(0);
+    const auto* reduce_type_attr = attrs->GetAttrPointer<int64_t>(1);
+    if (reduce_type_attr == nullptr) {
+        return ge::GRAPH_FAILED;
+    }
+    const int64_t reduce_type = *reduce_type_attr;
     if (group == nullptr || reduce_type < 0 || reduce_type > 3) {
         return ge::GRAPH_FAILED;
     }
