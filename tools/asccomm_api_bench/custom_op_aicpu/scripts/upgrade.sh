@@ -72,12 +72,17 @@ upgrade()
                 if [ "$mrn" = o ]; then
                     break
                 elif [ "$mrn" = r ]; then
-                    [ -n "$vendor_installed_file"] && rm -rf "$vendor_installed_file"
+                    local component_dir="$targetdir/$vendordir/$1"
+                    if [ -L "$component_dir" ]; then
+                        log "[ERROR] refusing to replace symlink $component_dir"
+                        return 1
+                    fi
+                    rm -rf -- "$component_dir"/* || return 1
                     break
                 elif [ "$mrn" = n ]; then
                     return 0
                 else
-                    log "[WARNING]: Input error, please input m or r or n to choose!"
+                    log "[WARNING]: Input error, please input o or r or n to choose!"
                 fi
             done
         done
