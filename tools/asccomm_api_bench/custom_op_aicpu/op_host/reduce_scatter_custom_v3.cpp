@@ -77,11 +77,17 @@ namespace ge {
 
 static graphStatus InferShape(gert::InferShapeContext* context)
 {
+    if (context == nullptr || context->GetAttrs() == nullptr) {
+        return GRAPH_FAILED;
+    }
     const auto* input = context->GetInputShape(0);
-    const int rank_size = *context->GetAttrs()->GetAttrPointer<int>(2);
     auto* output = context->GetOutputShape(0);
+    const auto* rank_size = context->GetAttrs()->GetAttrPointer<int64_t>(2);
+    if (input == nullptr || output == nullptr || input->GetDimNum() != 2 || rank_size == nullptr || *rank_size <= 0) {
+        return GRAPH_FAILED;
+    }
     output->SetDimNum(0);
-    output->AppendDim(input->GetDim(0) < 0 ? input->GetDim(0) : input->GetDim(0) / rank_size);
+    output->AppendDim(input->GetDim(0) < 0 ? input->GetDim(0) : input->GetDim(0) / *rank_size);
     output->AppendDim(input->GetDim(1));
     return GRAPH_SUCCESS;
 }
