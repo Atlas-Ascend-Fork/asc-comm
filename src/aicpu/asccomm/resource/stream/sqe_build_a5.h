@@ -62,6 +62,24 @@ inline void build_a5_sqe_notify_record(uint32_t streamId, uint32_t taskId, uint3
     set_sqe_prof_field(sqe, asccomm_is_sqe_profiling_enabled());
 }
 
+inline void build_a5_sqe_pcie_write_value(
+    uint32_t streamId, uint32_t taskId, uint64_t remoteAddr, uint32_t writeValue, uint8_t* sqeIn)
+{
+    (void)streamId;
+    auto* sqe = reinterpret_cast<Rt91095StarsWriteValueSqe*>(sqeIn);
+    set_sqe_header_task_fields(sqe, taskId);
+    sqe->header.type = static_cast<uint8_t>(Rt91095StarsSqeType::RT_91095_SQE_TYPE_WRITE_VALUE);
+    sqe->kernelCredit = RT_STARS_DEFAULT_KERNEL_CREDIT;
+    sqe->writeAddrLow = static_cast<uint32_t>(remoteAddr & 0xffffffffULL);
+    sqe->writeAddrHigh = static_cast<uint32_t>(remoteAddr >> 32U) & 0x1ffffU;
+    sqe->awsize = static_cast<uint8_t>(RtStarsWriteValueSizeType::RT_STARS_WRITE_VALUE_SIZE_TYPE_32BIT);
+    sqe->writeValuePart[0] = writeValue;
+    sqe->va = 1U;
+    sqe->subType =
+        static_cast<uint32_t>(RtStarsWriteValueSubType::RT_STARS_WRITE_VALUE_SUB_TYPE_NOTIFY_RECORD_IPC_PCIE);
+    set_sqe_prof_field(sqe, asccomm_is_sqe_profiling_enabled());
+}
+
 inline void build_a5_sqe_sdma_copy(
     uint32_t streamId, uint32_t taskId, uint64_t dstAddr, uint64_t srcAddr, uint32_t size, uint32_t partId,
     uint32_t opcode, uint8_t* sqeIn)

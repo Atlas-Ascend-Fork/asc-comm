@@ -49,6 +49,12 @@ asccomm_result asccomm_rtsq_sdma_reduce(
     return g_runtimeStubState.reduceResult;
 }
 
+asccomm_result asccomm_rtsq_pcie_write_value(HcommThreadEntity& context, uint64_t remoteAddr, uint32_t writeValue)
+{
+    g_runtimeStubState.pcieWriteValueCalls.push_back({&context, remoteAddr, writeValue});
+    return g_runtimeStubState.pcieWriteValueResult;
+}
+
 asccomm_result asccomm_rtsq_notify_record(HcommThreadEntity& context, uint32_t notifyId)
 {
     g_runtimeStubState.notifyRecordCalls.push_back({&context, notifyId});

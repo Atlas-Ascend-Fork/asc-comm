@@ -836,6 +836,16 @@ asccomm_result asccomm_rtsq_sdma_reduce(
     return refresh_rtsq(thread);
 }
 
+asccomm_result asccomm_rtsq_pcie_write_value(ThreadEntity& thread, uint64_t remoteAddr, uint32_t writeValue)
+{
+    HcommThreadSqContext& context = *thread.sqContextAddr;
+    uint32_t taskId = 0;
+    CHK_RET(acquire_task_id(context, taskId));
+    Asc::build_a5_sqe_pcie_write_value(
+        context.contextInfo.rtsqContext.streamId, taskId, remoteAddr, writeValue, get_current_sqe(context));
+    return refresh_rtsq(thread);
+}
+
 asccomm_result asccomm_rtsq_ub_db_send(
     ThreadEntity& thread, const Asc::UbJettyLiteId& jettyId, uint16_t piValue, AsccommUbCompletionTag tag)
 {

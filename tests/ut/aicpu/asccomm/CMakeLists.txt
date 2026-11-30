@@ -120,6 +120,31 @@ target_include_directories(asccomm_binary_pipeline_test PRIVATE
 target_compile_definitions(asccomm_binary_pipeline_test PRIVATE OPEN_BUILD_PROJECT ASCCOMM_ENABLE_INTERNAL_APIS)
 target_link_libraries(asccomm_binary_pipeline_test PRIVATE intf_llt_pub_basic pthread)
 add_test(NAME asccomm_binary_pipeline_test COMMAND asccomm_binary_pipeline_test)
+add_executable(asccomm_utest_comms_aicpu_pcie_transport
+    main.cc
+    ut_asccomm_pcie_transport.cc
+    stub/asccomm_pcie_runtime_stub.cc
+    ${ASCCOMM_ROOT}/src/aicpu/asccomm/primitives/launch/asccomm_launch.cc
+    ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/asccomm_transport.cc
+    ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/connection/ub_conn_lite.cc
+    ${ASCCOMM_ROOT}/src/aicpu/asccomm/diagnostics/profiling_session.cc)
+target_compile_definitions(asccomm_utest_comms_aicpu_pcie_transport PRIVATE OPEN_BUILD_PROJECT ASCCOMM_ENABLE_INTERNAL_APIS)
+target_include_directories(asccomm_utest_comms_aicpu_pcie_transport PRIVATE
+    ${AICPU_UT_INCLUDE_DIRS}
+    ${ASCEND_CANN_ARCH_DIR}/pkg_inc/profiling
+    ${ASCEND_CANN_ARCH_DIR}/pkg_inc/aicpu_sched
+    ${ASCEND_CANN_ARCH_DIR}/pkg_inc/aicpu
+    ${ASCEND_CANN_ARCH_DIR}/include/experiment/slog
+)
+target_link_libraries(asccomm_utest_comms_aicpu_pcie_transport PRIVATE
+    intf_llt_pub_basic
+    ${ASCEND_CANN_ARCH_DIR}/lib64/libc_sec.so
+    ${ASCEND_CANN_ARCH_DIR}/lib64/libunified_dlog.so
+    dl
+    pthread
+)
+add_test(NAME asccomm_utest_comms_aicpu_pcie_transport COMMAND asccomm_utest_comms_aicpu_pcie_transport)
+
 add_executable(asccomm_public_header_isolation_check
     public_header_isolation_check.cc
 )
