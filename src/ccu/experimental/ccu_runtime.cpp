@@ -783,6 +783,13 @@ ccu_status_t ccu_compiler_submit_by_instance(
     status = ccu_compiler_submit_with_schedule(
         context, descriptor, schd, stream, arguments, argumentCount, externalArguments, externalArgumentCount);
     if (status != CCU_STATUS_SUCCESS) {
+        // These statuses mean this submission was rejected before creating a
+        // launch. Do not retry cleanup of an existing pending launch here:
+        // especially after recovery failure, that can replace the original
+        // poisoned-context status with another recovery result.
+        if (status == CCU_STATUS_BUSY || status == CCU_STATUS_CONTEXT_POISONED)
+            return status;
+
         std::unique_lock<std::mutex> lock(context->mutex);
         const ccu_status_t cleanupStatus = cleanupPendingLaunchesLocked(context);
         const bool idle = context->pendingLaunch == nullptr;
