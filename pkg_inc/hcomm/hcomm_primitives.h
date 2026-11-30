@@ -135,6 +135,8 @@ typedef struct {
  * @{
  */
 
+extern int32_t HcommThreadSynchronize(ThreadHandle thread);
+
 /**
  * @name 本地拷贝和规约
  * @{
@@ -149,7 +151,6 @@ typedef struct {
  * @return int32_t 执行结果状态码
  * @note 源目内存地址要能执行引擎直接访问
  */
-extern int32_t HcommThreadSynchronize(ThreadHandle thread);
 extern int32_t HcommLocalCopyOnThread(ThreadHandle thread, void* dst, const void* src, uint64_t len);
 
 /**
@@ -253,7 +254,7 @@ extern int32_t HcommWriteReduceOnThread(
  * @param[out] dst 目标内存地址
  * @param[in] src 源内存地址
  * @param[in] len 数据长度（字节）
- * @param[in] notifyIdx 远端通知索引
+ * @param[in] remoteNotifyIdx 远端通知索引
  * @return int32_t 执行结果状态码
  * @note 当前在V1上主要支持
  *
@@ -337,7 +338,7 @@ extern int32_t HcommWriteNbi(ChannelHandle channel, void* dst, const void* src, 
  * @param[out] dst 目标内存地址
  * @param[in] src 源内存地址
  * @param[in] len 数据长度（字节）
- * @param[in] notifyIdx 远端通知索引
+ * @param[in] remoteNotifyIdx 远端通知索引
  * @return int32_t 执行结果状态码
  * @note 当前在V1上主要支持
  */
@@ -350,7 +351,7 @@ extern int32_t HcommWriteWithNotifyNbiOnThread(
  * @param[out] dst 目标内存地址
  * @param[in] src 源内存地址
  * @param[in] len 数据长度（字节）
- * @param[in] notifyIdx 远端通知索引
+ * @param[in] remoteNotifyIdx 远端通知索引
  * @return int32_t 执行结果状态码
  * @note 当前在V1上主要支持
  *
@@ -471,6 +472,7 @@ extern HcommResult HcommAicpuTsTaskCacheEnd(const char* tag);
  * @brief cache hit下, 刷新task并下发
  * @param[in] tag 缓存标识符
  * @param[in] addrs 内存基址信息数组
+ * @param[in] sizes 内存大小信息数组
  * @param[in] count 内存信息数组长度
  * @return int32_t 执行结果状态码
  */
