@@ -19,6 +19,7 @@
 #include <array>
 #include <cstring>
 #include <vector>
+#include <sys/mman.h>
 
 extern "C" int32_t asccomm_binary_replay_v1(uint32_t, void**, AsccommReplayInfoV1*, uint64_t*);
 extern "C" int32_t asccomm_binary_replay_v2(uint32_t, void**, AsccommReplayInfoV1*, uint64_t*, const uint64_t*);
@@ -88,6 +89,15 @@ protected:
     SqContext cq{};
     HcommRegedBufferEntity buffers[2]{};
     void* handle = nullptr;
+    static void SetUpTestSuite()
+    {
+        // The copy primitive validates src/dst pages with mincore (asccomm_validate_device_range).
+        // Back the synthetic device window 0x10000~0x1ffff with a mapping so native copies are accepted.
+        void* window = mmap(
+            reinterpret_cast<void*>(0x10000), 0x10000, PROT_READ | PROT_WRITE,
+            MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+        ASSERT_NE(window, MAP_FAILED);
+    }
     void SetUp() override
     {
         thread.abiHeader = {HCOMM_THREAD_ENTITY_VERSION, HCOMM_THREAD_ENTITY_MAGIC_WORD, sizeof(thread), 0};
