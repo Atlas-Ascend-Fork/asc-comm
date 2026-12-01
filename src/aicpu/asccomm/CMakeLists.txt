@@ -16,6 +16,7 @@ target_sources(asccomm_aicpu PRIVATE
     primitives/task_cache/binary_capture.cc
     resource/common/asccomm_runtime.cc
     resource/common/asccomm_transport.cc
+    resource/common/rtsq_poll_takeover.cc
     resource/common/asccomm_device.cc
     resource/common/asccomm_task_ledger.cc
     resource/common/asccomm_err_notify.cc
@@ -31,6 +32,7 @@ set_source_files_properties(
     primitives/task_cache/binary_capture.cc
     resource/common/asccomm_runtime.cc
     resource/common/asccomm_transport.cc
+    resource/common/rtsq_poll_takeover.cc
     resource/common/asccomm_device.cc
     resource/common/asccomm_task_ledger.cc
     resource/common/asccomm_err_notify.cc

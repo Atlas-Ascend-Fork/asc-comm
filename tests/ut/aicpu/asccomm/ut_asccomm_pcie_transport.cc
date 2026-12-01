@@ -13,11 +13,10 @@
 #include <cstdint>
 #include <limits>
 
+#include "ascend_hal.h"
 #include "asccomm_transport.h"
 #include "asccomm_runtime_stub.h"
 #include "asccomm_ut_fixture.h"
-
-namespace {
 
 class AsccommTransportTest : public testing::Test {
 protected:
@@ -46,6 +45,12 @@ protected:
 
     HcommThreadEntity thread_{asccomm_ut::MakeThread()};
 };
+
+drvError_t halSqCqQuery(uint32_t, struct halSqCqQueryInfo*) { return DRV_ERROR_INNER_ERR; }
+
+drvError_t halSqCqConfig(uint32_t, struct halSqCqConfigInfo*) { return DRV_ERROR_INNER_ERR; }
+
+drvError_t drvGetLocalDevIDByHostDevID(uint32_t, uint32_t*) { return DRV_ERROR_INNER_ERR; }
 
 TEST_F(AsccommTransportTest, PcieReadUsesRemoteIpcBufferAndThreadRtsq)
 {
@@ -140,5 +145,3 @@ TEST_F(AsccommTransportTest, PcieRejectsWriteAndFenceUsesThreadOrder)
     EXPECT_EQ(asccomm_fence(channel), ASCCOMM_SUCCESS);
     EXPECT_EQ(asccomm_drain(thread_, channel), ASCCOMM_SUCCESS);
 }
-
-} // namespace

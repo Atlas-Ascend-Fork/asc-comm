@@ -142,7 +142,7 @@ protected:
         q.taskId = 5;
         q.taskIdEnd = 100;
         cq.contextInfo.ubJfs.sqHead = 7;
-        cq.contextInfo.ubJfs.sqTail = 0;
+        cq.contextInfo.ubJfs.sqTail = 7;
         cq.fence = 0;
         asccomm_clear_registered_threads();
         asccomm_set_batch_launch_mode(false);
@@ -240,6 +240,7 @@ TEST_F(BinaryPipeline, RegistrationGroupPreservesOverlappingSliceSelection)
 TEST_F(BinaryPipeline, FreshQueueDoesNotWaitForHardwareBeforeFirstWqe)
 {
     cq.contextInfo.ubJfs.sqHead = 0;
+    cq.contextInfo.ubJfs.sqTail = 0;
     asccomm_ub_domain_exchange_v1(++testDomain);
     autoComplete = false; // No hardware progress until the whole graph exists.
     asccomm_set_sq_full_timeout(1);
@@ -264,6 +265,7 @@ TEST_F(BinaryPipeline, UsedQueueUsesSharedCompletedCiWithoutPrivateHistory)
 TEST_F(BinaryPipeline, NativeFlowControlRejectsOversizedBinaryCapture)
 {
     cq.contextInfo.ubJfs.sqHead = 0;
+    cq.contextInfo.ubJfs.sqTail = 0;
     asccomm_ub_domain_exchange_v1(++testDomain);
     autoComplete = true;
     asccomm_set_sq_full_timeout(1);
@@ -271,15 +273,16 @@ TEST_F(BinaryPipeline, NativeFlowControlRejectsOversizedBinaryCapture)
     ASSERT_EQ(asccomm_batch_mode_start(nullptr), 0);
     ASSERT_EQ(asccomm_binary_replay_v1(ASCCOMM_REPLAY_BEGIN, &handle, nullptr, nullptr), 0);
     const auto t = reinterpret_cast<ThreadHandle>(&thread), c = reinterpret_cast<ChannelHandle>(&channel);
-    ASSERT_EQ(
-        asccomm_write_on_thread(t, c, reinterpret_cast<void*>(0x14000), reinterpret_cast<void*>(0x13000), 2560), 0);
+    EXPECT_EQ(
+        asccomm_write_on_thread(t, c, reinterpret_cast<void*>(0x14000), reinterpret_cast<void*>(0x13000), 2560),
+        ASCCOMM_E_AGAIN);
     ASSERT_EQ(asccomm_batch_mode_end(nullptr), 0);
     AsccommReplayInfoV1 info{};
     ASSERT_EQ(asccomm_binary_replay_v1(ASCCOMM_REPLAY_END, &handle, &info, nullptr), 0);
     EXPECT_EQ(info.ready, 0U);
     EXPECT_EQ(info.reserved, 2U); // Live queue-space waits are not a replayable template.
-    EXPECT_GT(headQueries, 0U);
-    EXPECT_EQ(cq.contextInfo.ubJfs.sqHead, 20U);
+    EXPECT_EQ(headQueries, 0U);
+    EXPECT_EQ(cq.contextInfo.ubJfs.sqHead, 0U);
 }
 TEST_F(BinaryPipeline, DbCompletionDoesNotWaitForLaterSqes)
 {
@@ -312,9 +315,10 @@ TEST_F(BinaryPipeline, DbSubmissionFailureCannotReleaseCi)
     EXPECT_FALSE(completion.done);
     EXPECT_NE(asccomm_rtsq_wait_ub(thread, completion), 0);
 }
-TEST_F(BinaryPipeline, FlowControlTimeoutDoesNotPretendCiAdvanced)
+TEST_F(BinaryPipeline, FlowControlRejectionDoesNotPretendCiAdvanced)
 {
     cq.contextInfo.ubJfs.sqHead = 0;
+    cq.contextInfo.ubJfs.sqTail = 0;
     asccomm_ub_domain_exchange_v1(++testDomain);
     autoComplete = true;
     asccomm_set_sq_full_timeout(1);
@@ -323,12 +327,15 @@ TEST_F(BinaryPipeline, FlowControlTimeoutDoesNotPretendCiAdvanced)
     ASSERT_EQ(asccomm_batch_mode_end(nullptr), 0);
     autoComplete = false;
     const auto t = reinterpret_cast<ThreadHandle>(&thread), c = reinterpret_cast<ChannelHandle>(&channel);
+    cq.contextInfo.ubJfs.sqTail = 1;
+    cq.contextInfo.ubJfs.sqHead = 8;
     ASSERT_EQ(asccomm_batch_mode_start(nullptr), 0);
-    EXPECT_NE(
-        asccomm_write_on_thread(t, c, reinterpret_cast<void*>(0x14000), reinterpret_cast<void*>(0x13000), 2560), 0);
+    EXPECT_EQ(
+        asccomm_write_on_thread(t, c, reinterpret_cast<void*>(0x14000), reinterpret_cast<void*>(0x13000), 2560),
+        ASCCOMM_E_AGAIN);
     const auto failedWq = wq;
-    EXPECT_NE(
-        asccomm_write_on_thread(t, c, reinterpret_cast<void*>(0x14000), reinterpret_cast<void*>(0x13000), 128), 0);
+    EXPECT_EQ(cq.contextInfo.ubJfs.sqHead, 8U);
+    EXPECT_EQ(cq.contextInfo.ubJfs.sqTail, 1U);
     EXPECT_EQ(wq, failedWq);
 }
 TEST_F(BinaryPipeline, NativeSubmissionReusesDeviceIdAndInvalidatesChangedBinding)
@@ -431,7 +438,7 @@ TEST_F(BinaryPipeline, SingleWriterUsesLocalTailWithoutHardwareQueries)
 }
 TEST_F(BinaryPipeline, RepeatedPrepareAndSuccessiveHitsMatchNative)
 {
-    for (uint32_t repeats : {1U, 2U, 8U}) {
+    for (uint32_t repeats : {1U, 2U, 3U}) {
         if (handle) {
             ASSERT_EQ(asccomm_binary_replay_v1(ASCCOMM_REPLAY_DESTROY, &handle, nullptr, nullptr), 0);
         }

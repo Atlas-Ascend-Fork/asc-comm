@@ -11,6 +11,7 @@
 set(AICPU_UT_INCLUDE_DIRS
     ${ASCCOMM_ROOT}/include/aicpu_ts
     ${ASCCOMM_ROOT}/include/aicpu_ts/asccomm
+    ${ASCCOMM_ROOT}/pkg_inc
     ${ASCCOMM_ROOT}/pkg_inc/hcomm
     ${ASCEND_CANN_ARCH_DIR}/include
     ${ASCEND_CANN_ARCH_DIR}/include/hccl
@@ -113,6 +114,7 @@ add_executable(asccomm_binary_pipeline_test main.cc ut_binary_pipeline.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/asccomm_transport.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/asccomm_err_notify.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/asccomm_task_ledger.cc
+    ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/rtsq_poll_takeover.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/connection/ub_conn_lite.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/stream/sqe_build_a5.cc)
 target_include_directories(asccomm_binary_pipeline_test PRIVATE
@@ -128,6 +130,7 @@ add_executable(asccomm_utest_comms_aicpu_pcie_transport
     stub/asccomm_pcie_runtime_stub.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/primitives/launch/asccomm_launch.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/asccomm_transport.cc
+    ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/rtsq_poll_takeover.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/connection/ub_conn_lite.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/diagnostics/profiling_session.cc)
 target_compile_definitions(asccomm_utest_comms_aicpu_pcie_transport PRIVATE OPEN_BUILD_PROJECT ASCCOMM_ENABLE_INTERNAL_APIS)
@@ -209,6 +212,7 @@ add_executable(asccomm_utest_comms_aicpu_runtime
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/asccomm_transport.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/asccomm_err_notify.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/asccomm_task_ledger.cc
+    ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/rtsq_poll_takeover.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/stream/sqe_build_a5.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/connection/ub_conn_lite.cc
 )
