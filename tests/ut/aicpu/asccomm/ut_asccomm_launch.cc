@@ -22,6 +22,10 @@ protected:
     {
         asccomm_set_batch_launch_mode(false);
         asccomm_set_batch_launch_mode_with_tag(nullptr, false);
+        // 把个别用例改过的超时重置回文档默认值，否则 --gtest_repeat/shuffle 第二次会看到
+        // 3s/5s 而失败。
+        asccomm_set_notify_wait_timeout(1836U);
+        asccomm_set_sq_full_timeout(1856U);
         asccomm_clear_registered_threads(nullptr);
         asccomm_clear_registered_threads("tag-a");
         asccomm_clear_registered_threads("tag-b");

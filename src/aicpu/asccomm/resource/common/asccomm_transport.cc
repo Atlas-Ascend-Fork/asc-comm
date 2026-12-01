@@ -22,6 +22,7 @@
 #include <cstring>
 #include <array>
 #include "asccomm_runtime.h"
+#include "rtsq_poll_takeover.h"
 #include "../../primitives/launch/asccomm_launch.h"
 #include "../connection/ub_conn_lite.h"
 #include "../connection/ub_jetty_lite.h"
@@ -85,7 +86,7 @@ std::shared_ptr<UbFlow> GetUbFlow(ChannelEntity& channel)
     flow->base = q->sqVa;
     flow->jetty = q->jfsID;
     flow->budget.depth = q->sqDepth;
-    if (!flow->budget.Refresh(static_cast<uint16_t>(q->sqHead), static_cast<uint16_t>(q->sqTail))) {
+    if (!flow->budget.Refresh(LoadUbPi(*q), LoadUbCi(*q))) {
         FlowError(*flow, "invalid shared UB queue capacity");
     }
     domain.queues.emplace(q, flow);
@@ -95,7 +96,7 @@ void ReserveUb(void* opaque, uint16_t pi, uint32_t count)
 {
     auto& flow = *static_cast<UbFlow*>(opaque);
     auto& budget = flow.budget;
-    if (!budget.Refresh(pi, static_cast<uint16_t>(flow.queue->sqTail))) {
+    if (!budget.Refresh(pi, LoadUbCi(*flow.queue))) {
         FlowError(flow, "invalid shared UB budget");
     }
     if (!budget.Matches(pi) || !count || count > budget.depth || budget.depth > UINT16_MAX) {
@@ -134,7 +135,7 @@ void ReserveUb(void* opaque, uint16_t pi, uint32_t count)
             }
         }
         budget.Completed(pi);
-        flow.queue->sqTail = pi;
+        StoreUbCi(*flow.queue, pi);
     }
     if (!budget.Reserve(pi, count)) {
         FlowError(flow, "UB WQEBB reservation failed");
@@ -420,17 +421,17 @@ void fill_ub_param(const HcommJfsContext& jfs, Asc::UbConnLiteParam& param)
 
 void import_ub_state(const HcommJfsContext& jfs, Asc::UbConnLite& connection)
 {
-    connection.import_queue_state(jfs.sqHead);
+    connection.import_queue_state(LoadUbPi(jfs));
 }
 
 void export_ub_state(Asc::UbConnLite& connection, HcommJfsContext& jfs)
 {
     uint32_t sqHead = 0;
     connection.export_queue_state(sqHead);
-    const uint16_t cur = static_cast<uint16_t>(jfs.sqHead);
+    const uint16_t cur = LoadUbPi(jfs);
     const uint16_t nxt = static_cast<uint16_t>(sqHead);
     if (nxt == cur || static_cast<uint16_t>(nxt - cur) < 0x8000u) {
-        jfs.sqHead = sqHead;
+        StoreUbPi(jfs, static_cast<uint16_t>(sqHead));
     } else {
         ASCCOMM_WARNING(
             "[UB_EXPORT_GUARD] refuse backward write, entityPi[%u] snapshotPi[%u] — second writer advanced, "
@@ -439,11 +440,57 @@ void export_ub_state(Asc::UbConnLite& connection, HcommJfsContext& jfs)
     }
 }
 
-asccomm_result ring_ub_doorbell(
-    ThreadEntity& thread, const ChannelEntity& channel, const HcommJfsContext& jfs, uint16_t pi)
+asccomm_result calc_ub_wqe_count(uint64_t size, uint32_t maxSliceSize, bool hasNotify, uint32_t& wqeCount)
+{
+    CHK_PRT_RET(maxSliceSize == 0, ASCCOMM_ERROR("[%s] max slice size is 0.", __func__), ASCCOMM_E_PARA);
+    const uint64_t remainder = size % maxSliceSize;
+    const uint32_t fixedCount = (remainder != 0 ? 1U : 0U) + (hasNotify ? 1U : 0U);
+    CHK_PRT_RET(
+        size / maxSliceSize > std::numeric_limits<uint32_t>::max() - fixedCount,
+        ASCCOMM_ERROR("[%s] WQE count overflow, size[%llu], maxSliceSize[%u].", __func__, size, maxSliceSize),
+        ASCCOMM_E_PARA);
+    wqeCount = static_cast<uint32_t>(size / maxSliceSize) + fixedCount;
+    return ASCCOMM_SUCCESS;
+}
+
+asccomm_result check_ub_sq_available(const HcommJfsContext& jfs, uint32_t wqeCount)
+{
+    const uint16_t inflight = LoadUbPi(jfs) - LoadUbCi(jfs);
+    CHK_PRT_RET(
+        inflight > jfs.sqDepth,
+        ASCCOMM_ERROR(
+            "[%s] jetty[%u] SQ oversold, pi[%u], ci[%u], depth[%u], inflight[%u], need[%u].", __func__, jfs.jfsID,
+            LoadUbPi(jfs), LoadUbCi(jfs), jfs.sqDepth, inflight, wqeCount),
+        ASCCOMM_E_AGAIN);
+    const uint64_t available = static_cast<uint64_t>(jfs.sqDepth) - inflight;
+    CHK_PRT_RET(
+        static_cast<uint64_t>(wqeCount) > available,
+        ASCCOMM_ERROR(
+            "[%s] jetty[%u] SQ is full, pi[%u], ci[%u], depth[%u], need[%u], available[%llu].", __func__, jfs.jfsID,
+            LoadUbPi(jfs), LoadUbCi(jfs), jfs.sqDepth, wqeCount, available),
+        ASCCOMM_E_AGAIN);
+    return ASCCOMM_SUCCESS;
+}
+
+asccomm_result preflight_ub_submission(
+    ThreadEntity& thread, ChannelEntity& channel, const HcommJfsContext& jfs, uint32_t wqeCount)
+{
+    const Asc::RtsqTakeoverMode mode = asccomm_rtsq_takeover_ensure(thread, channel);
+    if (mode == Asc::RtsqTakeoverMode::ACTIVE) {
+        return asccomm_rtsq_takeover_wait_space(thread, channel, wqeCount);
+    }
+    if (mode == Asc::RtsqTakeoverMode::LEGACY) {
+        return check_ub_sq_available(jfs, wqeCount);
+    }
+    ASCCOMM_ERROR("[%s] takeover not resolved; channel unavailable.", __func__);
+    return ASCCOMM_E_UNAVAIL;
+}
+
+asccomm_result ring_ub_doorbell(ThreadEntity& thread, ChannelEntity& channel, const HcommJfsContext& jfs, uint16_t pi)
 {
     HcommThreadSqContext* rtsq = nullptr;
     CHK_RET(get_rtsq(thread, rtsq));
+    CHK_RET(asccomm_rtsq_takeover_submitted(thread, channel, jfs, pi));
     const Asc::UbJettyLiteId jettyId(channel.devInfo.dieId, channel.devInfo.funcId, jfs.jfsID);
     const uint64_t threadId = reinterpret_cast<uint64_t>(&thread);
     AsccommBinaryCache::CaptureTask(
@@ -559,16 +606,30 @@ void capture_fence(ChannelEntity& channel, uint64_t value)
         AsccommBinaryCache::Kind::Fence, reinterpret_cast<uint64_t>(&channel), values, sizeof(values));
 }
 
+enum class UbRmaKind {
+    WRITE,
+    WRITE_REDUCE,
+    WRITE_WITH_NOTIFY,
+    WRITE_REDUCE_WITH_NOTIFY,
+    READ,
+    READ_REDUCE,
+};
+
 template <typename Operation>
 asccomm_result execute_ub_rma(
     ThreadEntity& thread, ChannelEntity& channel, uintptr_t localAddr, uintptr_t remoteAddr, uint64_t len,
-    Operation operation)
+    UbRmaKind kind, Operation operation)
 {
     HcommJfsContext* jfs = nullptr;
     CHK_RET(get_ub_context(channel, jfs));
     Asc::RmaBufSliceLite local(0, 0, 0, 0);
     Asc::RmtRmaBufSliceLite remote(0, 0, 0, 0, 0, std::numeric_limits<uint32_t>::max());
     CHK_RET(build_ub_slices(channel, localAddr, remoteAddr, len, local, remote));
+    const bool isRead = kind == UbRmaKind::READ || kind == UbRmaKind::READ_REDUCE;
+    const bool hasNotify = kind == UbRmaKind::WRITE_WITH_NOTIFY || kind == UbRmaKind::WRITE_REDUCE_WITH_NOTIFY;
+    uint32_t wqeCount = 0;
+    CHK_RET(calc_ub_wqe_count(len, isRead ? jfs->maxReadSize : jfs->maxWriteSize, hasNotify, wqeCount));
+    CHK_RET(preflight_ub_submission(thread, channel, *jfs, wqeCount));
 
     capture_transport_begin(thread, channel, false);
     AsccommBinaryCache::TransportScope captureScope(reinterpret_cast<uint64_t>(&channel));
@@ -890,6 +951,102 @@ asccomm_result convert_batch_reduce(
     return ASCCOMM_SUCCESS;
 }
 
+struct AsccommUbBatchItem {
+    asccomm_transfer_type transType;
+    uintptr_t localAddr;
+    uintptr_t remoteAddr;
+    uint64_t len;
+    uint32_t notifyIdx;
+    Asc::ReduceIn reduceIn{Asc::DataType::INVALID, Asc::ReduceOp::INVALID};
+    Asc::RmaBufSliceLite local{0, 0, 0, 0};
+    Asc::RmtRmaBufSliceLite remote{0, 0, 0, 0, 0, std::numeric_limits<uint32_t>::max()};
+    Asc::RmtRmaBufSliceLite notify{0, 0, 0, 0, 0, std::numeric_limits<uint32_t>::max()};
+};
+
+asccomm_result parse_ub_batch_desc(
+    const ChannelEntity& channel, const asccomm_batch_transfer_desc& desc, uint32_t index, AsccommUbBatchItem& item,
+    const HcommJfsContext& jfs, uint32_t& totalWqeCount)
+{
+    item = AsccommUbBatchItem{};
+    item.transType = desc.transType;
+    if (desc.transType == ASCCOMM_TRANSFER_TYPE_NOTIFY_RECORD) {
+        item.notifyIdx = desc.transferInfo.notifyRecord.notifyIdx;
+        CHK_RET(build_ub_remote_notify(channel, item.notifyIdx, item.notify));
+        ++totalWqeCount;
+        return ASCCOMM_SUCCESS;
+    }
+
+    if (desc.transType == ASCCOMM_TRANSFER_TYPE_WRITE) {
+        item.localAddr = reinterpret_cast<uintptr_t>(desc.transferInfo.write.src);
+        item.remoteAddr = reinterpret_cast<uintptr_t>(desc.transferInfo.write.dst);
+        item.len = desc.transferInfo.write.len;
+    } else if (desc.transType == ASCCOMM_TRANSFER_TYPE_READ) {
+        item.localAddr = reinterpret_cast<uintptr_t>(desc.transferInfo.read.dst);
+        item.remoteAddr = reinterpret_cast<uintptr_t>(desc.transferInfo.read.src);
+        item.len = desc.transferInfo.read.len;
+    } else if (desc.transType == ASCCOMM_TRANSFER_TYPE_WRITE_WITH_NOTIFY) {
+        item.localAddr = reinterpret_cast<uintptr_t>(desc.transferInfo.writeWithNotify.src);
+        item.remoteAddr = reinterpret_cast<uintptr_t>(desc.transferInfo.writeWithNotify.dst);
+        item.len = desc.transferInfo.writeWithNotify.len;
+        item.notifyIdx = desc.transferInfo.writeWithNotify.notifyIdx;
+    } else if (
+        desc.transType == ASCCOMM_TRANSFER_TYPE_WRITE_REDUCE || desc.transType == ASCCOMM_TRANSFER_TYPE_READ_REDUCE) {
+        item.localAddr = desc.transType == ASCCOMM_TRANSFER_TYPE_WRITE_REDUCE ?
+                             reinterpret_cast<uintptr_t>(desc.transferInfo.reduce.src) :
+                             reinterpret_cast<uintptr_t>(desc.transferInfo.reduce.dst);
+        item.remoteAddr = desc.transType == ASCCOMM_TRANSFER_TYPE_WRITE_REDUCE ?
+                              reinterpret_cast<uintptr_t>(desc.transferInfo.reduce.dst) :
+                              reinterpret_cast<uintptr_t>(desc.transferInfo.reduce.src);
+        CHK_RET(convert_batch_reduce(
+            desc.transferInfo.reduce.dataType, desc.transferInfo.reduce.reduceOp, item.reduceIn,
+            desc.transferInfo.reduce.count, item.len));
+    } else if (desc.transType == ASCCOMM_TRANSFER_TYPE_WRITE_REDUCE_WITH_NOTIFY) {
+        item.localAddr = reinterpret_cast<uintptr_t>(desc.transferInfo.writeReduceWithNotify.src);
+        item.remoteAddr = reinterpret_cast<uintptr_t>(desc.transferInfo.writeReduceWithNotify.dst);
+        item.notifyIdx = desc.transferInfo.writeReduceWithNotify.notifyIdx;
+        CHK_RET(convert_batch_reduce(
+            desc.transferInfo.writeReduceWithNotify.dataType, desc.transferInfo.writeReduceWithNotify.reduceOp,
+            item.reduceIn, desc.transferInfo.writeReduceWithNotify.count, item.len));
+    } else {
+        ASCCOMM_ERROR("[%s] unsupported transfer type[%d] at batch index[%u].", __func__, desc.transType, index);
+        return ASCCOMM_E_PARA;
+    }
+    if (item.transType == ASCCOMM_TRANSFER_TYPE_WRITE_REDUCE || item.transType == ASCCOMM_TRANSFER_TYPE_READ_REDUCE ||
+        item.transType == ASCCOMM_TRANSFER_TYPE_WRITE_REDUCE_WITH_NOTIFY) {
+        CHK_PRT_RET(
+            !is_reduce_data_type_supported(item.reduceIn.dataType),
+            ASCCOMM_ERROR(
+                "[%s] UB reduce data type[%u] is not supported at batch index[%u].", __func__,
+                static_cast<uint32_t>(item.reduceIn.dataType), index),
+            ASCCOMM_E_NOT_SUPPORT);
+        CHK_PRT_RET(
+            !is_reduce_op_supported(item.reduceIn.reduceOp),
+            ASCCOMM_ERROR(
+                "[%s] UB reduce operation[%u] is not supported at batch index[%u].", __func__,
+                static_cast<uint32_t>(item.reduceIn.reduceOp), index),
+            ASCCOMM_E_NOT_SUPPORT);
+    }
+    CHK_PRT_RET(
+        item.localAddr == 0 || item.remoteAddr == 0,
+        ASCCOMM_ERROR("[%s] null address at batch index[%u].", __func__, index), ASCCOMM_E_PTR);
+    CHK_RET(build_ub_slices(channel, item.localAddr, item.remoteAddr, item.len, item.local, item.remote));
+    const bool hasNotify = item.transType == ASCCOMM_TRANSFER_TYPE_WRITE_WITH_NOTIFY ||
+                           item.transType == ASCCOMM_TRANSFER_TYPE_WRITE_REDUCE_WITH_NOTIFY;
+    if (hasNotify) {
+        CHK_RET(build_ub_remote_notify(channel, item.notifyIdx, item.notify));
+    }
+    const uint32_t maxSliceSize =
+        item.transType == ASCCOMM_TRANSFER_TYPE_READ || item.transType == ASCCOMM_TRANSFER_TYPE_READ_REDUCE ?
+            jfs.maxReadSize :
+            jfs.maxWriteSize;
+    uint32_t wqeCount = 0;
+    CHK_RET(calc_ub_wqe_count(item.len, maxSliceSize, hasNotify, wqeCount));
+    CHK_PRT_RET(
+        totalWqeCount > std::numeric_limits<uint32_t>::max() - wqeCount,
+        ASCCOMM_ERROR("[%s] batch WQE count overflow at batch index[%u].", __func__, index), ASCCOMM_E_PARA);
+    totalWqeCount += wqeCount;
+    return ASCCOMM_SUCCESS;
+}
 } // namespace
 
 asccomm_result asccomm_write(
@@ -901,7 +1058,7 @@ asccomm_result asccomm_write(
     }
     if (is_ub_protocol(channel.protocol)) {
         return execute_ub_rma(
-            thread, channel, localAddr, remoteAddr, len,
+            thread, channel, localAddr, remoteAddr, len, UbRmaKind::WRITE,
             [](Asc::UbConnLite& connection, const Asc::RmaBufSliceLite& local, const Asc::RmtRmaBufSliceLite& remote,
                const Asc::SqeConfigLite& cfg,
                Asc::ConnLiteOperationOut& out) { connection.write(local, remote, cfg, out); });
@@ -929,7 +1086,7 @@ asccomm_result asccomm_write_reduce(
                 "[%s] UB reduce operation[%u] is not supported.", __func__, static_cast<uint32_t>(reduceIn.reduceOp)),
             ASCCOMM_E_NOT_SUPPORT);
         return execute_ub_rma(
-            thread, channel, localAddr, remoteAddr, len,
+            thread, channel, localAddr, remoteAddr, len, UbRmaKind::WRITE_REDUCE,
             [&reduceIn](
                 Asc::UbConnLite& connection, const Asc::RmaBufSliceLite& local, const Asc::RmtRmaBufSliceLite& remote,
                 const Asc::SqeConfigLite& cfg, Asc::ConnLiteOperationOut& out) {
@@ -951,7 +1108,7 @@ asccomm_result asccomm_write_with_notify(
         Asc::RmtRmaBufSliceLite notify(0, 0, 0, 0, 0, std::numeric_limits<uint32_t>::max());
         CHK_RET(build_ub_remote_notify(channel, remoteNotifyIdx, notify));
         return execute_ub_rma(
-            thread, channel, localAddr, remoteAddr, len,
+            thread, channel, localAddr, remoteAddr, len, UbRmaKind::WRITE_WITH_NOTIFY,
             [&notify](
                 Asc::UbConnLite& connection, const Asc::RmaBufSliceLite& local, const Asc::RmtRmaBufSliceLite& remote,
                 const Asc::SqeConfigLite& cfg, Asc::ConnLiteOperationOut& out) {
@@ -984,7 +1141,7 @@ asccomm_result asccomm_write_reduce_with_notify(
         Asc::RmtRmaBufSliceLite notify(0, 0, 0, 0, 0, std::numeric_limits<uint32_t>::max());
         CHK_RET(build_ub_remote_notify(channel, remoteNotifyIdx, notify));
         return execute_ub_rma(
-            thread, channel, localAddr, remoteAddr, len,
+            thread, channel, localAddr, remoteAddr, len, UbRmaKind::WRITE_REDUCE_WITH_NOTIFY,
             [&reduceIn, &notify](
                 Asc::UbConnLite& connection, const Asc::RmaBufSliceLite& local, const Asc::RmtRmaBufSliceLite& remote,
                 const Asc::SqeConfigLite& cfg, Asc::ConnLiteOperationOut& out) {
@@ -1008,7 +1165,7 @@ asccomm_result asccomm_read(
     }
     if (is_ub_protocol(channel.protocol)) {
         return execute_ub_rma(
-            thread, channel, localAddr, remoteAddr, len,
+            thread, channel, localAddr, remoteAddr, len, UbRmaKind::READ,
             [](Asc::UbConnLite& connection, const Asc::RmaBufSliceLite& local, const Asc::RmtRmaBufSliceLite& remote,
                const Asc::SqeConfigLite& cfg,
                Asc::ConnLiteOperationOut& out) { connection.read(local, remote, cfg, out); });
@@ -1038,7 +1195,7 @@ asccomm_result asccomm_read_reduce(
                 "[%s] UB reduce operation[%u] is not supported.", __func__, static_cast<uint32_t>(reduceIn.reduceOp)),
             ASCCOMM_E_NOT_SUPPORT);
         return execute_ub_rma(
-            thread, channel, localAddr, remoteAddr, len,
+            thread, channel, localAddr, remoteAddr, len, UbRmaKind::READ_REDUCE,
             [&reduceIn](
                 Asc::UbConnLite& connection, const Asc::RmaBufSliceLite& local, const Asc::RmtRmaBufSliceLite& remote,
                 const Asc::SqeConfigLite& cfg,
@@ -1072,6 +1229,9 @@ asccomm_result asccomm_send(ThreadEntity& thread, ChannelEntity& channel, uintpt
     CHK_RET(build_ub_local_slice(channel, localAddr, len, local));
     Asc::RmtRmaBufSliceLite remoteObj(0, 0, 0, 0, 0, std::numeric_limits<uint32_t>::max());
     CHK_RET(build_ub_send_rmt_obj(channel, remoteObj));
+    uint32_t wqeCount = 0;
+    CHK_RET(calc_ub_wqe_count(len, jfs->maxWriteSize, false, wqeCount));
+    CHK_RET(preflight_ub_submission(thread, channel, *jfs, wqeCount));
     Asc::UbConnLiteParam param{};
     fill_ub_param(*jfs, param);
     Asc::UbConnLite connection;
@@ -1096,6 +1256,9 @@ asccomm_result asccomm_send_with_imm(
     CHK_RET(build_ub_local_slice(channel, localAddr, len, local));
     Asc::RmtRmaBufSliceLite remoteObj(0, 0, 0, 0, 0, std::numeric_limits<uint32_t>::max());
     CHK_RET(build_ub_send_rmt_obj(channel, remoteObj));
+    uint32_t wqeCount = 0;
+    CHK_RET(calc_ub_wqe_count(len, jfs->maxWriteSize, false, wqeCount));
+    CHK_RET(preflight_ub_submission(thread, channel, *jfs, wqeCount));
     Asc::UbConnLiteParam param{};
     fill_ub_param(*jfs, param);
     Asc::UbConnLite connection;
@@ -1122,6 +1285,7 @@ asccomm_result asccomm_notify_record(ThreadEntity& thread, ChannelEntity& channe
     CHK_RET(get_ub_context(channel, jfs));
     Asc::RmtRmaBufSliceLite notify(0, 0, 0, 0, 0, std::numeric_limits<uint32_t>::max());
     CHK_RET(build_ub_remote_notify(channel, remoteNotifyIdx, notify));
+    CHK_RET(preflight_ub_submission(thread, channel, *jfs, 1));
     capture_transport_begin(thread, channel, false);
     AsccommBinaryCache::TransportScope captureScope(reinterpret_cast<uint64_t>(&channel));
     Asc::UbConnLiteParam param{};
@@ -1235,6 +1399,9 @@ asccomm_result asccomm_drain(ThreadEntity& thread, ChannelEntity& channel)
     Asc::RmtRmaBufSliceLite remote(
         remoteResource.addr, remoteResource.size, 0, remoteResource.protectionInfo.memInfo.ub.tokenId,
         remoteResource.protectionInfo.memInfo.ub.tokenValue, std::numeric_limits<uint32_t>::max());
+    uint32_t wqeCount = 0;
+    CHK_RET(calc_ub_wqe_count(remoteResource.size, jfs->maxReadSize, false, wqeCount));
+    CHK_RET(preflight_ub_submission(thread, channel, *jfs, wqeCount));
     capture_transport_begin(thread, channel, false);
     AsccommBinaryCache::TransportScope captureScope(reinterpret_cast<uint64_t>(&channel));
     AsccommBinaryCache::ResourceRole() = 2;
@@ -1276,6 +1443,12 @@ asccomm_result asccomm_batch_transfer(
     CHK_PRT_RET(transferDescNum == 0, ASCCOMM_ERROR("[%s] transferDescNum is 0.", __func__), ASCCOMM_E_PARA);
     HcommJfsContext* jfs = nullptr;
     CHK_RET(get_ub_context(channel, jfs));
+    std::vector<AsccommUbBatchItem> items(static_cast<size_t>(transferDescNum));
+    uint32_t totalWqeCount = 0;
+    for (uint32_t index = 0; index < transferDescNum; ++index) {
+        CHK_RET(parse_ub_batch_desc(channel, transferDescs[index], index, items[index], *jfs, totalWqeCount));
+    }
+    CHK_RET(preflight_ub_submission(thread, channel, *jfs, totalWqeCount));
     capture_transport_begin(thread, channel, false);
     AsccommBinaryCache::TransportScope captureScope(reinterpret_cast<uint64_t>(&channel));
     Asc::UbConnLiteParam param{};
@@ -1289,103 +1462,35 @@ asccomm_result asccomm_batch_transfer(
     Asc::ConnLiteOperationOut out{};
 
     for (uint32_t index = 0; index < transferDescNum; ++index) {
-        const asccomm_batch_transfer_desc& desc = transferDescs[index];
+        const AsccommUbBatchItem& item = items[index];
         cfg.cqeEn = index == transferDescNum - 1;
         cfg.placeOdr = cfg.cqeEn ? UB_STRONG_ORDER : UB_RELAX_ORDER;
         cfg.compOrder = cfg.cqeEn ? UB_COMPLETION : UB_NO_COMPLETION;
-        if (desc.transType == ASCCOMM_TRANSFER_TYPE_NOTIFY_RECORD) {
-            Asc::RmtRmaBufSliceLite notify(0, 0, 0, 0, 0, std::numeric_limits<uint32_t>::max());
-            const uint32_t notifyIdx = desc.transferInfo.notifyRecord.notifyIdx;
-            CHK_RET(build_ub_remote_notify(channel, notifyIdx, notify));
-            if (notifyIdx == 1) {
+        if (item.transType == ASCCOMM_TRANSFER_TYPE_NOTIFY_RECORD) {
+            if (item.notifyIdx == 1) {
                 cfg.cqeEn = true;
                 cfg.placeOdr = UB_STRONG_ORDER;
                 cfg.compOrder = UB_COMPLETION;
             }
             const uint32_t value = NOTIFY_VALUE;
-            connection.inline_write(reinterpret_cast<const uint8_t*>(&value), NOTIFY_SIZE, notify, cfg, out);
+            connection.inline_write(reinterpret_cast<const uint8_t*>(&value), NOTIFY_SIZE, item.notify, cfg, out);
             continue;
         }
-
-        uintptr_t localAddr = 0;
-        uintptr_t remoteAddr = 0;
-        uint64_t len = 0;
-        uint32_t notifyIdx = 0;
-        Asc::ReduceIn reduceIn{Asc::DataType::INVALID, Asc::ReduceOp::INVALID};
-        if (desc.transType == ASCCOMM_TRANSFER_TYPE_WRITE) {
-            localAddr = reinterpret_cast<uintptr_t>(desc.transferInfo.write.src);
-            remoteAddr = reinterpret_cast<uintptr_t>(desc.transferInfo.write.dst);
-            len = desc.transferInfo.write.len;
-        } else if (desc.transType == ASCCOMM_TRANSFER_TYPE_READ) {
-            localAddr = reinterpret_cast<uintptr_t>(desc.transferInfo.read.dst);
-            remoteAddr = reinterpret_cast<uintptr_t>(desc.transferInfo.read.src);
-            len = desc.transferInfo.read.len;
-        } else if (desc.transType == ASCCOMM_TRANSFER_TYPE_WRITE_WITH_NOTIFY) {
-            localAddr = reinterpret_cast<uintptr_t>(desc.transferInfo.writeWithNotify.src);
-            remoteAddr = reinterpret_cast<uintptr_t>(desc.transferInfo.writeWithNotify.dst);
-            len = desc.transferInfo.writeWithNotify.len;
-            notifyIdx = desc.transferInfo.writeWithNotify.notifyIdx;
-        } else if (
-            desc.transType == ASCCOMM_TRANSFER_TYPE_WRITE_REDUCE ||
-            desc.transType == ASCCOMM_TRANSFER_TYPE_READ_REDUCE) {
-            localAddr = desc.transType == ASCCOMM_TRANSFER_TYPE_WRITE_REDUCE ?
-                            reinterpret_cast<uintptr_t>(desc.transferInfo.reduce.src) :
-                            reinterpret_cast<uintptr_t>(desc.transferInfo.reduce.dst);
-            remoteAddr = desc.transType == ASCCOMM_TRANSFER_TYPE_WRITE_REDUCE ?
-                             reinterpret_cast<uintptr_t>(desc.transferInfo.reduce.dst) :
-                             reinterpret_cast<uintptr_t>(desc.transferInfo.reduce.src);
-            CHK_RET(convert_batch_reduce(
-                desc.transferInfo.reduce.dataType, desc.transferInfo.reduce.reduceOp, reduceIn,
-                desc.transferInfo.reduce.count, len));
-        } else if (desc.transType == ASCCOMM_TRANSFER_TYPE_WRITE_REDUCE_WITH_NOTIFY) {
-            localAddr = reinterpret_cast<uintptr_t>(desc.transferInfo.writeReduceWithNotify.src);
-            remoteAddr = reinterpret_cast<uintptr_t>(desc.transferInfo.writeReduceWithNotify.dst);
-            notifyIdx = desc.transferInfo.writeReduceWithNotify.notifyIdx;
-            CHK_RET(convert_batch_reduce(
-                desc.transferInfo.writeReduceWithNotify.dataType, desc.transferInfo.writeReduceWithNotify.reduceOp,
-                reduceIn, desc.transferInfo.writeReduceWithNotify.count, len));
+        if (item.transType == ASCCOMM_TRANSFER_TYPE_WRITE) {
+            connection.write(item.local, item.remote, cfg, out);
+        } else if (item.transType == ASCCOMM_TRANSFER_TYPE_READ) {
+            connection.read(item.local, item.remote, cfg, out);
+        } else if (item.transType == ASCCOMM_TRANSFER_TYPE_WRITE_REDUCE) {
+            connection.write_reduce(item.reduceIn.dataType, item.reduceIn.reduceOp, item.local, item.remote, cfg, out);
+        } else if (item.transType == ASCCOMM_TRANSFER_TYPE_READ_REDUCE) {
+            connection.read_reduce(item.reduceIn, item.local, item.remote, cfg, out);
         } else {
-            ASCCOMM_ERROR("[%s] unsupported transfer type[%d].", __func__, desc.transType);
-            return ASCCOMM_E_PARA;
-        }
-        if (desc.transType == ASCCOMM_TRANSFER_TYPE_WRITE_REDUCE ||
-            desc.transType == ASCCOMM_TRANSFER_TYPE_READ_REDUCE ||
-            desc.transType == ASCCOMM_TRANSFER_TYPE_WRITE_REDUCE_WITH_NOTIFY) {
-            CHK_PRT_RET(
-                !is_reduce_data_type_supported(reduceIn.dataType),
-                ASCCOMM_ERROR(
-                    "[%s] UB reduce data type[%u] is not supported at batch index[%u].", __func__,
-                    static_cast<uint32_t>(reduceIn.dataType), index),
-                ASCCOMM_E_NOT_SUPPORT);
-            CHK_PRT_RET(
-                !is_reduce_op_supported(reduceIn.reduceOp),
-                ASCCOMM_ERROR(
-                    "[%s] UB reduce operation[%u] is not supported at batch index[%u].", __func__,
-                    static_cast<uint32_t>(reduceIn.reduceOp), index),
-                ASCCOMM_E_NOT_SUPPORT);
-        }
-        CHK_PRT_RET(
-            localAddr == 0 || remoteAddr == 0, ASCCOMM_ERROR("[%s] null address at batch index[%u].", __func__, index),
-            ASCCOMM_E_PTR);
-        Asc::RmaBufSliceLite local(0, 0, 0, 0);
-        Asc::RmtRmaBufSliceLite remote(0, 0, 0, 0, 0, std::numeric_limits<uint32_t>::max());
-        CHK_RET(build_ub_slices(channel, localAddr, remoteAddr, len, local, remote));
-        if (desc.transType == ASCCOMM_TRANSFER_TYPE_WRITE) {
-            connection.write(local, remote, cfg, out);
-        } else if (desc.transType == ASCCOMM_TRANSFER_TYPE_READ) {
-            connection.read(local, remote, cfg, out);
-        } else if (desc.transType == ASCCOMM_TRANSFER_TYPE_WRITE_REDUCE) {
-            connection.write_reduce(reduceIn.dataType, reduceIn.reduceOp, local, remote, cfg, out);
-        } else if (desc.transType == ASCCOMM_TRANSFER_TYPE_READ_REDUCE) {
-            connection.read_reduce(reduceIn, local, remote, cfg, out);
-        } else {
-            Asc::RmtRmaBufSliceLite notify(0, 0, 0, 0, 0, std::numeric_limits<uint32_t>::max());
-            CHK_RET(build_ub_remote_notify(channel, notifyIdx, notify));
-            if (desc.transType == ASCCOMM_TRANSFER_TYPE_WRITE_WITH_NOTIFY) {
-                connection.write_with_notify(local, remote, cfg, out, notify, NOTIFY_VALUE);
+            if (item.transType == ASCCOMM_TRANSFER_TYPE_WRITE_WITH_NOTIFY) {
+                connection.write_with_notify(item.local, item.remote, cfg, out, item.notify, NOTIFY_VALUE);
             } else {
                 connection.write_reduce_with_notify(
-                    reduceIn.dataType, reduceIn.reduceOp, local, remote, cfg, out, notify, NOTIFY_VALUE);
+                    item.reduceIn.dataType, item.reduceIn.reduceOp, item.local, item.remote, cfg, out, item.notify,
+                    NOTIFY_VALUE);
             }
         }
     }
@@ -1740,8 +1845,8 @@ void BeginTransportPublication()
     for (auto& lease : liveWorkspace->leases) {
         auto& f = *lease.flow;
         lease.reserved = false;
-        const auto pi = static_cast<uint16_t>(f.queue->sqHead);
-        if (!f.budget.Refresh(pi, static_cast<uint16_t>(f.queue->sqTail))) {
+        const auto pi = LoadUbPi(*f.queue);
+        if (!f.budget.Refresh(pi, LoadUbCi(*f.queue))) {
             FlowError(f, "invalid shared replay PI/CI");
         }
         if (f.budget.HasSpace(lease.count)) {
@@ -1775,7 +1880,7 @@ void CompleteTransportPublication()
         }
     }
     for (const auto& lease : liveWorkspace->leases) {
-        if (lease.reserved && !lease.flow->budget.Matches(static_cast<uint16_t>(lease.flow->queue->sqHead))) {
+        if (lease.reserved && !lease.flow->budget.Matches(LoadUbPi(*lease.flow->queue))) {
             FlowError(*lease.flow, "replay WQEBB count differs from compiled plan");
         }
     }
@@ -2586,7 +2691,7 @@ bool ApplyTransport(const Event& e, const uint8_t* data, uint32_t resourceIndex)
         auto& q = channel.sqContextAddr[0].contextInfo.ubJfs;
         auto& thread = *reinterpret_cast<ThreadEntity*>(threadId);
         asccomm_register_thread(static_cast<ThreadHandle>(threadId));
-        return Succeeded(ring_ub_doorbell(thread, channel, q, static_cast<uint16_t>(q.sqHead)));
+        return Succeeded(ring_ub_doorbell(thread, channel, q, LoadUbPi(q)));
     }
     HcommRdmaSqContext* q = nullptr;
     HcommRdmaCqContext* c = nullptr;
