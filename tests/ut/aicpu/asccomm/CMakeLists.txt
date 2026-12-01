@@ -113,6 +113,8 @@ add_executable(asccomm_binary_pipeline_test main.cc ut_binary_pipeline.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/asccomm_runtime.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/asccomm_transport.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/rtsq_poll_takeover.cc
+    ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/asccomm_err_notify.cc
+    ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/asccomm_task_ledger.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/connection/ub_conn_lite.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/stream/sqe_build_a5.cc)
 target_include_directories(asccomm_binary_pipeline_test PRIVATE
@@ -185,6 +187,8 @@ add_executable(asccomm_utest_comms_aicpu_transport
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/primitives/task_cache/binary_capture.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/primitives/launch/asccomm_launch.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/asccomm_runtime.cc
+    ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/asccomm_err_notify.cc
+    ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/asccomm_task_ledger.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/stream/sqe_build_a5.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/connection/ub_conn_lite.cc
 )
@@ -207,6 +211,8 @@ add_executable(asccomm_utest_comms_aicpu_runtime
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/primitives/launch/asccomm_launch.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/asccomm_transport.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/rtsq_poll_takeover.cc
+    ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/asccomm_err_notify.cc
+    ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/asccomm_task_ledger.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/stream/sqe_build_a5.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/connection/ub_conn_lite.cc
 )
