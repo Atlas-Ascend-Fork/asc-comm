@@ -36,6 +36,12 @@ struct AicpuRuntimeStubState {
         Asc::ReduceOp reduceOp;
     };
     std::vector<ReduceCall> reduceCalls;
+    struct PcieWriteValueCall {
+        HcommThreadEntity* context;
+        uint64_t remoteAddr;
+        uint32_t value;
+    };
+    std::vector<PcieWriteValueCall> pcieWriteValueCalls;
     struct NotifyRecordCall {
         HcommThreadEntity* context;
         uint32_t notifyId;
@@ -175,6 +181,7 @@ struct AicpuRuntimeStubState {
     asccomm_result resolveResult{ASCCOMM_SUCCESS};
     asccomm_result copyResult{ASCCOMM_SUCCESS};
     asccomm_result reduceResult{ASCCOMM_SUCCESS};
+    asccomm_result pcieWriteValueResult{ASCCOMM_SUCCESS};
     asccomm_result notifyRecordResult{ASCCOMM_SUCCESS};
     asccomm_result notifyWaitResult{ASCCOMM_SUCCESS};
     asccomm_result addrNotifyWaitResult{ASCCOMM_SUCCESS};

@@ -32,6 +32,7 @@ asccomm_result asccomm_rtsq_addr_notify_record(ThreadEntity& thread, uint64_t re
 asccomm_result asccomm_rtsq_sdma_copy(ThreadEntity& thread, uint64_t dstAddr, uint64_t srcAddr, uint32_t size);
 asccomm_result asccomm_rtsq_sdma_reduce(
     ThreadEntity& thread, uint64_t dstAddr, uint64_t srcAddr, uint32_t size, const Asc::ReduceIn& reduceIn);
+asccomm_result asccomm_rtsq_pcie_write_value(ThreadEntity& thread, uint64_t remoteAddr, uint32_t writeValue);
 asccomm_result asccomm_rtsq_ub_db_send(
     ThreadEntity& thread, const Asc::UbJettyLiteId& jettyId, uint16_t piValue, AsccommUbCompletionTag tag = {});
 // Slow path only: submit a cumulative UB checkpoint and wait for its DB completion.

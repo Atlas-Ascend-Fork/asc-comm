@@ -181,6 +181,7 @@ constexpr uint32_t NOTIFY_VALUE = 1U;
 constexpr uint32_t NOTIFY_SIZE = sizeof(uint32_t);
 constexpr uint32_t DEFAULT_TIMEOUT = 1836U;
 constexpr uint64_t RDMA_DMA_MAX_SIZE = 0x80000000ULL;
+constexpr uint32_t SDMA_MAX_SIZE = std::numeric_limits<uint32_t>::max();
 
 bool is_ub_protocol(CommProtocol protocol)
 {
@@ -233,6 +234,76 @@ asccomm_result get_rtsq(ThreadEntity& thread, HcommThreadSqContext*& rtsq)
 {
     CHK_PTR_NULL(thread.sqContextAddr);
     rtsq = thread.sqContextAddr;
+    return ASCCOMM_SUCCESS;
+}
+
+asccomm_result get_pcie_remote_notify(const ChannelEntity& channel, uint32_t index, uint64_t& notifyAddr)
+{
+    CHK_PRT_RET(
+        channel.protocol != COMM_PROTOCOL_PCIE,
+        ASCCOMM_ERROR("[%s] protocol[%d] is not PCIE.", __func__, channel.protocol), ASCCOMM_E_NOT_SUPPORT);
+    CHK_PRT_RET(
+        index >= channel.remoteNotifyNum || channel.remoteNotifyAddr == nullptr,
+        ASCCOMM_ERROR("[%s] remote notify index[%u] out of range[%u].", __func__, index, channel.remoteNotifyNum),
+        ASCCOMM_E_PARA);
+    const HcommRegedNotifyEntity& notify = channel.remoteNotifyAddr[index];
+    CHK_PRT_RET(
+        notify.type != HCOMM_REGED_NOTIFY_IPC_RT,
+        ASCCOMM_ERROR("[%s] remote notify type[%u] is not IPC_RT.", __func__, notify.type), ASCCOMM_E_PARA);
+    const auto& resource = notify.notifyInfo.ipcRt;
+    CHK_PRT_RET(
+        resource.addr == 0 || resource.size < sizeof(uint32_t) || resource.notifyId < 0,
+        ASCCOMM_ERROR(
+            "[%s] invalid PCIE remote notify, addr[0x%llx], size[%u], id[%d].", __func__, resource.addr, resource.size,
+            resource.notifyId),
+        ASCCOMM_E_PARA);
+    notifyAddr = resource.addr;
+    return ASCCOMM_SUCCESS;
+}
+
+asccomm_result validate_pcie_buffer(
+    const HcommRegedBufferEntity* buffers, uint32_t bufferNum, uint64_t addr, uint64_t size)
+{
+    CHK_PRT_RET(
+        buffers == nullptr || bufferNum == 0, ASCCOMM_ERROR("[%s] remote PCIE buffer is empty.", __func__),
+        ASCCOMM_E_PARA);
+    for (uint32_t index = 0; index < bufferNum; ++index) {
+        if (buffers[index].type != REGED_BUFFER_IPC) {
+            continue;
+        }
+        const auto& resource = buffers[index].bufferInfo.ipc;
+        if (is_range_contained(resource.addr, resource.size, addr, size)) {
+            return ASCCOMM_SUCCESS;
+        }
+    }
+    ASCCOMM_ERROR("[%s] addr[0x%llx], size[%llu] is outside remote PCIE buffers.", __func__, addr, size);
+    return ASCCOMM_E_PARA;
+}
+
+asccomm_result validate_pcie_transfer(
+    const ChannelEntity& channel, uintptr_t localAddr, uintptr_t remoteAddr, uint64_t len)
+{
+    CHK_PRT_RET(
+        channel.protocol != COMM_PROTOCOL_PCIE,
+        ASCCOMM_ERROR("[%s] protocol[%d] is not PCIE.", __func__, channel.protocol), ASCCOMM_E_NOT_SUPPORT);
+    CHK_PRT_RET(
+        localAddr == 0 || remoteAddr == 0 || len == 0, ASCCOMM_ERROR("[%s] transfer address or length is 0.", __func__),
+        ASCCOMM_E_PARA);
+    return validate_pcie_buffer(channel.remoteBufferAddr, channel.remoteBufferNum, remoteAddr, len);
+}
+
+template <typename Operation>
+asccomm_result execute_pcie_sdma(
+    ThreadEntity& thread, uintptr_t localAddr, uintptr_t remoteAddr, uint64_t len, Operation operation)
+{
+    uint64_t offset = 0;
+    while (offset < len) {
+        const uint64_t remaining = len - offset;
+        const uint32_t size =
+            remaining < SDMA_MAX_SIZE ? static_cast<uint32_t>(remaining) : static_cast<uint32_t>(SDMA_MAX_SIZE);
+        CHK_RET(operation(localAddr + offset, remoteAddr + offset, size));
+        offset += size;
+    }
     return ASCCOMM_SUCCESS;
 }
 
@@ -824,6 +895,10 @@ asccomm_result convert_batch_reduce(
 asccomm_result asccomm_write(
     ThreadEntity& thread, ChannelEntity& channel, uintptr_t localAddr, uintptr_t remoteAddr, uint64_t len)
 {
+    if (channel.protocol == COMM_PROTOCOL_PCIE) {
+        ASCCOMM_ERROR("[%s] PCIE transport does not support one-sided write.", __func__);
+        return ASCCOMM_E_NOT_SUPPORT;
+    }
     if (is_ub_protocol(channel.protocol)) {
         return execute_ub_rma(
             thread, channel, localAddr, remoteAddr, len,
@@ -838,6 +913,10 @@ asccomm_result asccomm_write_reduce(
     ThreadEntity& thread, ChannelEntity& channel, uintptr_t localAddr, uintptr_t remoteAddr, uint64_t len,
     const Asc::ReduceIn& reduceIn)
 {
+    if (channel.protocol == COMM_PROTOCOL_PCIE) {
+        ASCCOMM_ERROR("[%s] PCIE transport does not support one-sided reduce write.", __func__);
+        return ASCCOMM_E_NOT_SUPPORT;
+    }
     if (is_ub_protocol(channel.protocol)) {
         CHK_PRT_RET(
             !is_reduce_data_type_supported(reduceIn.dataType),
@@ -864,6 +943,10 @@ asccomm_result asccomm_write_with_notify(
     ThreadEntity& thread, ChannelEntity& channel, uintptr_t localAddr, uintptr_t remoteAddr, uint64_t len,
     uint32_t remoteNotifyIdx)
 {
+    if (channel.protocol == COMM_PROTOCOL_PCIE) {
+        ASCCOMM_ERROR("[%s] PCIE transport does not support one-sided write with notify.", __func__);
+        return ASCCOMM_E_NOT_SUPPORT;
+    }
     if (is_ub_protocol(channel.protocol)) {
         Asc::RmtRmaBufSliceLite notify(0, 0, 0, 0, 0, std::numeric_limits<uint32_t>::max());
         CHK_RET(build_ub_remote_notify(channel, remoteNotifyIdx, notify));
@@ -883,6 +966,10 @@ asccomm_result asccomm_write_reduce_with_notify(
     ThreadEntity& thread, ChannelEntity& channel, uintptr_t localAddr, uintptr_t remoteAddr, uint64_t len,
     const Asc::ReduceIn& reduceIn, uint32_t remoteNotifyIdx)
 {
+    if (channel.protocol == COMM_PROTOCOL_PCIE) {
+        ASCCOMM_ERROR("[%s] PCIE transport does not support one-sided reduce write with notify.", __func__);
+        return ASCCOMM_E_NOT_SUPPORT;
+    }
     if (is_ub_protocol(channel.protocol)) {
         CHK_PRT_RET(
             !is_reduce_data_type_supported(reduceIn.dataType),
@@ -913,6 +1000,12 @@ asccomm_result asccomm_write_reduce_with_notify(
 asccomm_result asccomm_read(
     ThreadEntity& thread, ChannelEntity& channel, uintptr_t localAddr, uintptr_t remoteAddr, uint64_t len)
 {
+    if (channel.protocol == COMM_PROTOCOL_PCIE) {
+        CHK_RET(validate_pcie_transfer(channel, localAddr, remoteAddr, len));
+        return execute_pcie_sdma(thread, localAddr, remoteAddr, len, [&](uintptr_t dst, uintptr_t src, uint32_t size) {
+            return asccomm_rtsq_sdma_copy(thread, dst, src, size);
+        });
+    }
     if (is_ub_protocol(channel.protocol)) {
         return execute_ub_rma(
             thread, channel, localAddr, remoteAddr, len,
@@ -927,6 +1020,12 @@ asccomm_result asccomm_read_reduce(
     ThreadEntity& thread, ChannelEntity& channel, uintptr_t localAddr, uintptr_t remoteAddr, uint64_t len,
     const Asc::ReduceIn& reduceIn)
 {
+    if (channel.protocol == COMM_PROTOCOL_PCIE) {
+        CHK_RET(validate_pcie_transfer(channel, localAddr, remoteAddr, len));
+        return execute_pcie_sdma(thread, localAddr, remoteAddr, len, [&](uintptr_t dst, uintptr_t src, uint32_t size) {
+            return asccomm_rtsq_sdma_reduce(thread, dst, src, size, reduceIn);
+        });
+    }
     if (is_ub_protocol(channel.protocol)) {
         CHK_PRT_RET(
             !is_reduce_data_type_supported(reduceIn.dataType),
@@ -1011,6 +1110,11 @@ asccomm_result asccomm_send_with_imm(
 
 asccomm_result asccomm_notify_record(ThreadEntity& thread, ChannelEntity& channel, uint32_t remoteNotifyIdx)
 {
+    if (channel.protocol == COMM_PROTOCOL_PCIE) {
+        uint64_t remoteNotifyAddr = 0;
+        CHK_RET(get_pcie_remote_notify(channel, remoteNotifyIdx, remoteNotifyAddr));
+        return asccomm_rtsq_pcie_write_value(thread, remoteNotifyAddr, NOTIFY_VALUE);
+    }
     if (!is_ub_protocol(channel.protocol)) {
         return execute_rdma(thread, channel, RdmaOperation::NOTIFY_RECORD, 0, 0, 0, nullptr, remoteNotifyIdx);
     }
@@ -1043,20 +1147,35 @@ asccomm_result asccomm_notify_record(ThreadEntity& thread, ChannelEntity& channe
 asccomm_result asccomm_notify_wait(
     ThreadEntity& thread, const ChannelEntity& channel, uint32_t localNotifyIdx, uint32_t timeout)
 {
+    if (channel.protocol != COMM_PROTOCOL_PCIE) {
+        CHK_PRT_RET(
+            channel.localNotifyAddr == nullptr || channel.localNotifyNum <= 1U ||
+                localNotifyIdx >= channel.localNotifyNum - 1U,
+            ASCCOMM_ERROR(
+                "[%s] local notify index[%u] out of range[%u].", __func__, localNotifyIdx,
+                channel.localNotifyNum > 0 ? channel.localNotifyNum - 1U : 0U),
+            ASCCOMM_E_PARA);
+        HcommThreadSqContext* rtsq = nullptr;
+        CHK_RET(get_rtsq(thread, rtsq));
+        const HcommRegedNotifyEntity& notify = channel.localNotifyAddr[localNotifyIdx + 1U];
+        CHK_PRT_RET(
+            notify.type != HCOMM_REGED_NOTIFY_RMA_RT, ASCCOMM_ERROR("[%s] local notify is not RMA RT.", __func__),
+            ASCCOMM_E_PARA);
+        const int32_t notifyId = notify.notifyInfo.rmaRt.notifyId;
+        CHK_PRT_RET(notifyId < 0, ASCCOMM_ERROR("[%s] invalid notify id[%d].", __func__, notifyId), ASCCOMM_E_PARA);
+        return asccomm_rtsq_notify_wait(thread, static_cast<uint32_t>(notifyId), timeout);
+    }
+
     CHK_PRT_RET(
-        channel.localNotifyAddr == nullptr || channel.localNotifyNum <= 1U ||
-            localNotifyIdx >= channel.localNotifyNum - 1U,
+        channel.localNotifyAddr == nullptr || localNotifyIdx >= channel.localNotifyNum,
         ASCCOMM_ERROR(
-            "[%s] local notify index[%u] out of range[%u].", __func__, localNotifyIdx,
-            channel.localNotifyNum > 0 ? channel.localNotifyNum - 1U : 0U),
+            "[%s] local notify index[%u] out of range[%u].", __func__, localNotifyIdx, channel.localNotifyNum),
         ASCCOMM_E_PARA);
-    HcommThreadSqContext* rtsq = nullptr;
-    CHK_RET(get_rtsq(thread, rtsq));
-    const HcommRegedNotifyEntity& notify = channel.localNotifyAddr[localNotifyIdx + 1U];
+    const HcommRegedNotifyEntity& notify = channel.localNotifyAddr[localNotifyIdx];
     CHK_PRT_RET(
-        notify.type != HCOMM_REGED_NOTIFY_RMA_RT, ASCCOMM_ERROR("[%s] local notify is not RMA RT.", __func__),
-        ASCCOMM_E_PARA);
-    const int32_t notifyId = notify.notifyInfo.rmaRt.notifyId;
+        notify.type != HCOMM_REGED_NOTIFY_IPC_RT,
+        ASCCOMM_ERROR("[%s] local notify type[%u] is not IPC_RT.", __func__, notify.type), ASCCOMM_E_PARA);
+    const int32_t notifyId = notify.notifyInfo.ipcRt.notifyId;
     CHK_PRT_RET(notifyId < 0, ASCCOMM_ERROR("[%s] invalid notify id[%d].", __func__, notifyId), ASCCOMM_E_PARA);
     const uint64_t binding[2] = {localNotifyIdx + 1U, static_cast<uint32_t>(notifyId)};
     AsccommBinaryCache::CaptureTask(
@@ -1066,6 +1185,9 @@ asccomm_result asccomm_notify_wait(
 
 asccomm_result asccomm_fence(ChannelEntity& channel)
 {
+    if (channel.protocol == COMM_PROTOCOL_PCIE) {
+        return ASCCOMM_SUCCESS;
+    }
     CHK_PRT_RET(
         channel.sqNum == 0 || channel.sqContextAddr == nullptr, ASCCOMM_ERROR("[%s] SQ context is empty.", __func__),
         ASCCOMM_E_PARA);
@@ -1076,6 +1198,9 @@ asccomm_result asccomm_fence(ChannelEntity& channel)
 
 asccomm_result asccomm_drain(ThreadEntity& thread, ChannelEntity& channel)
 {
+    if (channel.protocol == COMM_PROTOCOL_PCIE) {
+        return ASCCOMM_SUCCESS;
+    }
     if (channel.protocol == COMM_PROTOCOL_ROCE) {
         return ASCCOMM_SUCCESS;
     }
