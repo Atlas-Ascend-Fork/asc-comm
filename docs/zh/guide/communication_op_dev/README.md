@@ -1,6 +1,6 @@
-# 通信算子开发
+# 算子开发
 
-本目录提供基于各通信引擎API的通信算子开发指导，覆盖AI Core侧直驱通信、AI CPU侧代理通信和CCU通算融合通信场景。开发前建议先了解[编程模型](../programming_model/README.md)。
+本目录提供基于各通信引擎API的通信类与通算融合类算子开发指导，覆盖AI Core侧直驱通信、AI CPU侧代理通信和CCU通算融合通信场景。开发前建议先了解[编程模型](../programming_model/README.md)。
 
 | 章节 | 说明 |
 | --- | --- |

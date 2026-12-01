@@ -1,12 +1,12 @@
-# 基于MC2的通算算子开发
+# 基于MC²的通算算子开发
 
 ## 概述
 
-MC2（Matrix Computation & Communication）是代理模式在Ascend C通信编程中的一类具体实现。Host侧初始化ACL运行时，创建HCCL通信域，并申请MC2通信资源上下文；AI Core Kernel作为通信Client提交通信任务；AICPU_TS或CCU作为通信Server接收Client请求，驱动通信通路完成数据传输，并向Client发布完成状态。
+MC²（Matrix Computation & Communication）是代理模式在Ascend C通信编程中的一类具体实现。Host侧初始化ACL运行时，创建HCCL通信域，并申请MC²通信资源上下文；AI Core Kernel作为通信Client提交通信任务；AICPU_TS或CCU作为通信Server接收Client请求，驱动通信通路完成数据传输，并向Client发布完成状态。
 
-MC2通算算子的核心价值是通信与计算重叠。通信任务提交后，通信数据传输由AICPU_TS或CCU服务端执行，AI Core可以继续执行与本轮通信结果没有依赖的计算；待通信结果就绪后，AI Core再读取通信输出并执行依赖计算，从而将部分通信时间与计算时间重叠，减少串行等待，提高算子整体性能。
+MC²通算算子的核心价值是通信与计算重叠。通信任务提交后，通信数据传输由AICPU_TS或CCU服务端执行，AI Core可以继续执行与本轮通信结果没有依赖的计算；待通信结果就绪后，AI Core再读取通信输出并执行依赖计算，从而将部分通信时间与计算时间重叠，减少串行等待，提高算子整体性能。
 
-本节介绍MC2通算算子的通用开发流程。文中以AllGatherAdd样例作为通信接口示例，Host和Kernel代码按AICPU_TS Server路径展开，并补充CCU路径的关键差异。AICPU_TS样例参见[`02_allgather_add`](../../../../examples/cc/aicpu_ts_builtin/02_allgather_add/README.md)，CCU样例参见[`02_allgather_add`](../../../../examples/cc/ccu_builtin/02_allgather_add/README.md)。计算部分使用可替换的示例函数表示，可替换为其他的Vector、Matrix计算逻辑。
+本节介绍MC²通算算子的通用开发流程。文中以AllGatherAdd样例作为通信接口示例，Host和Kernel代码按AICPU_TS Server路径展开，并补充CCU路径的关键差异。AICPU_TS样例参见[`02_allgather_add`](../../../../examples/cc/aicpu_ts_builtin/02_allgather_add/README.md)，CCU样例参见[`02_allgather_add`](../../../../examples/cc/ccu_builtin/02_allgather_add/README.md)。计算部分使用可替换的示例函数表示，可替换为其他的Vector、Matrix计算逻辑。
 
 ## 支持范围
 
@@ -17,19 +17,19 @@ MC2通算算子的核心价值是通信与计算重叠。通信任务提交后�
 
 <!-- npu="950" id1 -->
 > [!NOTE]说明
-> 当前MC2路径面向Ascend 950PR&950DT系列产品。单卡环境仅支持编译验证，实际多rank通信运行需要至少2张NPU。具体产品、CANN版本和接口支持范围以当前版本API参考为准。
+> 当前MC²路径面向Ascend 950PR&950DT系列产品。单卡环境仅支持编译验证，实际多rank通信运行需要至少2张NPU。具体产品、CANN版本和接口支持范围以当前版本API参考为准。
 <!-- end id1 -->
 
 ## 总体流程
 
-MC2通算算子实现分为Host侧资源准备和Kernel侧通信与计算执行两部分。
+MC²通算算子实现分为Host侧资源准备和Kernel侧通信与计算执行两部分。
 
 Host侧流程：
 
 1. 初始化ACL运行环境，绑定Device，创建任务流。
 2. 创建HCCL通信域。
 3. 分配通信和计算缓冲区。
-4. 配置MC2通信参数并申请通信资源上下文。
+4. 配置MC²通信参数并申请通信资源上下文。
 5. 启动通信Server。
 6. 启动携带通信上下文的AI Core Client Kernel。
 7. 同步任务流，回收结果并释放资源。
@@ -66,7 +66,7 @@ Client和Server是两个独立的Device侧执行实体。Host负责任务下发�
 
 约定`rankId == 0`的rank为Root rank。Root rank调用`HcclGetRootInfo`生成`HcclRootInfo`结构体。该结构体包含各rank初始化同一个HCCL通信域所需的信息。
 
-通信域中的所有rank获得Root rank生成的同一份`rootInfo`后，分别调用`HcclCommInitRootInfo`。该接口根据`rankSize`、`rankId`和`rootInfo`初始化当前rank的`HcclComm`句柄。后续MC2通信资源申请使用这个句柄。
+通信域中的所有rank获得Root rank生成的同一份`rootInfo`后，分别调用`HcclCommInitRootInfo`。该接口根据`rankSize`、`rankId`和`rootInfo`初始化当前rank的`HcclComm`句柄。后续MC²通信资源申请使用这个句柄。
 
 以下代码展示各rank已经收到同一份`rootInfo`后，创建当前rank `HcclComm`句柄的过程：
 
@@ -85,7 +85,7 @@ Client和Server是两个独立的Device侧执行实体。Host负责任务下发�
 
 ### 分配通信和计算内存
 
-MC2算子需要分配Device GM缓冲区：通信源缓冲区保存当前rank发送的数据；通信目的缓冲区保存通信结果；计算输入和通信源临时缓冲区由AI Core访问。
+MC²算子需要分配Device GM缓冲区：通信源缓冲区保存当前rank发送的数据；通信目的缓冲区保存通信结果；计算输入和通信源临时缓冲区由AI Core访问。
 
 缓冲区大小根据元素数量和数据类型计算，并满足通信接口的地址对齐和可访问范围。通信源缓冲区在通信完成前不能覆盖；通信目的缓冲区在对应结果写入完成前不能读取或覆盖。
 
@@ -121,9 +121,9 @@ MC2算子需要分配Device GM缓冲区：通信源缓冲区保存当前rank发�
   ACL_CHECK(aclrtFreeHost(hostBuf));
   ```
 
-### 配置MC2通信资源
+### 配置MC²通信资源
 
-Host侧需要先创建MC2通信参数对象，在参数对象中完成通信配置，再申请通信资源上下文。
+Host侧需要先创建MC²通信参数对象，在参数对象中完成通信配置，再申请通信资源上下文。
 
 `ccArgs`指向申请通信资源上下文`ccResCtx`时使用的Host侧临时参数对象。该对象由`Mc2GetCcArgs`创建。
 
@@ -144,7 +144,7 @@ AICPU_TS路径示例：
   const uint8_t ccType = static_cast<uint8_t>(
       AscendC::HcclCMDType::HCCL_CMD_ALLGATHER);
 
-  // 创建Host侧MC2通信参数对象。
+  // 创建Host侧MC²通信参数对象。
   HCCL_CHECK(Mc2GetCcArgs(&ccArgs));
 
   // 设置通信执行引擎为AICPU_TS。
@@ -205,7 +205,7 @@ Host侧先调用`Mc2CcKernelLaunch`启动Server，再将AI Core Client Kernel下
 
   ```cpp
   // GetUnfoldThread和AcquireUnfoldStream为AICPU_TS样例中的Host侧辅助函数，
-  // 用于获取通信域unfold线程及其绑定的展开流，不是MC2公开接口。
+  // 用于获取通信域unfold线程及其绑定的展开流，不是MC²公开接口。
   ThreadHandle unfoldThread = 0;
   aclrtStream unfoldStream = nullptr;
   HCCL_CHECK(GetUnfoldThread(comm, &unfoldThread));
@@ -238,7 +238,7 @@ AICPU_TS路径下，Server收到`Finalize`后退出，因此同步Client stream�
 
 资源按依赖顺序释放：释放缓冲区，销毁通信域，销毁stream，重置Device，最后执行ACL去初始化。
 
-`ccResCtx`由`Mc2AcquireCcResCtx`返回，当前MC2接口没有单独提供对应的用户释放接口，用户不直接释放`ccResCtx`。销毁HCCL通信域前，必须先完成Client Kernel同步，并按对应Server路径完成Server同步，确保通信域内的通信任务已经全部结束。
+`ccResCtx`由`Mc2AcquireCcResCtx`返回，当前MC²接口没有单独提供对应的用户释放接口，用户不直接释放`ccResCtx`。销毁HCCL通信域前，必须先完成Client Kernel同步，并按对应Server路径完成Server同步，确保通信域内的通信任务已经全部结束。
 
 AICPU_TS路径中，`unfoldStream`为通信域unfold线程绑定的展开流，由通信域管理，随通信域释放，用户不调用`aclrtDestroyStream`销毁该stream。
 
@@ -259,9 +259,9 @@ AICPU_TS路径中，`unfoldStream`为通信域unfold线程绑定的展开流，�
 
 ### Client Kernel入口
 
-MC2 Client运行在AIV上。下面以Vector计算场景为例，Kernel使用`__vector__`入口，通信Client和计算逻辑写在同一个Kernel中。
+MC² Client运行在AIV上。下面以Vector计算场景为例，Kernel使用`__vector__`入口，通信Client和计算逻辑写在同一个Kernel中。
 
-Kernel入口参数由Host启动Kernel时传入，通常包括通信源GM地址、通信目的GM地址、计算输入/输出GM地址、MC2通信资源上下文和通信规模等。`contextGM`使用Host侧`Mc2AcquireCcResCtx`返回的通信资源上下文地址，Client通过`InitV2`使用该上下文访问通信资源。
+Kernel入口参数由Host启动Kernel时传入，通常包括通信源GM地址、通信目的GM地址、计算输入/输出GM地址、MC²通信资源上下文和通信规模等。`contextGM`使用Host侧`Mc2AcquireCcResCtx`返回的通信资源上下文地址，Client通过`InitV2`使用该上下文访问通信资源。
 
 AICPU_TS路径使用AICPU Server类型：
 
@@ -347,7 +347,7 @@ CCU示例中使用同步Commit：
 
 ### 按数据依赖执行计算
 
-MC2算子中的计算需要按数据依赖划分：
+MC²算子中的计算需要按数据依赖划分：
 
 - 生成通信源数据的计算：可以在Prepare之后、Commit之前执行。
 - 与通信输出无关的计算：可以在Commit之后、Wait之前执行。
