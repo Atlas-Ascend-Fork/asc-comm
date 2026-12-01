@@ -206,15 +206,16 @@ cmake -S . -B /tmp/ain-agmm-host -DAGMM_HOST_TESTS_ONLY=ON
 cmake --build /tmp/ain-agmm-host
 ctest --test-dir /tmp/ain-agmm-host --output-on-failure
 
-# Target environment: select devices within the actual interconnect group; the output directory must not exist
+# Target environment: select devices within the actual interconnect group
 python3 tests/run_device_tests.py --binary build/ain_all_gather_matmul \
   --devices 0,1,2,3 --output-dir device-results
 ```
 
 Device tests cover FP16/BF16, M/N/K tile tail blocks, 18 communication chunks, one core owning
 multiple peers, delayed rank entry, independent communication and independent computation, the
-HCCL comparison, and changed inputs when reusing resources. Every command and log is saved in the
-output directory, and `results.json` keeps exit codes and verdicts. The final `Status=PASS` is
+HCCL comparison, and changed inputs when reusing resources. Each run creates a subdirectory under `--output-dir` using local time
+in `YYYYMMDDHHMMSS` format, for example `device-results/20261201092403/`. The path printed
+after `Results:` contains the per-case logs and `results.json`, which records commands, exit codes and verdicts. The final `Status=PASS` is
 printed only when all rank validations pass and the process group succeeds.
 
 ### Expected Result
@@ -323,9 +324,8 @@ python3 "$CASE_DIR/tests/run_device_tests.py" \
 
 With four cards provided, 11 cases run in total, covering the verification scenarios above;
 two-rank cases use the first two cards of the device list, and four-rank cases use all four
-cards. Check that all cases are `PASS`, and keep `functional/results.json` and the per-case
-logs. The script exits at the first failure; cases that did not run cannot count as passed.
-The directory specified by `--output-dir` must not exist yet.
+cards. Check that all cases are `PASS`, and keep `results.json` and the per-case logs from the
+`functional/<timestamp>/` directory printed after `Results:`. The script exits at the first failure; cases that did not run cannot count as passed.
 
 ### 3. Performance Testing: Six Comparisons
 

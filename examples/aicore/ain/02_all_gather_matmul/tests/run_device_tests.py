@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 
 def main():
@@ -31,8 +32,19 @@ def main():
         parser.error("provide at least two unique nonnegative devices")
     if not args.binary.is_file():
         parser.error("binary does not exist")
-    # Refuse to overwrite a previous verification report.
-    args.output_dir.mkdir(parents=True, exist_ok=False)
+    try:
+        args.output_dir.mkdir(parents=True, exist_ok=True)
+    except FileExistsError:
+        parser.error(f"output path is not a directory: {args.output_dir}")
+    while True:
+        output_dir = args.output_dir / time.strftime("%Y%m%d%H%M%S")
+        try:
+            output_dir.mkdir()
+            break
+        except FileExistsError:
+            # Another run already claimed this second.
+            time.sleep(1)
+    print(f"Results: {output_dir}", flush=True)
     cases = [
         ("matmul_random", 2, 17, 80, 272, ["--mode", "matmul", "--random"]),
         (
@@ -106,7 +118,7 @@ def main():
             *extra,
         ]
         print(name, " ".join(command), flush=True)
-        log_path = args.output_dir / f"{name}.log"
+        log_path = output_dir / f"{name}.log"
         with log_path.open("w") as log:
             result = subprocess.run(
                 command, stdout=log, stderr=subprocess.STDOUT, check=False
@@ -125,9 +137,7 @@ def main():
                 "log": str(log_path),
             }
         )
-        (args.output_dir / "results.json").write_text(
-            json.dumps(results, indent=2) + "\n"
-        )
+        (output_dir / "results.json").write_text(json.dumps(results, indent=2) + "\n")
         print(f"{name}: {'PASS' if passed else 'FAIL'}", flush=True)
         if not passed:
             print(log_text[-8000:], file=sys.stderr)
