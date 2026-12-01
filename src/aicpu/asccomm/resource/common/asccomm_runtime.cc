@@ -24,6 +24,8 @@
 #include "asccomm_transport.h"
 #include "asccomm_launch.h"
 #include "asccomm_diag_internal.h"
+#include "asccomm_task_ledger.h"
+#include "asccomm_err_notify.h"
 #include "../stream/sqe_build_a5.h"
 #include "../stream/sqe.h"
 #include "securec.h"
@@ -155,6 +157,25 @@ void observe_ub_head(uint32_t device, const HcommRtsqContext& q, uint32_t head)
             l.head = (l.head + 1) % l.depth;
         }
     }
+}
+// 任务记账（build 后 launch 前），首笔顺带触发回传注册
+void record_rtsq_task(
+    const ThreadEntity& thread, uint32_t taskId, uint8_t taskKind, uint32_t notifyId, uint64_t srcAddr,
+    uint64_t dstAddr, uint64_t size, uint8_t reduceOp = 0, uint32_t jettyId = 0)
+{
+    asccomm_err_notify_ensure_register();
+    AsccommTaskRecord record{};
+    const HcommRtsqContext& rtsq = thread.sqContextAddr->contextInfo.rtsqContext;
+    record.sqId = rtsq.sqId;
+    record.taskId = taskId;
+    record.taskKind = taskKind;
+    record.notifyId = notifyId;
+    record.srcAddr = srcAddr;
+    record.dstAddr = dstAddr;
+    record.size = size;
+    record.reduceOp = reduceOp;
+    record.jettyId = jettyId;
+    asccomm_ledger_record(record);
 }
 
 asccomm_result query_sq_value(
@@ -695,6 +716,7 @@ asccomm_result asccomm_rtsq_notify_wait(ThreadEntity& thread, uint32_t notifyId,
     CHK_RET(acquire_task_id(context, taskId));
     Asc::build_a5_sqe_notify_wait(
         context.contextInfo.rtsqContext.streamId, taskId, notifyId, timeout, get_current_sqe(context));
+    record_rtsq_task(thread, taskId, ASCCOMM_TASK_KIND_NOTIFY_WAIT, notifyId, 0, 0, 0);
     return refresh_rtsq(thread);
 }
 
@@ -705,6 +727,7 @@ asccomm_result asccomm_rtsq_notify_record(ThreadEntity& thread, uint32_t notifyI
     CHK_RET(acquire_task_id(context, taskId));
     Asc::build_a5_sqe_notify_record(
         context.contextInfo.rtsqContext.streamId, taskId, notifyId, get_current_sqe(context));
+    record_rtsq_task(thread, taskId, ASCCOMM_TASK_KIND_NOTIFY_RECORD, notifyId, 0, 0, 0);
     return refresh_rtsq(thread);
 }
 
@@ -728,6 +751,7 @@ asccomm_result asccomm_rtsq_addr_notify_wait(ThreadEntity& thread, uint64_t wait
     }
     Asc::build_a5_sqe_ccore_notify_wait(
         context.contextInfo.rtsqContext.streamId, taskId, waitAddr, valueAddr, last, get_current_sqe(context));
+    record_rtsq_task(thread, taskId, ASCCOMM_TASK_KIND_ADDR_NOTIFY_WAIT, 0, waitAddr, valueAddr, 0);
     bool submitted = false;
     CHK_RET(refresh_rtsq(thread, &submitted));
     AsccommBinaryCache::CaptureTask(AsccommBinaryCache::Kind::Launch, reinterpret_cast<uint64_t>(&thread), nullptr, 0);
@@ -750,6 +774,7 @@ asccomm_result asccomm_rtsq_addr_notify_record(ThreadEntity& thread, uint64_t re
     }
     Asc::build_a5_sqe_ccore_notify_record(
         context.contextInfo.rtsqContext.streamId, taskId, recordAddr, valueAddr, get_current_sqe(context));
+    record_rtsq_task(thread, taskId, ASCCOMM_TASK_KIND_ADDR_NOTIFY_RECORD, 0, recordAddr, valueAddr, 0);
     bool submitted = false;
     CHK_RET(refresh_rtsq(thread, &submitted));
     AsccommBinaryCache::CaptureTask(AsccommBinaryCache::Kind::Launch, reinterpret_cast<uint64_t>(&thread), nullptr, 0);
@@ -766,6 +791,7 @@ asccomm_result asccomm_rtsq_sdma_copy(ThreadEntity& thread, uint64_t dstAddr, ui
     Asc::build_a5_sqe_sdma_copy(
         context.contextInfo.rtsqContext.streamId, taskId, dstAddr, srcAddr, size, RTSQ_PART_ID, COPY_OPCODE,
         get_current_sqe(context));
+    record_rtsq_task(thread, taskId, ASCCOMM_TASK_KIND_SDMA, 0, srcAddr, dstAddr, size);
     return refresh_rtsq(thread);
 }
 
@@ -820,6 +846,9 @@ asccomm_result asccomm_rtsq_sdma_reduce(
     Asc::build_a5_sqe_sdma_copy(
         context.contextInfo.rtsqContext.streamId, taskId, dstAddr, srcAddr, size, RTSQ_PART_ID, operation | dataType,
         get_current_sqe(context));
+    record_rtsq_task(
+        thread, taskId, ASCCOMM_TASK_KIND_REDUCE_INLINE, 0, srcAddr, dstAddr, size,
+        static_cast<uint8_t>(reduceIn.reduceOp));
     return refresh_rtsq(thread);
 }
 
@@ -850,6 +879,7 @@ asccomm_result asccomm_rtsq_ub_db_send(
         }
         ledger->pending[context.contextInfo.rtsqContext.pendingSqeCnt] = tag;
     }
+    record_rtsq_task(thread, taskId, ASCCOMM_TASK_KIND_UB, 0, 0, 0, 0, 0, jettyId.get_jetty_id());
     return refresh_rtsq(thread);
 }
 
@@ -860,6 +890,7 @@ asccomm_result asccomm_rtsq_rdma_db_send(ThreadEntity& thread, uint64_t dbAddr, 
     CHK_RET(acquire_task_id(context, taskId));
     Asc::build_a5_sqe_rdma_db_send(
         context.contextInfo.rtsqContext.streamId, taskId, dbAddr, dbValue, get_current_sqe(context));
+    record_rtsq_task(thread, taskId, ASCCOMM_TASK_KIND_WRITE_VALUE, 0, dbAddr, 0, 0);
     return refresh_rtsq(thread);
 }
 
