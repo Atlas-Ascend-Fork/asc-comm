@@ -8,10 +8,15 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#ifndef CCU_COMMON_H
-#define CCU_COMMON_H
+#ifndef CCU_CCU_API_COMMON_CCU_COMMON_H
+#define CCU_CCU_API_COMMON_CCU_COMMON_H
 
 #include <cstdint>
+
+// ccu_kernel_handle：CCU kernel 的仓内句柄类型（uint64_t）。
+// 原位于 ccu/ccu/api/ccu_types.h（公开头），因仅被仓内 C ABI 桥接层（ccu_launch.h）
+// 及 kernel 管理器使用，不随用户头发布，故下沉至本文件。
+typedef uint64_t ccu_kernel_handle;
 
 namespace asc {
 
@@ -22,4 +27,4 @@ constexpr uint8_t CCU_MAX_IODIE_NUM = 2;
 
 } // namespace asc
 
-#endif // CCU_COMMON_H
+#endif // CCU_CCU_API_COMMON_CCU_COMMON_H

@@ -98,7 +98,6 @@ typedef struct {
     uint32_t reserved[8];
 } ccu_loop_group_cfg;
 
-typedef uint64_t ccu_kernel_handle;
 typedef uint64_t ccu_variable_handle;
 typedef uint64_t ccu_address_handle;
 typedef uint64_t ccu_event_handle;
