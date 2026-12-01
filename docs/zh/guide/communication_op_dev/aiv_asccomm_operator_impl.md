@@ -296,7 +296,7 @@ AllGather：遍历全部对端通道，将本端分片（位于`rank_id * SHARD_
 
 ## 通知与原子操作
 
-`write_with_notify_nbi`在写数据后向对端notify地址写入通知值，可用于对端感知数据到达；`atomic_faa_nbi`/`atomic_cas_nbi`对远端注册内存执行原子累加与比较交换。上述接口仅支持`COMM_PROTOCOL_UB_CTP`协议：
+`write_with_notify_nbi`在写数据后向对端notify地址写入通知值，可用于对端感知数据到达，仅支持`COMM_PROTOCOL_UB_CTP`协议；`atomic_faa_nbi`/`atomic_cas_nbi`对远端注册内存执行原子累加与比较交换，支持`COMM_PROTOCOL_UB_CTP`与`COMM_PROTOCOL_ROCEV2_MLX5`协议：
 
   ```cpp
   // channel为本端通道句柄，remote_dst/local_src为远端目的与本端源GM地址，len为写入长度
@@ -502,5 +502,5 @@ AI Core侧通过`get_handle_ref`选择逻辑通道（对应`channel_descs`数组
 - Host侧通道协议（`HcclChannelDesc.channelProtocol`）与Kernel侧`asccomm`模板协议必须一致。
 - 通道为点对点资源，每个对端需单独`HcclChannelAcquire`；环形多对端场景建议按rank奇偶错开建链顺序，避免循环等待；`nranks == 2`时前后对端相同，可复用同一条通道。
 - 单次`write_nbi`/`read_nbi`的数据长度：`COMM_PROTOCOL_UB_CTP`协议下必须不超过256MB，`COMM_PROTOCOL_ROCE`协议下必须小于2GB（2 * 1024 * 1024 * 1024字节）。
-- `write_with_notify_nbi`、`write_value_nbi`、`write_reduce_nbi`、`atomic_faa_nbi`和`atomic_cas_nbi`仅支持`COMM_PROTOCOL_UB_CTP`协议。
-- 原子操作的数据类型仅支持`int32_t`、`uint32_t`、`int64_t`和`uint64_t`。
+- `write_with_notify_nbi`与`write_reduce_nbi`仅支持`COMM_PROTOCOL_UB_CTP`协议；`write_value_nbi`、`atomic_faa_nbi`和`atomic_cas_nbi`支持`COMM_PROTOCOL_UB_CTP`与`COMM_PROTOCOL_ROCEV2_MLX5`协议。
+- 原子操作的数据类型：`COMM_PROTOCOL_UB_CTP`协议下仅支持`int32_t`、`uint32_t`、`int64_t`和`uint64_t`；`COMM_PROTOCOL_ROCEV2_MLX5`协议下仅支持`int64_t`和`uint64_t`。

@@ -73,7 +73,7 @@ make -j
 
 编译本样例要求 MPI C++ 编译器（`mpicxx`）可用。
 
-RoCE 后端通过 CMake 选项 `ASCCOMM_ROCE_BACKEND_MLX5` 选择：不开启该选项时，使用默认的 1825 网卡；开启该选项时，使用 mlx5 网卡。该选项默认开启，可通过 `-DASCCOMM_ROCE_BACKEND_MLX5=OFF` 或 `-DASCCOMM_ROCE_BACKEND_MLX5=ON` 显式指定。
+RoCE 后端由模板参数选择：`asc::asccomm<asc::COMM_PROTOCOL_ROCE>` 默认使用 1825 网卡（`COMM_PROTOCOL_ROCEV2_HNS1825` 为其别名），`asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5>` 使用支持 CX7 网卡的 RoCE 后端。本样例默认使用 1825 网卡；Host 侧创建通信通道固定使用 `COMM_PROTOCOL_ROCE`，与实际网卡类型无关。
 
 ## 使能MPI环境变量
 
@@ -111,7 +111,7 @@ RESULT | Example=asccomm_roce_batch_write_read | Status=PASS
 ## 注意事项
 
 - 运行需要至少2张NPU，rank数必须为偶数且不超过当前可用NPU数量。
-- 通道必须使用COMM_PROTOCOL_ROCE，与Kernel侧 `asc::asccomm<asc::COMM_PROTOCOL_ROCE>` 保持一致。
+- Host 侧通道必须使用 `COMM_PROTOCOL_ROCE`；Kernel 侧模板参数根据当前支持的网卡类型选择。
 - HcclGetRootInfo生成的root info由MPI Bcast分发给所有rank。
 - 1000次write_nbi和1000次read_nbi使用同一个batch handle提交；只有最后一次write_nbi和最后一次read_nbi使用默认config并请求CQE，drain返回后才校验数据。
 - 每个rank只与 rank i + N/2 建立通道，写结果和读结果校验同一个对端。

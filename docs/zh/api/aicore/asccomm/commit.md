@@ -62,7 +62,7 @@ __aicore__ inline int32_t commit(ChannelHandle channel);
 
 ## 约束说明
 
-- 支持`COMM_PROTOCOL_UB_CTP`与`COMM_PROTOCOL_ROCE`协议。
+- 支持`COMM_PROTOCOL_UB_CTP`、`COMM_PROTOCOL_ROCE`（`COMM_PROTOCOL_ROCEV2_HNS1825`）与`COMM_PROTOCOL_ROCEV2_MLX5`协议。
 - 调用前需要通过`init`为普通接口提供临时工作区。
 - 若`commit`模板参数设为`false`，积攒的延迟提交任务占用的槽位数之和不得超过`sqDepth`；需在SQ耗尽前通过`commit`或自动commit提交积攒的任务，否则后续任务提交将因SQ溢出而失败。
 - 延迟提交场景（多次延迟commit + 最后一次commit）下，仅最后一次commit应生成完成记录。对于`COMM_PROTOCOL_UB_CTP`任务，`config`是传入各通信接口的任务配置，其`cqe`字段用于控制该任务是否生成完成记录。中间任务的`config.cqe`设为0，最后一个任务设为1。

@@ -68,7 +68,7 @@ send 区域按 rank 和地址偏移生成可区分的数据模式，用于发现
 
 编译本样例要求 MPI C++ 编译器（mpicxx）可用。
 
-RoCE 后端通过 CMake 选项 `ASCCOMM_ROCE_BACKEND_MLX5` 选择：不开启该选项时，使用默认的 1825 网卡；开启该选项时，使用 mlx5 网卡。该选项默认开启，可通过 `-DASCCOMM_ROCE_BACKEND_MLX5=OFF` 或 `-DASCCOMM_ROCE_BACKEND_MLX5=ON` 显式指定。
+RoCE 后端由模板参数选择：`asc::asccomm<asc::COMM_PROTOCOL_ROCE>` 默认使用 1825 网卡（`COMM_PROTOCOL_ROCEV2_HNS1825` 为其别名），`asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5>` 使用支持 CX7 网卡的 RoCE 后端。本样例默认使用 1825 网卡；Host 侧创建通信通道固定使用 `COMM_PROTOCOL_ROCE`，与实际网卡类型无关。
 
 ## 使能MPI环境变量
 
@@ -103,8 +103,8 @@ export LD_LIBRARY_PATH="${MPI_HOME}/lib:${LD_LIBRARY_PATH:-}"
 
 运行输出为 PERF_DATA 记录，包含每个 rank、接口、数据量、各阶段耗时和吞吐量：
 
-    Rank=0 | Mode=batch | API=write_nbi | DataBytes=256 | BatchSize=1024 | IssuePerRequest(Us)=... | IssueCommitPerRequest(Us)=... | batch_commit(Us)=... | drain(Us)=... | DeviceTime(Us)=... | DeviceGBps=...
-    Rank=0 | Mode=normal | API=write_nbi | DataBytes=256 | LoopSize=1000 | IssueCommitPerRequest(Us)=... | drain(Us)=... | DeviceTime(Us)=... | DeviceGBps=...
+    Rank=0 | Mode=batch | API=write_nbi | DataBytes=256 | BatchSize=1024 | IssuePerRequest(Us)=... | IssueCommitPerRequest(Us)=... | batch_commit(Us)=... | drain(Us)=... | SingleCoreTime(Us)=... | DeviceGBps=...
+    Rank=0 | Mode=normal | API=write_nbi | DataBytes=256 | LoopSize=1000 | IssueCommitPerRequest(Us)=... | drain(Us)=... | SingleCoreTime(Us)=... | DeviceGBps=...
     RESULT | Example=asccomm_roce_api_perf | Status=PASS
 
 --api 可选值为 write 和 read，默认值为 write。--mode 可选值为 batch 和 normal，默认值为 batch。
@@ -121,7 +121,7 @@ export LD_LIBRARY_PATH="${MPI_HOME}/lib:${LD_LIBRARY_PATH:-}"
 ## 注意事项
 
 - 至少需要 2 张 NPU，rank 数不超过当前可用 NPU 数。
-- 通道必须使用 COMM_PROTOCOL_ROCE，与 Kernel 侧 `asc::asccomm<asc::COMM_PROTOCOL_ROCE>` 保持一致。
+- Host 侧通道必须使用 `COMM_PROTOCOL_ROCE`；Kernel 侧模板参数根据当前支持的网卡类型选择。
 - HcclGetRootInfo 生成的 root info 通过 MPI Bcast 分发给所有 rank。
 - 默认完整运行会在每个 rank 上注册 32GB 连续设备内存（send 与 recv 各 16GB）；通过 --max-bytes 指定更小上限时，注册内存按该上限自适应缩小。
 - 所有通信地址要求 64 字节对齐。

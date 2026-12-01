@@ -71,7 +71,7 @@ __aicore__ inline int32_t drain(T& batch_handle);
 | 返回值 | 说明 |
 | --- | --- |
 | `0` | 等待成功。 |
-| `-1` | `COMM_PROTOCOL_ROCE`协议下，完成记录轮询失败时返回的通用失败码。 |
+| `-1` | `COMM_PROTOCOL_ROCE`（`COMM_PROTOCOL_ROCEV2_HNS1825`）与`COMM_PROTOCOL_ROCEV2_MLX5`协议下，完成记录轮询失败时返回的通用失败码。 |
 | `0xFF` | `COMM_PROTOCOL_UB_CTP`协议下，完成队列轮询超时。 |
 | 除`0xFF`外的其他正值 | `COMM_PROTOCOL_UB_CTP`协议下，完成记录报告错误；返回值高8位为`status`，低8位为`substatus`。 |
 
@@ -106,8 +106,8 @@ __aicore__ inline int32_t drain(T& batch_handle);
 
 ## 约束说明
 
-- 支持`COMM_PROTOCOL_UB_CTP`与`COMM_PROTOCOL_ROCE`协议。
-- `COMM_PROTOCOL_ROCE`协议下，完成记录轮询超时或完成记录报告错误时，接口先触发调试断言（Trap），再返回`-1`；`COMM_PROTOCOL_UB_CTP`协议下同样先触发调试断言（Trap），再返回`0xFF`（轮询超时）或`status`/`substatus`组合值（完成记录错误），取值详见返回值说明。
+- 支持`COMM_PROTOCOL_UB_CTP`、`COMM_PROTOCOL_ROCE`（`COMM_PROTOCOL_ROCEV2_HNS1825`）与`COMM_PROTOCOL_ROCEV2_MLX5`协议。
+- `COMM_PROTOCOL_ROCE`（`COMM_PROTOCOL_ROCEV2_HNS1825`）与`COMM_PROTOCOL_ROCEV2_MLX5`协议下，完成记录轮询超时或完成记录报告错误时，接口先触发调试断言（Trap），再返回`-1`；`COMM_PROTOCOL_UB_CTP`协议下同样先触发调试断言（Trap），再返回`0xFF`（轮询超时）或`status`/`substatus`组合值（完成记录错误），取值详见返回值说明。
 
 **普通接口**
 
@@ -118,7 +118,7 @@ __aicore__ inline int32_t drain(T& batch_handle);
 
 - 不需要调用`init`。
 - 多通道模式下，将`make_batch_handle`返回的多通道批量句柄传入批量`drain`，逻辑通道选择参见[get_handle_ref](./get_handle_ref.md)。
-- 多通道批量仅`COMM_PROTOCOL_UB_CTP`协议支持，`COMM_PROTOCOL_ROCE`不支持多通道模式。
+- 多通道批量仅`COMM_PROTOCOL_UB_CTP`协议支持，`COMM_PROTOCOL_ROCE`（`COMM_PROTOCOL_ROCEV2_HNS1825`）与`COMM_PROTOCOL_ROCEV2_MLX5`不支持多通道模式。
 - 调用前必须通过[batch_commit](./batch_commit.md)提交当前批次中的全部任务。存在尚未提交的任务时，调试模式下触发Trap，不返回错误码。
 - 可以执行多次`batch_commit`后统一调用一次批量`drain`，接口会等待该batch_handle累计提交任务生成的全部完成记录。
 - 若所有已提交任务均配置为`cqe = 0`，本接口会直接返回，但不能据此确认这些任务已经完成。如需通过本接口确认整批任务完成，需要为能够代表整批完成的任务配置`cqe = 1`。默认配置`ASCCOMM_DEFAULT_CFG`的`cqe`为`1`，因此每个任务都会生成完成记录。

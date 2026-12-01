@@ -27,7 +27,7 @@
 
 Header file path: `"hcomm/hcomm_common.h"` (also available directly after including `"hcomm/hcomm.h"`).
 
-Defines the communication protocol type enumeration. It is used to specify the communication protocol for the `AscendC::Hcomm` template. Currently, only `COMM_PROTOCOL_ROCE` and `COMM_PROTOCOL_UB_CTP` can be used with this template (see [Hcomm](./Hcomm.md)). When other values are passed, common APIs such as **Init**, **WriteNbi**, and **ReadNbi** return `-1` at runtime, while batch, atomic, and lock APIs cause compilation errors.
+Defines the communication protocol type enumeration used by `AscendC::Hcomm` (see [Hcomm](./Hcomm.md)). `COMM_PROTOCOL_ROCE` selects the default 1825 RoCE NIC, with `COMM_PROTOCOL_ROCEV2_HNS1825` as its alias; `COMM_PROTOCOL_ROCEV2_MLX5` selects the RoCE backend for the CX7 NIC. The URMA backend supports `COMM_PROTOCOL_UB_CTP` and `COMM_PROTOCOL_UB_RTP`. The host channel protocol must match the device template argument.
 
 ## Function Prototype
 
@@ -46,6 +46,8 @@ typedef enum {
     COMM_PROTOCOL_HCCS_ONLY = 8,
     COMM_PROTOCOL_UB_RTP = 9,
     COMM_PROTOCOL_UBG = COMM_PROTOCOL_UB_RTP,
+    COMM_PROTOCOL_ROCEV2_HNS1825 = COMM_PROTOCOL_ROCE,
+    COMM_PROTOCOL_ROCEV2_MLX5 = 100,
 } CommProtocol;
 ```
 
@@ -68,3 +70,5 @@ typedef enum {
 | `COMM_PROTOCOL_HCCS_ONLY` | 8 | HCCS used for a single device with two dies. |
 | `COMM_PROTOCOL_UB_RTP` | 9 | UB_RTP protocol. |
 | `COMM_PROTOCOL_UBG` | 9 | Alias of `COMM_PROTOCOL_UB_RTP`, kept for compatibility with the legacy protocol name. |
+| `COMM_PROTOCOL_ROCEV2_HNS1825` | 1 | Alias of `COMM_PROTOCOL_ROCE`, which selects the default 1825 NIC. |
+| `COMM_PROTOCOL_ROCEV2_MLX5` | 100 | RoCE backend for the CX7 NIC. |

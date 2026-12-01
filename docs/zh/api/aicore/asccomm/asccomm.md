@@ -25,7 +25,7 @@
 
 头文件路径：`"asccomm/asccomm.h"`。
 
-`asc::asccomm`是AI Core侧点对点通信接口模板，提供普通接口和批量接口两种调用链。普通接口通过`ChannelHandle`添加单个读、写、写通知、原子操作和归约写任务，该调用链需先通过[init](./init.md)提供临时工作区，并通过[commit](./commit.md)和[drain](./drain.md)控制任务提交与完成等待。batch_handle批量接口支持添加多个任务后统一提交：`COMM_PROTOCOL_UB_CTP`协议支持单通道或多通道批量（多通道模式下多个逻辑通道共享同一个批量句柄及底层通信资源），`COMM_PROTOCOL_ROCE`协议仅支持单通道批量；该调用链不依赖`init`，其UB（Unified Buffer，统一缓冲区）工作区由[make_batch_handle](./make_batch_handle.md)提供，完成等待使用批量[drain](./drain.md)。
+`asc::asccomm`是AI Core侧点对点通信接口模板，提供普通接口和批量接口两种调用链。普通接口通过`ChannelHandle`添加单个读、写、写通知、原子操作和归约写任务，该调用链需先通过[init](./init.md)提供临时工作区，并通过[commit](./commit.md)和[drain](./drain.md)控制任务提交与完成等待。batch_handle批量接口支持添加多个任务后统一提交：`COMM_PROTOCOL_UB_CTP`协议支持单通道或多通道批量（多通道模式下多个逻辑通道共享同一个批量句柄及底层通信资源），`COMM_PROTOCOL_ROCE`与`COMM_PROTOCOL_ROCEV2_MLX5`协议仅支持单通道批量；该调用链不依赖`init`，其UB（Unified Buffer，统一缓冲区）工作区由[make_batch_handle](./make_batch_handle.md)提供，完成等待使用批量[drain](./drain.md)。
 
 通道的底层通信资源包含SQ（Send Queue，发送队列）与CQ（Completion Queue，完成队列）：添加通信任务时，任务描述写入SQ；任务完成后生成完成记录（CQE）写入CQ，[drain](./drain.md)通过轮询CQ等待任务完成。文档中的任务槽位对应SQ中的64字节WQE（Work Queue Element，工作队列元素）Block，任务提交容量即SQ深度（sqDepth），完成记录容量即CQ深度（cqDepth），均由Host侧创建通道资源时确定。
 
@@ -42,9 +42,11 @@ class asccomm;
 
 | 参数名 | 描述 |
 | --- | --- |
-| `comm_protocol` | 通信协议类型，支持`COMM_PROTOCOL_ROCE`和`COMM_PROTOCOL_UB_CTP`，默认值为`COMM_PROTOCOL_UB_CTP`，选定协议即确定对应通信路径。 |
+| `comm_protocol` | 通信协议类型，RoCE 支持`COMM_PROTOCOL_ROCE`（默认使用1825网卡，`COMM_PROTOCOL_ROCEV2_HNS1825`为其别名）与`COMM_PROTOCOL_ROCEV2_MLX5`，URMA 支持`COMM_PROTOCOL_UB_CTP`及其后端别名，默认值为`COMM_PROTOCOL_UB_CTP`，选定协议即确定对应通信路径。 |
 
-批量接口支持`COMM_PROTOCOL_UB_CTP`与`COMM_PROTOCOL_ROCE`协议。单通道模式直接使用[make_batch_handle](./make_batch_handle.md)返回的句柄添加任务，需要向多个通道提交任务时为每个通道分别创建批量句柄；多通道模式仅`COMM_PROTOCOL_UB_CTP`协议支持，多个逻辑通道共享同一个批量句柄及底层通信资源，通过[get_handle_ref](./get_handle_ref.md)选择逻辑通道并添加任务，通过`make_batch_handle`返回的多通道批量句柄执行[batch_commit](./batch_commit.md)和批量[drain](./drain.md)，`COMM_PROTOCOL_ROCE`不支持多通道模式。
+批量接口支持`COMM_PROTOCOL_UB_CTP`、`COMM_PROTOCOL_ROCE`与`COMM_PROTOCOL_ROCEV2_MLX5`协议。单通道模式直接使用[make_batch_handle](./make_batch_handle.md)返回的句柄添加任务，需要向多个通道提交任务时为每个通道分别创建批量句柄；多通道模式仅`COMM_PROTOCOL_UB_CTP`协议支持，多个逻辑通道共享同一个批量句柄及底层通信资源，通过[get_handle_ref](./get_handle_ref.md)选择逻辑通道并添加任务，通过`make_batch_handle`返回的多通道批量句柄执行[batch_commit](./batch_commit.md)和批量[drain](./drain.md)，`COMM_PROTOCOL_ROCE`与`COMM_PROTOCOL_ROCEV2_MLX5`不支持多通道模式。
+
+RoCE 网卡通过模板参数选择：`asc::asccomm<asc::COMM_PROTOCOL_ROCE>` 默认使用1825网卡（`COMM_PROTOCOL_ROCEV2_HNS1825`为其别名），`asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5>` 使用支持 CX7 网卡的 RoCE 后端，两种后端可在同一编译单元中使用。下方协议支持情况表中，`COMM_PROTOCOL_ROCE`列描述 1825 后端，`COMM_PROTOCOL_ROCEV2_MLX5`列描述 CX7 后端。
 
 ## 返回值说明
 
@@ -56,32 +58,32 @@ class asccomm;
 
 **表2** 普通接口协议支持情况
 
-| 接口 | `COMM_PROTOCOL_UB_CTP` | `COMM_PROTOCOL_ROCE` |
-| --- | --- | --- |
-| `init` | 支持 | 支持 |
-| `lock` | 支持 | 支持 |
-| `unlock` | 支持 | 支持 |
-| `read_nbi` | 支持 | 支持 |
-| `write_nbi` | 支持 | 支持 |
-| `write_value_nbi` | 支持 | 不支持 |
-| `write_with_notify_nbi` | 支持 | 不支持 |
-| `atomic_faa_nbi` | 支持 | 不支持 |
-| `atomic_cas_nbi` | 支持 | 不支持 |
-| `write_reduce_nbi` | 支持 | 不支持 |
-| `commit` | 支持 | 支持 |
-| `drain` | 支持 | 支持 |
+| 接口 | `COMM_PROTOCOL_UB_CTP` | `COMM_PROTOCOL_ROCE`（`COMM_PROTOCOL_ROCEV2_HNS1825`） | `COMM_PROTOCOL_ROCEV2_MLX5` |
+| --- | --- | --- | --- |
+| `init` | 支持 | 支持 | 支持 |
+| `lock` | 支持 | 支持 | 支持 |
+| `unlock` | 支持 | 支持 | 支持 |
+| `read_nbi` | 支持 | 支持 | 支持 |
+| `write_nbi` | 支持 | 支持 | 支持 |
+| `write_value_nbi` | 支持 | 不支持 | 支持 |
+| `write_with_notify_nbi` | 支持 | 不支持 | 不支持 |
+| `atomic_faa_nbi` | 支持 | 不支持 | 支持 |
+| `atomic_cas_nbi` | 支持 | 不支持 | 支持 |
+| `write_reduce_nbi` | 支持 | 不支持 | 不支持 |
+| `commit` | 支持 | 支持 | 支持 |
+| `drain` | 支持 | 支持 | 支持 |
 
 **表3** 批量接口协议支持情况
 
-| 接口 | `COMM_PROTOCOL_UB_CTP` | `COMM_PROTOCOL_ROCE` |
-| --- | --- | --- |
-| `make_batch_handle` | 支持 | 支持 |
-| `get_handle_ref` | 支持 | 支持 |
-| `write_nbi` | 支持 | 支持 |
-| `read_nbi` | 支持 | 支持 |
-| `write_with_notify_nbi` | 支持 | 不支持 |
-| `batch_commit` | 支持 | 支持 |
-| `drain` | 支持 | 支持 |
+| 接口 | `COMM_PROTOCOL_UB_CTP` | `COMM_PROTOCOL_ROCE`（`COMM_PROTOCOL_ROCEV2_HNS1825`） | `COMM_PROTOCOL_ROCEV2_MLX5` |
+| --- | --- | --- | --- |
+| `make_batch_handle` | 支持 | 支持 | 支持 |
+| `get_handle_ref` | 支持 | 支持 | 支持 |
+| `write_nbi` | 支持 | 支持 | 支持 |
+| `read_nbi` | 支持 | 支持 | 支持 |
+| `write_with_notify_nbi` | 支持 | 不支持 | 不支持 |
+| `batch_commit` | 支持 | 支持 | 支持 |
+| `drain` | 支持 | 支持 | 支持 |
 
 传入的`ChannelHandle`需要指向与所选协议匹配的通道实体。
 

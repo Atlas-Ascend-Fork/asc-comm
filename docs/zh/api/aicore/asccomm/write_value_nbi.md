@@ -27,7 +27,7 @@
 
 添加点对点立即数写任务：将`value`按值携带在WQE中，写入远端`dst`。与`write_nbi`从本端`src`缓冲区拷贝数据不同，`write_value_nbi`的源数据由实参`value`直接提供并内联在WQE（Inline Write），不依赖本端源缓冲区，适用于写入单个标量/立即数的场景。
 
-当前该接口仅支持`COMM_PROTOCOL_UB_CTP`协议。
+当前该接口支持`COMM_PROTOCOL_UB_CTP`与`COMM_PROTOCOL_ROCEV2_MLX5`协议。
 
 ## 函数原型
 
@@ -74,10 +74,11 @@ __aicore__ inline int32_t write_value_nbi(
 
 ## 约束说明
 
-- 仅支持`COMM_PROTOCOL_UB_CTP`协议。
+- 支持`COMM_PROTOCOL_UB_CTP`与`COMM_PROTOCOL_ROCEV2_MLX5`协议，其他协议不支持该接口。
 - 调用前通信通道需已完成初始化，并通过`init`提供临时工作区。
-- 传入的`ChannelHandle`需要对应`COMM_PROTOCOL_UB_CTP`通道。
+- 传入的`ChannelHandle`需要对应所选协议的通道。
 - `config.inline_en`必须为`1`（即使用内联模式），否则编译报错。
+- `COMM_PROTOCOL_ROCEV2_MLX5`协议下：`sizeof(T)`必须为1、2、4或8字节；`dst`必须按`sizeof(T)`自然对齐。
 - 单个`write_value_nbi`任务占用1个任务槽位（64字节）；`commit`模板参数设为`false`时，积攒的延迟提交任务占用的槽位数之和不得超过`sqDepth`，需在SQ耗尽前通过`commit`或自动commit提交积攒的任务，否则后续任务提交将因SQ溢出而失败。
 - 延迟提交场景（多次延迟commit + 最后一次commit）下，仅最后一次commit应产生CQE（即中间任务的`config.cqe`设为0，最后一次设为1）。
 

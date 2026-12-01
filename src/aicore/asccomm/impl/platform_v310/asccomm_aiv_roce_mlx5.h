@@ -30,7 +30,7 @@
 
 namespace asc {
 
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::init(__ubuf__ uint8_t* buff, uint32_t len)
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::init(__ubuf__ uint8_t* buff, uint32_t len)
 {
     ASCCOMM_DEBUG_TRAP_IF(
         (reinterpret_cast<uintptr_t>(buff) & (ASCCOMM_MLX5_ADDR_ALIGNMENT - 1U)) != 0U,
@@ -42,7 +42,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::init(__ubuf__ uint8_
 }
 
 template <typename T>
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::init(const LocalTensor<T>& buff, uint32_t len)
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::init(const LocalTensor<T>& buff, uint32_t len)
 {
     ASCCOMM_DEBUG_TRAP_IF(
         len < ASCCOMM_UB_BUF_SIZE || buff.GetSize() * sizeof(T) < ASCCOMM_UB_BUF_SIZE,
@@ -56,7 +56,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::init(const LocalTens
     return ASCCOMM_SUCCESS;
 }
 
-__aicore__ inline bool asccomm_impl<COMM_PROTOCOL_ROCE>::check_channel_param(__gm__ ChannelEntity* chnl_ptr)
+__aicore__ inline bool asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::check_channel_param(__gm__ ChannelEntity* chnl_ptr)
 {
     if (chnl_ptr == nullptr) {
         ASCCOMM_KERNEL_LOG(KERNEL_ERROR, "Asccomm MLX5 check_channel_param failed: chnl_ptr is nullptr.\n");
@@ -82,12 +82,12 @@ __aicore__ inline bool asccomm_impl<COMM_PROTOCOL_ROCE>::check_channel_param(__g
     return true;
 }
 
-__aicore__ inline uint32_t asccomm_impl<COMM_PROTOCOL_ROCE>::get_ds(uint32_t segment_bytes)
+__aicore__ inline uint32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::get_ds(uint32_t segment_bytes)
 {
     return (segment_bytes + 15U) >> 4U;
 }
 
-__aicore__ inline uint32_t asccomm_impl<COMM_PROTOCOL_ROCE>::get_sq_cqe_delta(
+__aicore__ inline uint32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::get_sq_cqe_delta(
     uint32_t sq_tail, uint16_t completed_counter)
 {
     // MLX5 CQE carries a 16-bit wqe_counter. Rebuild the forward delta against the
@@ -95,7 +95,7 @@ __aicore__ inline uint32_t asccomm_impl<COMM_PROTOCOL_ROCE>::get_sq_cqe_delta(
     return static_cast<uint32_t>(static_cast<uint16_t>(completed_counter - static_cast<uint16_t>(sq_tail)));
 }
 
-__aicore__ inline uint32_t asccomm_impl<COMM_PROTOCOL_ROCE>::get_db_head(__gm__ ChannelEntity* chnl_ptr)
+__aicore__ inline uint32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::get_db_head(__gm__ ChannelEntity* chnl_ptr)
 {
     // The send DBR record already separates "written WQEs" from "WQEs published to
     // the NIC". Rebuild the 32-bit serial from the 16-bit hardware producer index
@@ -107,9 +107,12 @@ __aicore__ inline uint32_t asccomm_impl<COMM_PROTOCOL_ROCE>::get_db_head(__gm__ 
     return sq_head - static_cast<uint32_t>(static_cast<uint16_t>(static_cast<uint16_t>(sq_head) - db_head16));
 }
 
-__aicore__ inline uint32_t asccomm_impl<COMM_PROTOCOL_ROCE>::get_wqebb_num(uint32_t ds) { return (ds + 3U) >> 2U; }
+__aicore__ inline uint32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::get_wqebb_num(uint32_t ds)
+{
+    return (ds + 3U) >> 2U;
+}
 
-__aicore__ inline asccomm_mlx5_wc_status asccomm_impl<COMM_PROTOCOL_ROCE>::handle_error_cqe(uint8_t syndrome)
+__aicore__ inline asccomm_mlx5_wc_status asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::handle_error_cqe(uint8_t syndrome)
 {
     switch (syndrome) {
         case ASCCOMM_MLX5_CQE_SYNDROME_LOCAL_LENGTH_ERR:
@@ -144,7 +147,7 @@ __aicore__ inline asccomm_mlx5_wc_status asccomm_impl<COMM_PROTOCOL_ROCE>::handl
 }
 
 template <auto const& config>
-__aicore__ inline void asccomm_impl<COMM_PROTOCOL_ROCE>::fill_ctrl_seg(
+__aicore__ inline void asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::fill_ctrl_seg(
     __ubuf__ roce_mlx5_wqe_ctrl_seg* ctrl, asccomm_mlx5_op_type op_type, uint32_t wqebb_index, uint32_t qpn,
     uint32_t ds)
 {
@@ -157,7 +160,7 @@ __aicore__ inline void asccomm_impl<COMM_PROTOCOL_ROCE>::fill_ctrl_seg(
     ctrl->imm = 0;
 }
 
-__aicore__ inline void asccomm_impl<COMM_PROTOCOL_ROCE>::fill_raddr_seg(
+__aicore__ inline void asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::fill_raddr_seg(
     __ubuf__ roce_mlx5_wqe_raddr_seg* raddr, GM_ADDR remote_addr, uint32_t r_key)
 {
     raddr->raddr = hto_nll(reinterpret_cast<uint64_t>(remote_addr));
@@ -165,7 +168,7 @@ __aicore__ inline void asccomm_impl<COMM_PROTOCOL_ROCE>::fill_raddr_seg(
     raddr->reserved = 0;
 }
 
-__aicore__ inline void asccomm_impl<COMM_PROTOCOL_ROCE>::fill_data_seg(
+__aicore__ inline void asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::fill_data_seg(
     __ubuf__ roce_mlx5_wqe_data_seg* data, GM_ADDR local_addr, uint64_t len, uint32_t l_key)
 {
     data->byte_count = hto_nl(static_cast<uint32_t>(len));
@@ -174,7 +177,7 @@ __aicore__ inline void asccomm_impl<COMM_PROTOCOL_ROCE>::fill_data_seg(
 }
 
 template <auto const& config, asccomm_mlx5_op_type op_type, typename T>
-__aicore__ inline uint64_t asccomm_impl<COMM_PROTOCOL_ROCE>::make_wqe(
+__aicore__ inline uint64_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::make_wqe(
     __gm__ ChannelEntity* chnl_ptr, GM_ADDR dst, GM_ADDR src, uint64_t len, T value, uint64_t value2, uint32_t sq_head,
     uint32_t remote_idx, uint32_t local_key)
 {
@@ -220,27 +223,39 @@ __aicore__ inline uint64_t asccomm_impl<COMM_PROTOCOL_ROCE>::make_wqe(
             scratch + sizeof(roce_mlx5_wqe_ctrl_seg) + sizeof(roce_mlx5_wqe_raddr_seg));
         inline_header->byte_count = hto_nl(static_cast<uint32_t>(len) | ASCCOMM_MLX5_INLINE_SEG);
         __ubuf__ uint8_t* payload = reinterpret_cast<__ubuf__ uint8_t*>(inline_header + 1);
-        __ubuf__ uint32_t* payload_words = reinterpret_cast<__ubuf__ uint32_t*>(payload);
-        if constexpr (sizeof(T) == sizeof(uint32_t)) {
-            payload_words[0] = *reinterpret_cast<const uint32_t*>(&value);
+        if constexpr (sizeof(T) == sizeof(uint8_t)) {
+            *reinterpret_cast<__ubuf__ uint8_t*>(payload) = *reinterpret_cast<const uint8_t*>(&value);
+        } else if constexpr (sizeof(T) == sizeof(uint16_t)) {
+            *reinterpret_cast<__ubuf__ uint16_t*>(payload) = *reinterpret_cast<const uint16_t*>(&value);
+        } else if constexpr (sizeof(T) == sizeof(uint32_t)) {
+            *reinterpret_cast<__ubuf__ uint32_t*>(payload) = *reinterpret_cast<const uint32_t*>(&value);
         } else {
             const uint64_t value_bits = *reinterpret_cast<const uint64_t*>(&value);
+            __ubuf__ uint32_t* payload_words = reinterpret_cast<__ubuf__ uint32_t*>(payload);
             payload_words[0] = static_cast<uint32_t>(value_bits);
             payload_words[1] = static_cast<uint32_t>(value_bits >> 32U);
         }
         constexpr uint32_t inline_used_bytes = sizeof(roce_mlx5_wqe_inl_data_seg) + sizeof(T);
         constexpr uint32_t inline_tail_bytes = (16U - (inline_used_bytes % 16U)) % 16U;
-        static_assert(inline_tail_bytes % sizeof(uint32_t) == 0U);
-        constexpr uint32_t inline_tail_words = inline_tail_bytes / sizeof(uint32_t);
-        for (uint32_t i = 0; i < inline_tail_words; ++i) {
-            payload_words[sizeof(T) / sizeof(uint32_t) + i] = 0U;
+        if constexpr (sizeof(T) >= sizeof(uint32_t)) {
+            static_assert(inline_tail_bytes % sizeof(uint32_t) == 0U);
+            constexpr uint32_t inline_tail_words = inline_tail_bytes / sizeof(uint32_t);
+            __ubuf__ uint32_t* inline_tail = reinterpret_cast<__ubuf__ uint32_t*>(payload + sizeof(T));
+            for (uint32_t i = 0; i < inline_tail_words; ++i) {
+                inline_tail[i] = 0U;
+            }
+        } else {
+            __ubuf__ uint8_t* inline_tail = payload + sizeof(T);
+            for (uint32_t i = 0; i < inline_tail_bytes; ++i) {
+                inline_tail[i] = 0U;
+            }
         }
     }
     return *reinterpret_cast<__ubuf__ uint64_t*>(scratch);
 }
 
 template <auto const& config, asccomm_mlx5_op_type op_type>
-__aicore__ inline uint64_t asccomm_impl<COMM_PROTOCOL_ROCE>::make_sge_wqe(
+__aicore__ inline uint64_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::make_sge_wqe(
     __gm__ ChannelEntity* chnl_ptr, GM_ADDR dst, uint32_t sq_head, uint32_t remote_idx, uint32_t local_key,
     const buf_desc* local_descs, uint32_t seg_num)
 {
@@ -265,7 +280,7 @@ __aicore__ inline uint64_t asccomm_impl<COMM_PROTOCOL_ROCE>::make_sge_wqe(
 }
 
 template <bool commit, auto const& config, asccomm_mlx5_op_type op_type, typename T, roce_sge_mode sge_mode>
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::post_send(
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::post_send(
     ChannelHandle channel, GM_ADDR dst, GM_ADDR src, uint64_t len, T value, uint64_t value2,
     const buf_desc* local_descs, uint32_t seg_num)
 {
@@ -276,17 +291,17 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::post_send(
             "Asccomm MLX5 post_send failed: local_descs is null or invalid SGE number. seg_num = %u\n", seg_num);
         for (uint32_t i = 0; i < seg_num; ++i) {
             ASCCOMM_DEBUG_TRAP_IF(
-                local_descs[i].addr == 0U || local_descs[i].len >= ASCCOMM_MLX5_MAX_DATA_LEN,
+                local_descs[i].addr == 0U || local_descs[i].len == 0U || local_descs[i].len > ASCCOMM_MLX5_MAX_DATA_LEN,
                 "Asccomm MLX5 post_send failed: invalid SGE. index = %u addr = %llu len = %u\n", i,
                 reinterpret_cast<uint64_t>(local_descs[i].addr), local_descs[i].len);
             total_len += local_descs[i].len;
         }
         ASCCOMM_DEBUG_TRAP_IF(
-            dst == 0U || total_len >= ASCCOMM_MLX5_MAX_DATA_LEN,
+            dst == 0U || total_len == 0U || total_len > ASCCOMM_MLX5_MAX_DATA_LEN,
             "Asccomm MLX5 post_send failed: dst = %llu total_len = %llu\n", reinterpret_cast<uint64_t>(dst), total_len);
     } else {
         ASCCOMM_DEBUG_TRAP_IF(
-            dst == 0 || len >= ASCCOMM_MLX5_MAX_DATA_LEN,
+            dst == 0 || len == 0U || len > ASCCOMM_MLX5_MAX_DATA_LEN,
             "Asccomm MLX5 post_send failed: dst = %llu, src = %llu, len = %llu.\n", reinterpret_cast<uint64_t>(dst),
             reinterpret_cast<uint64_t>(src), len);
     }
@@ -399,7 +414,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::post_send(
 }
 
 template <bool commit, pipe_t commit_pipe, pipe_t req_pipe, auto const& config>
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::write_nbi(
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::write_nbi(
     ChannelHandle channel, GM_ADDR dst, GM_ADDR src, uint64_t len)
 {
     static_assert(asccomm_config_inline_en(config) == 0U, "MLX5 write_nbi requires inline_en = 0.");
@@ -408,7 +423,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::write_nbi(
 }
 
 template <bool commit, pipe_t commit_pipe, pipe_t req_pipe, auto const& config>
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::read_nbi(
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::read_nbi(
     ChannelHandle channel, GM_ADDR dst, GM_ADDR src, uint64_t len)
 {
     static_assert(asccomm_config_inline_en(config) == 0U, "MLX5 read_nbi requires inline_en = 0.");
@@ -417,7 +432,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::read_nbi(
 }
 
 template <bool commit, pipe_t commit_pipe, pipe_t req_pipe, auto const& config>
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::write_nbi(
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::write_nbi(
     ChannelHandle channel, GM_ADDR dst, const buf_desc* src_descs, uint32_t src_num)
 {
     static_assert(asccomm_config_inline_en(config) == 0U, "MLX5 multi-SGE write_nbi requires inline_en = 0.");
@@ -428,7 +443,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::write_nbi(
 }
 
 template <bool commit, pipe_t commit_pipe, pipe_t req_pipe, auto const& config>
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::read_nbi(
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::read_nbi(
     ChannelHandle channel, const buf_desc* dst_descs, uint32_t dst_num, GM_ADDR src)
 {
     static_assert(asccomm_config_inline_en(config) == 0U, "MLX5 multi-SGE read_nbi requires inline_en = 0.");
@@ -439,11 +454,13 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::read_nbi(
 }
 
 template <typename T, bool commit, pipe_t commit_pipe, pipe_t req_pipe, auto const& config>
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::write_value_nbi(ChannelHandle channel, GM_ADDR dst, T value)
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::write_value_nbi(
+    ChannelHandle channel, GM_ADDR dst, T value)
 {
     static_assert(
-        sizeof(T) == sizeof(uint32_t) || sizeof(T) == sizeof(uint64_t),
-        "MLX5 write_value_nbi only supports 4-byte and 8-byte scalar types.");
+        sizeof(T) == sizeof(uint8_t) || sizeof(T) == sizeof(uint16_t) || sizeof(T) == sizeof(uint32_t) ||
+            sizeof(T) == sizeof(uint64_t),
+        "MLX5 write_value_nbi supports 1-, 2-, 4-, and 8-byte scalar types.");
     static_assert(asccomm_config_inline_en(config) == 1U, "MLX5 write_value_nbi requires inline_en = 1.");
     constexpr uint32_t value_bytes = static_cast<uint32_t>(sizeof(T));
     ASCCOMM_DEBUG_TRAP_IF(
@@ -458,7 +475,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::write_value_nbi(Chan
 }
 
 template <bool commit, pipe_t commit_pipe, pipe_t req_pipe, auto const& config>
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::write_with_notify_nbi(
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::write_with_notify_nbi(
     ChannelHandle channel, GM_ADDR dst, GM_ADDR src, uint64_t len, GM_ADDR notify_addr, uint64_t notify_val)
 {
     (void)commit;
@@ -476,7 +493,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::write_with_notify_nb
 }
 
 template <typename T, bool commit, pipe_t commit_pipe, pipe_t req_pipe, auto const& config>
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::atomic_faa_nbi(
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::atomic_faa_nbi(
     ChannelHandle channel, GM_ADDR dst, GM_ADDR fetch_addr, T add_val)
 {
     static_assert(sizeof(T) == sizeof(uint64_t), "MLX5 atomic_faa_nbi only supports 64-bit scalar types.");
@@ -494,7 +511,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::atomic_faa_nbi(
 }
 
 template <typename T, bool commit, pipe_t commit_pipe, pipe_t req_pipe, auto const& config>
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::atomic_cas_nbi(
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::atomic_cas_nbi(
     ChannelHandle channel, GM_ADDR dst, GM_ADDR fetch_addr, T compare_val, T swap_val)
 {
     static_assert(sizeof(T) == sizeof(uint64_t), "MLX5 atomic_cas_nbi only supports 64-bit scalar types.");
@@ -512,7 +529,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::atomic_cas_nbi(
         static_cast<uint64_t>(swap_val));
 }
 
-__aicore__ inline void asccomm_impl<COMM_PROTOCOL_ROCE>::knock_door_bell(
+__aicore__ inline void asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::knock_door_bell(
     __gm__ ChannelEntity* chnl_ptr, uint32_t sq_head, uint64_t db_value, __ubuf__ uint32_t* staging)
 {
     const auto& sq = chnl_ptr->sqContextAddr[0].contextInfo.roceSq;
@@ -529,7 +546,7 @@ __aicore__ inline void asccomm_impl<COMM_PROTOCOL_ROCE>::knock_door_bell(
 }
 
 template <pipe_t pipe>
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::commit(ChannelHandle channel)
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::commit(ChannelHandle channel)
 {
     ASCCOMM_DEBUG_TRAP_IF(
         !pending_valid || pending_channel != channel, "commit failed: no pending request for the channel.\n");
@@ -541,7 +558,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::commit(ChannelHandle
     return ASCCOMM_SUCCESS;
 }
 
-__aicore__ inline uint32_t asccomm_impl<COMM_PROTOCOL_ROCE>::get_completed_wqebb_num(
+__aicore__ inline uint32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::get_completed_wqebb_num(
     __gm__ uint8_t* sq_base, uint32_t sq_depth, uint16_t wqe_counter, uint32_t& completed_ds)
 {
     __gm__ uint32_t* qpn_ds_addr = reinterpret_cast<__gm__ uint32_t*>(
@@ -552,7 +569,7 @@ __aicore__ inline uint32_t asccomm_impl<COMM_PROTOCOL_ROCE>::get_completed_wqebb
 }
 
 template <bool sq_safe_mode>
-__aicore__ inline bool asccomm_impl<COMM_PROTOCOL_ROCE>::en_continue(
+__aicore__ inline bool asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::en_continue(
     uint32_t expect_idx, uint32_t cq_tail, uint32_t sq_tail, uint32_t sq_depth, uint32_t threshold, uint32_t sq_db_head)
 {
     bool is_continue = cq_tail != expect_idx;
@@ -563,7 +580,7 @@ __aicore__ inline bool asccomm_impl<COMM_PROTOCOL_ROCE>::en_continue(
     return is_continue;
 }
 
-__aicore__ inline asccomm_mlx5_cqe_status asccomm_impl<COMM_PROTOCOL_ROCE>::wait_cqe_and_update_sq_tail(
+__aicore__ inline asccomm_mlx5_cqe_status asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::wait_cqe_and_update_sq_tail(
     __gm__ uint8_t* cqe_addr, uint32_t cq_tail, uint32_t cq_depth, uint32_t sq_depth, __gm__ uint8_t* sq_base,
     uint32_t sq_head, uint32_t& sq_tail)
 {
@@ -610,7 +627,7 @@ __aicore__ inline asccomm_mlx5_cqe_status asccomm_impl<COMM_PROTOCOL_ROCE>::wait
 }
 
 template <bool sq_safe_mode>
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::poll_cq(
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::poll_cq(
     __gm__ ChannelEntity* chnl_ptr, uint32_t expect_idx, uint32_t threshold)
 {
     uint32_t local_cq_tail = chnl_ptr->cqTail;
@@ -655,24 +672,24 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::poll_cq(
 }
 
 template <pipe_t pipe>
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::drain(ChannelHandle channel)
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::drain(ChannelHandle channel)
 {
     __gm__ ChannelEntity* chnl_ptr = reinterpret_cast<__gm__ ChannelEntity*>(channel);
     ASCCOMM_DEBUG_TRAP_IF(!check_channel_param(chnl_ptr), "Asccomm MLX5 drain failed with invalid channel.\n");
     return poll_cq(chnl_ptr, chnl_ptr->cqHead);
 }
 
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::lock(ChannelHandle channel)
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::lock(ChannelHandle channel)
 {
-    return asccomm_channel_lock<COMM_PROTOCOL_ROCE>(channel);
+    return asccomm_channel_lock<COMM_PROTOCOL_ROCEV2_MLX5>(channel);
 }
 
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::unlock(ChannelHandle channel)
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::unlock(ChannelHandle channel)
 {
-    return asccomm_channel_unlock<COMM_PROTOCOL_ROCE>(channel);
+    return asccomm_channel_unlock<COMM_PROTOCOL_ROCEV2_MLX5>(channel);
 }
 
-__aicore__ inline roce_batch_handle& asccomm_impl<COMM_PROTOCOL_ROCE>::get_handle_ref(
+__aicore__ inline roce_batch_handle& asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::get_handle_ref(
     roce_batch_handle& batch_handle, uint32_t channel_idx, GM_ADDR remote_addr)
 {
     (void)channel_idx;
@@ -680,7 +697,7 @@ __aicore__ inline roce_batch_handle& asccomm_impl<COMM_PROTOCOL_ROCE>::get_handl
     return batch_handle;
 }
 
-__aicore__ inline roce_batch_handle asccomm_impl<COMM_PROTOCOL_ROCE>::make_batch_handle(
+__aicore__ inline roce_batch_handle asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::make_batch_handle(
     ChannelHandle channel, __ubuf__ uint8_t* buff, uint32_t buff_len, GM_ADDR remote_addr, GM_ADDR local_addr)
 {
     roce_batch_handle batch_handle{};
@@ -719,7 +736,7 @@ __aicore__ inline roce_batch_handle asccomm_impl<COMM_PROTOCOL_ROCE>::make_batch
 }
 
 template <typename U>
-__aicore__ inline roce_batch_handle asccomm_impl<COMM_PROTOCOL_ROCE>::make_batch_handle(
+__aicore__ inline roce_batch_handle asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::make_batch_handle(
     ChannelHandle channel, const LocalTensor<U>& buff, uint32_t buff_len, GM_ADDR remote_addr, GM_ADDR local_addr)
 {
     ASCCOMM_DEBUG_TRAP_IF(
@@ -729,7 +746,7 @@ __aicore__ inline roce_batch_handle asccomm_impl<COMM_PROTOCOL_ROCE>::make_batch
 }
 
 template <auto const& config>
-__aicore__ inline void asccomm_impl<COMM_PROTOCOL_ROCE>::update_batch_cursor(
+__aicore__ inline void asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::update_batch_cursor(
     roce_batch_handle& batch_handle, uint32_t wqebb_advance)
 {
     static_assert(config.cqe <= 1U, "MLX5 batch only supports cqe values 0 and 1.");
@@ -739,7 +756,7 @@ __aicore__ inline void asccomm_impl<COMM_PROTOCOL_ROCE>::update_batch_cursor(
     }
 }
 
-__aicore__ inline bool asccomm_impl<COMM_PROTOCOL_ROCE>::has_batch_sq_capacity(
+__aicore__ inline bool asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::has_batch_sq_capacity(
     uint32_t sq_depth, uint32_t sq_tail, uint32_t sq_db_head, uint32_t sq_head, uint32_t pre_sq_cnt)
 {
     const uint32_t active = sq_db_head - sq_tail;
@@ -749,7 +766,7 @@ __aicore__ inline bool asccomm_impl<COMM_PROTOCOL_ROCE>::has_batch_sq_capacity(
 }
 
 template <auto const& config, asccomm_mlx5_op_type op_type, roce_sge_mode sge_mode>
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::batch_post_send(
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::batch_post_send(
     roce_batch_handle& batch_handle, GM_ADDR remote_addr, const buf_desc* local_descs, uint32_t seg_num)
 {
     auto* chnl_ptr = reinterpret_cast<__gm__ ChannelEntity*>(batch_handle.channel_handle);
@@ -759,7 +776,8 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::batch_post_send(
 
     if constexpr (sge_mode == roce_sge_mode::SINGLE) {
         ASCCOMM_DEBUG_TRAP_IF(
-            local_descs == nullptr || local_descs[0].addr == 0U || local_descs[0].len >= ASCCOMM_MLX5_MAX_DATA_LEN,
+            local_descs == nullptr || local_descs[0].addr == 0U || local_descs[0].len == 0U ||
+                local_descs[0].len > ASCCOMM_MLX5_MAX_DATA_LEN,
             "Asccomm MLX5 batch_post_send failed with invalid single request.\n");
     } else {
         ASCCOMM_DEBUG_TRAP_IF(
@@ -770,7 +788,8 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::batch_post_send(
             total_len += local_descs[i].len;
         }
         ASCCOMM_DEBUG_TRAP_IF(
-            total_len >= ASCCOMM_MLX5_MAX_DATA_LEN, "Asccomm MLX5 batch_post_send failed with invalid total length.\n");
+            total_len == 0U || total_len > ASCCOMM_MLX5_MAX_DATA_LEN,
+            "Asccomm MLX5 batch_post_send failed with invalid total length.\n");
     }
 
     const uint32_t segment_bytes = sge_mode == roce_sge_mode::SINGLE ?
@@ -809,7 +828,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::batch_post_send(
 }
 
 template <auto const& config>
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::write_nbi(
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::write_nbi(
     roce_batch_handle& batch_handle, GM_ADDR dst, GM_ADDR src, uint32_t len)
 {
     buf_desc src_desc;
@@ -820,7 +839,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::write_nbi(
 }
 
 template <auto const& config>
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::read_nbi(
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::read_nbi(
     roce_batch_handle& batch_handle, GM_ADDR dst, GM_ADDR src, uint32_t len)
 {
     buf_desc dst_desc;
@@ -830,7 +849,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::read_nbi(
 }
 
 template <auto const& config>
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::write_nbi(
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::write_nbi(
     roce_batch_handle& batch_handle, GM_ADDR dst, const buf_desc* src_descs, uint32_t src_num)
 {
     return batch_post_send<config, asccomm_mlx5_op_type::WRITE, roce_sge_mode::MULTI>(
@@ -838,14 +857,14 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::write_nbi(
 }
 
 template <auto const& config>
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::read_nbi(
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::read_nbi(
     roce_batch_handle& batch_handle, const buf_desc* dst_descs, uint32_t dst_num, GM_ADDR src)
 {
     return batch_post_send<config, asccomm_mlx5_op_type::READ, roce_sge_mode::MULTI>(
         batch_handle, src, dst_descs, dst_num);
 }
 
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::batch_commit(roce_batch_handle& batch_handle)
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::batch_commit(roce_batch_handle& batch_handle)
 {
     const uint32_t pre_sq_cnt = batch_handle.cursor.pre_sq_cnt;
     ASCCOMM_DEBUG_TRAP_IF(
@@ -902,7 +921,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::batch_commit(roce_ba
     return ASCCOMM_SUCCESS;
 }
 
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::poll_batch_cq(
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::poll_batch_cq(
     roce_batch_handle& batch_handle, uint32_t expect_idx)
 {
     __gm__ ChannelEntity* chnl_ptr = reinterpret_cast<__gm__ ChannelEntity*>(batch_handle.channel_handle);
@@ -916,7 +935,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::poll_batch_cq(
 }
 
 template <pipe_t pipe>
-__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::drain(roce_batch_handle& batch_handle)
+__aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::drain(roce_batch_handle& batch_handle)
 {
     (void)pipe;
     ASCCOMM_DEBUG_TRAP_IF(
