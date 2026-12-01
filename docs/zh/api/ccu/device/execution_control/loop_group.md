@@ -62,7 +62,7 @@ public:
 
 ### config-based：`ccu_loop_group_config`<a id="loop-group-cfg-config-based"></a>
 
-config-based构造的`loop_group_cfg`类型，字段如下：
+config-based构造的`ccu_loop_group_config`类型，字段如下：
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -111,6 +111,8 @@ config-based构造的`loop_group_cfg`类型，字段如下：
 - `max_loop_num`必须大于0，为0时构造直接失败（`ccu_result::CCU_E_PARA`）。
 - `max_loop_num`应 ≥ `loops`列表实际大小（即真正会加入Group的Loop数，含展开复用）；偏小会导致后续加入Loop时因LoopEngine池容量不足而失败（`ccu_result::CCU_E_PARA`）。
 - var-based构造时，须保证`parallel_cfg`与`offset_cfg`的`variable`在执行期的取值符合预期，其中：`parallel_cfg`的[47:41]须等于实际加入Group的Loop个数；[54:48]指定的开始复制Loop编号须小于Group内Loop个数；按[61:55]展开后的总Loop个数（Loop个数 + 复制份数）须不超过`max_loop_num`。取值不符合预期会导致硬件Loop展开错乱，行为未定义。
+- LoopGroup将一组Loop复制多份并发执行时，各副本使用的资源（`variable`、`event`、`ccu_buffer`、`address`）不可冲突。`offset_cfg`指定的偏移量即为各副本资源的增量步长：以Loop S使用CcuBuffer x为例，LoopGroup指定CcuBuffer偏移为offset时，复制出的第N个副本使用CcuBuffer x+N*offset。开发者只能显式感知基础资源CcuBuffer x，须提前规划并预留好复制后全部副本所需资源，避免资源越界。
+- 创建Loop和LoopGroup前，须提前计算好需要使用的资源总量并预留（含复制展开后各副本的资源占用），避免越界。
 
 ## 调用示例
 

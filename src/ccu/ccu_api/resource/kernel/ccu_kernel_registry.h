@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "ccu/ccu_api/ccu_types.h"
+#include "ccu_api/common/ccu_common.h"
 #include "ccu_api/resource/common/asc_ccu_res_snapshot.h"
 
 namespace asc {

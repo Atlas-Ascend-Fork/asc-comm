@@ -64,6 +64,8 @@ ccu_result read_reduce(ChannelHandle ch, local_addr local, remote_addr remote,
 
 ## 约束说明
 
+- `len`必须大于0，否则硬件会发生未定义行为；该约束须由调用方自行保证。
+- `len`须小于256MB；该上限须由调用方自行保证，超出时硬件会发生未定义行为，超长数据须拆分为多次搬运。
 - 参数顺序为目的端在前、源端在后：`read_reduce(ch, local, remote, ...)`，`local`同时也是归约的累加端。
 - 同一kernel内所有[`ChannelHandle`](https://gitcode.com/cann/hcomm/blob/9.3.0/docs/zh/api_ref/comm_opdev/datatype_definition/ChannelHandle.md)须属于同一die，不同die的channel不可混入同一kernel。die一致性由`<<<>>>`统一校验，不一致时返回`ccu_result::CCU_E_PARA`，而非本接口的返回值。
 - `local`在调用前须已写入有效初值（如0或负无穷），否则归约结果未定义。

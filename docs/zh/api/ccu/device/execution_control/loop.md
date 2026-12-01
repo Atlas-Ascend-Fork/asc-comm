@@ -84,14 +84,17 @@ var-based构造的`loop_cfg`有64个比特位，按位段定义：
 ## 约束说明
 
 - 循环体的lambda必须无入参，有入参时`<<<>>>`抛出异常`ccu_result::CCU_E_PARA`。
+- 循环次数必须大于0，否则硬件会发生未定义行为；该约束须由调用方自行保证。
 - 构造完成后不可再向该Loop追加内容。
-- 循环体内的接口限制：
+- 循环体内**只能放置数据搬运类指令（`local_copy`、`read`、`write`、`read_reduce`、`write_reduce`、`local_reduce`等）和等待类指令（`event_wait`、`notify_wait`）**，其他接口均不支持。具体禁止清单：
   - [event_record](../synchronization/event_record.md)、[local_notify_record](../synchronization/local_notify_record.md)、[notify_record](../synchronization/notify_record.md)和[write_variable_with_notify](../synchronization/write_variable_with_notify.md)不可调用，调用时返回`ccu_result::CCU_E_NOT_SUPPORT`。
   - [call_func](call_func.md)不可调用，调用时抛出异常（错误码`ccu_result::CCU_E_INTERNAL`）。
   - [CCU_IF](CCU_IF.md)等软件分支宏不可使用，代码不会报错，但硬件会发生未定义行为。
 - `ccu::loop`必须加入`ccu::loop_group`才能下发硬件循环指令，不要单独使用，详见[功能说明](#功能说明)。
 - `ccu::loop`对象不可在`ccu::loop_group`中被重复添加。
 - var-based构造时，须保证`loop_cfg`的`variable`在执行期的取值符合预期：[12:0]为期望的循环次数、[44:13]为期望的每轮地址偏移、[52:45]预留为`0`（由系统自动分配）。取值不符合预期会导致迭代轮数与地址递进错乱，行为未定义。
+- config-based与var-based构造均会在翻译期生成配置相关的内部指令，使用立即数参数（config-based）时，配置参数在翻译期固化进指令，不额外消耗`variable`资源；var-based构造时，配置参数经`variable`传递，会在翻译期占用通用寄存器。
+- 创建Loop和LoopGroup前，须提前计算好需要使用的资源（`variable`、`event`、`ccu_buffer`、`address`）并预留，避免资源越界；LoopGroup按偏移复制Loop后，各副本使用的资源不可冲突（详见[loop_group](loop_group.md)的偏移配置）。
 
 ## 调用示例
 

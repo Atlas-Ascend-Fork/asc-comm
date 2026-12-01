@@ -100,6 +100,7 @@
 
 ## 约束说明
 
+- “本端片上内存 -> 本端片上内存”通路，`len`必须大于0，否则硬件会发生未定义行为；该约束须由调用方自行保证。
 - 归约为原地操作，调用前`dst`（“本端片上内存 -> 本端片上内存”通路）或`buffers[0]`（“N个本端CCU Buffer -> `buffers[0]`”通路）须已写入有效初值（如0或负无穷），否则归约结果未定义。
 - “N个本端CCU Buffer -> `buffers[0]`”通路的`buffers`须指向物理连续的`ccu_buffer`数组，推荐使用`ccu::array<ccu_buffer>`申请。
 - “N个本端CCU Buffer -> `buffers[0]`”通路的`count`取值范围为`[2, 8]`；`count > 8`时抛出异常（携带错误码），`count == 0`直接返回`ccu_result::CCU_E_PARA`，`count == 1`不被拒但硬件行为未定义（请改用“本端片上内存 -> 本端片上内存”通路）。

@@ -81,6 +81,7 @@ add_library(asccomm_ccu_headers INTERFACE)
 target_include_directories(asccomm_ccu_headers INTERFACE
     ${ASCCOMM_ROOT}/include
     ${ASCCOMM_ROOT}/src
+    ${ASCCOMM_CCU_ROOT}
     ${ASCCOMM_ROOT}/pkg_inc
 )
 

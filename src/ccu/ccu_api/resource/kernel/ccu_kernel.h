@@ -49,6 +49,7 @@
 #define CCU_PROFILING
 #endif
 #include "ccu/ccu_api/ccu_types.h"
+#include "ccu_api/common/ccu_common.h"
 
 namespace asc {
 
