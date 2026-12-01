@@ -1,0 +1,207 @@
+/**
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+ * CANN Open Software License Agreement Version 2.0 (the "License").
+ * Please refer to the License for details. You may not use this file except in compliance with the License.
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+ * See LICENSE in the root of the software repository for the full text of the License.
+ */
+
+#include <cstdint>
+#include <vector>
+#include <asccomm/asccomm_primitives.h>
+#include "aicpu_timing.h"
+#include "asccomm_custom_sdma_perftest.h"
+
+namespace {
+using asccomm_perftest::AsmCntfrq;
+using asccomm_perftest::AsmCntvc;
+using asccomm_perftest::WaitForLocalRtsq;
+
+constexpr uint32_t UB_SIZE_KIB = 16U;
+
+enum class SdmaApi : uint32_t { COPY = 0U, REDUCE = 1U };
+
+const char* ApiName(SdmaApi api)
+{
+    return api == SdmaApi::COPY ? "asccomm_local_copy_on_thread" : "asccomm_local_reduce_on_thread";
+}
+
+asccomm_result CheckResult(int32_t ret, const char* stage)
+{
+    if (ret != ASCCOMM_SUCCESS) {
+        HCCL_ERROR("[SDMA_PERFTEST] stage[%s] failed, ret[%d]", stage, ret);
+        return ASCCOMM_E_INTERNAL;
+    }
+    return ASCCOMM_SUCCESS;
+}
+
+template <typename Submit>
+asccomm_result MeasureApi(const OpParam& param, const HcommThreadEntity& entity, Submit submit, uint64_t& elapsedTicks)
+{
+    if (param.drain == 0U) {
+        for (uint32_t i = 0; i < param.warmup; ++i) {
+            CHK_RET(WaitForLocalRtsq(entity));
+            CHK_RET(CheckResult(submit(), "warmup submit"));
+        }
+        for (uint32_t i = 0; i < param.loopCount; ++i) {
+            CHK_RET(WaitForLocalRtsq(entity));
+            uint64_t begin, end;
+            AsmCntvc(begin);
+            const int32_t ret = submit();
+            AsmCntvc(end);
+            elapsedTicks += end - begin;
+            CHK_RET(CheckResult(ret, "timed submit"));
+        }
+        return WaitForLocalRtsq(entity);
+    }
+
+    auto submitBatch = [&](uint32_t count) -> asccomm_result {
+        CHK_RET(CheckResult(asccomm_batch_mode_start(param.tag), "batch start"));
+        asccomm_result ret = ASCCOMM_SUCCESS;
+        for (uint32_t i = 0; i < count && ret == ASCCOMM_SUCCESS; ++i) {
+            ret = CheckResult(submit(), "batch submit");
+        }
+        CHK_RET(CheckResult(asccomm_batch_mode_end(param.tag), "batch end"));
+        return ret;
+    };
+    if (param.warmup != 0U) {
+        CHK_RET(submitBatch(param.warmup));
+    }
+    CHK_RET(WaitForLocalRtsq(entity));
+    uint64_t begin, end;
+    AsmCntvc(begin);
+    CHK_RET(submitBatch(param.loopCount));
+    CHK_RET(WaitForLocalRtsq(entity));
+    AsmCntvc(end);
+    elapsedTicks = end - begin;
+    return ASCCOMM_SUCCESS;
+}
+
+asccomm_result RunOperation(
+    SdmaApi api, ThreadHandle thread, void* src, void* dst, uint64_t bytes, const OpParam& param, PerfResult* result)
+{
+    const auto& entity = *reinterpret_cast<const HcommThreadEntity*>(static_cast<uintptr_t>(thread));
+    uint64_t elapsedTicks = 0;
+    if (api == SdmaApi::COPY) {
+        auto copy = [&] { return asccomm_local_copy_on_thread(thread, dst, src, bytes); };
+        CHK_RET(MeasureApi(param, entity, copy, elapsedTicks));
+    } else {
+        const uint64_t count = bytes / sizeof(int32_t);
+        auto reduce = [&] {
+            return asccomm_local_reduce_on_thread(thread, dst, src, count, ASCCOMM_DATA_TYPE_INT32, ASCCOMM_REDUCE_SUM);
+        };
+        CHK_RET(MeasureApi(param, entity, reduce, elapsedTicks));
+    }
+
+    uint64_t freqHz;
+    AsmCntfrq(freqHz);
+    const uint64_t elapsed = static_cast<uint64_t>(static_cast<double>(elapsedTicks) * 1e9 / freqHz);
+    const double avgTimeUs = static_cast<double>(elapsed) / static_cast<double>(param.loopCount) / 1000.0;
+    if (param.drain != 0U) {
+        const double bandwidthGbs = static_cast<double>(bytes * param.loopCount) / static_cast<double>(elapsed);
+        HCCL_ERROR(
+            "[SDMA_PERFTEST] API[%s] Drain[Yes] DataSize/B[%llu] Blocks[1] "
+            "UBsize/KB[%u] Loop[%u] Bandwidth/GBps[%.6f] SingleCoreTime/us[%.6f]",
+            ApiName(api), static_cast<unsigned long long>(bytes), UB_SIZE_KIB, param.loopCount, bandwidthGbs,
+            avgTimeUs);
+    } else {
+        HCCL_ERROR(
+            "[SDMA_PERFTEST] API[%s] Drain[No] DataSize/B[%llu] Blocks[1] "
+            "UBsize/KB[%u] Loop[%u] SingleCoreTime/us[%.6f]",
+            ApiName(api), static_cast<unsigned long long>(bytes), UB_SIZE_KIB, param.loopCount, avgTimeUs);
+    }
+    result->api = static_cast<uint32_t>(api);
+    result->exponent = static_cast<uint32_t>(__builtin_ctzll(bytes));
+    result->elapsedNsHigh = static_cast<uint32_t>(elapsed >> 32);
+    result->elapsedNsLow = static_cast<uint32_t>(elapsed & 0xFFFFFFFFULL);
+    return ASCCOMM_SUCCESS;
+}
+asccomm_result ExecOp(const OpParam& param, const AlgResourceCtx& resCtx)
+{
+    if (param.minExponent > param.maxExponent || param.minExponent < SDMA_PERFTEST_MIN_EXPONENT ||
+        param.maxExponent > SDMA_PERFTEST_MAX_EXPONENT || param.loopCount == 0U) {
+        HCCL_ERROR(
+            "[SDMA_PERFTEST] invalid configuration, exponent[%u-%u], loop[%u]", param.minExponent, param.maxExponent,
+            param.loopCount);
+        return ASCCOMM_E_PARA;
+    }
+
+    ThreadHandle thread = resCtx.threads[0];
+    uint8_t* localBase = static_cast<uint8_t*>(resCtx.cclMem.addr);
+    const uint64_t maxBytes = 1ULL << param.maxExponent;
+    if (resCtx.cclMem.size < maxBytes * 2U) {
+        HCCL_ERROR(
+            "[SDMA_PERFTEST] ccl buffer is too small for source and destination, size[%llu], required[%llu]",
+            static_cast<unsigned long long>(resCtx.cclMem.size), static_cast<unsigned long long>(maxBytes * 2U));
+        return ASCCOMM_E_PARA;
+    }
+    uint8_t* reduceBase = localBase + maxBytes;
+    auto* words = reinterpret_cast<uint32_t*>(localBase);
+    for (uint64_t i = 0U; i < maxBytes / sizeof(uint32_t); ++i) {
+        words[i] = param.myRank + 1U;
+    }
+    auto* reduceWords = reinterpret_cast<uint32_t*>(reduceBase);
+    for (uint64_t i = 0U; i < maxBytes / sizeof(uint32_t); ++i) {
+        reduceWords[i] = param.myRank + 1U;
+    }
+
+    const uint32_t beginApi = param.testType == SDMA_PERFTEST_ALL ? 0U : param.testType;
+    const uint32_t endApi = param.testType == SDMA_PERFTEST_ALL ? 1U : param.testType;
+    auto* results = static_cast<PerfResult*>(param.outputPtr);
+    uint64_t resultIndex = 0U;
+    const uint64_t maxResults = param.resultCount;
+    for (uint32_t apiValue = beginApi; apiValue <= endApi; ++apiValue) {
+        const SdmaApi api = static_cast<SdmaApi>(apiValue);
+        for (uint32_t exponent = param.minExponent; exponent <= param.maxExponent; ++exponent) {
+            const uint64_t bytes = 1ULL << exponent;
+            if (resultIndex < maxResults) {
+                results[resultIndex] = {};
+                CHK_RET(RunOperation(api, thread, localBase, reduceBase, bytes, param, &results[resultIndex]));
+                results[resultIndex].result = static_cast<uint32_t>(param.myRank + 1U);
+                ++resultIndex;
+            }
+        }
+    }
+    if (resultIndex < maxResults) {
+        results[resultIndex].api = 0xFFFFFFFFU;
+    }
+    return ASCCOMM_SUCCESS;
+}
+} // namespace
+
+extern "C" unsigned int AsccommLaunchSdmaPerftestAicpuKernel(OpParam* param)
+{
+    if (param == nullptr || param->resCtxDevice == nullptr || param->ctxSize == 0) {
+        HCCL_ERROR("[SDMA_PERFTEST] missing resource context");
+        return 1;
+    }
+    AlgResourceCtx resCtxDevice;
+    char* ctx = static_cast<char*>(param->resCtxDevice);
+    std::vector<char> seq(ctx, ctx + param->ctxSize);
+    resCtxDevice.DeSerialize(seq);
+    if (resCtxDevice.threads.empty()) {
+        HCCL_ERROR("[SDMA_PERFTEST] thread resource is empty");
+        return 1;
+    }
+
+    if (asccomm_thread_notify_wait_on_thread(resCtxDevice.threads[0], param->aicpuRecordCpuIdx, CUSTOM_TIMEOUT) !=
+        ASCCOMM_SUCCESS) {
+        HCCL_ERROR("failed to wait notify from host main stream");
+        return 1;
+    }
+
+    if (ExecOp(*param, resCtxDevice) != ASCCOMM_SUCCESS) {
+        HCCL_ERROR("sdma perftest orchestration failed");
+        return 1;
+    }
+
+    if (asccomm_thread_notify_record_on_thread(resCtxDevice.threads[0], param->cpuThreadOnAicpu, 0) !=
+        ASCCOMM_SUCCESS) {
+        HCCL_ERROR("failed to record host main stream");
+        return 1;
+    }
+
+    return 0;
+}

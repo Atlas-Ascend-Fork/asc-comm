@@ -2,7 +2,7 @@
 
 简体中文 | [English](./README_en.md)
 
-本目录提供AICPU_TS自定义集合通信算子样例。Host侧通过HCCL通信编程接口申请和复用通信资源，AICPU Kernel使用asc-comm POD数据面原语完成集合通信。
+本目录提供AICPU_TS自定义集合通信算子和UDMA/SDMA性能测试样例。Host侧通过HCCL通信编程接口申请和复用通信资源，AICPU Kernel使用asc-comm POD数据面原语完成集合通信。
 
 ## 样例列表
 
@@ -13,6 +13,8 @@
 | [alltoall](./alltoall/README.md) | 自定义AlltoAll算子，在rank间交换等长数据块。 |
 | [alltoallv](./alltoallv/README.md) | 自定义AlltoAllV算子，在rank间交换可变长度数据块。 |
 | [reduce_scatter](./reduce_scatter/README.md) | 自定义ReduceScatter算子，先执行SUM归约再按rank切分输出。 |
+| [sdma_perftest](./sdma_perftest/README.md) | 测试SDMA本地copy和reduce的下发时延与带宽。 |
+| [udma_perftest](./udma_perftest/README.md) | 测试UDMA远端操作的下发时延与带宽。 |
 
 ## 运行约束
 

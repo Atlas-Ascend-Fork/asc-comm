@@ -1,0 +1,9 @@
+{
+  "AsccommLaunchSdmaPerftestAicpuKernel": {
+    "opInfo": {
+      "opKernelLib": "AICPUKernel",
+      "kernelSo": "libcustom_sdma_perftest_kernel.so",
+      "functionName": "AsccommLaunchSdmaPerftestAicpuKernel"
+    }
+  }
+}

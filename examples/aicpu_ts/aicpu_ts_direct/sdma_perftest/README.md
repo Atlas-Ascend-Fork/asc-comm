@@ -1,0 +1,168 @@
+# AICPU SDMA性能测试
+
+## 样例介绍
+
+通过ASCCOMM AICPU C ABI测量本地copy和reduce的下发时延和带宽。
+
+| 测试类型 | AICPU接口 |
+| --- | --- |
+| `copy` | `asccomm_local_copy_on_thread` |
+| `reduce` | `asccomm_local_reduce_on_thread` |
+| `all` | 依次执行`copy`和`reduce` |
+
+`reduce`使用SDMA支持的`INT32 + SUM`。源和目的缓冲区分离，输入初始化为`rankId + 1`，目的区同样初始化为`rankId + 1`，因此单次reduce后期望结果为`2 × (rankId + 1)`。
+
+## 目录结构
+
+```text
+sdma_perftest/
+├── CMakeLists.txt
+├── inc/
+│   ├── asccomm_custom_sdma_perftest.h
+│   └── common.h
+├── op_host/sdma_perftest.cc
+├── op_kernel_aicpu/
+│   ├── aicpu_kernel.cc
+│   └── libcustom_sdma_perftest_kernel.json
+├── scripts/asccomm_custom_sdma_perftest_aicpu_check_cfg.xml
+├── testcase/
+│   ├── main.cc
+│   └── Makefile
+└── run.sh
+```
+
+Host入口准备算子参数，AICPU kernel执行测试并计时。两套样例共用的资源申请、kernel加载和计时实现在[utils](../utils)。
+
+## 环境准备
+
+本样例支持Ascend 950PR&950DT系列产品，要求单机至少两张可见NPU。各可见NPU分别执行本地copy和reduce测试。
+
+## 编译自定义算子包
+
+单独编译时，从仓库根目录执行以下命令，并按实际安装位置调整CANN路径。
+
+```bash
+source /usr/local/Ascend/cann/set_env.sh
+cd examples/aicpu_ts/aicpu_ts_direct
+bash build.sh --vendor=cust --ops=sdma_perftest_aicpu \
+  --custom_ops_path=./sdma_perftest
+```
+
+## 安装自定义算子包
+
+自定义算子安装包在`./build_out`目录下，通过`--install`参数进行安装：
+
+```bash
+./build_out/cann-custom_sdma_perftest_aicpu_linux-<arch>.run --install --install-path=<ascend_cann_path>
+```
+
+> 其中：
+>
+> - `<arch>`是当前编译环境的系统架构
+> - `<ascend_cann_path>`是可选参数，表示CANN软件包安装目录。默认为`ASCEND_CUSTOM_OPP_PATH`或`ASCEND_OPP_PATH`环境变量所在的CANN软件包路径
+
+## 执行自定义算子
+
+### 关闭AICPU算子验签功能
+
+源码编译生成的AICPU算子包`aicpu_asccomm_custom_sdma_perftest.tar.gz`会在业务启动时加载至Device，加载过程中默认会由驱动进行安全验签，确保包可信。默认构建生成的算子包未签名，测试该包时需要关闭驱动验签。
+
+**关闭验签方式：**
+
+配套使用Ascend HDK 25.5.T2.B001及以上版本，并通过该Ascend HDK自带的npu-smi工具关闭验签。以下为参考命令，需要以root用户在物理机上执行（以device 0为例）。
+
+```shell
+npu-smi set -t custom-op-secverify-enable -i 0 -d 1    # 开启验签配置
+npu-smi set -t custom-op-secverify-mode -i 0 -d 0      # 关闭用户自定义验签
+```
+
+其中：
+
+- `-i`用于指定设备ID，即通过“npu-smi info -l”命令查出的NPU ID
+- `-d`用于指定对应配置项的属性值
+
+> [!CAUTION]
+> 关闭驱动安全验签机制存在一定的安全风险，需要用户自行确保自定义通信算子的安全可靠，防止恶意攻击行为。
+
+### 使用脚本一键运行
+
+完成验签配置后，可以使用一键脚本，也可以按下文步骤手动运行。脚本会编译并安装算子包、登记白名单并运行测试。
+
+从仓库根目录运行，例如：
+
+```bash
+bash examples/aicpu_ts/aicpu_ts_direct/sdma_perftest/run.sh --install-path=/usr/local/Ascend \
+  -t copy --exponent-range 3 17 --warmup 100 --loop-count 1000 --drain
+```
+
+该命令测量`copy`的带宽。去掉`--drain`可测接口下发时延，其他选项见[运行参数](#运行参数)。
+
+### 手动配置AICPU白名单
+
+在`${ASCEND_HOME_PATH}/conf/ascend_package_load.ini`中加入以下条目，使运行时能加载SDMA kernel包。同名条目已有时无需重复添加。
+
+```ini
+name:aicpu_asccomm_custom_sdma_perftest.tar.gz
+install_path:2
+optional:true
+package_path:opp/vendors/cust/aicpu/kernel
+load_as_per_soc:false
+```
+
+### 手动编译并运行测试用例
+
+```bash
+cd sdma_perftest/testcase
+make
+export LD_LIBRARY_PATH="${ASCEND_HOME_PATH}/opp/vendors/cust/lib64:${ASCEND_HOME_PATH}/asc/lib64:${LD_LIBRARY_PATH}"
+./custom_sdma_perftest \
+  -t copy \
+  --exponent-range 3 17 \
+  --warmup 100 \
+  --loop-count 1000
+```
+
+### 运行参数
+
+| 参数 | 缩写 | 取值范围 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `--test-type <type>` | `-t` | `copy` / `reduce` / `all` | `all` | 选择AICPU本地SDMA接口 |
+| `--exponent-range <min> <max>` | - | `2 <= min <= max <= 28` | `3 17` | 每笔传输`2^exp`字节。指数28时，每个rank的本地CCL buffer至少需要512MiB，源和目的区域各占256MiB。CCL buffer容量为`HCCL_BUFFSIZE`配置值的两倍，运行前执行`export HCCL_BUFFSIZE=256`可获得512MiB。 |
+| `--warmup <count>` | - | 0～1000000 | `100` | 每个数据点预热次数，不计入性能窗口 |
+| `--loop-count <count>` | - | 1～1000000 | `1000` | 每个数据点计时次数 |
+| `--drain` | - | 开关，无参数 | 关闭 | 测量包含本地队列完成等待的整批带宽 |
+
+## 统计口径
+
+每个rank分别对每个接口和数据量计时。
+
+- 默认测下发时延。每次调用前等本地队列完成，在普通模式下从进入copy/reduce API计到返回。`SingleCoreTime/us`为各次调用耗时之和（微秒）除以`loop-count`。CSV的带宽列填0。
+- 开启`--drain`测带宽。预热完成后开始计时，开启batch，连续提交`loop-count`笔操作，结束batch。等本地运行时提交队列（RTSQ）队头追上已提交的队尾后停表。`Bandwidth/GB/s = 单笔字节数 × loop-count / 整批耗时（纳秒）`。此时`SingleCoreTime/us`表示整批耗时（微秒）除以操作数。
+
+## 样例结果
+
+每个rank的结果写入`testcase/output/sdma_lat_pe<rank>.csv`或`testcase/output/sdma_bw_pe<rank>.csv`。
+
+输出使用ERROR级别，便于从device日志中过滤：
+
+```text
+[SDMA_PERFTEST] API[asccomm_local_copy_on_thread] Drain[Yes] DataSize/B[8] Blocks[1] UBsize/KB[16] Loop[1000] Bandwidth/GBps[...] SingleCoreTime/us[...]
+[SDMA_PERFTEST] API[asccomm_local_reduce_on_thread] Drain[No] DataSize/B[8] Blocks[1] UBsize/KB[16] Loop[1000] SingleCoreTime/us[...]
+```
+
+过滤命令：
+
+```bash
+grep '\[SDMA_PERFTEST\]' <log>
+```
+
+## 正确性
+
+Host在stream同步后逐条核对所选接口、数据量指数和完成标记`rankId + 1`，全部匹配才判定通过。该检查只覆盖结果记录。
+
+## 约束
+
+1. 仅支持Ascend 950PR&950DT系列产品。
+2. `reduce`仅使用SDMA当前支持的`INT32 + SUM`，不使用`UINT32`。
+3. 数据量按4字节对齐，测试范围建议保持`min >= 2`。
+4. 本地操作不依赖对端rank，但为复用AICPU通信控制面，仍要求至少2张NPU。

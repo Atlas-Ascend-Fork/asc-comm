@@ -1,0 +1,78 @@
+/**
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+ * CANN Open Software License Agreement Version 2.0 (the "License").
+ * Please refer to the License for details. You may not use this file except in compliance with the License.
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+ * See LICENSE in the root of the software repository for the full text of the License.
+ */
+
+#include "asccomm_custom_sdma_perftest.h"
+#include "host_resources.h"
+#include "device_type.h"
+#include "kernel_launch.h"
+
+HcclResult SdmaPerftestCustom(
+    void* sendBuf, void* recvBuf, uint64_t sendCount, HcclDataType dataType, HcclComm comm, aclrtStream stream,
+    uint32_t testType, uint32_t minExponent, uint32_t maxExponent, uint32_t warmup, uint32_t loopCount, uint32_t drain,
+    uint64_t resultCount)
+{
+    CHK_PTR_NULL(sendBuf);
+    CHK_PTR_NULL(recvBuf);
+    CHK_PTR_NULL(comm);
+    CHK_PTR_NULL(stream);
+
+    OpParam param;
+    int ret = sprintf_s(param.tag, sizeof(param.tag), "%s", "asccomm_custom_sdma_perftest");
+    if (ret <= 0) {
+        HCCL_ERROR("[SdmaPerftestCustom] Failed to fill param.tag");
+        return HCCL_E_INTERNAL;
+    }
+    CHK_RET(GetDeviceType(&param.devType));
+    if (param.devType != DEVICE_TYPE_A5) {
+        HCCL_ERROR("[SdmaPerftestCustom] Not Support Device Type [%u]", param.devType);
+        return HCCL_E_INTERNAL;
+    }
+
+    CHK_RET(HcclGetCommName(comm, param.commName));
+    HCCL_INFO("[SdmaPerftestCustom] commName: %s", param.commName);
+    param.inputPtr = sendBuf;
+    param.outputPtr = recvBuf;
+    param.count = sendCount;
+    param.dataType = dataType;
+    param.opType = HcclCMDType::HCCL_CMD_ALLGATHER;
+    param.testType = testType;
+    param.minExponent = minExponent;
+    param.maxExponent = maxExponent;
+    param.warmup = warmup;
+    param.loopCount = loopCount;
+    param.drain = drain;
+    param.resultCount = resultCount;
+
+    // ==============================================
+    // STEP 1: 解析拓扑信息
+    // ==============================================
+    CHK_RET(HcclGetRankId(comm, &param.myRank));
+    CHK_RET(HcclGetRankSize(comm, &param.rankSize));
+
+    // ==============================================
+    // STEP 2: 申请host同步thread (从stream转换)
+    // 该thread与stream绑定，每次调用都必须重新申请，不能随context复用
+    // ==============================================
+    CHK_RET(HcclThreadAcquireWithStream(comm, COMM_ENGINE_CPU_TS, stream, 1, &param.cpuThread));
+    // 将host cpu thread导出到aicpu引擎，供device侧通知host使用(每次调用刷新)
+    CHK_RET(HcclThreadExportToCommEngine(comm, 1, &param.cpuThread, COMM_ENGINE_AICPU_TS, &param.cpuThreadOnAicpu));
+
+    // ==============================================
+    // STEP 3: 创建/复用资源
+    // ==============================================
+    CHK_RET(asccomm_perftest::InitAicpuResource(comm, param));
+    // STEP 4: 下发 AICPU Kernel
+    // ==============================================
+    CHK_RET(asccomm_perftest::LaunchKernel(
+        param, stream, "libcustom_sdma_perftest_kernel.json", "AsccommLaunchSdmaPerftestAicpuKernel",
+        g_binKernelHandle));
+
+    return HCCL_SUCCESS;
+}
