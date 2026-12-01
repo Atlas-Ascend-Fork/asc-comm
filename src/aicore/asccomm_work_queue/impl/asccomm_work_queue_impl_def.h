@@ -12,6 +12,8 @@
 #define IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_ASCCOMM_WORK_QUEUE_IMPL_DEF_H
 
 #include "../../asccomm/common/asccomm_inner_def.h"
+#include "asccomm_work_queue_impl_layout.h"
+
 #include "platform_v310/asccomm_aiv_urma_work_queue_def.h"
 
 #endif

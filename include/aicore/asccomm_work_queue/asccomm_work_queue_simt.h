@@ -61,22 +61,21 @@ public:
         __ubuf__ work_queue* wq_buff, __ubuf__ uint8_t* wqe_buff, GM_ADDR channels, uint32_t channel_idx);
 
     // Single contiguous source segment, matching the SIMD write API.
-    template <int64_t timeout_cycles, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    template <bool do_commit = true, typename coop_group = asccomm_coop_thread>
     __simt_callee__ __forceinline__ int32_t write_nbi(
         const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes) const;
 
     // Scatter/gather write. sges points to an array of sge_num source
     // segments; the implementation maps SGE words to cooperating lanes.
-    template <
-        int64_t timeout_cycles, uint32_t sge_num, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    template <uint32_t sge_num, bool do_commit = true, typename coop_group = asccomm_coop_thread>
     __simt_callee__ __forceinline__ int32_t
     write_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, const asccomm_sge* sges) const;
 
-    template <int64_t timeout_cycles, typename T, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    template <typename T, bool do_commit = true, typename coop_group = asccomm_coop_thread>
     __simt_callee__ __forceinline__ int32_t
     write_value_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, T value) const;
 
-    template <int64_t timeout_cycles, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    template <bool do_commit = true, typename coop_group = asccomm_coop_thread>
     __simt_callee__ __forceinline__ int32_t write_with_notify_nbi(
         const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes,
         GM_ADDR notify_addr, uint64_t notify_value) const;
@@ -84,7 +83,7 @@ public:
     template <typename coop_group>
     __simt_callee__ __forceinline__ void ring_doorbell(const coop_group& group) const;
 
-    template <int64_t timeout_cycles, typename coop_group>
+    template <uint64_t timeout_cycles, typename coop_group>
     __simt_callee__ __forceinline__ int32_t drain(const coop_group& group) const;
 
 private:

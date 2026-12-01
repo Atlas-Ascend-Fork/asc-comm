@@ -26,13 +26,11 @@
 
 namespace asc::simt {
 
-// SIMT rings the doorbell by copying a 128B DWQE to dbVa - 0x80; the scalar register write the
-// SIMD path uses is not available here.
-constexpr uint32_t ASCCOMM_URMA_DWQE_DB_OFFSET = 0x80U;
-constexpr uint32_t ASCCOMM_URMA_DWQE_SIZE = 128U;
-constexpr uint32_t ASCCOMM_URMA_WQE_BB_SIZE = 64U;
+// The v310 URMA wire-contract geometry (WQEBB/DWQE sizes and the doorbell offset) is shared with
+// the work_queue path and defined in asccomm/common/asccomm_inner_def.h. SIMT publishes by
+// copying a 128B DWQE to dbVa - 0x80; the scalar register write the SIMD path uses is not
+// available here.
 constexpr uint32_t ASCCOMM_URMA_WQE_BB_CNT = 1U;
-constexpr uint32_t ASCCOMM_URMA_DWQE_BB_CNT = ASCCOMM_URMA_DWQE_SIZE / ASCCOMM_URMA_WQE_BB_SIZE;
 constexpr uint32_t ASCCOMM_SIMT_BATCH_CONTEXT_BYTES = 128U;
 constexpr uint32_t ASCCOMM_SIMT_BATCH_ITEM_BYTES = ASCCOMM_URMA_DWQE_SIZE;
 static_assert(

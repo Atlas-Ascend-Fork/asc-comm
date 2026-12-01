@@ -23,13 +23,6 @@
 
 namespace asc::simt {
 
-// v310 URMA wire-contract geometry (previously defined in asccomm_simt_urma_def.h, which has been
-// removed; work_queue is the sole consumer). Values anchor the hardware contract: a WQEBB is 64B,
-// a publication DWQE is 128B and is copied to dbVa - 0x80.
-constexpr uint32_t ASCCOMM_URMA_WQE_BB_SIZE = 64U;
-constexpr uint32_t ASCCOMM_URMA_DWQE_BB_CNT = 2U;
-constexpr uint32_t ASCCOMM_URMA_DWQE_DB_OFFSET = 0x80U;
-
 struct asccomm_sge;
 
 // Geometry of the SIMT SQ layout: one WQEBB is 64B, a warp-cooperative WRITE
@@ -105,20 +98,19 @@ public:
 
     __simt_callee__ __forceinline__ __ubuf__ work_queue* wq_buff() const;
 
-    template <int64_t timeout_cycles, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    template <bool do_commit = true, typename coop_group = asccomm_coop_thread>
     __simt_callee__ __forceinline__ int32_t write_nbi(
         const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes) const;
 
-    template <
-        int64_t timeout_cycles, uint32_t sge_num, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    template <uint32_t sge_num, bool do_commit = true, typename coop_group = asccomm_coop_thread>
     __simt_callee__ __forceinline__ int32_t
     write_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, const asccomm_sge* sges) const;
 
-    template <int64_t timeout_cycles, typename T, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    template <typename T, bool do_commit = true, typename coop_group = asccomm_coop_thread>
     __simt_callee__ __forceinline__ int32_t
     write_value_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, T value) const;
 
-    template <int64_t timeout_cycles, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    template <bool do_commit = true, typename coop_group = asccomm_coop_thread>
     __simt_callee__ __forceinline__ int32_t write_with_notify_nbi(
         const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes,
         GM_ADDR notify_addr, uint64_t notify_value) const;
@@ -128,10 +120,10 @@ public:
     template <typename coop_group>
     __simt_callee__ __forceinline__ void ring_doorbell(const coop_group& group) const;
 
-    template <int64_t timeout_cycles>
+    template <uint64_t timeout_cycles>
     __simt_callee__ __forceinline__ int32_t drain() const;
 
-    template <int64_t timeout_cycles, typename coop_group>
+    template <uint64_t timeout_cycles, typename coop_group>
     __simt_callee__ __forceinline__ int32_t drain(const coop_group& group) const;
 
     __simt_callee__ __forceinline__ void attach(
@@ -149,7 +141,7 @@ private:
 
     __simt_callee__ __forceinline__ __ubuf__ batch_state* batch() const;
 
-    template <int64_t timeout_cycles>
+    template <uint64_t timeout_cycles>
     __simt_callee__ __forceinline__ uint32_t reserve_implicit_sq(const uint32_t reserve_wqebbs) const;
 
     __simt_callee__ __forceinline__ uint32_t reserve_batch_sq(const uint32_t reserve_wqebbs) const;
@@ -159,7 +151,7 @@ private:
     __simt_callee__ __forceinline__ void advance_implicit_sq() const;
 
     template <
-        int64_t timeout_cycles, uint32_t sge_num, asccomm_post_opcode opcode, bool do_commit,
+        uint64_t timeout_cycles, uint32_t sge_num, asccomm_post_opcode opcode, bool do_commit,
         uint32_t inline_bytes = 0U, typename coop_group, typename post_args>
     __simt_callee__ __forceinline__ int32_t
     post_send(const coop_group& group, const peer_info& peer, const post_args& args) const;
@@ -186,12 +178,12 @@ private:
 
     // Poll one CQE and advance the local SQ completion tail. The caller owns CQ tail and
     // doorbell updates so this helper can serve both drain and the incremental reservation path.
-    template <int64_t timeout_cycles = ASCCOMM_POLLCQ_MAX_RETRY_TIMES>
+    template <uint64_t timeout_cycles = ASCCOMM_POLLCQ_CYCLES>
     __simt_callee__ __forceinline__ int32_t poll_cq_entry(const uint32_t current, uint32_t& released) const;
 
     // Reap one completed CQE, matching the SIMD PullCq behavior. This is used only by
     // the single-producer path, where no other producer can race the CQ tail update.
-    template <int64_t timeout_cycles>
+    template <uint64_t timeout_cycles>
     __simt_callee__ __forceinline__ bool pull_cq_one() const;
 
     __simt_callee__ __forceinline__ static bool is_valid_sge(const asccomm_sge& sge);

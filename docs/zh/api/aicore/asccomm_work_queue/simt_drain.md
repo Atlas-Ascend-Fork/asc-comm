@@ -30,7 +30,7 @@
 ## 函数原型
 
 ```cpp
-template <int64_t timeout_cycles, typename coop_group>
+template <uint64_t timeout_cycles, typename coop_group>
 __simt_callee__ __forceinline__ int32_t drain(const coop_group& group) const;
 ```
 

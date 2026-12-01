@@ -140,7 +140,7 @@ public:
     template <int64_t timeoutCycles, bool doCommit = true>
     __aicore__ inline int32_t Write(const HcommPeer& peer, GM_ADDR dstAddr, GM_ADDR srcAddr, uint64_t numBytes)
     {
-        return impl.template post_write<timeoutCycles, false, doCommit>(
+        return impl.template post_write<false, doCommit>(
             reinterpret_cast<const asc::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>&>(peer), dstAddr, srcAddr, numBytes,
             nullptr, 0U, asc::detail::num_write_wqebbs);
     }
@@ -151,7 +151,7 @@ public:
     template <int64_t timeoutCycles, typename T, bool doCommit = true>
     __aicore__ inline int32_t WriteValue(const HcommPeer& peer, GM_ADDR dstAddr, T value)
     {
-        return impl.template post_write_value<timeoutCycles, T, doCommit>(
+        return impl.template post_write_value<T, doCommit>(
             reinterpret_cast<const asc::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>&>(peer), dstAddr, value,
             asc::detail::num_write_wqebbs);
     }
@@ -159,12 +159,12 @@ public:
     /*!
      * @brief Deprecated PascalCase method accepting the mirrored HcommPeer descriptor.
      */
-    template <int64_t timeoutCycles>
+    template <uint64_t timeoutCycles>
     __aicore__ inline int32_t WriteWithNotify(
         const HcommPeer& peer, GM_ADDR dstAddr, GM_ADDR srcAddr, uint64_t numBytes, GM_ADDR notifyAddr,
         uint64_t notifyValue)
     {
-        return impl.template post_write<timeoutCycles, true, true>(
+        return impl.template post_write<true, true>(
             reinterpret_cast<const asc::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>&>(peer), dstAddr, srcAddr, numBytes,
             notifyAddr, notifyValue, asc::detail::num_write_with_notify_wqebbs);
     }

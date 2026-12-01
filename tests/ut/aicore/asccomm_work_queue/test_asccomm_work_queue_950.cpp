@@ -170,7 +170,7 @@ TEST_F(asccomm_jetty_test_suite, AIV_JETTY_WRITE_WITH_NOTIFY_DELAYED_COMMIT)
     asccomm_peer<COMM_PROTOCOL_UB_CTP> peer(&peer_info, channel.get_jetty_table(), 0U);
     asccomm_work_queue<COMM_PROTOCOL_UB_CTP> workQueue = make_work_queue();
 
-    int32_t ret = workQueue.template write_with_notify_nbi<1000, false>(
+    int32_t ret = workQueue.template write_with_notify_nbi<false>(
         peer, reinterpret_cast<GM_ADDR>(0x1008), reinterpret_cast<GM_ADDR>(0x2008), 8U,
         reinterpret_cast<GM_ADDR>(0x1038), 1U);
     EXPECT_EQ(ret, ASCCOMM_SUCCESS);
@@ -185,7 +185,7 @@ TEST_F(asccomm_jetty_test_suite, AIV_JETTY_WRITE_WITH_NOTIFY_DELAYED_COMMIT)
 
     // The omitted do_commit argument keeps the original auto-commit behavior and publishes
     // both WQEs accumulated in the SQ.
-    ret = workQueue.template write_with_notify_nbi<1000>(
+    ret = workQueue.write_with_notify_nbi(
         peer, reinterpret_cast<GM_ADDR>(0x1018), reinterpret_cast<GM_ADDR>(0x2018), 8U,
         reinterpret_cast<GM_ADDR>(0x1048), 2U);
     EXPECT_EQ(ret, ASCCOMM_SUCCESS);

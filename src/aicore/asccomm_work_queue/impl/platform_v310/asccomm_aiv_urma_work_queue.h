@@ -187,7 +187,7 @@ __aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::ring_doorb
         static_cast<uint32_t>(jetty_info->packed_head));
 }
 
-template <int64_t timeout_cycles>
+template <uint64_t timeout_cycles>
 __aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::poll_cq_when_sq_overflow()
 {
     // Poll once the outstanding CQEs (expected minus completed) come within the threshold of
@@ -198,11 +198,11 @@ __aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::poll_cq_wh
     uint32_t completions = static_cast<uint32_t>(jetty_info->packed_head >> 32U);
     uint32_t tail = ReadGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(jetty_info->completion_tail_addr));
     if (completions - tail + near_full_threshold >= jetty_info->cq_depth) {
-        poll_cq<timeout_cycles>(tail + reclaim_batch < completions ? tail + reclaim_batch : completions);
+        poll_cq<ASCCOMM_POLLCQ_CYCLES>(tail + reclaim_batch < completions ? tail + reclaim_batch : completions);
     }
 }
 
-template <int64_t timeout_cycles>
+template <uint64_t timeout_cycles>
 __aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::poll_cq(uint32_t expected_tail)
 {
     uint32_t current_tail = ReadGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(jetty_info->cq_tail_addr));
@@ -218,7 +218,7 @@ __aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::poll_cq
             if (((header >> ASCCOMM_JETTY_CQE_OWNER_BIT) & 1U) != phase) {
                 break;
             }
-            if (static_cast<uint64_t>(asc_get_system_cycle()) - start >= static_cast<uint64_t>(timeout_cycles)) {
+            if (asc_get_system_cycle() - start >= timeout_cycles) {
                 ASCCOMM_KERNEL_LOG(
                     KERNEL_ERROR, "asccomm_work_queue poll_cq timeout, cqTail=%u, expectedTail=%u, cqe phase=%u\n",
                     current_tail, expected_tail, phase);
@@ -247,11 +247,11 @@ __aicore__ inline bool asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::ready()
            jetty_info->cq_depth != 0U;
 }
 
-template <int64_t timeout_cycles, bool do_commit>
+template <bool do_commit>
 __aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::post_sqe(uint32_t num_wqebbs)
 {
     uint32_t head = static_cast<uint32_t>(jetty_info->packed_head);
-    poll_cq_when_sq_overflow<timeout_cycles>();
+    poll_cq_when_sq_overflow<ASCCOMM_POLLCQ_CYCLES>();
     advance_sq(num_wqebbs);
     copy_wqe_to_sq(head, num_wqebbs);
     if constexpr (do_commit) {
@@ -260,7 +260,7 @@ __aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::post_sq
     return ASCCOMM_SUCCESS;
 }
 
-template <int64_t timeout_cycles, bool with_notify, bool do_commit>
+template <bool with_notify, bool do_commit>
 __aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::post_write(
     const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes,
     GM_ADDR notify_addr, uint64_t notify_value, uint32_t num_wqebbs)
@@ -270,19 +270,19 @@ __aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::post_wr
         num_bytes == 0U || num_bytes > ASCCOMM_URMA_MAX_TRANSFER_BYTES,
         "asccomm_work_queue write num_bytes is 0 or larger than 256MB\n");
     build_write_sqe<with_notify>(peer, dst_addr, src_addr, num_bytes, notify_addr, notify_value);
-    return post_sqe<timeout_cycles, do_commit>(num_wqebbs);
+    return post_sqe<do_commit>(num_wqebbs);
 }
 
-template <int64_t timeout_cycles, typename T, bool do_commit>
+template <typename T, bool do_commit>
 __aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::post_write_value(
     const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR dst_addr, T value, uint32_t num_wqebbs)
 {
     ASCCOMM_DEBUG_TRAP_IF(!ready(), "asccomm_work_queue write_value on an unready work queue\n");
     build_write_value_sqe<T>(peer, dst_addr, value);
-    return post_sqe<timeout_cycles, do_commit>(num_wqebbs);
+    return post_sqe<do_commit>(num_wqebbs);
 }
 
-template <int64_t timeout_cycles>
+template <uint64_t timeout_cycles>
 __aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::drain()
 {
     ASCCOMM_DEBUG_TRAP_IF(

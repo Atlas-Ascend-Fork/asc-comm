@@ -33,38 +33,37 @@ __aicore__ inline asccomm_work_queue<comm_protocol>::asccomm_work_queue(
 {}
 
 template <CommProtocol comm_protocol>
-template <int64_t timeout_cycles, bool do_commit>
+template <bool do_commit>
 __aicore__ inline int32_t asccomm_work_queue<comm_protocol>::write_nbi(
     const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes)
 {
-    return impl.template post_write<timeout_cycles, false, do_commit>(
+    return impl.template post_write<false, do_commit>(
         peer, dst_addr, src_addr, num_bytes, nullptr, 0U, detail::num_write_wqebbs);
 }
 
 template <CommProtocol comm_protocol>
-template <int64_t timeout_cycles, typename T, bool do_commit>
+template <typename T, bool do_commit>
 __aicore__ inline int32_t asccomm_work_queue<comm_protocol>::write_value_nbi(
     const peer_info& peer, GM_ADDR dst_addr, T value)
 {
     static_assert(
         sizeof(T) <= detail::num_write_wqebbs * 64U - sizeof(asccomm_urma_sqe_ctx),
         "write_value value is too large for one WQEBB");
-    return impl.template post_write_value<timeout_cycles, T, do_commit>(
-        peer, dst_addr, value, detail::num_write_wqebbs);
+    return impl.template post_write_value<T, do_commit>(peer, dst_addr, value, detail::num_write_wqebbs);
 }
 
 template <CommProtocol comm_protocol>
-template <int64_t timeout_cycles, bool do_commit>
+template <bool do_commit>
 __aicore__ inline int32_t asccomm_work_queue<comm_protocol>::write_with_notify_nbi(
     const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes, GM_ADDR notify_addr,
     uint64_t notify_value)
 {
-    return impl.template post_write<timeout_cycles, true, do_commit>(
+    return impl.template post_write<true, do_commit>(
         peer, dst_addr, src_addr, num_bytes, notify_addr, notify_value, detail::num_write_with_notify_wqebbs);
 }
 
 template <CommProtocol comm_protocol>
-template <int64_t timeout_cycles>
+template <uint64_t timeout_cycles>
 __aicore__ inline int32_t asccomm_work_queue<comm_protocol>::drain()
 {
     return impl.template drain<timeout_cycles>();

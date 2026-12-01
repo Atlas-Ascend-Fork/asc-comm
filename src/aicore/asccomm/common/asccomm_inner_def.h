@@ -74,6 +74,7 @@ constexpr uint32_t ASCCOMM_LOCK_FREE = 0U;
 constexpr uint32_t ASCCOMM_LOCK_HELD = 1U;
 constexpr uint32_t ASCCOMM_UB_BUF_SIZE = 512;
 constexpr uint32_t ASCCOMM_POLLCQ_MAX_RETRY_TIMES = 1000000;
+constexpr uint32_t ASCCOMM_POLLCQ_CYCLES = 1000000000;
 // Transfer-length ceilings per protocol family, inclusive: URMA-family transports accept up to
 // 256MB; ROCE-family transports accept less than 2GB.
 constexpr uint64_t ASCCOMM_URMA_MAX_TRANSFER_BYTES = 256ULL * 1024ULL * 1024ULL;
@@ -82,6 +83,13 @@ constexpr uint32_t ASCCOMM_POLL_CQ_THRESHOLD = 10;
 constexpr uint32_t ASCCOMM_NUM_CQE_PER_POLL_CQ = 100;
 // HCCL guarantees buffer 0 covers all URMA buffers and shares their protection metadata.
 constexpr uint32_t ASCCOMM_URMA_DEFAULT_BUFFER_IDX = 0U;
+
+// v310 URMA wire-contract geometry shared by the CommRW and work_queue paths: a WQEBB is 64B,
+// a publication DWQE is 128B split into two WQEBBs and is copied to dbVa - 0x80.
+constexpr uint32_t ASCCOMM_URMA_WQE_BB_SIZE = 64U;
+constexpr uint32_t ASCCOMM_URMA_DWQE_SIZE = 128U;
+constexpr uint32_t ASCCOMM_URMA_DWQE_BB_CNT = ASCCOMM_URMA_DWQE_SIZE / ASCCOMM_URMA_WQE_BB_SIZE;
+constexpr uint32_t ASCCOMM_URMA_DWQE_DB_OFFSET = 0x80U;
 
 // Backward-compatibility aliases: URMA_DEFAULT_CFG / URMA_INLINE_CFG are initialized from the
 // canonical ASCCOMM_DEFAULT_CFG / ASCCOMM_INLINE_CFG defined by the public asccomm/asccomm_common.h

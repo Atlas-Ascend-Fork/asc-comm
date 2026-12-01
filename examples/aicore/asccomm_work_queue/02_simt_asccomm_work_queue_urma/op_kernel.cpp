@@ -49,16 +49,17 @@ __simt_callee__ inline void simt_work_queue_warp_write_impl(
             sges[sge_idx].addr = reinterpret_cast<uint64_t>(local_src) + static_cast<uint64_t>(sge_idx) * SLOT_BYTES;
             sges[sge_idx].len = SLOT_BYTES;
         }
-        work_queue.template write_nbi<1000000, CONFIGURED_SGE_NUM>(warp, peer, remote_dst, sges);
+        work_queue.template write_nbi<CONFIGURED_SGE_NUM>(warp, peer, remote_dst, sges);
     } else {
-        work_queue.template write_nbi<1000000>(warp, peer, remote_dst, local_src, CONFIGURED_SGE_NUM * SLOT_BYTES);
+        work_queue.template write_nbi(warp, peer, remote_dst, local_src, CONFIGURED_SGE_NUM * SLOT_BYTES);
     }
     work_queue.template drain<1000000>(warp);
 }
 
 template <bool multi_sge>
 __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_warp_write_vf(
-    uint64_t channel, __gm__ void* work_queue_ptr_table, uint32_t send_buf_idx, uint32_t recv_buf_idx, uint32_t iterations)
+    uint64_t channel, __gm__ void* work_queue_ptr_table, uint32_t send_buf_idx, uint32_t recv_buf_idx,
+    uint32_t iterations)
 {
     const asc::simt::asccomm_coop_warp warp{};
     auto* ub_layout = get_simt_work_queue_ub_layout();
@@ -77,8 +78,8 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_warp_write_vf(
 } // namespace
 
 extern "C" __global__ __vector__ void simt_work_queue_warp_write(
-    uint64_t channel, __gm__ void* work_queue_ptr_table, uint32_t send_buf_idx, uint32_t recv_buf_idx, uint32_t iterations,
-    uint32_t multi_sge)
+    uint64_t channel, __gm__ void* work_queue_ptr_table, uint32_t send_buf_idx, uint32_t recv_buf_idx,
+    uint32_t iterations, uint32_t multi_sge)
 {
     if (multi_sge != 0U) {
         asc_vf_call<simt_work_queue_warp_write_vf<true>>(
@@ -90,8 +91,8 @@ extern "C" __global__ __vector__ void simt_work_queue_warp_write(
 }
 
 void launch_simt_work_queue(
-    void* stream, uint64_t channel, void* work_queue_ptr_table, uint32_t send_buf_idx, uint32_t recv_buf_idx, uint32_t mode,
-    uint32_t iterations)
+    void* stream, uint64_t channel, void* work_queue_ptr_table, uint32_t send_buf_idx, uint32_t recv_buf_idx,
+    uint32_t mode, uint32_t iterations)
 {
     switch (mode) {
         case MODE_WRITE:

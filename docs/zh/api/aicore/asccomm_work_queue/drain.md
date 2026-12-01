@@ -30,7 +30,7 @@
 ## 函数原型
 
 ```cpp
-template <int64_t timeout_cycles>
+template <uint64_t timeout_cycles>
 __aicore__ inline int32_t drain();
 ```
 

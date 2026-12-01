@@ -135,7 +135,7 @@ asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::wq_buff() const
     return reinterpret_cast<__ubuf__ work_queue*>(info_addr);
 }
 
-template <int64_t timeout_cycles, uint32_t sge_num, bool do_commit, typename coop_group>
+template <uint32_t sge_num, bool do_commit, typename coop_group>
 __simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::write_nbi(
     const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, const asccomm_sge* sges) const
 {
@@ -145,15 +145,15 @@ __simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB
         asccomm_sge lane_sge{};
         if (lane < sge_num)
             lane_sge = sges[lane];
-        return post_send<timeout_cycles, sge_num, asccomm_post_opcode::WRITE, do_commit>(
+        return post_send<ASCCOMM_POLLCQ_CYCLES, sge_num, asccomm_post_opcode::WRITE, do_commit>(
             group, peer, detail::post_send_args<>{dst_addr, &lane_sge});
     } else {
-        return post_send<timeout_cycles, sge_num, asccomm_post_opcode::WRITE, do_commit>(
+        return post_send<ASCCOMM_POLLCQ_CYCLES, sge_num, asccomm_post_opcode::WRITE, do_commit>(
             group, peer, detail::post_send_args<>{dst_addr, sges});
     }
 }
 
-template <int64_t timeout_cycles, bool do_commit, typename coop_group>
+template <bool do_commit, typename coop_group>
 __simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::write_nbi(
     const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes) const
 {
@@ -161,26 +161,26 @@ __simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB
         return -1;
     if constexpr (asccomm_coop_traits<coop_group>::warp_capable) {
         const asccomm_sge sges[] = {{reinterpret_cast<uint64_t>(src_addr), static_cast<uint32_t>(num_bytes)}};
-        return write_nbi<timeout_cycles, 1U, do_commit>(group, peer, dst_addr, sges);
+        return write_nbi<1U, do_commit>(group, peer, dst_addr, sges);
     } else {
         const asccomm_sge sges[] = {{reinterpret_cast<uint64_t>(src_addr), static_cast<uint32_t>(num_bytes)}};
-        return post_send<timeout_cycles, 1U, asccomm_post_opcode::WRITE, do_commit>(
+        return post_send<ASCCOMM_POLLCQ_CYCLES, 1U, asccomm_post_opcode::WRITE, do_commit>(
             group, peer, detail::post_send_args<>{dst_addr, sges});
     }
 }
 
-template <int64_t timeout_cycles, typename T, bool do_commit, typename coop_group>
+template <typename T, bool do_commit, typename coop_group>
 __simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::write_value_nbi(
     const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, T value) const
 {
     static_assert(
         sizeof(T) <= ASCCOMM_URMA_WQE_BB_SIZE - ASCCOMM_SIMT_SQE_HEADER_WORDS * sizeof(uint64_t),
         "inline value does not fit in a URMA WQEBB");
-    return post_send<timeout_cycles, 0U, asccomm_post_opcode::WRITE_VALUE, do_commit, sizeof(T)>(
+    return post_send<ASCCOMM_POLLCQ_CYCLES, 0U, asccomm_post_opcode::WRITE_VALUE, do_commit, sizeof(T)>(
         group, peer, detail::inline_post_send_args{dst_addr, reinterpret_cast<const uint8_t*>(&value)});
 }
 
-template <int64_t timeout_cycles, bool do_commit, typename coop_group>
+template <bool do_commit, typename coop_group>
 __simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::write_with_notify_nbi(
     const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes,
     GM_ADDR notify_addr, uint64_t notify_value) const
@@ -188,7 +188,7 @@ __simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB
     if (num_bytes == 0U || num_bytes > ASCCOMM_URMA_MAX_TRANSFER_BYTES)
         return -1;
     const asccomm_sge sges[] = {{reinterpret_cast<uint64_t>(src_addr), static_cast<uint32_t>(num_bytes)}};
-    return post_send<timeout_cycles, 1U, asccomm_post_opcode::WRITE_WITH_NOTIFY, do_commit>(
+    return post_send<ASCCOMM_POLLCQ_CYCLES, 1U, asccomm_post_opcode::WRITE_WITH_NOTIFY, do_commit>(
         group, peer, detail::post_send_args<true>{dst_addr, sges, notify_addr, notify_value});
 }
 
@@ -276,7 +276,7 @@ __simt_callee__ __forceinline__ void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CT
     group.sync();
 }
 
-template <int64_t timeout_cycles>
+template <uint64_t timeout_cycles>
 __simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::drain() const
 {
     auto* info = this->wq_buff();
@@ -300,7 +300,7 @@ __simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB
     return 0;
 }
 
-template <int64_t timeout_cycles, typename coop_group>
+template <uint64_t timeout_cycles, typename coop_group>
 __simt_callee__ __forceinline__ int32_t
 asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::drain(const coop_group& group) const
 {
@@ -363,7 +363,7 @@ asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::batch() const
     return reinterpret_cast<__ubuf__ batch_state*>(stage_addr);
 }
 
-template <int64_t timeout_cycles>
+template <uint64_t timeout_cycles>
 __simt_callee__ __forceinline__ uint32_t
 asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::reserve_implicit_sq(const uint32_t reserve_wqebbs) const
 {
@@ -412,7 +412,7 @@ asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::reserve_batch_sq(const uint32_t r
 }
 
 template <
-    int64_t timeout_cycles, uint32_t sge_num, asccomm_post_opcode opcode, bool do_commit, uint32_t inline_bytes,
+    uint64_t timeout_cycles, uint32_t sge_num, asccomm_post_opcode opcode, bool do_commit, uint32_t inline_bytes,
     typename coop_group, typename post_args>
 __simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::post_send(
     const coop_group& group, const peer_info& peer, const post_args& args) const
@@ -518,7 +518,7 @@ __simt_callee__ __forceinline__ void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CT
 
 // Poll one CQE and advance the local SQ completion tail. The caller owns CQ tail and
 // doorbell updates so this helper can serve both drain and the incremental reservation path.
-template <int64_t timeout_cycles>
+template <uint64_t timeout_cycles>
 __simt_callee__ __forceinline__ int32_t
 asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::poll_cq_entry(const uint32_t current, uint32_t& released) const
 {
@@ -527,7 +527,7 @@ asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::poll_cq_entry(const uint32_t curr
         info->cq_base_addr + static_cast<uint64_t>(info->num_cqe_bytes) * (current & (info->cq_depth - 1U)));
     const uint32_t phase = (current / info->cq_depth) & 1U;
     uint32_t header = *cqe;
-    int64_t retry = 0;
+    uint64_t retry = 0;
     while (((header >> 2U) & 1U) == phase && retry < timeout_cycles) {
         asc_threadfence();
         asc_dcci_single(cqe);
@@ -546,7 +546,7 @@ asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::poll_cq_entry(const uint32_t curr
 
 // Reap one completed CQE, matching the SIMD PullCq behavior. This is used only by
 // the single-producer path, where no other producer can race the CQ tail update.
-template <int64_t timeout_cycles>
+template <uint64_t timeout_cycles>
 __simt_callee__ __forceinline__ bool asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::pull_cq_one() const
 {
     auto* info = this->wq_buff();
