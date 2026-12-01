@@ -120,11 +120,12 @@ asccomm_result RunOperation(
 }
 asccomm_result ExecOp(const OpParam& param, const AlgResourceCtx& resCtx)
 {
-    if (param.minExponent > param.maxExponent || param.minExponent < SDMA_PERFTEST_MIN_EXPONENT ||
-        param.maxExponent > SDMA_PERFTEST_MAX_EXPONENT || param.loopCount == 0U) {
+    if (param.testType > SDMA_PERFTEST_ALL || param.minExponent > param.maxExponent ||
+        param.minExponent < SDMA_PERFTEST_MIN_EXPONENT || param.maxExponent > SDMA_PERFTEST_MAX_EXPONENT ||
+        param.loopCount == 0U) {
         HCCL_ERROR(
-            "[SDMA_PERFTEST] invalid configuration, exponent[%u-%u], loop[%u]", param.minExponent, param.maxExponent,
-            param.loopCount);
+            "[SDMA_PERFTEST] invalid configuration, testType[%u], exponent[%u-%u], loop[%u]", param.testType,
+            param.minExponent, param.maxExponent, param.loopCount);
         return ASCCOMM_E_PARA;
     }
 

@@ -117,6 +117,9 @@ asccomm_result MeasureApi(
             elapsedTicks += end - begin;
             CHK_RET(CheckResult(ret, "timed submit"));
         }
+        // Queue the drain wait before the peer notification on the same RTSQ.
+        CHK_RET(CheckResult(asccomm_channel_drain_on_thread(thread, channel), "latency drain"));
+        CHK_RET(SyncChannel(thread, channel, NOTIFY_IDX_BATCH_DONE, "latency complete"));
         return WaitForLocalRtsq(entity);
     };
 
@@ -203,26 +206,25 @@ asccomm_result RunOperation(
 }
 asccomm_result ExecOp(const OpParam& param, const AlgResourceCtx& resCtx)
 {
-    if (param.minExponent > param.maxExponent || param.minExponent < UDMA_PERFTEST_MIN_EXPONENT ||
-        param.maxExponent > UDMA_PERFTEST_MAX_EXPONENT || param.loopCount == 0U) {
+    if (param.testType > UDMA_PERFTEST_ALL || param.minExponent > param.maxExponent ||
+        param.minExponent < UDMA_PERFTEST_MIN_EXPONENT || param.maxExponent > UDMA_PERFTEST_MAX_EXPONENT ||
+        param.loopCount == 0U) {
         HCCL_ERROR(
-            "[UDMA_PERFTEST] invalid configuration, exponent[%u-%u], loop[%u]", param.minExponent, param.maxExponent,
-            param.loopCount);
+            "[UDMA_PERFTEST] invalid configuration, testType[%u], exponent[%u-%u], loop[%u]", param.testType,
+            param.minExponent, param.maxExponent, param.loopCount);
         return ASCCOMM_E_PARA;
     }
 
     ThreadHandle thread = resCtx.threads[0];
     ChannelHandle channel = resCtx.channels[0].handle;
-    if (param.drain != 0U) {
-        // UB drain silently skips the completion wait when its reserved slots are empty.
-        const auto* ch = reinterpret_cast<const ChannelEntity*>(static_cast<uintptr_t>(channel));
-        if (ch == nullptr || ch->localNotifyNum == 0 || ch->localNotifyAddr == nullptr || ch->remoteBufferNum == 0 ||
-            ch->remoteBufferAddr == nullptr || ch->localNotifyAddr[0].type != REGED_NOTIFY_RMA_RT ||
-            ch->localNotifyAddr[0].notifyInfo.rmaRt.size == 0 || ch->remoteBufferAddr[0].type != REGED_BUFFER_RMA ||
-            ch->remoteBufferAddr[0].bufferInfo.rma.size == 0) {
-            HCCL_ERROR("[UDMA_PERFTEST] bandwidth measurement requires UB drain resources");
-            return ASCCOMM_E_NOT_SUPPORT;
-        }
+    // UB drain silently skips the completion wait when its reserved slots are empty.
+    const auto* ch = reinterpret_cast<const ChannelEntity*>(static_cast<uintptr_t>(channel));
+    if (ch == nullptr || ch->localNotifyNum == 0 || ch->localNotifyAddr == nullptr || ch->remoteBufferNum == 0 ||
+        ch->remoteBufferAddr == nullptr || ch->localNotifyAddr[0].type != REGED_NOTIFY_RMA_RT ||
+        ch->localNotifyAddr[0].notifyInfo.rmaRt.size == 0 || ch->remoteBufferAddr[0].type != REGED_BUFFER_RMA ||
+        ch->remoteBufferAddr[0].bufferInfo.rma.size == 0) {
+        HCCL_ERROR("[UDMA_PERFTEST] UB drain requires a valid local notify and remote buffer");
+        return ASCCOMM_E_NOT_SUPPORT;
     }
     uint8_t* localBase = static_cast<uint8_t*>(resCtx.cclMem.addr);
     uint8_t* remoteBase = static_cast<uint8_t*>(resCtx.channels[0].remoteCclMem.addr);

@@ -23,7 +23,7 @@ HcclResult UdmaPerftestCustom(
     CHK_PTR_NULL(comm);
     CHK_PTR_NULL(stream);
 
-    OpParam param;
+    OpParam param{};
     int ret = sprintf_s(param.tag, sizeof(param.tag), "%s", "asccomm_custom_udma_perftest");
     if (ret <= 0) {
         HCCL_ERROR("[UdmaPerftestCustom] Failed to fill param.tag");

@@ -93,7 +93,7 @@ if(KERNEL_MODE)
     )
     target_compile_options(custom_sdma_perftest_kernel PRIVATE
         -g
-        -O0
+        -O2
     )
     # Runtime/HCOMM provides the device-side dependencies; do not embed build-host paths.
     set_target_properties(custom_sdma_perftest_kernel PROPERTIES SKIP_BUILD_RPATH TRUE)
