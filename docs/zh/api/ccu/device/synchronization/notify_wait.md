@@ -23,7 +23,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 阻塞等待本端同步寄存器中`mask`对应的notify标志位，直到其全部为1后继续执行。该标志位由对端die的[notify_record](notify_record.md)通过channel置位。
 

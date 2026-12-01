@@ -25,7 +25,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`
 
 Asynchronously writes local data to the remote on-chip memory and, at the same time, reduces it with the existing remote data using the operator specified by `op_type`: `remote = reduce(remote, local, op_type)`. When the hardware completes, the flag bits corresponding to `mask` in `evt` are automatically set to **1**.
 

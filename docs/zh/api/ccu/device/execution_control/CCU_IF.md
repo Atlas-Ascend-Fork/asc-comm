@@ -23,7 +23,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 在CCU kernel内开始一个软件条件分支块。条件在执行期由CCU硬件计算，条件满足时执行then代码块，不满足时跳转至if块出口。
 

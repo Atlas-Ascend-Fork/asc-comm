@@ -2,7 +2,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 `ccu_variable_handle`是CCU variable相关的句柄类型（`uint64_t`）。同一类型在不同场景下有两种用法，不能混用：
 

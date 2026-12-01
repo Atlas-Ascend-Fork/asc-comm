@@ -25,7 +25,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`
 
 Starts a software conditional branch block inside a CCU kernel. The condition is computed by the CCU hardware during the dispatch phase. When the condition is met, the then code block is executed; otherwise, execution jumps to the exit of the **if** block.
 

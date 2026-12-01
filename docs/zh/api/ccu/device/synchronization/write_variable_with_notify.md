@@ -23,7 +23,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 在CCU kernel内将“写对端variable值”与“触发对端notify信号”合并为单条原子操作，硬件保证“先写值后发通知”的完成顺序。消费侧通过[notify_wait](notify_wait.md)等待信号，再通过`asc::ccu::get_res_by_channel<variable>(channel, remote_var_idx)`读取写入的新值。
 

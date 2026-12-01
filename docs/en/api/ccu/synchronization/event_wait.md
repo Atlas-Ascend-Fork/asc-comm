@@ -25,7 +25,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`.
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`.
 
 Blocks and waits for the `event` flag bits corresponding to `mask` in the local synchronization register until all of them are set to **1**, then continues execution and automatically clears these flag bits. These flag bits are set by [event_record](event_record.md) or the [data movement API](../data_movement/README.md) in the same kernel.
 

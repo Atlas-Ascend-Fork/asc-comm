@@ -2,7 +2,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`
 
 `ccu_result` is the unified status code type of CCU APIs, used to indicate the execution result of an API call or kernel translation.
 
@@ -55,7 +55,7 @@ typedef enum class ccu_result : int32_t {
 ## Example
 
 ```cpp
-#include <ccu/asc_ccu.h>
+#include <ccu/ccu_api/asc_ccu.h>
 
 using namespace asc::ccu;
 

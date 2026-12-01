@@ -25,7 +25,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`
 
 Starts the **else** branch of `CCU_IF` in a CCU kernel: this branch is executed when the `CCU_IF` condition is not met.
 

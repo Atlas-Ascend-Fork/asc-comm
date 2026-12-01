@@ -25,7 +25,7 @@
 
 ## Function Description
 
-The header file is `#include <ccu/asc_ccu.h>`.
+The header file is `#include <ccu/ccu_api/asc_ccu.h>`.
 
 Supports asynchronous data copy between local on-chip memory and local CCU Buffer. The data remains unchanged during transfer, and the hardware automatically sets the flag bit corresponding to `mask` in `evt` to 1 when the copy is complete.
 

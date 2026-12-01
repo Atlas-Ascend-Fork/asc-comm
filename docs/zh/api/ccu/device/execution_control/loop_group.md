@@ -23,7 +23,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 CCU kernel内的硬件LoopGroup类，将多个`ccu::loop`对象组织为一组，共享同一份LoopEngine资源池，避免多个独立`loop`各自独占LoopEngine导致资源耗尽。
 

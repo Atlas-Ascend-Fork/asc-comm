@@ -23,7 +23,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 `ccu::ccu_buffer`是CCU kernel内片上CCU Buffer的C++包装类，每个切片固定4096个字节，用于在片上内存与对端之间中转数据，或作为[local_reduce](../data_movement/local_reduce.md)多ccu_buffer归约的操作数（一次最多8路，经`ccu::array<ccu_buffer>`申请以保证物理连续）。
 

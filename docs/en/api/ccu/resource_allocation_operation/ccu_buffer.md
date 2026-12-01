@@ -25,7 +25,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`
 
 `ccu::ccu_buffer` is a C++ wrapper class for the on-chip CCU Buffer inside a CCU kernel. Each slice is fixed at 4096 bytes and is used to relay data between on-chip memory and the peer.
 

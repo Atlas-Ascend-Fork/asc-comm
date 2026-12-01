@@ -25,7 +25,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`
 
 `ccu::local_addr` is a C++ wrapper class for the local on-chip memory address within a CCU kernel. It is a composite object of "address (`address`) + token (`variable`)".
 

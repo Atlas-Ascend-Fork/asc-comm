@@ -23,7 +23,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 `ccu::local_addr`是CCU kernel内本端片上内存地址的C++包装类，是“地址（`address`）+ token（`variable`）”的复合对象。
 

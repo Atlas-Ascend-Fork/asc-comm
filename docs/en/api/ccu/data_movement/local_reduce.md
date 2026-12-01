@@ -25,7 +25,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`
 
 Merges the source data with the destination memory or multiple ccu_buffers using the specified operator (asynchronous). When the hardware completes, the flag bit corresponding to `mask` in `evt` is automatically set to **1**.
 

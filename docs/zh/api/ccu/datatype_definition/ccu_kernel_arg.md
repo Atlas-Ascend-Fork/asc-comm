@@ -2,7 +2,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 `ccu_kernel_arg`是CCU Kernel函数的编排上下文参数类型（`void*`），用于在`<<<>>>`直调Kernel时向Kernel函数体传递用户自定义参数（如Channel句柄、rank信息、预约句柄等）。
 

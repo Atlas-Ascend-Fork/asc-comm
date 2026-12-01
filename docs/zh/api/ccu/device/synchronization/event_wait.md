@@ -23,7 +23,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 阻塞等待本端同步寄存器中`mask`对应的event标志位，直到其全部为1后继续执行，随后自动将这些标志位清零。该标志位由同kernel内的[event_record](event_record.md)或[数据搬运接口](../data_movement/README.md)置位。
 

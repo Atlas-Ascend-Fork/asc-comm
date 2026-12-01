@@ -25,7 +25,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`.
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`.
 
 `ccu::address` is a C++ wrapper class for the address register in the CCU kernel. It stores address values and supports assignment and addition operations.
 

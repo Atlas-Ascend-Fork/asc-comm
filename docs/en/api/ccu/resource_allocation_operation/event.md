@@ -25,7 +25,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`
 
 `ccu::event` is a C++ wrapper class for synchronization register slots in the CCU kernel, used to mark the completion status of asynchronous operations (such as data transfers).
 

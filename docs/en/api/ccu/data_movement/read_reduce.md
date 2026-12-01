@@ -25,7 +25,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`
 
 Asynchronously reads data from the remote on-chip memory through the established [`ChannelHandle`](https://gitcode.com/cann/hcomm/blob/master/docs/en/api_ref/comm_opdev/datatype_definition/ChannelHandle.md) and merges it with the existing data in the local on-chip memory using the specified operator (`local = reduce(local, fetch_from_remote, op_type)`). When the hardware completes, the flag bit corresponding to `mask` in `evt` is automatically set to **1**.
 

@@ -2,7 +2,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 `ccu_remote_addr_handle`是CCU remote_addr相关的句柄类型（`uint64_t`），用于标识Kernel函数体内通过[remote_addr](../device/resource_allocation_operation/remote_addr.md)资源创建的对端片上内存地址资源。该句柄作为`remote_addr`的`handle`成员，仅在当前Kernel内有效。
 

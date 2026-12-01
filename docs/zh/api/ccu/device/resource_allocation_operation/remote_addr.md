@@ -23,7 +23,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 `ccu::remote_addr`是CCU kernel内对端片上内存地址的C++包装类，是“地址（`address`）+ token（`variable`）”的复合对象，结构与[local_addr](local_addr.md)相同。
 

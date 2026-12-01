@@ -23,7 +23,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 `ccu::loop`是CCU kernel内的硬件循环类，用于描述一段需要重复执行的搬运逻辑。
 

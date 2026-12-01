@@ -23,7 +23,7 @@
 
 ## 功能说明
 
-使用该接口需要包含头文件`ccu/asc_ccu.h`。
+使用该接口需要包含头文件`ccu/ccu_api/asc_ccu.h`。
 
 打印CCU kernel执行到调用位置时的`ccu::variable`值，用于调试。输出包含`[CCU_PRINTF]`前缀、文件名、行号和格式化后的变量值。
 
@@ -108,7 +108,7 @@ stdout输出不依赖日志组件的打屏开关。日志落盘路径通过[ASCE
 以下代码为kernel构建函数中的打印片段，`load_arg`参数0、1由Host launch传入：
 
 ```cpp
-#include "ccu/asc_ccu.h"
+#include "ccu/ccu_api/asc_ccu.h"
 
 namespace ccu = asc::ccu;
 

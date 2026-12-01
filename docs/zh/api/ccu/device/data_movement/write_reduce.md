@@ -23,7 +23,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 将本端数据异步写入对端片上内存，同时按`op_type`指定的算子与对端现有数据进行归约`remote = reduce(remote, local, op_type)`，硬件完成时自动将`evt`中`mask`对应的标志位设置为1。
 

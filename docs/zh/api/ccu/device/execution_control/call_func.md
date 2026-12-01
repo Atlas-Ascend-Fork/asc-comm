@@ -23,7 +23,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 函数块的调用接口，与[func](func.md)配合使用。`call_func<obj>(args...)`首次调用时执行`obj`的lambda，将逻辑合成为一份函数块并追加一条跳转指令；对同一`obj`的后续调用只追加跳转指令，复用已合成的函数块。函数块的定义方式参见[func](func.md)。
 

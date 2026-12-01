@@ -25,7 +25,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`.
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`.
 
 Blocks and waits for the notify flags corresponding to `mask` in the local synchronization register until all of them are set to 1, then continues execution. These flags are set by [notify_record](notify_record.md) on the peer die through the channel.
 
