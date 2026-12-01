@@ -139,7 +139,7 @@ AllGather场景下，单个分片大小为一个`uint32_t`，接收缓冲区需�
       world_rank_ids.emplace_back(idx);
   }
   desc.rankIds = world_rank_ids.data();
-  desc.rank_num = nranks;
+  desc.rankNum = nranks;
   desc.selfRankId = rank;
   desc.netLayer = 0;
   desc.requirement.barrierCount = 1;
@@ -201,9 +201,10 @@ Kernel入口函数如下，team与对称window句柄以指针形式传入，后�
 
   ```cpp
   // 准备UBuf工作区：put/get/put_value/signal接口需要提供不小于512B的UBuf临时工作区；
+  constexpr uint32_t ASCCOMM_BUF_SIZE = 512U;
   // alignas(32)保证起始地址按32字节对齐
-  alignas(32) __ubuf__ uint8_t asccomm_ubuf_data[asc::HCOMM_URMA_TMP_BUF_SIZE];
-  asc::ain_descriptor_ubuf asccomm_ubuf{asccomm_ubuf_data, asc::HCOMM_URMA_TMP_BUF_SIZE, 0U};
+  alignas(32) __ubuf__ uint8_t asccomm_ubuf_data[ASCCOMM_BUF_SIZE];
+  asc::ain_descriptor_ubuf asccomm_ubuf{asccomm_ubuf_data, ASCCOMM_BUF_SIZE, 0U};
   // 创建ain和ain_barrier_session对象
   asc::ain ain(0);
   asc::ain_barrier_session ain_barrier(&ain, ain_team, 0);

@@ -1,6 +1,6 @@
 # AI Core CommRW API
 
-AI Core侧点对点通信接口，支持通过`ChannelHandle`提交读、写、写通知、原子操作和归约写任务，以及通过`batch_handle`进行批量提交（`COMM_PROTOCOL_UB_CTP`协议支持单通道或多通道批量，`COMM_PROTOCOL_ROCE`协议仅支持单通道批量）。
+AI Core侧点对点通信接口，支持通过`ChannelHandle`提交读、写、写通知、原子操作和归约写任务，以及通过`batch_handle`进行批量提交（UB_CTP协议支持单通道或多通道批量，RoCE协议仅支持单通道批量）。
 
 - [asccomm类](./_dump_node_asccomm.md)
   - [asccomm](./asccomm.md)
@@ -19,18 +19,6 @@ AI Core侧点对点通信接口，支持通过`ChannelHandle`提交读、写、�
   - [commit](./commit.md)
   - [batch_commit](./batch_commit.md)
   - [drain](./drain.md)
-- [SIMT asccomm类](./_dump_node_simt_asccomm.md)
-  - [asccomm](./simt_asccomm.md)
-  - [init](./simt_init.md)
-  - [write_nbi](./simt_write_nbi.md)
-  - [read_nbi](./simt_read_nbi.md)
-  - [write_value_nbi](./simt_write_value_nbi.md)
-  - [write_with_notify_nbi](./simt_write_with_notify_nbi.md)
-  - [atomic_faa_nbi](./simt_atomic_faa_nbi.md)
-  - [atomic_cas_nbi](./simt_atomic_cas_nbi.md)
-  - [drain](./simt_drain.md)
-  - [make_batch_handle](./simt_make_batch_handle.md)
-  - [batch_commit](./simt_batch_commit.md)
 - [数据结构](./_dump_node_data_structures.md)
   - [CommProtocol](./CommProtocol.md)
   - [wqe_entry](./wqe_entry.md)

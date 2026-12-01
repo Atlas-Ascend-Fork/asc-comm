@@ -7,7 +7,7 @@ asc-comm是面向Device侧的数据面通信底座，对外提供配套API以支
 
 asc-comm提供覆盖AIV、AI CPU+TS、CCU三类通信引擎的数据面通信能力，包含四组核心接口：
 
-- **[AI Core CommRW](../api/aicore/asccomm/README.md)**：AIV直驱的点对点通信原语，提供SIMD和SIMT两种编程模型，覆盖远端读写、远端归约写、原子操作、通知同步与批量提交。
+- **[AI Core CommRW](../api/aicore/asccomm/README.md)**：AIV直驱的点对点通信原语，覆盖远端读写、远端归约写、原子操作、通知同步与批量提交。
 - **[AI Core AIN](../api/aicore/ain/README.md)**：AIV直驱的单边通信接口，基于对称window和通信组team，提供远端读写和信号同步能力。
 - **[AI CPU CommRW](../api/aicpu_ts/asccomm/index.md)**：AI CPU侧点对点通信原语，覆盖本地/远端读写与归约、通知同步、屏障和批量传输。
 - **[CCU](../api/ccu/index.md)**：CCU引擎的数据面API，提供变量、事件、Buffer等资源抽象与数据搬运、归约、同步原语，支撑通信与计算融合执行。
@@ -74,7 +74,7 @@ ain_barrier.sync(asc::AIN_MEMORY_ORDER_RELAX, asccomm_ubuf);
 
 **要点说明**：
 
-- `asccomm_ubuf`是UB临时工作区描述符，以c_api方式声明UB数组（如`__ubuf__ uint8_t asccomm_ubuf_data[asc::HCOMM_URMA_TMP_BUF_SIZE]`）后构造`asc::ain_descriptor_ubuf`传入。
+- `asccomm_ubuf`是UB临时工作区描述符，工作区大小不小于512B。
 - `put`/`get`为异步接口，入队后立即返回；`flush`阻塞等待当前引擎上所有已入队任务完成。
 - `ain_barrier_session::sync`实现rank间环形同步：signal其他所有rank后wait_signal等全部到达。
 

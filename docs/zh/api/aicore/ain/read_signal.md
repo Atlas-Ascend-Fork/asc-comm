@@ -68,11 +68,11 @@ __aicore__ inline uint64_t read_signal(
 - signal地址应按`uint64_t`访问要求准备。
 - `bits`用于生成低位掩码；取值范围为1-64，当`bits`为64时读取完整64位signal值。
 - 当前仅支持`AIN_MEMORY_ORDER_RELAX`。该内存序只保证signal原子读写及阈值检查，不保证signal操作前后普通数据访问的内存序。
-- 当前只支持`COMM_PROTOCOL_UB_CTP`协议。
+- 当前只支持UB_CTP协议。
 
 ## 调用示例
 
-ReadSignal接口的调用示例如下。
+read_signal接口的调用示例如下。
 
 ```cpp
 // 初始化UBuf（Unified Buffer，统一缓冲区）工作区大小：不得小于512B
@@ -83,14 +83,14 @@ extern "C" __vector__ __global__ __aicore__ void ain_read_signal_kernel(
 {
     // 准备UBuf工作区；alignas(32)保证起始地址按32字节对齐
     alignas(32) __ubuf__ uint8_t asccomm_local[ASCCOMM_BUF_SIZE];
-    ain_descriptor_ubuf ubuf{asccomm_local, ASCCOMM_BUF_SIZE, 0U};
+    asc::ain_descriptor_ubuf ubuf{asccomm_local, ASCCOMM_BUF_SIZE, 0U};
     // 创建Ain对象
     asc::ain ain;
     // 对端rank_id
     uint32_t peer = (rank_id + 1) % rank_num;
     // 对远端signal执行原子递增操作，每次调用加1
-    ain.signal<ain_signal_inc>(team, peer,
-        ain_signal_inc{signal_window, 0U}, ubuf);
+    ain.signal<asc::ain_signal_inc>(team, peer,
+        asc::ain_signal_inc{signal_window, 0U}, ubuf);
     // 期望的signal阈值
     uint64_t expect_val = 1U;
     // 阻塞等待signal信号

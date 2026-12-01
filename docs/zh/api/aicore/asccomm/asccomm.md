@@ -25,9 +25,9 @@
 
 头文件路径：`"asccomm/asccomm.h"`。
 
-`asc::asccomm`是AI Core侧点对点通信接口模板，提供普通接口和批量接口两种调用链。普通接口通过`ChannelHandle`添加单个读、写、写通知、原子操作和归约写任务，该调用链需先通过[init](./init.md)提供临时工作区，并通过[commit](./commit.md)和[drain](./drain.md)控制任务提交与完成等待。batch_handle批量接口支持添加多个任务后统一提交：`COMM_PROTOCOL_UB_CTP`协议支持单通道或多通道批量（多通道模式下多个逻辑通道共享同一个批量句柄及底层通信资源），`COMM_PROTOCOL_ROCE`与`COMM_PROTOCOL_ROCEV2_MLX5`协议仅支持单通道批量；该调用链不依赖`init`，其UB（Unified Buffer，统一缓冲区）工作区由[make_batch_handle](./make_batch_handle.md)提供，完成等待使用批量[drain](./drain.md)。
+`asc::asccomm`是AI Core侧点对点通信接口模板，提供普通接口和批量接口两种调用链。普通接口通过`ChannelHandle`添加单个读、写、写通知、原子操作和归约写任务，该调用链需先通过[init](./init.md)提供临时工作区，并通过[commit](./commit.md)和[drain](./drain.md)控制任务提交与完成等待。batch_handle批量接口支持添加多个任务后统一提交：UB_CTP协议支持单通道或多通道批量（多通道模式下多个逻辑通道共享同一个批量句柄及底层通信资源），RoCE协议仅支持单通道批量；该调用链不依赖`init`，其UB（Unified Buffer，统一缓冲区）工作区由[make_batch_handle](./make_batch_handle.md)提供，完成等待使用批量[drain](./drain.md)。
 
-通道的底层通信资源包含SQ（Send Queue，发送队列）与CQ（Completion Queue，完成队列）：添加通信任务时，任务描述写入SQ；任务完成后生成完成记录（CQE）写入CQ，[drain](./drain.md)通过轮询CQ等待任务完成。文档中的任务槽位对应SQ中的64字节WQE（Work Queue Element，工作队列元素）Block，任务提交容量即SQ深度（sqDepth），完成记录容量即CQ深度（cqDepth），均由Host侧创建通道资源时确定。
+通道的底层通信资源包含SQ（Send Queue，发送队列）与CQ（Completion Queue，完成队列）：添加通信任务时，任务描述写入SQ；任务完成后生成完成记录（CQE）写入CQ，[drain](./drain.md)通过轮询CQ等待任务完成。文档中的任务槽位对应SQ中的64字节WQE（Work Queue Element，工作队列元素）Block，任务提交容量即SQ深度（sqDepth），完成记录容量即CQ深度（cqDepth），均由Host侧创建通道资源时确定。两类资源的占用方式不同：SQ按任务槽位占用，单个任务占用的槽位数量与任务类型有关；CQ按完成记录占用，是否生成完成记录与任务`config`的`cqe`字段有关。
 
 ## 函数原型
 
@@ -44,9 +44,9 @@ class asccomm;
 | --- | --- |
 | `comm_protocol` | 通信协议类型，RoCE 支持`COMM_PROTOCOL_ROCE`（默认使用1825网卡，`COMM_PROTOCOL_ROCEV2_HNS1825`为其别名）与`COMM_PROTOCOL_ROCEV2_MLX5`，URMA 支持`COMM_PROTOCOL_UB_CTP`及其后端别名，默认值为`COMM_PROTOCOL_UB_CTP`，选定协议即确定对应通信路径。 |
 
-批量接口支持`COMM_PROTOCOL_UB_CTP`、`COMM_PROTOCOL_ROCE`与`COMM_PROTOCOL_ROCEV2_MLX5`协议。单通道模式直接使用[make_batch_handle](./make_batch_handle.md)返回的句柄添加任务，需要向多个通道提交任务时为每个通道分别创建批量句柄；多通道模式仅`COMM_PROTOCOL_UB_CTP`协议支持，多个逻辑通道共享同一个批量句柄及底层通信资源，通过[get_handle_ref](./get_handle_ref.md)选择逻辑通道并添加任务，通过`make_batch_handle`返回的多通道批量句柄执行[batch_commit](./batch_commit.md)和批量[drain](./drain.md)，`COMM_PROTOCOL_ROCE`与`COMM_PROTOCOL_ROCEV2_MLX5`不支持多通道模式。
+批量接口支持UB_CTP与RoCE协议。单通道模式直接使用[make_batch_handle](./make_batch_handle.md)返回的句柄添加任务，需要向多个通道提交任务时为每个通道分别创建批量句柄；多通道模式仅UB_CTP协议支持，多个逻辑通道共享同一个批量句柄及底层通信资源，通过[get_handle_ref](./get_handle_ref.md)选择逻辑通道并添加任务，通过`make_batch_handle`返回的多通道批量句柄执行[batch_commit](./batch_commit.md)和批量[drain](./drain.md)，RoCE不支持多通道模式。
 
-RoCE 网卡通过模板参数选择：`asc::asccomm<asc::COMM_PROTOCOL_ROCE>` 默认使用1825网卡（`COMM_PROTOCOL_ROCEV2_HNS1825`为其别名），`asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5>` 使用支持 CX7 网卡的 RoCE 后端，两种后端可在同一编译单元中使用。下方协议支持情况表中，`COMM_PROTOCOL_ROCE`列描述 1825 后端，`COMM_PROTOCOL_ROCEV2_MLX5`列描述 CX7 后端。
+RoCE 网卡通过模板参数选择：`asc::asccomm<asc::COMM_PROTOCOL_ROCE>` 默认使用1825网卡（`COMM_PROTOCOL_ROCEV2_HNS1825`为其别名），`asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5>` 使用支持 CX7 网卡的 RoCE 后端，两种后端可在同一编译单元中使用。下方协议支持情况表中，RoCE（1825网卡）列描述 1825 后端，RoCE（CX7网卡）列描述 CX7 后端。
 
 ## 返回值说明
 
@@ -58,7 +58,7 @@ RoCE 网卡通过模板参数选择：`asc::asccomm<asc::COMM_PROTOCOL_ROCE>` �
 
 **表2** 普通接口协议支持情况
 
-| 接口 | `COMM_PROTOCOL_UB_CTP` | `COMM_PROTOCOL_ROCE`（`COMM_PROTOCOL_ROCEV2_HNS1825`） | `COMM_PROTOCOL_ROCEV2_MLX5` |
+| 接口 | UB_CTP | RoCE（1825网卡） | RoCE（CX7网卡） |
 | --- | --- | --- | --- |
 | `init` | 支持 | 支持 | 支持 |
 | `lock` | 支持 | 支持 | 支持 |
@@ -75,7 +75,7 @@ RoCE 网卡通过模板参数选择：`asc::asccomm<asc::COMM_PROTOCOL_ROCE>` �
 
 **表3** 批量接口协议支持情况
 
-| 接口 | `COMM_PROTOCOL_UB_CTP` | `COMM_PROTOCOL_ROCE`（`COMM_PROTOCOL_ROCEV2_HNS1825`） | `COMM_PROTOCOL_ROCEV2_MLX5` |
+| 接口 | UB_CTP | RoCE（1825网卡） | RoCE（CX7网卡） |
 | --- | --- | --- | --- |
 | `make_batch_handle` | 支持 | 支持 | 支持 |
 | `get_handle_ref` | 支持 | 支持 | 支持 |
@@ -98,7 +98,7 @@ RoCE 网卡通过模板参数选择：`asc::asccomm<asc::COMM_PROTOCOL_ROCE>` �
 
 ## 调用示例
 
-asccomm接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，普通接口完整样例参见[01_asccomm_urma_write_read_nbi](../../../../../examples/aicore/asccomm/01_asccomm_urma_write_read_nbi/README.md)，批量接口完整样例参见[02_asccomm_urma_batch_write](../../../../../examples/aicore/asccomm/02_asccomm_urma_batch_write/README.md)。`COMM_PROTOCOL_ROCE`协议的完整样例参见[07_asccomm_roce_normal_write_read](../../../../../examples/aicore/asccomm/07_asccomm_roce_normal_write_read/README.md)（普通接口）与[08_asccomm_roce_batch_write_read](../../../../../examples/aicore/asccomm/08_asccomm_roce_batch_write_read/README.md)（批量接口）。
+asccomm接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，普通接口完整样例参见[01_asccomm_urma_write_read_nbi](../../../../../examples/aicore/asccomm/01_asccomm_urma_write_read_nbi/README.md)，批量接口完整样例参见[02_asccomm_urma_batch_write](../../../../../examples/aicore/asccomm/02_asccomm_urma_batch_write/README.md)。RoCE协议的完整样例参见[04_asccomm_roce_normal_write_read](../../../../../examples/aicore/asccomm/04_asccomm_roce_normal_write_read/README.md)（普通接口）与[05_asccomm_roce_batch_write_read](../../../../../examples/aicore/asccomm/05_asccomm_roce_batch_write_read/README.md)（批量接口）。
 
 普通接口：
 

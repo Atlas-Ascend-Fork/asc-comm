@@ -55,7 +55,7 @@ __aicore__ inline void get(
 | --- | --- |
 | `descriptor_ubuf` | UBuf（Unified Buffer，统一缓冲区）临时工作区描述类型，默认`ain_descriptor_ubuf`。 |
 | `commit_flags` | 任务提交方式。`AIN_COMMIT_IMMED`表示组装WQE（Work Queue Element，工作队列元素）后立即触发提交；`AIN_COMMIT_DELAYED`表示只组装WQE，需后续调用一个`AIN_COMMIT_IMMED`任务统一触发提交。 |
-| `config` | `COMM_PROTOCOL_UB_CTP` WQE控制配置，默认`URMA_DEFAULT_CFG`（执行序为relax order + CQE保序上报 + 启用fence + 需要上报CQE）。自定义`config`可调整`cqe`等字段。 |
+| `config` | UB_CTP WQE控制配置，默认`URMA_DEFAULT_CFG`（执行序为relax order + CQE保序上报 + 启用fence + 需要上报CQE）。自定义`config`可调整`cqe`等字段。 |
 
 **表2** 接口参数说明
 
@@ -70,7 +70,7 @@ __aicore__ inline void get(
 | `bytes` | 输入 | 读取长度，单位为字节。 |
 | `ubuf` | 输入 | 底层asccomm使用的UBuf（Unified Buffer，统一缓冲区）临时工作区描述。 |
 
-其中，`ubuf`的类型`ain_descriptor_ubuf`包含三个字段：`addr`（`__ubuf__ uint8_t*`，UBuf工作区起始地址）、`bytes`（`uint32_t`，工作区大小，单位为字节）和`eventId`（`uint32_t`，预留用于与底层通信引擎同步的事件ID，当前固定填`0`）。
+其中，`ubuf`的类型`ain_descriptor_ubuf`包含三个字段：`addr`（`__ubuf__ uint8_t*`，UBuf工作区起始地址）、`bytes`（`uint32_t`，工作区大小，单位为字节）和`event_id`（`uint32_t`，预留用于与底层通信引擎同步的事件ID，当前固定填`0`）。
 
 ## 返回值说明
 
@@ -83,10 +83,10 @@ __aicore__ inline void get(
 - `dst_offset + bytes`需要落在本rank对应的`dst_win`注册内存范围内，`src_offset + bytes`需要落在`peer`对应的`src_win`注册内存范围内。
 - `ubuf.addr`和`ubuf.bytes`需要提供可供底层asccomm初始化使用的UBuf临时工作区；`descriptor_ubuf`当前必须提供不小于512B且起始地址按32字节对齐的UBuf临时工作区。
 - 使用`AIN_COMMIT_DELAYED`时，本次任务不会立即触发提交，需要后续至少提交一次`AIN_COMMIT_IMMED`的任务来保证之前任务已被提交。
-- 使用`AIN_COMMIT_DELAYED`时，连续积攒的任务槽位不得超过通道的任务提交容量（即底层SQ（Send Queue，发送队列）深度sqDepth）；需在容量耗尽前通过`AIN_COMMIT_IMMED`提交积攒的任务，否则后续任务将因SQ溢出而失败。`put`/`put_value`/`get`各占1个任务槽位；`signal`占2个任务槽位。
+- 使用`AIN_COMMIT_DELAYED`时，积攒的任务需在底层SQ（Send Queue，发送队列）溢出前通过`AIN_COMMIT_IMMED`提交积攒的任务（积攒任务的槽位数之和不得超过通道的任务提交容量，即SQ深度sqDepth，否则后续任务将因SQ溢出而失败），并通过`flush`等待完成以回收完成记录。`put`/`put_value`/`get`各占1个任务槽位；`signal`占2个任务槽位。
 - 批量提交场景（多次`AIN_COMMIT_DELAYED` + 最后一次`AIN_COMMIT_IMMED`）下，仅最后一次提交应产生CQE（Completion Queue Entry，完成队列项），需将中间任务的`config`中`cqe`字段设为0、最后一次任务设为1。
 - `get`提交的是非阻塞通信任务；需要调用[flush](./flush.md)等待team内所有peer通道任务完成，或通过[flush_async](./flush_async.md)获取指定peer通道后调用[wait](./wait.md)等待完成。
-- 当前只支持`COMM_PROTOCOL_UB_CTP`协议。单次调用`get`的入参`bytes`取值范围为`0 < bytes ≤ 256 * 1024 * 1024`。
+- 当前只支持UB_CTP协议。单次调用`get`的入参`bytes`取值范围为`0 < bytes ≤ 256 * 1024 * 1024`。
 
 ## 调用示例
 
@@ -104,7 +104,7 @@ extern "C" __vector__ __global__ __aicore__ void ain_get_kernel(
 {
     // 准备UBuf工作区；alignas(32)保证起始地址按32字节对齐
     alignas(32) __ubuf__ uint8_t asccomm_local[ASCCOMM_BUF_SIZE];
-    ain_descriptor_ubuf ubuf{asccomm_local, ASCCOMM_BUF_SIZE, 0U};
+    asc::ain_descriptor_ubuf ubuf{asccomm_local, ASCCOMM_BUF_SIZE, 0U};
     // 创建Ain对象
     asc::ain ain;
     // 对端rank_id

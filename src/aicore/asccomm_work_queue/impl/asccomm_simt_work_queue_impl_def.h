@@ -13,10 +13,11 @@
  * \brief Declarations the public SIMT work-queue header needs before class asccomm_work_queue.
  */
 
-#ifndef IMPL_COMM_API_AICORE_JETTY_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_DEF_H
-#define IMPL_COMM_API_AICORE_JETTY_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_DEF_H
+#ifndef IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_DEF_H
+#define IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_DEF_H
 
 #include "../../asccomm/common/asccomm_simt_utils.h"
+#include "asccomm_work_queue_impl_layout.h"
 
 // SIMT Jetty is only available on v310. The ASC driver compiles each translation unit twice:
 // __NPU_ARCH__ is 3510, 9201, or 9202 in the device pass and undefined in the host pass. The public asccomm_work_queue
@@ -26,4 +27,4 @@
 #include "platform_v310/asccomm_simt_urma_work_queue_def.h"
 #endif
 
-#endif // IMPL_COMM_API_AICORE_JETTY_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_DEF_H
+#endif // IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_DEF_H

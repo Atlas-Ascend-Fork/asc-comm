@@ -25,7 +25,7 @@
 
 头文件路径：`"asccomm/asccomm.h"`。
 
-初始化普通`ChannelHandle`接口使用的asccomm临时工作区。`COMM_PROTOCOL_ROCE`（`COMM_PROTOCOL_ROCEV2_HNS1825`）和`COMM_PROTOCOL_UB_CTP`协议的普通接口均需要在提交通信任务前调用该接口。
+初始化普通`ChannelHandle`接口使用的临时工作区。
 
 batch_handle调用链不依赖`init`，其工作区通过[make_batch_handle](./make_batch_handle.md)提供。
 
@@ -57,9 +57,8 @@ __aicore__ inline int32_t init(__ubuf__ uint8_t* buff, uint32_t len);
 
 ## 约束说明
 
-- 支持`COMM_PROTOCOL_UB_CTP`、`COMM_PROTOCOL_ROCE`（`COMM_PROTOCOL_ROCEV2_HNS1825`）与`COMM_PROTOCOL_ROCEV2_MLX5`协议。
-- `COMM_PROTOCOL_ROCE`（`COMM_PROTOCOL_ROCEV2_HNS1825`）、`COMM_PROTOCOL_ROCEV2_MLX5`与`COMM_PROTOCOL_UB_CTP`协议均使用`buff`作为通信任务组装所需的临时工作区，当前最小工作区大小为512字节，起始地址必须按32字节对齐。
-- `buff`需传入32字节对齐的UB起始地址。`COMM_PROTOCOL_ROCE`（`COMM_PROTOCOL_ROCEV2_HNS1825`）与`COMM_PROTOCOL_ROCEV2_MLX5`协议要求`len`不小于512字节；`COMM_PROTOCOL_UB_CTP`协议要求`len`不小于512字节。
+- 支持UB_CTP与RoCE协议。
+- 使用`buff`作为通信任务组装所需的临时工作区，当前最小工作区大小为512字节，起始地址必须按32字节对齐。
 - 该接口只用于普通`ChannelHandle`调用链，batch_handle批量接口不需要调用该接口。
 
 ## 调用示例

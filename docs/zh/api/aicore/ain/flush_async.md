@@ -58,7 +58,7 @@ __aicore__ inline void flush_async(
 - `team`需要是有效的device侧句柄；`peer`需要是team内有效rank ID。
 - `out_channel_handle`需要指向有效可写地址。
 - `flush_async`不会等待任务完成，调用方需要继续调用[wait](./wait.md)等待`out_channel_handle`对应通道上的任务完成。
-- 当前只支持`COMM_PROTOCOL_UB_CTP`协议。
+- 当前只支持UB_CTP协议。
 
 ## 调用示例
 
@@ -76,14 +76,14 @@ extern "C" __vector__ __global__ __aicore__ void ain_flush_async_kernel(
 {
     // 准备UBuf工作区；alignas(32)保证起始地址按32字节对齐
     alignas(32) __ubuf__ uint8_t asccomm_local[ASCCOMM_BUF_SIZE];
-    ain_descriptor_ubuf ubuf{asccomm_local, ASCCOMM_BUF_SIZE, 0U};
+    asc::ain_descriptor_ubuf ubuf{asccomm_local, ASCCOMM_BUF_SIZE, 0U};
     // 创建Ain对象
     asc::ain ain;
     // 对端rank_id
     uint32_t peer = (rank_id + 1) % rank_num;
     // 提交单边写任务
     ain.put(team, peer, dst_win, rank_id * BYTES, src_win, 0U, BYTES,
-            ain_remote_none{}, ubuf);
+            asc::ain_remote_none{}, ubuf);
     ChannelHandle channel_handle{0U};
     // 获取指定对端rank ID对应的通信通道句柄
     ain.flush_async(team, peer, &channel_handle);

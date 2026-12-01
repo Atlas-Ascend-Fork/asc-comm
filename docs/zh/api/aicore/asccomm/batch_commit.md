@@ -62,19 +62,19 @@ __aicore__ inline int32_t batch_commit(T& batch_handle);
 
 ## 约束说明
 
-- 支持`COMM_PROTOCOL_UB_CTP`、`COMM_PROTOCOL_ROCE`（`COMM_PROTOCOL_ROCEV2_HNS1825`）与`COMM_PROTOCOL_ROCEV2_MLX5`协议。
-- 调用前需要通过批量[write_nbi](./write_nbi.md)、[read_nbi](./read_nbi.md)或[write_with_notify_nbi](./write_with_notify_nbi.md)（仅`COMM_PROTOCOL_UB_CTP`协议）至少添加一个任务。
-- `COMM_PROTOCOL_UB_CTP`协议下一个批次内可以混合添加读、写和写通知任务；RoCE协议仅支持批量读和写任务。
-- 当前批次使用的工作区不能超过创建batch_handle时指定的`buff_len`，并且任务数量必须满足通道容量限制（任务提交容量即SQ深度sqDepth，完成记录容量即CQ深度cqDepth）。
+- 支持UB_CTP与RoCE协议。
+- 调用前需要通过批量[write_nbi](./write_nbi.md)、[read_nbi](./read_nbi.md)或[write_with_notify_nbi](./write_with_notify_nbi.md)（仅UB_CTP协议）至少添加一个任务。
+- UB_CTP协议下一个批次内可以混合添加读、写和写通知任务；RoCE协议仅支持批量读和写任务。
+- 当前批次使用的工作区不能超过创建batch_handle时指定的`buff_len`，并且任务数量必须满足通道容量限制（任务提交容量即SQ深度sqDepth）。
 - 多通道模式下，通过[get_handle_ref](./get_handle_ref.md)返回的句柄引用添加任务，通过[make_batch_handle](./make_batch_handle.md)返回的多通道批量句柄调用本接口。
-- 多通道批量仅`COMM_PROTOCOL_UB_CTP`协议支持，`COMM_PROTOCOL_ROCE`（`COMM_PROTOCOL_ROCEV2_HNS1825`）与`COMM_PROTOCOL_ROCEV2_MLX5`不支持多通道模式。
+- 多通道批量仅UB_CTP协议支持，RoCE不支持多通道模式。
 - 提交成功后，可以复用batch_handle和工作区添加并提交下一个批次。
-- 可以连续提交多个批次，再统一调用一次批量[drain](./drain.md)。调用方必须保证累计未完成任务数量和完成记录数量不超过通道配置的相应容量。
+- 可以连续提交多个批次，再统一调用一次批量[drain](./drain.md)。调用方必须保证累计未完成任务数量不超过通道配置的任务提交容量。
 - 使用batch_handle期间必须独占其关联的通道资源，不能混用普通`ChannelHandle`提交流程。
 
 ## 调用示例
 
-Batchcommit接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，完整样例参见[02_asccomm_urma_batch_write](../../../../../examples/aicore/asccomm/02_asccomm_urma_batch_write/README.md)。
+batch_commit接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，完整样例参见[02_asccomm_urma_batch_write](../../../../../examples/aicore/asccomm/02_asccomm_urma_batch_write/README.md)。
 
 ```cpp
 // 单次通信数据传输大小

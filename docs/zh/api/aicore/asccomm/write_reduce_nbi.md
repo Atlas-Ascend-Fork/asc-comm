@@ -70,11 +70,11 @@ __aicore__ inline int32_t write_reduce_nbi(ChannelHandle channel, GM_ADDR dst, G
 
 ## 约束说明
 
-- 仅支持`COMM_PROTOCOL_UB_CTP`协议。
+- 仅支持UB_CTP协议。
+- `config.inline_en`必须为0，否则编译报错。
 - 调用前通信通道需已完成初始化，并通过[init](./init.md)提供临时工作区。
 - `dst`需要落在通道注册的远端注册内存范围内。
-- `config.inline_en`必须为0，否则编译报错。
-- 单个`write_reduce_nbi`任务占用1个任务槽位（64字节）；`commit`模板参数设为`false`时，积攒的延迟提交任务占用的槽位数之和不得超过`sqDepth`，需在SQ耗尽前通过[commit](./commit.md)或自动commit提交积攒的任务，否则后续任务提交将因SQ溢出而失败。
+- 单个`write_reduce_nbi`任务占用1个任务槽位（64字节）；`commit`模板参数设为`false`时，积攒的延迟提交任务需在SQ（Send Queue，发送队列）溢出前通过[commit](./commit.md)或自动commit提交积攒的任务（积攒任务的槽位数之和不得超过`sqDepth`，否则后续任务提交将因SQ溢出而失败），并按需通过[drain](./drain.md)回收完成记录。
 
 ## 调用示例
 

@@ -13,8 +13,8 @@
  * \brief Definitions of the public SIMT work-queue member functions.
  */
 
-#ifndef IMPL_COMM_API_AICORE_JETTY_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_H
-#define IMPL_COMM_API_AICORE_JETTY_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_H
+#ifndef IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_H
+#define IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_H
 
 #include "asccomm_simt_work_queue_impl_def.h"
 
@@ -37,36 +37,36 @@ __simt_callee__ __forceinline__ asccomm_work_queue<comm_protocol>::asccomm_work_
 {}
 
 template <CommProtocol comm_protocol>
-template <int64_t timeout_cycles, uint32_t sge_num, bool do_commit, typename coop_group>
+template <uint32_t sge_num, bool do_commit, typename coop_group>
 __simt_callee__ __forceinline__ int32_t asccomm_work_queue<comm_protocol>::write_nbi(
     const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, const asccomm_sge* sges) const
 {
-    return impl.template write_nbi<timeout_cycles, sge_num, do_commit>(group, peer, dst_addr, sges);
+    return impl.template write_nbi<sge_num, do_commit>(group, peer, dst_addr, sges);
 }
 
 template <CommProtocol comm_protocol>
-template <int64_t timeout_cycles, bool do_commit, typename coop_group>
+template <bool do_commit, typename coop_group>
 __simt_callee__ __forceinline__ int32_t asccomm_work_queue<comm_protocol>::write_nbi(
     const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes) const
 {
-    return impl.template write_nbi<timeout_cycles, do_commit>(group, peer, dst_addr, src_addr, num_bytes);
+    return impl.template write_nbi<do_commit>(group, peer, dst_addr, src_addr, num_bytes);
 }
 
 template <CommProtocol comm_protocol>
-template <int64_t timeout_cycles, typename T, bool do_commit, typename coop_group>
+template <typename T, bool do_commit, typename coop_group>
 __simt_callee__ __forceinline__ int32_t asccomm_work_queue<comm_protocol>::write_value_nbi(
     const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, T value) const
 {
-    return impl.template write_value_nbi<timeout_cycles, T, do_commit>(group, peer, dst_addr, value);
+    return impl.template write_value_nbi<T, do_commit>(group, peer, dst_addr, value);
 }
 
 template <CommProtocol comm_protocol>
-template <int64_t timeout_cycles, bool do_commit, typename coop_group>
+template <bool do_commit, typename coop_group>
 __simt_callee__ __forceinline__ int32_t asccomm_work_queue<comm_protocol>::write_with_notify_nbi(
     const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes,
     GM_ADDR notify_addr, uint64_t notify_value) const
 {
-    return impl.template write_with_notify_nbi<timeout_cycles, do_commit>(
+    return impl.template write_with_notify_nbi<do_commit>(
         group, peer, dst_addr, src_addr, num_bytes, notify_addr, notify_value);
 }
 
@@ -78,7 +78,7 @@ __simt_callee__ __forceinline__ void asccomm_work_queue<comm_protocol>::ring_doo
 }
 
 template <CommProtocol comm_protocol>
-template <int64_t timeout_cycles, typename coop_group>
+template <uint64_t timeout_cycles, typename coop_group>
 __simt_callee__ __forceinline__ int32_t asccomm_work_queue<comm_protocol>::drain(const coop_group& group) const
 {
     return impl.template drain<timeout_cycles>(group);
@@ -88,4 +88,4 @@ __simt_callee__ __forceinline__ int32_t asccomm_work_queue<comm_protocol>::drain
 
 } // namespace asc::simt
 
-#endif // IMPL_COMM_API_AICORE_JETTY_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_H
+#endif // IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_H

@@ -62,39 +62,6 @@ __aicore__ inline int32_t write_with_notify_nbi(
     uint64_t notify_val);
 ```
 
-普通多SGE（Scatter-Gather Element，离散内存段描述）接口：
-
-```cpp
-template <
-    bool commit = true,
-    pipe_t commit_pipe = PIPE_S,
-    pipe_t req_pipe = PIPE_MTE3,
-    auto const& config = ASCCOMM_DEFAULT_CFG>
-__aicore__ inline int32_t write_with_notify_nbi(
-    ChannelHandle channel,
-    GM_ADDR dst,
-    const buf_desc* src_descs,
-    uint32_t src_num,
-    GM_ADDR notify_addr,
-    uint64_t notify_val);
-```
-
-批量多SGE（Scatter-Gather Element，离散内存段描述）接口：
-
-```cpp
-template <
-    auto const& config = ASCCOMM_DEFAULT_CFG,
-    typename T,
-    typename handle_traits<T>::ChannelType* = nullptr>
-__aicore__ inline int32_t write_with_notify_nbi(
-    T& batch_handle,
-    GM_ADDR dst,
-    const buf_desc* src_descs,
-    uint32_t src_num,
-    GM_ADDR notify_addr,
-    uint64_t notify_val);
-```
-
 ## 参数说明
 
 **表1** 模板参数说明
@@ -115,11 +82,11 @@ __aicore__ inline int32_t write_with_notify_nbi(
 | `batch_handle` | 输入/输出 | [make_batch_handle](./make_batch_handle.md)创建的单通道批量句柄，或[get_handle_ref](./get_handle_ref.md)返回的batch_handle引用。 |
 | `dst` | 输出 | 远端目的GM（Global Memory，全局内存）绝对地址。 |
 | `src` | 输入 | 本端源GM绝对地址。 |
-| `len` | 输入 | 写入长度，单位为字节。必须不超过256MB（256 * 1024 * 1024字节）。 |
-| `notify_addr` | 输入 | 远端通知GM绝对地址。批量接口中，该地址必须与`dst`属于同一远端注册内存。 |
+| `len` | 输入 | 写入长度，单位为字节。 |
+| `notify_addr` | 输入 | 远端通知GM绝对地址。 |
 | `notify_val` | 输入 | 远端通知值。 |
-| `src_descs` | 输入 | 本端离散内存段描述数组（批量多SGE接口），每个元素包含`addr`（段起始GM地址）与`len`（段长度，单位为字节）。 |
-| `src_num` | 输入 | 内存段数量（批量多SGE接口）。取值范围为[1, 11]。 |
+| `src_descs` | 输入 | 本端离散内存段描述数组（多SGE接口），每个元素包含`addr`（段起始GM地址）与`len`（段长度，单位为字节）。 |
+| `src_num` | 输入 | 内存段数量（多SGE接口）。 |
 
 ## 返回值说明
 
@@ -133,20 +100,35 @@ __aicore__ inline int32_t write_with_notify_nbi(
 
 ## 约束说明
 
-- 仅支持`COMM_PROTOCOL_UB_CTP`协议。
+write_with_notify_nbi各重载接口协议支持情况如下表。
+
+**表4** write_with_notify_nbi协议支持情况
+
+| 重载接口 | UB_CTP | RoCE（1825网卡） | RoCE（CX7网卡） |
+| --- | --- | --- | --- |
+| 普通接口 | 支持 | 不支持 | 不支持 |
+| 批量接口 | 支持 | 不支持 | 不支持 |
+| 批量多SGE接口 | 支持 | 不支持 | 不支持 |
+
+**通用约束**
+
+- `len`为传输长度，单位为字节。必须不超过256MB（256 * 1024 * 1024字节）。
 
 **普通接口**
 
 - 调用前通信通道需已完成初始化，并通过`init`提供临时工作区。
-- 传入的`ChannelHandle`需要对应`COMM_PROTOCOL_UB_CTP`通道。
-- 单个`write_with_notify_nbi`任务占用2个任务槽位（128字节）；`commit`模板参数设为`false`时，积攒的延迟提交任务占用的槽位数之和不得超过`sqDepth`，需在SQ耗尽前通过`commit`或自动commit提交积攒的任务，否则后续任务提交将因SQ溢出而失败。
+- 单个`write_with_notify_nbi`任务占用2个任务槽位（128字节）；`commit`模板参数设为`false`时，积攒的延迟提交任务需在SQ（Send Queue，发送队列）溢出前通过`commit`或自动commit提交积攒的任务（积攒任务的槽位数之和不得超过`sqDepth`，否则后续任务提交将因SQ溢出而失败），并按需通过[drain](./drain.md)回收完成记录。
 - 延迟提交场景（多次延迟commit + 最后一次commit）下，仅最后一次commit应生成完成记录（即中间任务的`config.cqe`设为0，最后一次设为1）。
 
 **批量接口**
 
 - `dst`访问区间和`notify_addr`必须属于创建或选择batch_handle时指定的同一远端注册内存。
-- 批量多SGE接口将`src_descs`给出的各离散内存段按数组顺序聚合，连续写入远端`dst`起始的区间，写完成后向`notify_addr`写入通知值。`src_num` 取值范围为 [1, 11]。调试模式下超出范围会触发 Trap；发布模式不做该校验，非法入参产生未定义行为。各数据段地址与长度的有效性由调用方保证。
 - 添加完成后需要调用[batch_commit](./batch_commit.md)。多通道模式通过[get_handle_ref](./get_handle_ref.md)返回的句柄引用添加任务，并通过[make_batch_handle](./make_batch_handle.md)返回的多通道批量句柄提交。使用期间需要独占关联的通道资源。
+
+**批量多SGE接口**
+
+- 批量多SGE接口将`src_descs`给出的各离散内存段按数组顺序聚合，连续写入远端`dst`起始的区间，写完成后向`notify_addr`写入通知值。
+- `src_num`取值范围为[1, 11]。调试模式下超出范围会触发Trap；发布模式不做该校验，非法入参产生未定义行为。各数据段地址与长度的有效性由调用方保证。
 
 ## 调用示例
 
@@ -221,4 +203,41 @@ extern "C" __vector__ __global__ __aicore__ void asccomm_batch_write_with_notify
     // 阻塞等待整批任务生成的全部完成记录
     asccomm.drain(batch_handle);
 }
+```
+
+## 补充说明
+
+该接口还提供了如下两种多SGE重载接口，仅UB_CTP协议提供，当前为预留接口，后续可能存在变更，暂不支持开发者调用。
+
+普通多SGE（Scatter-Gather Element，离散内存段描述）接口：
+
+```cpp
+template <
+    bool commit = true,
+    pipe_t commit_pipe = PIPE_S,
+    pipe_t req_pipe = PIPE_MTE3,
+    auto const& config = ASCCOMM_DEFAULT_CFG>
+__aicore__ inline int32_t write_with_notify_nbi(
+    ChannelHandle channel,
+    GM_ADDR dst,
+    const buf_desc* src_descs,
+    uint32_t src_num,
+    GM_ADDR notify_addr,
+    uint64_t notify_val);
+```
+
+批量多SGE接口：
+
+```cpp
+template <
+    auto const& config = ASCCOMM_DEFAULT_CFG,
+    typename T,
+    typename handle_traits<T>::ChannelType* = nullptr>
+__aicore__ inline int32_t write_with_notify_nbi(
+    T& batch_handle,
+    GM_ADDR dst,
+    const buf_desc* src_descs,
+    uint32_t src_num,
+    GM_ADDR notify_addr,
+    uint64_t notify_val);
 ```

@@ -4,7 +4,7 @@
 
 头文件路径：`"asccomm/asccomm_common.h"`（包含`"asccomm/asccomm.h"`后亦可直接使用）。
 
-WQE（Work Queue Element）控制配置结构，作为CommRW数据面接口的`config`模板参数，控制任务的下发顺序、fence、完成记录生成与数据内联行为。`COMM_PROTOCOL_ROCE`（`COMM_PROTOCOL_ROCEV2_HNS1825`）与`COMM_PROTOCOL_ROCEV2_MLX5`下仅`cqe`与`fence`字段生效，其余字段忽略。
+WQE（Work Queue Element）控制配置结构，作为CommRW数据面接口的`config`模板参数，控制任务的下发顺序、fence、完成记录生成与数据内联行为。RoCE协议下仅`cqe`与`fence`字段生效，其余字段忽略。
 
 ## 定义原型
 

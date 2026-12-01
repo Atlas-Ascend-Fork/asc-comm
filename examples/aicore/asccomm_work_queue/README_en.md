@@ -1,15 +1,15 @@
-# Jetty Samples
+# WORK QUEUE Samples
 
 English | [简体中文](./README.md)
 
-This directory provides Jetty communication samples. Jetty samples submit WQEs directly to the Jetty SQ through the `jetty/asccomm_jetty.h` and `asccomm_work_queue/asccomm_work_queue_simt.h` interfaces, covering both the AIV Kernel direct-drive and SIMT Kernel execution models.
+This directory provides communication samples for the low-level work queue resource. The samples submit WQEs directly to the SQ through the `asccomm_work_queue/asccomm_work_queue.h` and `asccomm_work_queue/asccomm_work_queue_simt.h` interfaces, covering both the AIV Kernel direct-drive and SIMT Kernel execution models.
 
 ## Sample List
 
 | Sample | Description |
 | --- | --- |
-| [01_asccomm_work_queue](./01_asccomm_work_queue/README_en.md) | Demonstrates an AIV Kernel submitting WQEs directly to the Jetty SQ through `asccomm_work_queue::write_nbi` and `asccomm_work_queue::write_nbi_value` in a multi-card scenario, with `drain` used for completion and verification. |
-| [02_simt_asccomm_work_queue](./02_simt_asccomm_work_queue/README_en.md) | Demonstrates a SIMT Kernel building and submitting Jetty WQEs directly through `asccomm_work_queue::write_nbi` with thread/warp/group cooperation, covering the multi-warp dispatch batching mode and the mixed SIMT/SIMD publication mode, with stress verification and device-side timing support. |
+| [01_asccomm_work_queue_urma](./01_asccomm_work_queue_urma/README_en.md) | Demonstrates an AIV Kernel submitting WQEs directly to the SQ through `asccomm_work_queue::write_nbi` and `asccomm_work_queue::write_value_nbi` in a multi-card scenario, with `drain` used for completion and verification. |
+| [02_simt_asccomm_work_queue_urma](./02_simt_asccomm_work_queue_urma/README_en.md) | Demonstrates a SIMT Kernel building and submitting WQEs directly through `asccomm_work_queue::write_nbi` with warp cooperation, covering the contiguous-source `write` mode and the multi-SGE `write-sge` mode, with `drain` used for completion and verification. |
 
 ## Usage Notes
 

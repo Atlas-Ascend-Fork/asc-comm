@@ -58,9 +58,9 @@ __aicore__ inline ain(uint32_t context_index = 0);
 
 - 调用前Host侧需完成team创建、对称window注册。
 - 传入的`HcommTeamHandle`和`HcclCommSymWindow`需要是有效的device侧句柄。
-- 当前只支持`COMM_PROTOCOL_UB_CTP`协议。
+- 当前只支持UB_CTP协议。
 - [put](./put.md)、[put_value](./put_value.md)、[get](./get.md)和[signal](./signal.md)内部会初始化底层asccomm组件（点对点通信引擎，参见[asccomm](../asccomm/asccomm.md)），调用时需要提供有效的`ain_descriptor_ubuf`。
-- 使用`AIN_COMMIT_DELAYED`时，连续积攒的任务槽位不得超过通道的任务提交容量（即底层SQ（Send Queue，发送队列）深度sqDepth）；需在容量耗尽前通过`AIN_COMMIT_IMMED`提交积攒的任务，否则后续任务将因SQ溢出而失败。`put`/`put_value`/`get`各占1个任务槽位，其中`put`/`put_value`配置`ain_signal_inc`/`ain_signal_add`远端动作时额外追加2个任务槽位（共3个）；`signal`占2个任务槽位。
+- 使用`AIN_COMMIT_DELAYED`时，积攒的任务需在底层SQ（Send Queue，发送队列）溢出前通过`AIN_COMMIT_IMMED`提交积攒的任务（积攒任务的槽位数之和不得超过通道的任务提交容量，即SQ深度sqDepth，否则后续任务将因SQ溢出而失败），并通过`flush`等待完成以回收完成记录。`put`/`put_value`/`get`各占1个任务槽位，其中`put`/`put_value`配置`ain_signal_inc`/`ain_signal_add`远端动作时额外追加2个任务槽位（共3个）；`signal`占2个任务槽位。
 - 批量提交场景（多次`AIN_COMMIT_DELAYED` + 最后一次`AIN_COMMIT_IMMED`）下，仅最后一次提交应产生CQE（Completion Queue Entry，完成队列项），需将中间任务的`config`中`cqe`字段设为0、最后一次任务设为1；默认`URMA_DEFAULT_CFG`/`URMA_INLINE_CFG`（URMA，Unified Remote Memory Access，统一远端内存访问）的`cqe`为1，未调整配置时每个任务均会产生CQE。
 
 ## 调用示例
@@ -79,14 +79,14 @@ extern "C" __vector__ __global__ __aicore__ void ain_put_kernel(
 {
     // 准备UBuf工作区；alignas(32)保证起始地址按32字节对齐
     alignas(32) __ubuf__ uint8_t asccomm_local[ASCCOMM_BUF_SIZE];
-    ain_descriptor_ubuf ubuf{asccomm_local, ASCCOMM_BUF_SIZE, 0U};
+    asc::ain_descriptor_ubuf ubuf{asccomm_local, ASCCOMM_BUF_SIZE, 0U};
     // 创建Ain对象
     asc::ain ain;
     // 对端rank_id
     uint32_t peer = (rank_id + 1) % rank_num;
     // 单边写：本端srcWin数据写入对端dstWin
     ain.put(team, peer, dst_win, rank_id * BYTES, src_win, 0U, BYTES,
-            ain_remote_none{}, ubuf);
+            asc::ain_remote_none{}, ubuf);
     // 等待team内所有peer通道通信任务完成
     ain.flush(team);
 }

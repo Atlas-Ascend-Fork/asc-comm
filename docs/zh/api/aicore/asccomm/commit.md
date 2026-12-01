@@ -62,15 +62,15 @@ __aicore__ inline int32_t commit(ChannelHandle channel);
 
 ## 约束说明
 
-- 支持`COMM_PROTOCOL_UB_CTP`、`COMM_PROTOCOL_ROCE`（`COMM_PROTOCOL_ROCEV2_HNS1825`）与`COMM_PROTOCOL_ROCEV2_MLX5`协议。
+- 支持UB_CTP与RoCE协议。
 - 调用前需要通过`init`为普通接口提供临时工作区。
-- 若`commit`模板参数设为`false`，积攒的延迟提交任务占用的槽位数之和不得超过`sqDepth`；需在SQ耗尽前通过`commit`或自动commit提交积攒的任务，否则后续任务提交将因SQ溢出而失败。
-- 延迟提交场景（多次延迟commit + 最后一次commit）下，仅最后一次commit应生成完成记录。对于`COMM_PROTOCOL_UB_CTP`任务，`config`是传入各通信接口的任务配置，其`cqe`字段用于控制该任务是否生成完成记录。中间任务的`config.cqe`设为0，最后一个任务设为1。
+- 若`commit`模板参数设为`false`，积攒的延迟提交任务需在SQ（Send Queue，发送队列）溢出前通过`commit`或自动commit提交积攒的任务（积攒任务的槽位数之和不得超过`sqDepth`，否则后续任务提交将因SQ溢出而失败），并按需通过[drain](./drain.md)回收完成记录。
+- 延迟提交场景（多次延迟commit + 最后一次commit）下，仅最后一次commit应生成完成记录。对于UB_CTP任务，`config`是传入各通信接口的任务配置，其`cqe`字段用于控制该任务是否生成完成记录。中间任务的`config.cqe`设为0，最后一个任务设为1。
 - batch_handle中的任务只能通过[batch_commit](./batch_commit.md)提交，不能在同一通道上混用普通`commit`和`batch_commit`。
 
 ## 调用示例
 
-commit接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，完整样例参见[07_asccomm_roce_normal_write_read](../../../../../examples/aicore/asccomm/07_asccomm_roce_normal_write_read/README.md)。
+commit接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，完整样例参见[04_asccomm_roce_normal_write_read](../../../../../examples/aicore/asccomm/04_asccomm_roce_normal_write_read/README.md)。
 
 ```cpp
 // 单次通信数据传输大小

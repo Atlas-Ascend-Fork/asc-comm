@@ -1,15 +1,15 @@
-# Jetty样例
+# WORK QUEUE 样例
 
 简体中文 | [English](./README_en.md)
 
-本目录提供Jetty通信样例。Jetty样例通过`jetty/asccomm_jetty.h`和`asccomm_work_queue/asccomm_work_queue_simt.h`接口直接向Jetty SQ提交WQE，分别覆盖AIV Kernel直驱和SIMT Kernel两种执行模型。
+本目录提供面向底层资源work queue的通信样例。样例通过`asccomm_work_queue/asccomm_work_queue.h`和`asccomm_work_queue/asccomm_work_queue_simt.h`接口直接向SQ提交WQE，分别覆盖AIV Kernel直驱和SIMT Kernel两种执行模型。
 
 ## 样例列表
 
 | 样例 | 说明 |
 | --- | --- |
-| [01_asccomm_work_queue](./01_asccomm_work_queue/README.md) | 演示多卡场景下AIV Kernel通过`asccomm_work_queue::write_nbi`和`asccomm_work_queue::write_nbi_value`直接向Jetty SQ提交WQE，并通过`drain`等待完成与校验结果。 |
-| [02_simt_asccomm_work_queue](./02_simt_asccomm_work_queue/README.md) | 演示多卡场景下SIMT Kernel以thread/warp/group协作方式通过`asccomm_work_queue::write_nbi`直接构造并提交Jetty WQE，覆盖dispatch多warp批量提交与SIMT/SIMD混合发布模式，支持正确性压测与设备侧计时。 |
+| [01_asccomm_work_queue_urma](./01_asccomm_work_queue_urma/README.md) | 演示多卡场景下AIV Kernel通过`asccomm_work_queue::write_nbi`和`asccomm_work_queue::write_value_nbi`直接向SQ提交WQE，并通过`drain`等待完成与校验结果。 |
+| [02_simt_asccomm_work_queue_urma](./02_simt_asccomm_work_queue_urma/README.md) | 演示多卡场景下SIMT Kernel以warp协作方式通过`asccomm_work_queue::write_nbi`直接构造并提交WQE，覆盖连续源内存`write`与多SGE`write-sge`两种模式，并通过`drain`等待完成与校验结果。 |
 
 ## 使用说明
 

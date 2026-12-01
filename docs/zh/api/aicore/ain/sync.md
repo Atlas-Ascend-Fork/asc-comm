@@ -62,7 +62,7 @@ __aicore__ inline int32_t sync(
 | `timeout_cycles` | 输入 | 最大轮询次数，仅带超时重载使用。 |
 | `ubuf` | 输入 | 底层asccomm使用的UBuf（Unified Buffer，统一缓冲区）临时工作区描述。 |
 
-其中，`ubuf`的类型`ain_descriptor_ubuf`包含三个字段：`addr`（`__ubuf__ uint8_t*`，UBuf工作区起始地址）、`bytes`（`uint32_t`，工作区大小，单位为字节）和`eventId`（`uint32_t`，预留用于与底层通信引擎同步的事件ID，当前固定填`0`）。
+其中，`ubuf`的类型`ain_descriptor_ubuf`包含三个字段：`addr`（`__ubuf__ uint8_t*`，UBuf工作区起始地址）、`bytes`（`uint32_t`，工作区大小，单位为字节）和`event_id`（`uint32_t`，预留用于与底层通信引擎同步的事件ID，当前固定填`0`）。
 
 ## 返回值说明
 
@@ -85,7 +85,7 @@ __aicore__ inline int32_t sync(
 - 当前仅支持`AIN_MEMORY_ORDER_RELAX`。该内存序只保证signal原子读写及阈值检查，不保证signal操作前后普通数据访问的内存序。
 - 无超时重载会持续轮询直到所有其他rank到达barrier，调用方需要保证team内rank对称调用，避免Kernel永久等待。
 - 带超时重载的`timeout_cycles`表示轮询次数，返回`-1`时只表示本rank等待超时，不会回滚已经发出的signal。
-- 当前只支持`COMM_PROTOCOL_UB_CTP`协议。
+- 当前只支持UB_CTP协议。
 
 ## 调用示例
 
@@ -103,14 +103,14 @@ extern "C" __vector__ __global__ __aicore__ void ain_sync_kernel(
 {
     // 准备UBuf工作区；alignas(32)保证起始地址按32字节对齐
     alignas(32) __ubuf__ uint8_t asccomm_local[ASCCOMM_BUF_SIZE];
-    ain_descriptor_ubuf ubuf{asccomm_local, ASCCOMM_BUF_SIZE, 0U};
+    asc::ain_descriptor_ubuf ubuf{asccomm_local, ASCCOMM_BUF_SIZE, 0U};
     // barrier资源索引
     uint32_t index = 0U;
     // 创建Ain对象
     asc::ain ain(index);
     asc::ain_barrier_session barrier_session(&ain, team, index);
     // 带超时barrier同步
-    int32_t ret = barrier_session.sync(AIN_MEMORY_ORDER_RELAX, 10000U, ubuf);
+    int32_t ret = barrier_session.sync(asc::AIN_MEMORY_ORDER_RELAX, 10000U, ubuf);
     if (ret != 0) {
         return;
     }
@@ -118,8 +118,8 @@ extern "C" __vector__ __global__ __aicore__ void ain_sync_kernel(
     uint32_t peer = (rank_id + 1) % rank_num;
     // 单边写：本端srcWin数据写入对端dstWin
     ain.put(team, peer, dst_win, rank_id * BYTES, src_win, 0U, BYTES,
-            ain_remote_none{}, ubuf);
+            asc::ain_remote_none{}, ubuf);
     // 无超时barrier同步
-    barrier_session.sync(AIN_MEMORY_ORDER_RELAX, ubuf);
+    barrier_session.sync(asc::AIN_MEMORY_ORDER_RELAX, ubuf);
 }
 ```

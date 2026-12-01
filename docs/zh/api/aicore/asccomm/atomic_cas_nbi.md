@@ -27,8 +27,6 @@
 
 添加Compare-and-swap原子操作任务，比较远端地址`dst`中的值和`compare_val`，相等时将远端值替换为`swap_val`，并将替换前的旧值写入本端`fetch_addr`。
 
-当前该接口支持`COMM_PROTOCOL_UB_CTP`与`COMM_PROTOCOL_ROCEV2_MLX5`协议。
-
 ## 函数原型
 
 ```cpp
@@ -52,7 +50,7 @@ __aicore__ inline int32_t atomic_cas_nbi(
 
 | 参数名 | 描述 |
 | --- | --- |
-| `T` | 原子操作数据类型。`COMM_PROTOCOL_UB_CTP`协议下仅支持`int32_t`、`uint32_t`、`int64_t`、`uint64_t`；`COMM_PROTOCOL_ROCEV2_MLX5`协议下仅支持`int64_t`、`uint64_t`。 |
+| `T` | 原子操作数据类型。UB_CTP协议下仅支持`int32_t`、`uint32_t`、`int64_t`、`uint64_t`；RoCE（CX7网卡）协议下仅支持`int64_t`、`uint64_t`。 |
 | `commit` | 是否在提交任务时立即commit。 |
 | `commit_pipe` | commit使用的pipe，默认`PIPE_S`。 |
 | `req_pipe` | 请求使用的pipe，默认`PIPE_MTE3`。 |
@@ -80,12 +78,12 @@ __aicore__ inline int32_t atomic_cas_nbi(
 
 ## 约束说明
 
-- 支持`COMM_PROTOCOL_UB_CTP`与`COMM_PROTOCOL_ROCEV2_MLX5`协议，其他协议不支持该接口。
-- 调用前通信通道需已完成初始化，并通过`init`提供临时工作区。
+- 支持UB_CTP与RoCE（CX7网卡）协议，其他协议不支持该接口。
 - 传入的`ChannelHandle`需要对应所选协议的通道。
+- 调用前通信通道需已完成初始化，并通过`init`提供临时工作区。
 - `dst`需要落在通道注册的远端注册内存范围内，`fetch_addr`用于保存旧值，长度为`sizeof(T)`。
-- `COMM_PROTOCOL_ROCEV2_MLX5`协议下：`dst`与`fetch_addr`必须8字节对齐；`config.inline_en`必须为`0`，`config.cqe`必须为`1`，否则编译报错。
-- 单个`atomic_cas_nbi`任务占用2个任务槽位（128字节）；`commit`模板参数设为`false`时，积攒的延迟提交任务占用的槽位数之和不得超过`sqDepth`，需在SQ耗尽前通过`commit`或自动commit提交积攒的任务，否则后续任务提交将因SQ溢出而失败。
+- RoCE（CX7网卡）协议下：`dst`与`fetch_addr`必须8字节对齐；`config.inline_en`必须为`0`，`config.cqe`必须为`1`，否则编译报错。
+- 单个`atomic_cas_nbi`任务占用2个任务槽位（128字节）；`commit`模板参数设为`false`时，积攒的延迟提交任务需在SQ（Send Queue，发送队列）溢出前通过`commit`或自动commit提交积攒的任务（积攒任务的槽位数之和不得超过`sqDepth`，否则后续任务提交将因SQ溢出而失败），并按需通过[drain](./drain.md)回收完成记录。
 - 延迟提交场景（多次延迟commit + 最后一次commit）下，仅最后一次commit应产生CQE（即中间任务的`config.cqe`设为0，最后一次设为1）。
 
 ## 调用示例

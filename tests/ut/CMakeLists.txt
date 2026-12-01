@@ -388,6 +388,7 @@ function(asccomm_add_product_definitions target_name product_type)
 endfunction()
 
 add_subdirectory(aicore/asccomm)
+add_subdirectory(aicore/asccomm_work_queue)
 add_subdirectory(aicore/hcomm)
 add_subdirectory(aicore/ain)
 add_subdirectory(aicpu/asccomm aicpu_asccomm)

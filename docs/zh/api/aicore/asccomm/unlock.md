@@ -48,20 +48,20 @@ __aicore__ inline int32_t unlock(ChannelHandle channel);
 | 返回值 | 说明 |
 | --- | --- |
 | `0` | 释放锁成功。 |
-| `-1` | 锁未被持有（锁状态异常）；`COMM_PROTOCOL_ROCE`（`COMM_PROTOCOL_ROCEV2_HNS1825`）与`COMM_PROTOCOL_ROCEV2_MLX5`协议下`channel`为空或地址未对齐时同样返回该值。 |
+| `-1` | 锁未被持有（锁状态异常）；RoCE协议下`channel`为空或地址未对齐时同样返回该值。 |
 
-`COMM_PROTOCOL_UB_CTP`协议下`channel`为空或地址未对齐时，调试模式下触发Trap，不返回错误码。
+UB_CTP协议下`channel`为空或地址未对齐时，调试模式下触发Trap，不返回错误码。
 
 ## 约束说明
 
-- 支持`COMM_PROTOCOL_UB_CTP`、`COMM_PROTOCOL_ROCE`（`COMM_PROTOCOL_ROCEV2_HNS1825`）与`COMM_PROTOCOL_ROCEV2_MLX5`协议。
+- 支持UB_CTP与RoCE协议。
 - 仅在[lock](./lock.md)成功后调用`unlock`，并由获取锁的同一AI Core释放。
 - 同一次锁获取不得重复调用`unlock`。
 - 仅用于同步同一设备上共享同一通道的AI Core。
 
 ## 调用示例
 
-unlock接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，完整样例参见[07_asccomm_roce_normal_write_read](../../../../../examples/aicore/asccomm/07_asccomm_roce_normal_write_read/README.md)。
+unlock接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，完整样例参见[04_asccomm_roce_normal_write_read](../../../../../examples/aicore/asccomm/04_asccomm_roce_normal_write_read/README.md)。
 
 ```cpp
 // 单次通信数据传输大小

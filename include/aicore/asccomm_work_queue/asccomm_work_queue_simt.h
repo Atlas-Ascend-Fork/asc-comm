@@ -12,14 +12,12 @@
  * \file asccomm_work_queue_simt.h
  * \brief Low-level SIMT work-queue primitives for URMA point-to-point writes.
  */
-#ifndef INCLUDE_COMM_API_AICORE_JETTY_ASCCOMM_JETTY_SIMT_H
-#define INCLUDE_COMM_API_AICORE_JETTY_ASCCOMM_JETTY_SIMT_H
+#ifndef INCLUDE_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_ASCCOMM_ASCCOMM_WORK_QUEUE_SIMT_H
+#define INCLUDE_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_ASCCOMM_ASCCOMM_WORK_QUEUE_SIMT_H
 
 #include <cstddef>
 #include <cstdint>
 
-// The Jetty metadata structs are defined once in the SIMD public header and shared by
-// both execution models; including it first makes them visible to the SIMT impl chain.
 #include "asccomm_work_queue.h"
 #include "../../../impl/comm_api/aicore/asccomm_work_queue/impl/asccomm_simt_work_queue_impl_def.h"
 
@@ -63,22 +61,21 @@ public:
         __ubuf__ work_queue* wq_buff, __ubuf__ uint8_t* wqe_buff, GM_ADDR channels, uint32_t channel_idx);
 
     // Single contiguous source segment, matching the SIMD write API.
-    template <int64_t timeout_cycles, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    template <bool do_commit = true, typename coop_group = asccomm_coop_thread>
     __simt_callee__ __forceinline__ int32_t write_nbi(
         const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes) const;
 
     // Scatter/gather write. sges points to an array of sge_num source
     // segments; the implementation maps SGE words to cooperating lanes.
-    template <
-        int64_t timeout_cycles, uint32_t sge_num, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    template <uint32_t sge_num, bool do_commit = true, typename coop_group = asccomm_coop_thread>
     __simt_callee__ __forceinline__ int32_t
     write_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, const asccomm_sge* sges) const;
 
-    template <int64_t timeout_cycles, typename T, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    template <typename T, bool do_commit = true, typename coop_group = asccomm_coop_thread>
     __simt_callee__ __forceinline__ int32_t
     write_value_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, T value) const;
 
-    template <int64_t timeout_cycles, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    template <bool do_commit = true, typename coop_group = asccomm_coop_thread>
     __simt_callee__ __forceinline__ int32_t write_with_notify_nbi(
         const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes,
         GM_ADDR notify_addr, uint64_t notify_value) const;
@@ -86,7 +83,7 @@ public:
     template <typename coop_group>
     __simt_callee__ __forceinline__ void ring_doorbell(const coop_group& group) const;
 
-    template <int64_t timeout_cycles, typename coop_group>
+    template <uint64_t timeout_cycles, typename coop_group>
     __simt_callee__ __forceinline__ int32_t drain(const coop_group& group) const;
 
 private:
@@ -98,4 +95,4 @@ private:
 // Must stay after class asccomm_work_queue: it defines the member functions declared above.
 #include "../../../impl/comm_api/aicore/asccomm_work_queue/impl/asccomm_simt_work_queue_impl.h"
 
-#endif // INCLUDE_COMM_API_AICORE_JETTY_ASCCOMM_JETTY_SIMT_H
+#endif // INCLUDE_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_ASCCOMM_ASCCOMM_WORK_QUEUE_SIMT_H
