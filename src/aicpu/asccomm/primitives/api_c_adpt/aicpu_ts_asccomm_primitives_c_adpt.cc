@@ -36,8 +36,6 @@ using asccomm_adpt::CommContext;
 using asccomm_adpt::execute_api;
 using asccomm_adpt::get_context;
 using asccomm_adpt::get_thread_entity;
-using asccomm_adpt::validate_local_memory_range;
-
 constexpr uint64_t SDMA_SEND_MAX_SIZE = std::numeric_limits<uint32_t>::max();
 
 asccomm_result get_thread_notify_id(const ThreadEntity& thread, uint32_t notifyIdx, uint32_t& notifyId)
@@ -216,7 +214,6 @@ int32_t asccomm_local_copy_on_thread(ThreadHandle thread, void* dst, const void*
         CHK_PTR_NULL(src);
         ThreadEntity* threadEntity = nullptr;
         CHK_RET(get_thread_entity(thread, true, true, threadEntity));
-        CHK_RET(validate_local_memory_range(dst, src, len));
         const uintptr_t dstAddr = reinterpret_cast<uintptr_t>(dst);
         const uintptr_t srcAddr = reinterpret_cast<uintptr_t>(src);
         CHK_PRT_RET(
@@ -248,15 +245,12 @@ int32_t asccomm_local_reduce_on_thread(
     return execute_api([&]() {
         CHK_PTR_NULL(dst);
         CHK_PTR_NULL(src);
-        // Resolve and validate the ThreadHandle before reduce-parameter arithmetic.
-        // ThreadHandle is a resource-address ABI, so it must be checked before use.
-        ThreadEntity* threadEntity = nullptr;
-        CHK_RET(get_thread_entity(thread, true, true, threadEntity));
         Asc::ReduceIn reduceIn{Asc::DataType::INVALID, Asc::ReduceOp::INVALID};
         uint64_t len = 0;
         uint32_t dataTypeSize = 1;
         CHK_RET(get_reduce_params(dataType, reduceOp, count, len, reduceIn, &dataTypeSize));
-        CHK_RET(validate_local_memory_range(dst, src, len));
+        ThreadEntity* threadEntity = nullptr;
+        CHK_RET(get_thread_entity(thread, true, true, threadEntity));
         const uint64_t maxReduceSize = SDMA_SEND_MAX_SIZE / dataTypeSize * dataTypeSize;
         const uintptr_t dstAddr = reinterpret_cast<uintptr_t>(dst);
         const uintptr_t srcAddr = reinterpret_cast<uintptr_t>(src);
