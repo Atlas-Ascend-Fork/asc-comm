@@ -25,7 +25,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`
 
 Blocks and waits for a cross-kernel synchronization signal in the same die within the CCU kernel, with kernels paired by a string tag. It is a consumer-side API. When hardware execution reaches this point, it blocks until the corresponding bit is set.
 

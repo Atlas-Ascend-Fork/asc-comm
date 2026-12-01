@@ -25,7 +25,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`
 
 `ccu::array<T>` is a C++ template class for batch holding of physically contiguous resources within a CCU kernel.
 

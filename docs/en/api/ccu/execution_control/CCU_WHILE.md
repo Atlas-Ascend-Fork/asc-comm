@@ -25,7 +25,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`
 
 `CCU_WHILE` is a preprocessor macro that supports two semantics, which are automatically distinguished by whether a `CCU_DO` precedes it:
 

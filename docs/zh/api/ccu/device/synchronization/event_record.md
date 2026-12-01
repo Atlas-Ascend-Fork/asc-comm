@@ -23,7 +23,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 将本端同步寄存器中`mask`对应的event标志位显式设置为1，表示当前操作或阶段已完成，供同kernel内的[event_wait](event_wait.md)读取完成信号。
 

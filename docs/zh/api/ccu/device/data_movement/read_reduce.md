@@ -23,7 +23,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 通过已建链的[`ChannelHandle`](https://gitcode.com/cann/hcomm/blob/master/docs/zh/api_ref/comm_opdev/datatype_definition/ChannelHandle.md)从对端片上内存异步读取数据，并与本端片上内存现有数据按指定算子合并（`local = reduce(local, fetch_from_remote, op_type)`），硬件完成时自动将`evt`中`mask`对应的标志位设置为1。
 

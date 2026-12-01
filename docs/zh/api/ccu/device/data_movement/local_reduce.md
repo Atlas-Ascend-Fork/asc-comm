@@ -23,7 +23,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 将源数据与目标内存或多个ccu_buffer按指定算子合并（异步），硬件完成时自动将`evt`中`mask`对应的标志位设置为1。
 

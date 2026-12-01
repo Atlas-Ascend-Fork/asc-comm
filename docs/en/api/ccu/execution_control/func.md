@@ -25,7 +25,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`
 
 `ccu::func` wraps a lambda into a reusable function block (FuncBlock): at construction, it only records the lambda without generating instructions; when first called through [call_func](call_func.md), it executes the lambda and synthesizes the logic into a single instruction block; each subsequent call only appends a jump instruction and reuses the same instruction block, thereby saving instruction space. The lambda has zero or more `ccu::variable` parameters, which are bound to arguments at calls, and returns `void`.
 

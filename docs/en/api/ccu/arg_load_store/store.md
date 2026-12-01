@@ -25,7 +25,7 @@
 
 ## Function Description
 
-The header file is `#include <ccu/asc_ccu.h>`
+The header file is `#include <ccu/ccu_api/asc_ccu.h>`
 
 Writes the `uint64_t` value of one or more variables to an on-chip memory address in a CCU kernel.
 

@@ -25,7 +25,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`.
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`.
 
 `ccu::variable` is a C++ wrapper class for general-purpose registers in a CCU kernel. It stores scalar values and supports assignment, addition, and comparison operations used by control-flow macros such as `CCU_IF`/`CCU_WHILE`/`CCU_DO`.
 

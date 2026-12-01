@@ -25,7 +25,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`.
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`.
 
 Within a CCU kernel, this API combines "writing the variable value to the remote end" and "triggering the remote notify signal" into a single atomic operation. The hardware guarantees the completion order of "write the value first, then send the notification". The consumer waits for the signal through [notify_wait](notify_wait.md) and then reads the newly written value through `asc::ccu::get_res_by_channel<variable>(channel, remote_var_idx)`.
 

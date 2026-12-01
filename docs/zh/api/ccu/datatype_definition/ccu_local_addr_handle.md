@@ -2,7 +2,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 `ccu_local_addr_handle`是CCU local_addr相关的句柄类型（`uint64_t`），用于标识Kernel函数体内通过[local_addr](../device/resource_allocation_operation/local_addr.md)资源创建的本端片上内存地址资源。该句柄作为`local_addr`的`handle`成员，仅在当前Kernel内有效。
 

@@ -25,7 +25,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`
 
 A hardware **LoopGroup** class in the CCU kernel that organizes multiple `ccu::loop` objects into a group to share the same **LoopEngine** resource pool, preventing resource exhaustion caused by multiple independent `loop` objects each exclusively occupying the **LoopEngine**.
 

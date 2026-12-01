@@ -25,7 +25,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`
 
 Sends a completion signal to the peer die through a channel within the CCU kernel, setting the notify flag corresponding to `mask` in the peer synchronization register to 1 so that the peer's [notify_wait](notify_wait.md) can read the completion signal.
 

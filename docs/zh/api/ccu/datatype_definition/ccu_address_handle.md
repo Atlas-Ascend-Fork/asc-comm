@@ -2,7 +2,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 `ccu_address_handle`是CCU address相关的句柄类型（`uint64_t`），用于标识Kernel函数体内通过[address](../device/resource_allocation_operation/address.md)资源创建的地址寄存器。该句柄作为`address`的`handle`成员，仅在当前Kernel内有效。
 

@@ -25,7 +25,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`
 
 Reads one or more `uint64_t` values from an on-chip memory address and writes them to a variable within a CCU kernel.
 

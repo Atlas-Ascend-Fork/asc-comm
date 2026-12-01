@@ -25,7 +25,7 @@
 
 ## Function Description
 
-The header file is `#include <ccu/asc_ccu.h>`
+The header file is `#include <ccu/ccu_api/asc_ccu.h>`
 
 `load_arg` is called inside the kernel function body to load parameters passed from the host into a `variable`. Each time the host dispatches a kernel through `<<<>>>`, it passes parameters through the `taskArgs` array. Before the kernel starts executing, the hardware writes the value of `taskArgs[arg_id]` into the register corresponding to the target `variable` as its initial value.
 

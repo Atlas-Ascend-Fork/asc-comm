@@ -23,7 +23,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 `ccu::func`将一个lambda封装为可复用的函数块（FuncBlock）：构造时仅记录lambda，不生成指令；首次通过[call_func](call_func.md)调用时执行lambda，把逻辑合成为一份指令块；后续每次调用只追加一条跳转指令，复用同一份指令块，从而节省指令空间。lambda形参为零个或多个`ccu::variable`，在调用时绑定实参，返回`void`。
 

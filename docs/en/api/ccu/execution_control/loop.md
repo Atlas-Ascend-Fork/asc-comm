@@ -25,7 +25,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`
 
 `ccu::loop` is a hardware loop class within the CCU kernel, used to describe a piece of copy logic that needs to be executed repeatedly.
 

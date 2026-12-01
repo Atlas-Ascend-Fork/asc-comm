@@ -25,7 +25,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`
 
 This API is used for calling function blocks. It is used together with [func](func.md). On the first call, `call_func<obj>(args...)` executes the lambda of `obj`, synthesizes the logic into a function block, and appends a jump instruction. Subsequent calls to the same `obj` only append a jump instruction and reuse the synthesized function block. For how to define a function block, see [func](func.md).
 

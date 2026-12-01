@@ -23,7 +23,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 将任意标签字符串哈希为`uint64_t`，传入`nullptr`时返回0。返回值用作Kernel下发配置`asccomm_ccu_schd`中`binary_cache_tag`字段的取值，详见[CCU编程模型](../../../guide/programming_model/ccu_programming.md)核函数一节。
 

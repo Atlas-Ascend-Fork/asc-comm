@@ -25,7 +25,7 @@
 
 ## Function Description
 
-Header file: `#include <ccu/asc_ccu.h>`
+Header file: `#include <ccu/ccu_api/asc_ccu.h>`
 
 Explicitly sets the event flag bit corresponding to `mask` in the local synchronization register to **1**, indicating that the current operation or phase is complete, so that [event_wait](event_wait.md) within the same kernel can read the completion signal.
 

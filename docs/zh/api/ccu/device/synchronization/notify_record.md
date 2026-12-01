@@ -23,7 +23,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 在CCU kernel内通过channel向对端die发送完成信号，将对端同步寄存器中`mask`对应的notify标志位置1，供对端的[notify_wait](notify_wait.md)读取完成信号。执行期信号以die-to-die信号包经channel传输：同device跨die走片间互联（HCCS），跨device/跨节点走RDMA网络。
 

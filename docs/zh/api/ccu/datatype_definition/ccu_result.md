@@ -2,7 +2,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 `ccu_result`是CCU接口的统一状态码类型，用于表示接口调用或Kernel翻译的执行结果。
 
@@ -55,7 +55,7 @@ typedef enum class ccu_result : int32_t {
 ## 调用示例
 
 ```cpp
-#include <ccu/asc_ccu.h>
+#include <ccu/ccu_api/asc_ccu.h>
 
 using namespace asc::ccu;
 

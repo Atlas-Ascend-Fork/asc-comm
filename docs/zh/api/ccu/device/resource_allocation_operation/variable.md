@@ -23,7 +23,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/asc_ccu.h>`
+头文件为：`#include <ccu/ccu_api/asc_ccu.h>`
 
 `ccu::variable`是CCU kernel内通用寄存器的C++包装类，用于保存标量值，支持赋值、加法运算，以及供`CCU_IF`/`CCU_WHILE`/`CCU_DO`等控制流宏使用的比较运算。
 
