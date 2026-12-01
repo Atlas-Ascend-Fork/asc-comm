@@ -169,14 +169,15 @@ cmake -S . -B /tmp/ain-agmm-host -DAGMM_HOST_TESTS_ONLY=ON
 cmake --build /tmp/ain-agmm-host
 ctest --test-dir /tmp/ain-agmm-host --output-on-failure
 
-# 目标环境：按实际互联组选择设备，输出目录必须不存在
+# 目标环境：按实际互联组选择设备
 python3 tests/run_device_tests.py --binary build/ain_all_gather_matmul \
   --devices 0,1,2,3 --output-dir device-results
 ```
 
 设备测试覆盖 FP16/BF16、M/N/K tile 尾块、18 个通信分块、单核多 peer、延迟 rank、独立通信和
-独立计算、HCCL 对照，以及资源复用时改变输入。每条命令和日志保存在输出目录，`results.json`
-保留退出码与判定。只有全部 rank 校验通过且进程组成功，才打印最终 `Status=PASS`。
+独立计算、HCCL 对照，以及资源复用时改变输入。每次运行都在 `--output-dir` 下按本地时间创建子目录（年月日时分秒），例如
+`device-results/20261201092403/`。脚本打印的 `Results:` 路径包含本轮各用例日志及
+`results.json`，后者记录命令、退出码和判定。只有全部 rank 校验通过且进程组成功，才打印最终 `Status=PASS`。
 
 ### 执行结果
 
@@ -273,8 +274,9 @@ python3 "$CASE_DIR/tests/run_device_tests.py" \
 ```
 
 提供四张卡时共运行 11 个用例，覆盖上述验证场景；两卡用例使用设备列表的前两张卡，
-四卡用例使用全部四张卡。检查所有用例为 `PASS`，并保留 `functional/results.json` 和各用例日志。
-脚本遇到首个失败即退出，未运行用例不能算通过。`--output-dir` 指定的目录必须尚不存在。
+四卡用例使用全部四张卡。检查所有用例为 `PASS`，并保留本轮 `Results:` 指向的
+`functional/<时间戳>/` 中的 `results.json` 和各用例日志。
+脚本遇到首个失败即退出，未运行用例不能算通过。
 
 ### 3. 性能测试：六组对照
 
