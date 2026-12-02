@@ -60,6 +60,11 @@ uint32_t asccomm_get_notify_wait_timeout() { return g_launchState.notifyWaitTime
 
 void asccomm_set_notify_wait_timeout(uint32_t timeout) { g_launchState.notifyWaitTimeout = timeout; }
 
+uint32_t asccomm_get_bounded_sq_full_timeout()
+{
+    const auto timeout = asccomm_get_sq_full_timeout();
+    return timeout ? timeout : DEFAULT_SQ_FULL_TIMEOUT;
+}
 uint32_t asccomm_get_sq_full_timeout()
 {
     return g_launchState.sqFullTimeoutSet ? g_launchState.sqFullTimeout : DEFAULT_SQ_FULL_TIMEOUT;

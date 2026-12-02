@@ -69,6 +69,14 @@ int main()
     assert(!wrap.needsCompletion && wrap.HasSpace(8));
     wrap.failed = true;
     assert(!wrap.Refresh(41, 41)); // cannot hide an earlier publication failure
+    Asc::SharedUbQueueBudget prior;
+    prior.depth = 8;
+    assert(prior.Refresh(65534, 65530));
+    assert(prior.Refresh(65534, 65532)); // import real progress before reserving
+    assert(prior.Reserve(65534, 6));
+    prior.CancelReservation(6); // a different Jetty could not admit its lease
+    assert(prior.expectedPi == 65534 && prior.used == 2 && prior.ci == 65532);
+    assert(prior.Reserve(65534, 6));
     Asc::SharedUbQueueBudget invalid;
     assert(!invalid.Refresh(0, 0));
     invalid.depth = 65536;

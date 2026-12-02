@@ -39,6 +39,7 @@ asccomm_result asccomm_rtsq_ub_db_send(
 // No completion is inferred from PI or the software detour counter.
 asccomm_result asccomm_rtsq_ub_checkpoint(
     ThreadEntity& thread, const Asc::UbJettyLiteId& jettyId, uint16_t pi, AsccommUbCompletionTag tag);
+asccomm_result asccomm_rtsq_poll_ub(ThreadEntity& thread);
 asccomm_result asccomm_rtsq_wait_ub(ThreadEntity& thread, AsccommUbCompletion& completion);
 asccomm_result asccomm_rtsq_rdma_db_send(ThreadEntity& thread, uint64_t dbAddr, uint64_t dbValue);
 asccomm_result asccomm_resolve_thread_rtsq(ThreadEntity* thread);
