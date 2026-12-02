@@ -1,0 +1,35 @@
+/**
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+ * CANN Open Software License Agreement Version 2.0 (the "License").
+ * Please refer to the License for details. You may not use this file except in compliance with the License.
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+ * See LICENSE in the root of the software repository for the full text of the License.
+ */
+
+#ifndef OPS_UDMA_PERFTEST_CUSTOM_H
+#define OPS_UDMA_PERFTEST_CUSTOM_H
+
+#include <acl/acl.h>
+#include <hccl/hccl_comm.h>
+#include <hccl/hccl_types.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum { UDMA_PERFTEST_MIN_EXPONENT = 2, UDMA_PERFTEST_MAX_EXPONENT = 28 };
+
+enum { UDMA_PERFTEST_ALL = 7 };
+
+HcclResult UdmaPerftestCustom(
+    void* sendBuf, void* recvBuf, uint64_t sendCount, HcclDataType dataType, HcclComm comm, aclrtStream stream,
+    uint32_t testType, uint32_t minExponent, uint32_t maxExponent, uint32_t warmup, uint32_t loopCount, uint32_t drain,
+    uint64_t resultCount);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // OPS_UDMA_PERFTEST_CUSTOM_H

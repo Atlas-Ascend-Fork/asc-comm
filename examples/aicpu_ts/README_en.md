@@ -2,13 +2,13 @@
 
 English | [简体中文](./README.md)
 
-This directory provides AICPU_TS-side communication samples, covering custom AICPU_TS communication op development.
+This directory provides AICPU_TS-side communication samples, covering custom AICPU_TS communication ops and UDMA/SDMA benchmarks.
 
 ## Sample List
 
 | Directory | Description |
 | --- | --- |
-| [aicpu_ts_direct](./aicpu_ts_direct/README_en.md) | Custom AICPU_TS communication op samples. The host acquires resources through HCCL communication APIs, and AICPU kernels implement collectives with the asc-comm AICPU_TS dataplane primitives. |
+| [aicpu_ts_direct](./aicpu_ts_direct/README_en.md) | Custom AICPU_TS communication ops and UDMA/SDMA benchmarks. The host acquires resources through HCCL communication APIs, and AICPU kernels implement collectives with the asc-comm AICPU_TS dataplane primitives. |
 
 ## Runtime Constraints
 

@@ -51,13 +51,6 @@ source /usr/local/Ascend/cann/set_env.sh
 # source $install_path/cann/set_env.sh
 ```
 
-If hccl is not installed, hcomm may fail to initialize the communication domain because `$ASCEND_HOME_PATH/share/info/hccl/version.info` is missing. Install hccl, or create the following placeholder file for this sample:
-
-```bash
-mkdir -p $ASCEND_HOME_PATH/share/info/hccl
-echo 'Version=9.2.0' > $ASCEND_HOME_PATH/share/info/hccl/version.info
-```
-
 ## Build the Custom Op Package
 
 From the `examples/aicpu_ts/aicpu_ts_direct` directory, run:

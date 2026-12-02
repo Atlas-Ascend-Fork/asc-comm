@@ -59,13 +59,6 @@ source /usr/local/Ascend/cann/set_env.sh
 source ${install_path}/cann/set_env.sh
 ```
 
-若环境中未安装hccl包，`${ASCEND_HOME_PATH}/share/info/hccl/version.info`可能不存在，hcomm初始化通信域时会因此导致`HcclCommInitRootInfo`失败。可先安装hccl包；仅验证本样例时，也可执行以下命令创建占位文件：
-
-```bash
-mkdir -p ${ASCEND_HOME_PATH}/share/info/hccl
-echo "Version=9.2.0" > ${ASCEND_HOME_PATH}/share/info/hccl/version.info
-```
-
 ## 编译自定义算子包
 
 自定义算子编译打包工程位于样例工程根目录（examples/aicpu_ts/aicpu_ts_direct），依赖如下文件：

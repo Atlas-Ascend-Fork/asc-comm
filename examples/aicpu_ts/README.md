@@ -2,13 +2,13 @@
 
 简体中文 | [English](./README_en.md)
 
-本目录提供AICPU_TS侧通信样例，覆盖自定义AICPU_TS通信算子开发方式。
+本目录提供AICPU_TS侧通信样例，覆盖自定义AICPU_TS通信算子和UDMA/SDMA性能测试。
 
 ## 样例列表
 
 | 目录名称 | 内容说明 |
 | --- | --- |
-| [aicpu_ts_direct](./aicpu_ts_direct/README.md) | 自定义AICPU_TS通信算子样例。Host侧通过HCCL通信编程接口申请资源，AICPU Kernel通过asc-comm AICPU_TS数据面原语实现集合通信。 |
+| [aicpu_ts_direct](./aicpu_ts_direct/README.md) | 自定义AICPU_TS通信算子及UDMA/SDMA性能测试样例。Host侧通过HCCL通信编程接口申请资源，AICPU Kernel通过asc-comm AICPU_TS数据面原语实现集合通信。 |
 
 ## 运行约束
 
