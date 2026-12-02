@@ -1,4 +1,4 @@
-# Wait
+# wait
 
 ## 产品支持情况
 
@@ -27,12 +27,12 @@
 
 等待指定通信通道上的通信任务完成。
 
-通常先调用[FlushAsync](./FlushAsync.md)获取指定peer的通信通道句柄，再调用`Wait`等待该通道上的已提交任务完成。
+通常先调用[flush_async](./flush_async.md)获取指定peer的通信通道句柄，再调用`wait`等待该通道上的已提交任务完成。
 
 ## 函数原型
 
 ```cpp
-__aicore__ inline void Wait(AscendC::ChannelHandle& channelHandle);
+__aicore__ inline void wait(ChannelHandle& channel_handle);
 ```
 
 ## 参数说明
@@ -41,7 +41,7 @@ __aicore__ inline void Wait(AscendC::ChannelHandle& channelHandle);
 
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
-| `channelHandle` | 输入 | 通信通道句柄，通常由`FlushAsync`返回。 |
+| `channel_handle` | 输入 | 通信通道句柄，通常由`flush_async`返回。 |
 
 ## 返回值说明
 
@@ -49,9 +49,9 @@ __aicore__ inline void Wait(AscendC::ChannelHandle& channelHandle);
 
 ## 约束说明
 
-- `channelHandle`需要是有效通信通道句柄。
-- `Wait`通过底层Hcomm完成等待接口阻塞等待该通道上已提交的任务完成。
-- 当前只支持`COMM_PROTOCOL_UB_CTP`协议。
+- `channel_handle`需要是有效通信通道句柄。
+- `wait`通过底层asccomm完成等待接口阻塞等待该通道上已提交的任务完成。
+- 当前只支持UB_CTP协议。
 
 ## 调用示例
 
@@ -61,26 +61,26 @@ Wait接口的调用示例如下。
 // 单次通信数据传输大小
 constexpr uint64_t BYTES = 1024U;
 // 初始化UBuf（Unified Buffer，统一缓冲区）工作区大小：不得小于512B
-constexpr uint32_t HCOMM_BUF_SIZE = 512U;
+constexpr uint32_t ASCCOMM_BUF_SIZE = 512U;
 
 extern "C" __vector__ __global__ __aicore__ void ain_wait_kernel(
-    GM_ADDR team, GM_ADDR dstWin, GM_ADDR srcWin,
-    uint32_t rankNum, uint32_t rankId)
+    GM_ADDR team, GM_ADDR dst_win, GM_ADDR src_win,
+    uint32_t rank_num, uint32_t rank_id)
 {
     // 准备UBuf工作区；alignas(32)保证起始地址按32字节对齐
-    alignas(32) __ubuf__ uint8_t hcommLocal[HCOMM_BUF_SIZE];
-    AscendC::AinDescriptorUbuf hcommUbuf{hcommLocal, HCOMM_BUF_SIZE, 0U};
+    alignas(32) __ubuf__ uint8_t asccomm_local[ASCCOMM_BUF_SIZE];
+    asc::ain_descriptor_ubuf ubuf{asccomm_local, ASCCOMM_BUF_SIZE, 0U};
     // 创建Ain对象
-    AscendC::Ain ain;
-    // 对端rankId
-    uint32_t peer = (rankId + 1) % rankNum;
+    asc::ain ain;
+    // 对端rank_id
+    uint32_t peer = (rank_id + 1) % rank_num;
     // 提交单边写任务
-    ain.Put(team, peer, dstWin, rankId * BYTES, srcWin, 0U, BYTES,
-            AscendC::AinRemoteNone{}, hcommUbuf);
-    AscendC::ChannelHandle channelHandle{0U};
+    ain.put(team, peer, dst_win, rank_id * BYTES, src_win, 0U, BYTES,
+            asc::ain_remote_none{}, ubuf);
+    ChannelHandle channel_handle{0U};
     // FlushAsync获取指定peer对应的通信通道句柄
-    ain.FlushAsync(team, peer, &channelHandle);
+    ain.flush_async(team, peer, &channel_handle);
     // 阻塞等待该通道上的通信任务完成
-    ain.Wait(channelHandle);
+    ain.wait(channel_handle);
 }
 ```

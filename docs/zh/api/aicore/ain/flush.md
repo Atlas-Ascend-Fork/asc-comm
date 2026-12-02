@@ -1,4 +1,4 @@
-# Flush
+# flush
 
 ## 产品支持情况
 
@@ -27,12 +27,12 @@
 
 等待指定通信组team内所有peer通道上的通信任务完成。
 
-`Flush`会遍历team内除本rank外的所有rank，根据`Ain`实例的`contextIndex`解析对应通信通道，并对每个通道调用底层Hcomm完成等待接口。
+`flush`会遍历team内除本rank外的所有rank，根据`ain`实例的`context_index`解析对应通信通道，并对每个通道调用底层asccomm完成等待接口。
 
 ## 函数原型
 
 ```cpp
-__aicore__ inline void Flush(AscendC::HcommTeamHandle team);
+__aicore__ inline void flush(HcommTeamHandle team);
 ```
 
 ## 参数说明
@@ -51,8 +51,8 @@ __aicore__ inline void Flush(AscendC::HcommTeamHandle team);
 
 - 调用前Host侧需完成team创建。
 - `team`需要是有效的device侧句柄。
-- `Flush`会等待team内所有peer通道上的已提交任务完成；如只需要等待单个peer通道，可通过[FlushAsync](./FlushAsync.md)获取通道句柄后调用[Wait](./Wait.md)。
-- 当前只支持`COMM_PROTOCOL_UB_CTP`协议。
+- `flush`会等待team内所有peer通道上的已提交任务完成；如只需要等待单个peer通道，可通过[flush_async](./flush_async.md)获取通道句柄后调用[wait](./wait.md)。
+- 当前只支持UB_CTP协议。
 
 ## 调用示例
 
@@ -62,26 +62,26 @@ Flush接口的调用示例如下，完整样例参见[01_basic_ring](../../../..
 // 单次通信数据传输大小
 constexpr uint64_t BYTES = 1024U;
 // 初始化UBuf（Unified Buffer，统一缓冲区）工作区大小：不得小于512B
-constexpr uint32_t HCOMM_BUF_SIZE = 512U;
+constexpr uint32_t ASCCOMM_BUF_SIZE = 512U;
 
 extern "C" __vector__ __global__ __aicore__ void ain_flush_kernel(
-    GM_ADDR team, GM_ADDR dstWin, GM_ADDR srcWin, GM_ADDR signalWin,
-    uint32_t rankNum, uint32_t rankId)
+    GM_ADDR team, GM_ADDR dst_win, GM_ADDR src_win, GM_ADDR signal_window,
+    uint32_t rank_num, uint32_t rank_id)
 {
     // 准备UBuf工作区；alignas(32)保证起始地址按32字节对齐
-    alignas(32) __ubuf__ uint8_t hcommLocal[HCOMM_BUF_SIZE];
-    AscendC::AinDescriptorUbuf hcommUbuf{hcommLocal, HCOMM_BUF_SIZE, 0U};
+    alignas(32) __ubuf__ uint8_t asccomm_local[ASCCOMM_BUF_SIZE];
+    asc::ain_descriptor_ubuf ubuf{asccomm_local, ASCCOMM_BUF_SIZE, 0U};
     // 创建Ain对象
-    AscendC::Ain ain;
-    // 对端rankId
-    uint32_t peer = (rankId + 1) % rankNum;
+    asc::ain ain;
+    // 对端rank_id
+    uint32_t peer = (rank_id + 1) % rank_num;
     // 提交单边写任务
-    ain.Put(team, peer, dstWin, rankId * BYTES, srcWin, 0U, BYTES,
-            AscendC::AinRemoteNone{}, hcommUbuf);
+    ain.put(team, peer, dst_win, rank_id * BYTES, src_win, 0U, BYTES,
+            asc::ain_remote_none{}, ubuf);
     // 对远端signal执行原子加1
-    ain.Signal<AscendC::AinSignalInc>(team, peer,
-        AscendC::AinSignalInc{signalWin, 0U}, hcommUbuf);
+    ain.signal<asc::ain_signal_inc>(team, peer,
+        asc::ain_signal_inc{signal_window, 0U}, ubuf);
     // 阻塞等待team内所有peer通道上的通信任务完成
-    ain.Flush(team);
+    ain.flush(team);
 }
 ```

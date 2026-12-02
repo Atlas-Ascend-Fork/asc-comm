@@ -1,4 +1,4 @@
-# ReadSignal
+# read_signal
 
 ## 产品支持情况
 
@@ -27,17 +27,17 @@
 
 读取本rank本地signal值，并按`bits`指定的低位宽度返回掩码后的结果。
 
-`ReadSignal`会根据`team`、`signalWindow`和`signalOffset`解析本rank对应的signal地址，并通过device侧读操作读取`uint64_t` signal值。
+`read_signal`会根据`team`、`signal_window`和`signal_offset`解析本rank对应的signal地址，并通过device侧读操作读取`uint64_t` signal值。
 
 ## 函数原型
 
 ```cpp
-__aicore__ inline uint64_t ReadSignal(
-    AscendC::HcommTeamHandle team,
-    AscendC::HcclCommSymWindow signalWindow,
-    size_t signalOffset,
+__aicore__ inline uint64_t read_signal(
+    HcommTeamHandle team,
+    HcclCommSymWindow signal_window,
+    size_t signal_offset,
     uint32_t bits = 64,
-    AscendC::AinMemoryOrder order = AscendC::AIN_MEMORY_ORDER_RELAX) const;
+    ain_memory_order order = AIN_MEMORY_ORDER_RELAX) const;
 ```
 
 ## 参数说明
@@ -47,8 +47,8 @@ __aicore__ inline uint64_t ReadSignal(
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
 | `team` | 输入 | 通信组team句柄。 |
-| `signalWindow` | 输入 | signal所在对称window句柄。 |
-| `signalOffset` | 输入 | signal在对称window内的字节偏移。 |
+| `signal_window` | 输入 | signal所在对称window句柄。 |
+| `signal_offset` | 输入 | signal在对称window内的字节偏移。 |
 | `bits` | 输入 | 读取低位bit数，取值范围为1-64，默认64。 |
 | `order` | 输入 | signal读内存序，默认`AIN_MEMORY_ORDER_RELAX`。 |
 
@@ -63,42 +63,42 @@ __aicore__ inline uint64_t ReadSignal(
 ## 约束说明
 
 - 调用前Host侧需完成team创建及signal所在对称window注册。
-- `team`和`signalWindow`需要是有效的device侧句柄。
-- `signalOffset`对应地址需要落在本rank的signal所在对称window注册内存范围内。
+- `team`和`signal_window`需要是有效的device侧句柄。
+- `signal_offset`对应地址需要落在本rank的signal所在对称window注册内存范围内。
 - signal地址应按`uint64_t`访问要求准备。
 - `bits`用于生成低位掩码；取值范围为1-64，当`bits`为64时读取完整64位signal值。
 - 当前仅支持`AIN_MEMORY_ORDER_RELAX`。该内存序只保证signal原子读写及阈值检查，不保证signal操作前后普通数据访问的内存序。
-- 当前只支持`COMM_PROTOCOL_UB_CTP`协议。
+- 当前只支持UB_CTP协议。
 
 ## 调用示例
 
-ReadSignal接口的调用示例如下。
+read_signal接口的调用示例如下。
 
 ```cpp
 // 初始化UBuf（Unified Buffer，统一缓冲区）工作区大小：不得小于512B
-constexpr uint32_t HCOMM_BUF_SIZE = 512U;
+constexpr uint32_t ASCCOMM_BUF_SIZE = 512U;
 
 extern "C" __vector__ __global__ __aicore__ void ain_read_signal_kernel(
-    GM_ADDR team, GM_ADDR signalWin, uint32_t rankNum, uint32_t rankId)
+    GM_ADDR team, GM_ADDR signal_window, uint32_t rank_num, uint32_t rank_id)
 {
     // 准备UBuf工作区；alignas(32)保证起始地址按32字节对齐
-    alignas(32) __ubuf__ uint8_t hcommLocal[HCOMM_BUF_SIZE];
-    AscendC::AinDescriptorUbuf hcommUbuf{hcommLocal, HCOMM_BUF_SIZE, 0U};
+    alignas(32) __ubuf__ uint8_t asccomm_local[ASCCOMM_BUF_SIZE];
+    asc::ain_descriptor_ubuf ubuf{asccomm_local, ASCCOMM_BUF_SIZE, 0U};
     // 创建Ain对象
-    AscendC::Ain ain;
-    // 对端rankId
-    uint32_t peer = (rankId + 1) % rankNum;
+    asc::ain ain;
+    // 对端rank_id
+    uint32_t peer = (rank_id + 1) % rank_num;
     // 对远端signal执行原子递增操作，每次调用加1
-    ain.Signal<AscendC::AinSignalInc>(team, peer,
-        AscendC::AinSignalInc{signalWin, 0U}, hcommUbuf);
+    ain.signal<asc::ain_signal_inc>(team, peer,
+        asc::ain_signal_inc{signal_window, 0U}, ubuf);
     // 期望的signal阈值
-    uint64_t expectVal = 1U;
+    uint64_t expect_val = 1U;
     // 阻塞等待signal信号
     while(true) {
         // 读取本端signal值
-        uint64_t signalVal = ain.ReadSignal(team, signalWin, 0U);
-        // 阻塞直至收到远端发来的signal信号：signalVal >= expectVal
-        if (signalVal >= expectVal) {
+        uint64_t signal_val = ain.read_signal(team, signal_window, 0U);
+        // 阻塞直至收到远端发来的signal信号：signal_val >= expect_val
+        if (signal_val >= expect_val) {
             break;
         }
     }

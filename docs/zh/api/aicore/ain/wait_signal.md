@@ -1,4 +1,4 @@
-# WaitSignal
+# wait_signal
 
 ## 产品支持情况
 
@@ -27,18 +27,18 @@
 
 阻塞等待本rank本地signal值达到指定阈值。
 
-`WaitSignal`会根据`team`、`signalWindow`和`signalOffset`解析本rank对应的signal地址，循环读取低`bits`位掩码后的signal值，直到该值大于等于`least`。
+`wait_signal`会根据`team`、`signal_window`和`signal_offset`解析本rank对应的signal地址，循环读取低`bits`位掩码后的signal值，直到该值大于等于`least`。
 
 ## 函数原型
 
 ```cpp
-__aicore__ inline void WaitSignal(
-    AscendC::HcommTeamHandle team,
-    AscendC::HcclCommSymWindow signalWindow,
-    size_t signalOffset,
+__aicore__ inline void wait_signal(
+    HcommTeamHandle team,
+    HcclCommSymWindow signal_window,
+    size_t signal_offset,
     uint64_t least,
     uint32_t bits = 64,
-    AscendC::AinMemoryOrder order = AscendC::AIN_MEMORY_ORDER_RELAX) const;
+    ain_memory_order order = AIN_MEMORY_ORDER_RELAX) const;
 ```
 
 ## 参数说明
@@ -48,8 +48,8 @@ __aicore__ inline void WaitSignal(
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
 | `team` | 输入 | 通信组team句柄。 |
-| `signalWindow` | 输入 | signal所在对称window句柄。 |
-| `signalOffset` | 输入 | signal在对称window内的字节偏移。 |
+| `signal_window` | 输入 | signal所在对称window句柄。 |
+| `signal_offset` | 输入 | signal在对称window内的字节偏移。 |
 | `least` | 输入 | 等待阈值。 |
 | `bits` | 输入 | 比较低位bit数，取值范围为1-64，默认64。 |
 | `order` | 输入 | signal等待内存序，默认`AIN_MEMORY_ORDER_RELAX`。 |
@@ -61,40 +61,40 @@ __aicore__ inline void WaitSignal(
 ## 约束说明
 
 - 调用前Host侧需完成team创建及signal所在对称window注册。
-- `team`和`signalWindow`需要是有效的device侧句柄。
-- `signalOffset`对应地址需要落在本rank的signal所在对称window注册内存范围内。
+- `team`和`signal_window`需要是有效的device侧句柄。
+- `signal_offset`对应地址需要落在本rank的signal所在对称window注册内存范围内。
 - signal地址应按`uint64_t`访问要求准备。
 - `bits`用于生成低位掩码；取值范围为1-64，当`bits`为64时比较完整64位signal值。
 - 当前仅支持`AIN_MEMORY_ORDER_RELAX`。该内存序只保证signal原子读写及阈值检查，不保证signal操作前后普通数据访问的内存序。
-- `WaitSignal`会持续轮询直到条件满足，调用方需要确保远端会更新该signal，避免Kernel永久等待。
-- 当前只支持`COMM_PROTOCOL_UB_CTP`协议。
+- `wait_signal`会持续轮询直到条件满足，调用方需要确保远端会更新该signal，避免Kernel永久等待。
+- 当前只支持UB_CTP协议。
 
 ## 调用示例
 
-WaitSignal接口的调用示例如下。
+wait_signal接口的调用示例如下。
 
 ```cpp
 // 初始化UBuf（Unified Buffer，统一缓冲区）工作区大小：不得小于512B
-constexpr uint32_t HCOMM_BUF_SIZE = 512U;
+constexpr uint32_t ASCCOMM_BUF_SIZE = 512U;
 
 extern "C" __vector__ __global__ __aicore__ void ain_wait_signal_kernel(
-    GM_ADDR team, GM_ADDR signalWin, uint32_t rankNum, uint32_t rankId)
+    GM_ADDR team, GM_ADDR signal_window, uint32_t rank_num, uint32_t rank_id)
 {
     // 准备UBuf工作区；alignas(32)保证起始地址按32字节对齐
-    alignas(32) __ubuf__ uint8_t hcommLocal[HCOMM_BUF_SIZE];
-    AscendC::AinDescriptorUbuf hcommUbuf{hcommLocal, HCOMM_BUF_SIZE, 0U};
+    alignas(32) __ubuf__ uint8_t asccomm_local[ASCCOMM_BUF_SIZE];
+    asc::ain_descriptor_ubuf ubuf{asccomm_local, ASCCOMM_BUF_SIZE, 0U};
     // 创建Ain对象
-    AscendC::Ain ain;
-    // 对端rankId
-    uint32_t peer = (rankId + 1) % rankNum;
+    asc::ain ain;
+    // 对端rank_id
+    uint32_t peer = (rank_id + 1) % rank_num;
     // 期望的signal阈值
-    uint64_t expectValue = 1U;
+    uint64_t expect_value = 1U;
     // 向对端发送signal信号，对端signal值执行原子加1
-    ain.Signal<AscendC::AinSignalInc>(team, peer,
-        AscendC::AinSignalInc{signalWin, 0U}, hcommUbuf);
+    ain.signal<asc::ain_signal_inc>(team, peer,
+        asc::ain_signal_inc{signal_window, 0U}, ubuf);
     // 等待team内所有peer通道通信任务完成
-    ain.Flush(team);
-    // 阻塞直至本端signal值达到阈值：signal值 >= expectValue
-    ain.WaitSignal(team, signalWin, 0U, expectValue);
+    ain.flush(team);
+    // 阻塞直至本端signal值达到阈值：signal值 >= expect_value
+    ain.wait_signal(team, signal_window, 0U, expect_value);
 }
 ```

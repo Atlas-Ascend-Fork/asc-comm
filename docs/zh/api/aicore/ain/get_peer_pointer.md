@@ -1,4 +1,4 @@
-# GetPeerPointer
+# get_peer_pointer
 
 ## 产品支持情况
 
@@ -25,14 +25,14 @@
 
 头文件路径：`"ain/ain.h"`。
 
-本接口为[Ain](./Ain.md)通信的辅助接口，用于获取对端rank ID在对称window中指定偏移处的内存地址。
+本接口为[ain](./ain.md)通信的辅助接口，用于获取对端rank ID在对称window中指定偏移处的内存地址。
 
-`GetPeerPointer`根据对端rank ID`peer`和字节偏移`offset`获取远端对称内存地址，用于直接访问对端window内存。
+`get_peer_pointer`根据对端rank ID`peer`和字节偏移`offset`获取远端对称内存地址，用于直接访问对端window内存。
 
 ## 函数原型
 
 ```cpp
-__aicore__ inline AscendC::HcommMemHandle GetPeerPointer(uint32_t peer, AscendC::HcclCommSymWindow window, size_t offset);
+__aicore__ inline HcommMemHandle get_peer_pointer(uint32_t peer, HcclCommSymWindow window, size_t offset);
 ```
 
 ## 参数说明
@@ -61,14 +61,14 @@ GetPeerPointer接口的调用示例如下。
 
 ```cpp
 extern "C" __vector__ __global__ __aicore__ void ain_get_peer_pointer_kernel(
-    GM_ADDR srcWin,
-    uint32_t rankNum, uint32_t rankId)
+    GM_ADDR src_win,
+    uint32_t rank_num, uint32_t rank_id)
 {
-    // 对端rankId
-    uint32_t peer = (rankId + 1) % rankNum;
+    // 对端rank_id
+    uint32_t peer = (rank_id + 1) % rank_num;
     // 获取对端在对称window中偏移0处的内存地址
-    AscendC::HcommMemHandle peerPtr = AscendC::GetPeerPointer(peer, srcWin, 0U);
-    // peerPtr为对端window内存的GM（Global Memory，全局内存）地址，可直接访问
-    *reinterpret_cast<__gm__ uint64_t*>(peerPtr) = rankId;
+    HcommMemHandle peer_ptr = get_peer_pointer(peer, src_win, 0U);
+    // peer_ptr为对端window内存的GM（Global Memory，全局内存）地址，可直接访问
+    *reinterpret_cast<__gm__ uint64_t*>(peer_ptr) = rank_id;
 }
 ```
