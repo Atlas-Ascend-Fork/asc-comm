@@ -98,6 +98,7 @@ asccomm_result asccomm_rtsq_ub_checkpoint(
     return asccomm_rtsq_ub_db_send(thread, jettyId, pi, tag);
 }
 
+asccomm_result asccomm_rtsq_poll_ub(ThreadEntity&) { return ASCCOMM_SUCCESS; }
 asccomm_result asccomm_rtsq_wait_ub(ThreadEntity&, AsccommUbCompletion&) { return ASCCOMM_SUCCESS; }
 
 asccomm_result asccomm_rtsq_rdma_db_send(ThreadEntity&, uint64_t, uint64_t) { return ASCCOMM_SUCCESS; }

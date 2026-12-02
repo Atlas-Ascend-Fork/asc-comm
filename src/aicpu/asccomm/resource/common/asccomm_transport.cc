@@ -10,6 +10,7 @@
 #include "../../diagnostics/profiling_session.h"
 
 #include <algorithm>
+#include <chrono>
 #include <limits>
 #include <unordered_map>
 #include <memory>
@@ -62,6 +63,18 @@ void FlowError(UbFlow& flow, const char* reason)
 {
     flow.budget.failed = true;
     Asc::throw_exception<Asc::InternalException>(reason);
+}
+AsccommUbCompletionTag NoteUbDoorbell(UbFlow& flow, uint16_t pi)
+{
+    flow.doorbellPi = pi;
+    flow.doorbellSeen = true;
+    auto& c = flow.writer->completion;
+    if (c.generation == UINT64_MAX) {
+        FlowError(flow, "UB completion generation exhausted");
+    }
+    ++c.generation;
+    c.done = c.failed = c.submitted = false;
+    return {&c, c.generation};
 }
 std::shared_ptr<UbFlow> GetUbFlow(ChannelEntity& channel)
 {
@@ -1553,6 +1566,7 @@ struct TransportWorkspace {
     };
     std::vector<Binding> bindings;
     std::vector<Lease> leases;
+    bool fitsJettyDepth = true;
     bool publishing = false;
     std::vector<Registration> registrations;
     struct ResolvedProtection {
@@ -1626,6 +1640,7 @@ bool CompileTransport(Entry& entry)
         // Only UbBegin events consume bindings; each is overwritten before publication.
         work.bindings.resize(entry.events.size());
         work.leases.clear();
+        work.fitsJettyDepth = true;
         // Registration groups own the normal path. Keep only a bounded optional
         // exact-query fallback cache; saturation still resolves native protection.
         work.protection.resize(32);
@@ -1703,7 +1718,13 @@ bool CompileTransport(Entry& entry)
                         work.leases.push_back({flow, 0, false});
                         it = work.leases.end() - 1;
                     }
-                    it->count += e.length / 64;
+                    constexpr uint32_t WQEBB_BYTES = 64;
+                    const auto blocks = e.length / WQEBB_BYTES;
+                    if (!blocks || e.length % WQEBB_BYTES || blocks > UINT32_MAX - it->count) {
+                        return false;
+                    }
+                    it->count += blocks;
+                    work.fitsJettyDepth &= it->count <= flow->budget.depth;
                 }
             }
             if (e.kind == Kind::UbWqe &&
@@ -1834,29 +1855,107 @@ void BeginTransportReplay(Entry& entry)
         } // generation tags invalidate all tokens on every hit without clearing the table
     }
 }
-// Called only after all preflight checks. Reserving a whole connection is optional:
-// a long/near-full queue retains the native per-WQE checkpoint path.
+namespace {
+using AdmissionClock = std::chrono::steady_clock;
+
+// Only the latest matching, retired publication from every writer proves that
+// the entire PI window is reusable. Foreign PI advances require shared CI.
+asccomm_result WaitForReplaySpace(UbFlow& flow, uint32_t count, AdmissionClock::time_point deadline)
+{
+    CHK_RET(asccomm_launch_registered_threads());
+    for (const auto& writer : flow.writers) {
+        CHK_RET(asccomm_rtsq_launch(*writer->thread));
+    }
+    bool checkpointSubmitted = false;
+    do {
+        const auto pi = LoadUbPi(*flow.queue);
+        if (!flow.budget.Refresh(pi, LoadUbCi(*flow.queue))) {
+            return ASCCOMM_E_INTERNAL;
+        }
+        if (flow.budget.HasSpace(count)) {
+            return ASCCOMM_SUCCESS;
+        }
+        bool retired = !flow.writers.empty();
+        for (const auto& writer : flow.writers) {
+            const auto& completion = writer->completion;
+            if (completion.failed) {
+                return ASCCOMM_E_INTERNAL;
+            }
+            if (completion.submitted && !completion.done) {
+                CHK_RET(asccomm_rtsq_poll_ub(*writer->thread));
+            }
+            // A bound writer may never have issued a doorbell.
+            if (flow.budget.needsCompletion && !completion.generation) {
+                continue;
+            }
+            retired &= completion.generation && completion.submitted && completion.done;
+        }
+        if (!retired || LoadUbPi(*flow.queue) != pi) {
+            continue;
+        }
+        // After an ambiguous import, an old doorbell at the same 16-bit PI is not proof.
+        // Drain previous writers first, then track a fresh checkpoint on this Jetty.
+        if (flow.budget.needsCompletion && (!checkpointSubmitted || flow.doorbellPi != pi)) {
+            const auto& dev = flow.channel->devInfo;
+            const Asc::UbJettyLiteId jetty(dev.dieId, dev.funcId, flow.jetty);
+            CHK_RET(asccomm_rtsq_ub_checkpoint(*flow.writer->thread, jetty, pi, NoteUbDoorbell(flow, pi)));
+            checkpointSubmitted = true;
+            continue;
+        }
+        if (flow.doorbellSeen && flow.doorbellPi == pi) {
+            flow.budget.Completed(pi);
+            StoreUbCi(*flow.queue, pi);
+            return ASCCOMM_SUCCESS;
+        }
+    } while (AdmissionClock::now() < deadline);
+    ASCCOMM_ERROR(
+        "Replay admission timed out: jetty[%u] depth[%u] used[%u] need[%u]", flow.jetty, flow.budget.depth,
+        flow.budget.used, count);
+    return ASCCOMM_E_TIMEOUT;
+}
+} // namespace
+
 void BeginTransportPublication()
 {
     if (!liveWorkspace) {
         return;
     }
-    liveWorkspace->publishing = true;
-    for (auto& lease : liveWorkspace->leases) {
-        auto& f = *lease.flow;
-        lease.reserved = false;
-        const auto pi = LoadUbPi(*f.queue);
-        if (!f.budget.Refresh(pi, LoadUbCi(*f.queue))) {
-            FlowError(f, "invalid shared replay PI/CI");
+    AdmissionClock::time_point deadline{};
+    auto& leases = liveWorkspace->leases;
+    for (size_t i = 0; i < leases.size();) {
+        auto& lease = leases[i];
+        auto& flow = *lease.flow;
+        const auto pi = LoadUbPi(*flow.queue);
+        const bool valid = flow.budget.Refresh(pi, LoadUbCi(*flow.queue));
+        lease.reserved = valid && flow.budget.Reserve(pi, lease.count);
+        if (valid && (lease.reserved || !liveWorkspace->fitsJettyDepth)) {
+            ++i;
+            continue;
         }
-        if (f.budget.HasSpace(lease.count)) {
-            if (!f.budget.Reserve(pi, lease.count)) {
-                FlowError(f, "replay connection reservation failed");
-            }
-            lease.reserved = true;
-        }
-    }
 
+        // Nothing from this entry has been published. Retain imported CI and
+        // undo only the local reservation made in this pass.
+        for (size_t j = 0; j < i; ++j) {
+            auto& prior = leases[j];
+            if (prior.reserved) {
+                prior.flow->budget.CancelReservation(prior.count);
+                prior.reserved = false;
+            }
+        }
+        if (!valid) {
+            FlowError(flow, "invalid shared replay PI/CI");
+        }
+        if (deadline == AdmissionClock::time_point{}) {
+            deadline = AdmissionClock::now() + std::chrono::seconds(asccomm_get_bounded_sq_full_timeout());
+        }
+        const auto ret =
+            AdmissionClock::now() >= deadline ? ASCCOMM_E_TIMEOUT : WaitForReplaySpace(flow, lease.count, deadline);
+        if (!Succeeded(ret)) {
+            Asc::throw_exception<Asc::InternalException>("UB replay admission failed before publication");
+        }
+        i = 0;
+    }
+    liveWorkspace->publishing = true;
     if (liveEntry && liveEntry->direct) {
         for (auto& state : liveWorkspace->ub) {
             if (!state.identity || !state.connection || &state != &liveWorkspace->ub[state.ownerIndex]) {
@@ -2793,15 +2892,7 @@ extern "C" __attribute__((visibility("default"))) uint64_t asccomm_ub_domain_exc
 AsccommUbCompletionTag asccomm_ub_note_db(const ChannelEntity& channel, uint16_t pi)
 {
     if (ubDomainId && currentUbFlow && currentUbFlow->queue == &channel.sqContextAddr[0].contextInfo.ubJfs) {
-        currentUbFlow->doorbellPi = pi;
-        currentUbFlow->doorbellSeen = true;
-        auto& c = currentUbFlow->writer->completion;
-        if (c.generation == UINT64_MAX) {
-            FlowError(*currentUbFlow, "UB completion generation exhausted");
-        }
-        ++c.generation;
-        c.done = c.failed = c.submitted = false;
-        return {&c, c.generation};
+        return NoteUbDoorbell(*currentUbFlow, pi);
     }
     return {};
 }

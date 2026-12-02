@@ -23,6 +23,7 @@ bool asccomm_is_batch_launch_mode();
 uint32_t asccomm_get_notify_wait_timeout();
 void asccomm_set_notify_wait_timeout(uint32_t timeout);
 uint32_t asccomm_get_sq_full_timeout();
+uint32_t asccomm_get_bounded_sq_full_timeout();
 void asccomm_set_sq_full_timeout(uint32_t timeout);
 void asccomm_set_batch_launch_mode(bool batchMode);
 asccomm_result asccomm_set_batch_launch_mode_with_tag(const char* batchTag, bool batchMode);

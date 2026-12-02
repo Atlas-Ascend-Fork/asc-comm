@@ -656,6 +656,16 @@ asccomm_result asccomm_rtsq_try_launch(ThreadEntity& thread)
     return launch_thread_sqes(thread, __func__, &localDevId);
 }
 
+asccomm_result asccomm_rtsq_poll_ub(ThreadEntity& thread)
+{
+    auto* ledger = find_ub_ledger(thread);
+    if (!ledger) {
+        return ASCCOMM_E_INTERNAL;
+    }
+    auto& q = thread.sqContextAddr->contextInfo.rtsqContext;
+    return query_sq_value(ledger->device, q, DRV_SQCQ_PROP_SQ_HEAD, q.sqHead);
+}
+
 asccomm_result asccomm_rtsq_wait_ub(ThreadEntity& thread, AsccommUbCompletion& completion)
 {
     if (!completion.generation || completion.done) {
@@ -1472,8 +1482,8 @@ Result ReplayRtsq(Entry& entry)
         try {
             AscProf::PublicationScope deferredProfiling(static_cast<uint32_t>(entry.replay.instructions.size()));
             adapter.started = true;
-            directEntry = &entry;
             BeginTransportPublication();
+            directEntry = &entry;
             for (const auto& segment : entry.segments) {
                 if (segment.kind == Kind::UbBegin && segment.count > 1) {
                     const auto last = segment.first + segment.count - 1;

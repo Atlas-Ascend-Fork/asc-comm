@@ -284,6 +284,82 @@ TEST_F(BinaryPipeline, NativeFlowControlRejectsOversizedBinaryCapture)
     EXPECT_EQ(headQueries, 0U);
     EXPECT_EQ(cq.contextInfo.ubJfs.sqHead, 0U);
 }
+TEST_F(BinaryPipeline, FullJettyAdmitsReplayAfterPreviousDoorbellRetires)
+{
+    asccomm_ub_domain_exchange_v1(++testDomain);
+    asccomm_set_sq_full_timeout(1);
+    cq.contextInfo.ubJfs.sqDepth = 2; // the captured 256-byte write uses two 128-byte slices
+    Capture();
+    const auto previousPi = cq.contextInfo.ubJfs.sqHead;
+    hardwareHead = tail;
+    cq.fence = 0;
+    ASSERT_EQ(asccomm_batch_mode_start(nullptr), 0);
+    AsccommReplayInfoV1 info{};
+    ASSERT_EQ(asccomm_binary_replay_v1(ASCCOMM_REPLAY_EXECUTE, &handle, &info, nullptr), 0);
+    EXPECT_EQ(info.reserved, ASCCOMM_BINARY_READY);
+    EXPECT_EQ(cq.contextInfo.ubJfs.sqTail, previousPi);
+    EXPECT_EQ(cq.contextInfo.ubJfs.sqHead, previousPi + 2);
+}
+
+TEST_F(BinaryPipeline, AmbiguousSharedCiRequiresFreshCheckpoint)
+{
+    asccomm_ub_domain_exchange_v1(++testDomain);
+    asccomm_set_sq_full_timeout(1);
+    auto& jetty = cq.contextInfo.ubJfs;
+    jetty.sqDepth = 2;
+    Capture();
+    const auto foreignPi = ++jetty.sqHead;
+    ASSERT_GT(foreignPi - jetty.sqTail, jetty.sqDepth);
+    autoComplete = true;
+    cq.fence = 0;
+    ASSERT_EQ(asccomm_batch_mode_start(nullptr), 0);
+    AsccommReplayInfoV1 info{};
+    ASSERT_EQ(asccomm_binary_replay_v1(ASCCOMM_REPLAY_EXECUTE, &handle, &info, nullptr), 0);
+    EXPECT_EQ(info.reserved, ASCCOMM_BINARY_READY);
+    EXPECT_EQ(jetty.sqTail, foreignPi);
+    EXPECT_EQ(jetty.sqHead, foreignPi + 2);
+}
+
+TEST_F(BinaryPipeline, UnretiredAdmissionCheckpointDoesNotReclaimOrPublishWqe)
+{
+    asccomm_ub_domain_exchange_v1(++testDomain);
+    asccomm_set_sq_full_timeout(1);
+    auto& jetty = cq.contextInfo.ubJfs;
+    jetty.sqDepth = 2;
+    Capture();
+    const auto foreignPi = ++jetty.sqHead;
+    const auto previousCi = jetty.sqTail;
+    const auto previousWq = wq;
+    const auto previousCalls = tailCalls;
+    hardwareHead = tail; // Retire the captured DB only; keep the fresh checkpoint pending.
+    cq.fence = 0;
+    ASSERT_EQ(asccomm_batch_mode_start(nullptr), 0);
+    AsccommReplayInfoV1 info{};
+    EXPECT_EQ(asccomm_binary_replay_v1(ASCCOMM_REPLAY_EXECUTE, &handle, &info, nullptr), ASCCOMM_E_TIMEOUT);
+    EXPECT_EQ(tailCalls, previousCalls + 1);
+    EXPECT_EQ(jetty.sqHead, foreignPi);
+    EXPECT_EQ(jetty.sqTail, previousCi);
+    EXPECT_EQ(wq, previousWq);
+}
+
+TEST_F(BinaryPipeline, AdmissionTimeoutDoesNotPublishAnyPartOfReplay)
+{
+    asccomm_ub_domain_exchange_v1(++testDomain);
+    asccomm_set_sq_full_timeout(1);
+    cq.contextInfo.ubJfs.sqDepth = 2;
+    Capture();
+    cq.fence = 0;
+    const auto priorCalls = tailCalls;
+    const auto priorPi = cq.contextInfo.ubJfs.sqHead;
+    const auto priorWq = wq;
+    ASSERT_EQ(asccomm_batch_mode_start(nullptr), 0);
+    AsccommReplayInfoV1 info{};
+    EXPECT_EQ(asccomm_binary_replay_v1(ASCCOMM_REPLAY_EXECUTE, &handle, &info, nullptr), ASCCOMM_E_TIMEOUT);
+    EXPECT_EQ(tailCalls, priorCalls);
+    EXPECT_EQ(cq.contextInfo.ubJfs.sqHead, priorPi);
+    EXPECT_EQ(wq, priorWq);
+}
+
 TEST_F(BinaryPipeline, DbCompletionDoesNotWaitForLaterSqes)
 {
     asccomm_ub_domain_exchange_v1(++testDomain);

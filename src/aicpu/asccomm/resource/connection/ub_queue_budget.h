@@ -24,6 +24,12 @@ struct UbQueueBudget {
         used = 0;
         initialized = true;
     }
+    // Undo only an unpublished reservation under the same domain ownership.
+    void CancelReservation(uint32_t count)
+    {
+        expectedPi = static_cast<uint16_t>(expectedPi - count);
+        used -= count;
+    }
     bool Reserve(uint16_t pi, uint32_t count)
     {
         if (!initialized || !Matches(pi) || !HasSpace(count)) {
