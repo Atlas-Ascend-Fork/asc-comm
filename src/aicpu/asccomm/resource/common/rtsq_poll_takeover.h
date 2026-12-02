@@ -11,6 +11,7 @@
 #ifndef ASCCOMM_RTSQ_POLL_TAKEOVER_H
 #define ASCCOMM_RTSQ_POLL_TAKEOVER_H
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <utility>
@@ -71,8 +72,12 @@ struct AscDbSendSlot {
     HcommJfsContext* jfs{nullptr};
 };
 
+// 单个 ThreadEntity/RTSQ 上允许挂接的 UB jetty 上限（同一通信域可连续切换多个 Channel）。
+constexpr uint32_t RTSQ_TAKEOVER_MAX_JETTIES = 64;
+
 // per-jetty CI 解释器，承载 dbSendSeq/dbDoneSeq/outOfOrderCis。每个 ChannelEntity ubJfs 一条表项
-//（key 为稳定的 HcommJfsContext*）；在 ensure() 中建好后只读：dbSendSeq 仅生产者写，其余仅消费者写。
+//（key 为稳定的 HcommJfsContext*）。表项地址在账本生命周期内保持稳定，提交线程与回调线程
+// 可无锁读取；运行期增量登记通过 count 的 release 发布，读者以 acquire 读取。
 struct AscJettyCiLedger {
     uint32_t dieId{0};
     uint32_t funcId{0};
@@ -81,6 +86,18 @@ struct AscJettyCiLedger {
     uint16_t dbSendSeq{0};                                    // 仅生产者：对应 hcomm UbConnLite::dbSendSeq_
     uint16_t dbDoneSeq{0};                                    // 仅消费者：对应 hcomm UbConnLite::dbDoneSeq_
     std::vector<std::pair<uint16_t, uint16_t>> outOfOrderCis; // 仅消费者：对应 hcomm outOfOrderCis_
+};
+
+// 固定容量 per-jetty 表：避免 vector 扩容搬移导致已发布指针失效。
+struct AscJettyCiLedgerTable {
+    std::array<AscJettyCiLedger, RTSQ_TAKEOVER_MAX_JETTIES> entries{};
+    std::atomic<uint32_t> count{0};
+
+    AscJettyCiLedger* begin() { return entries.data(); }
+    AscJettyCiLedger* end() { return entries.data() + count.load(std::memory_order_acquire); }
+    const AscJettyCiLedger* begin() const { return entries.data(); }
+    const AscJettyCiLedger* end() const { return entries.data() + count.load(std::memory_order_acquire); }
+    uint32_t size() const { return count.load(std::memory_order_acquire); }
 };
 
 struct RtsqTakeoverLedger {
@@ -116,8 +133,9 @@ struct RtsqTakeoverLedger {
     std::atomic<uint32_t> dbSendHead{0};
     std::atomic<uint32_t> dbSendTail{0};
 
-    // per-jetty CI 状态（dbSendSeq/dbDoneSeq/outOfOrderCis），ensure() 建好后只读，每个 ChannelEntity ubJfs 一条。
-    std::vector<AscJettyCiLedger> jettyLedgers;
+    // per-jetty CI 状态（dbSendSeq/dbDoneSeq/outOfOrderCis），每个 ChannelEntity ubJfs 一条；
+    // 表项地址稳定，增量登记后只读。
+    AscJettyCiLedgerTable jettyLedgers;
 
     std::atomic<int32_t> errorState{0};
 

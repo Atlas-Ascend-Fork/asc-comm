@@ -54,6 +54,15 @@ thread_local Asc::RtsqPollSymbolState g_callbackSymbolState = Asc::RtsqPollSymbo
 thread_local HcommRegisterCallbackFunc g_registerCallback = nullptr;
 thread_local HcommUnregisterCallbackFunc g_unregisterCallback = nullptr;
 
+// 回退开关（方案 6.6）：ASCCOMM_RTSQ_TAKEOVER_DISABLE=1 时 ensure() 固定返回 LEGACY，
+// 走旧 u16 判据路径，便于灰度异常时快速止损。每次调用重新读取，使运行期设置即时生效
+//（也便于单测在同一进程内切换开关）；AICPU 侧 getenv 不继承 host env，常态读不到=启用。
+bool takeover_disabled_by_env()
+{
+    const char* env = getenv("ASCCOMM_RTSQ_TAKEOVER_DISABLE");
+    return env != nullptr && env[0] == '1';
+}
+
 std::mutex g_ledgerMutex;
 // 进程级账本表：key 为共享 HcommThreadEntity 地址；可同时接管多个线程/RTSQ，查不到的 handle 直接忽略。
 std::unordered_map<uint64_t, std::unique_ptr<RtsqTakeoverLedger>> g_ledgers;
@@ -224,6 +233,35 @@ AscJettyCiLedger* find_jetty_ledger(RtsqTakeoverLedger& ledger, const HcommJfsCo
     return nullptr;
 }
 
+// 按 jfs 指针增量登记 per-jetty 解释器：已登记的 jetty（含旧 Channel 留下的在途记录）原样保留，
+// 仅缺失时追加。调用方必须保证追加发生在账本发布（入 g_ledgers）之前，或在锁保护下进行，
+// 使提交线程与回调线程在发布后仍可无锁读取。
+bool register_jetty_ledgers_locked(RtsqTakeoverLedger& ledger, ChannelEntity& channel)
+{
+    for (uint32_t index = 0; index < channel.sqNum; ++index) {
+        if (channel.sqContextAddr[index].type != HCOMM_SQ_CONTEXT_TYPE_UB_JFS) {
+            continue;
+        }
+        auto* jfs = &channel.sqContextAddr[index].contextInfo.ubJfs;
+        if (find_jetty_ledger(ledger, jfs) != nullptr) {
+            continue; // 已登记：保留 dbDoneSeq / outOfOrderCis
+        }
+        AscJettyCiLedger jetty{};
+        jetty.dieId = channel.devInfo.dieId;
+        jetty.funcId = channel.devInfo.funcId;
+        jetty.jfs = jfs;
+        jetty.jettyId = jfs->jfsID;
+        const uint32_t slot = ledger.jettyLedgers.count.load(std::memory_order_acquire);
+        if (slot >= Asc::RTSQ_TAKEOVER_MAX_JETTIES) {
+            // 达到上限：保留已登记表项，拒绝本次增量，调用方按“jetty 未登记”报错。
+            return false;
+        }
+        ledger.jettyLedgers.entries[slot] = std::move(jetty);
+        ledger.jettyLedgers.count.store(slot + 1U, std::memory_order_release);
+    }
+    return true;
+}
+
 // 对齐 hcomm UbConnLite::UpdateCi 语义：按 seqIdx 连续推进、乱序缓存、缺口补齐后统一排空；
 // CI 仅由 advance_entity_ci_forward 前向更新，不越过 PI。
 void apply_completed_ci(RtsqTakeoverLedger& ledger, const AscDbSendSlot& slot)
@@ -363,13 +401,50 @@ void refresh_rtsq_head(RtsqTakeoverLedger& ledger)
     sync_sq_head_mirror(ledger, candidate);
 }
 
-// 扫描硬件在途区间 [head, tail) 是否存在未消费的 UBDMA 门铃 SQE。门铃 SQE 携带 jetty PI，
-// 其 CI 更新需由完成解释器接管；非门铃 SQE（等待栅格、SDMA 拷贝）不推进 CI，可安全退休。
-// 发射路径始终预留至少一个空槽，故 head == tail 只表示硬件队列空。
-bool inflight_range_has_pending_doorbell(uint64_t sqBaseAddr, uint32_t sqDepth, uint32_t hwHead, uint32_t hwTail)
+// 以硬件寄存器为准校正 head 镜像：先读 DRV_SQCQ_PROP_SQ_HEAD，仅当镜像确实落后时才前移。
+// 不能用 rtsq->sqHead 判断是否落后——它本身是待校正的软件镜像，可能长期停在旧值。
+void sync_stale_rtsq_head(RtsqTakeoverLedger& ledger)
 {
-    if (hwHead >= sqDepth || hwTail >= sqDepth || hwHead == hwTail) {
-        return false;
+    if (ledger.rtsq == nullptr || ledger.sqDepth == 0) {
+        return;
+    }
+    uint32_t hwHead = 0;
+    if (query_sq_register(ledger.localDevId, ledger.sqId, DRV_SQCQ_PROP_SQ_HEAD, hwHead) != ASCCOMM_SUCCESS) {
+        return;
+    }
+    if (hwHead >= ledger.sqDepth) {
+        return;
+    }
+    const uint32_t currentSlot = ledger.rtsqHeadSeq.load(std::memory_order_acquire) % ledger.sqDepth;
+    if (currentSlot == hwHead) {
+        return;
+    }
+    const uint32_t step = (hwHead + ledger.sqDepth - currentSlot) % ledger.sqDepth;
+    if (step == 0) {
+        return;
+    }
+    const uint32_t current = ledger.rtsqHeadSeq.load(std::memory_order_acquire);
+    sync_sq_head_mirror(ledger, Asc::WrapAdd(current, step, ledger.wrapMax));
+}
+
+// 门禁分类结果：owned 为已登记账本记录覆盖的门铃（其回调会按序消费），unknown 为无人负责的门铃。
+struct InflightDoorbellClass {
+    uint32_t owned{0};
+    uint32_t unknown{0};
+};
+
+// 扫描硬件在途区间 [hwHead, hwTail) 内的 UBDMA doorbell SQE，并按绝对环槽位判断归属：
+//   - 能在已登记账本的 dbSendSlots 中匹配到：本引擎自有在途，回调会按序消费，允许接管；
+//   - 匹配不到：注册前由旧路径或他方引擎提交，无人推进其 CI，不能接管；
+//   - 非门铃 SQE（等待栅格、SDMA 拷贝）不推进 CI，可安全退休，不计入。
+// 发射路径始终预留至少一个空槽，故 head == tail 只表示硬件队列空。
+InflightDoorbellClass classify_inflight_doorbells(
+    const std::vector<RtsqTakeoverLedger*>& ledgers, uint64_t sqBaseAddr, uint32_t sqDepth, uint32_t hwHead,
+    uint32_t hwTail)
+{
+    InflightDoorbellClass result;
+    if (sqBaseAddr == 0 || sqDepth == 0 || hwHead >= sqDepth || hwTail >= sqDepth || hwHead == hwTail) {
+        return result;
     }
     const uint32_t count = hwTail > hwHead ? hwTail - hwHead : sqDepth - (hwHead - hwTail);
     for (uint32_t step = 0; step < count; ++step) {
@@ -377,12 +452,35 @@ bool inflight_range_has_pending_doorbell(uint64_t sqBaseAddr, uint32_t sqDepth, 
         const uint64_t sqeAddr = sqBaseAddr + static_cast<uint64_t>(slot) * HCOMM_RESOURCE_RTSQ_SQE_SIZE;
         const auto* sqe =
             reinterpret_cast<const volatile Asc::Rt91095StarsUbdmaDBmodeSqe*>(static_cast<uintptr_t>(sqeAddr));
-        if (sqe->header.type == static_cast<uint8_t>(Asc::Rt91095StarsSqeType::RT_91095_SQE_TYPE_UBDMA) &&
-            sqe->mode == Asc::Rt91095UbDmaSqeMode::RT_91095_SQE_DOORBELL_MODE) {
-            return true;
+        if (sqe->header.type != static_cast<uint8_t>(Asc::Rt91095StarsSqeType::RT_91095_SQE_TYPE_UBDMA) ||
+            sqe->mode != Asc::Rt91095UbDmaSqeMode::RT_91095_SQE_DOORBELL_MODE) {
+            continue;
+        }
+        bool owned = false;
+        for (const RtsqTakeoverLedger* ledger : ledgers) {
+            if (ledger == nullptr || ledger->dbSendDepth == 0) {
+                continue;
+            }
+            const uint32_t head = ledger->dbSendHead.load(std::memory_order_acquire);
+            const uint32_t tail = ledger->dbSendTail.load(std::memory_order_acquire);
+            for (uint32_t index = head; index != tail;
+                 index = (index + 1U == ledger->dbSendDepth) ? 0U : (index + 1U)) {
+                if (ledger->dbSendSlots[index].wrapSlotIdx == slot) {
+                    owned = true;
+                    break;
+                }
+            }
+            if (owned) {
+                break;
+            }
+        }
+        if (owned) {
+            ++result.owned;
+        } else {
+            ++result.unknown;
         }
     }
-    return false;
+    return result;
 }
 
 } // namespace
@@ -459,7 +557,10 @@ void asccomm_rtsq_takeover_reset_for_test()
 
 Asc::RtsqTakeoverMode asccomm_rtsq_takeover_ensure(ThreadEntity& thread, ChannelEntity& channel)
 {
-    return RtsqTakeoverMode::LEGACY;
+    if (takeover_disabled_by_env()) {
+        // 显式回退开关：保持旧行为，不注册回调、不建账本。
+        return RtsqTakeoverMode::LEGACY;
+    }
     resolve_callback_symbols();
     if (g_callbackSymbolState != Asc::RtsqPollSymbolState::AVAILABLE) {
         return RtsqTakeoverMode::LEGACY;
@@ -481,32 +582,49 @@ Asc::RtsqTakeoverMode asccomm_rtsq_takeover_ensure(ThreadEntity& thread, Channel
     }
     const uint64_t threadHandle = HandleOf(thread);
     // 快路径：账本跨多次 preflight 复用，避免丢失 headBaseSeq/firstHcommHead 锚点和待消费门铃记录；
-    // 仅当 (channel, sq) 变化或已置毒时才重建。
+    // 账本身份只取 (ThreadHandle, sqId)：同一 ThreadEntity/RTSQ 上切换 Channel 时复用账本，
+    // 旧 Channel 的在途门铃记录与 per-jetty 状态全部保留。
     std::unique_ptr<RtsqTakeoverLedger> stale;
     {
         bool staleRegistered = false;
-        std::lock_guard<std::mutex> lock(g_ledgerMutex);
-        auto it = g_ledgers.find(threadHandle);
-        if (it != g_ledgers.end()) {
-            RtsqTakeoverLedger* existing = it->second.get();
-            if (existing->channel == &channel && existing->sqId == rtsq.sqId) {
-                return (existing->errorState.load(std::memory_order_acquire) != 0) ? RtsqTakeoverMode::NOT_RESOLVED :
-                                                                                     RtsqTakeoverMode::ACTIVE;
-            }
-            // entity 地址被复用到另一条 RTSQ：摘除旧账本，但保留注册标记以便先等回调屏障。
-            stale = detach_ledger_locked(threadHandle, staleRegistered);
-            if (!staleRegistered) {
-                // 无存活注册，无需等待屏障。
-                stale.reset();
+        RtsqTakeoverLedger* existing = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(g_ledgerMutex);
+            auto it = g_ledgers.find(threadHandle);
+            if (it != g_ledgers.end()) {
+                existing = it->second.get();
+                if (existing->sqId == rtsq.sqId) {
+                    // 同一 RTSQ 换 Channel：只增量登记新 jetty，不重建账本。
+                    if (!register_jetty_ledgers_locked(*existing, channel)) {
+                        ASCCOMM_ERROR(
+                            "[RTSQ_TAKEOVER] jetty ledger table full; refuse incremental register, sq[%u].",
+                            existing->sqId);
+                        return RtsqTakeoverMode::NOT_RESOLVED;
+                    }
+                } else {
+                    // entity 地址被复用到另一条 RTSQ：摘除旧账本，但保留注册标记以便先等回调屏障。
+                    stale = detach_ledger_locked(threadHandle, staleRegistered);
+                    existing = nullptr;
+                }
             }
         }
-    }
-    if (stale != nullptr) {
-        // 插入新账本前必须先注销旧注册，否则旧 RTSQ 还在途中的回调可能给新域做锚定。
-        if (g_unregisterCallback != nullptr) {
-            (void)g_unregisterCallback(threadHandle); // 回调屏障
+        if (existing != nullptr) {
+            // 镜像落后于硬件 head 时先校正一次，避免用失配数据做后续流控判断（HAL 查询放在表锁外）。
+            sync_stale_rtsq_head(*existing);
+            return (existing->errorState.load(std::memory_order_acquire) != 0) ? RtsqTakeoverMode::NOT_RESOLVED :
+                                                                                 RtsqTakeoverMode::ACTIVE;
         }
-        stale.reset();
+        if (!staleRegistered) {
+            // 无存活注册，无需等待屏障。
+            stale.reset();
+        }
+        if (stale != nullptr) {
+            // 插入新账本前必须先注销旧注册，否则旧 RTSQ 还在途中的回调可能给新域做锚定。
+            if (g_unregisterCallback != nullptr) {
+                (void)g_unregisterCallback(threadHandle); // 回调屏障
+            }
+            stale.reset();
+        }
     }
     if (is_poisoned(localDevId, rtsq.sqId)) {
         ASCCOMM_ERROR(
@@ -518,7 +636,9 @@ Asc::RtsqTakeoverMode asccomm_rtsq_takeover_ensure(ThreadEntity& thread, Channel
     // ThreadEntity 共享同一硬件 SQ）。直接查 head/tail 寄存器判断在途区间 [hwHead, hwTail)：
     //   - 区间为空：此前消费已在旧解释器下退休，可以注册；
     //   - 在途为非门铃 SQE：不推进 entity CI，可安全退休，仍算静默；
-    //   - 在途为 UBDMA 门铃 SQE：PI 无人接管，注册会卡死 entity CI，拒绝。
+    //   - 在途门铃已登记在共享该硬件 SQ 的某本账本中：本引擎自有在途，允许注册并由回调消费；
+    //   - 在途门铃未登记：注册前由旧路径提交，PI 无人接管，注册会卡死 entity CI，
+    //     有界等待硬件 head 前进，超时后置毒并拒绝。
     uint32_t hwHead = rtsq.sqHead;
     uint32_t hwTail = rtsq.sqTail;
     if (query_sq_register(localDevId, rtsq.sqId, DRV_SQCQ_PROP_SQ_HEAD, hwHead) != ASCCOMM_SUCCESS ||
@@ -527,12 +647,55 @@ Asc::RtsqTakeoverMode asccomm_rtsq_takeover_ensure(ThreadEntity& thread, Channel
         mark_poisoned(localDevId, rtsq.sqId);
         return RtsqTakeoverMode::NOT_RESOLVED;
     }
-    if (inflight_range_has_pending_doorbell(rtsq.sqBaseAddr, rtsq.sqDepth, hwHead, hwTail)) {
+    // 门禁按归属分类：共享同一硬件 SQ 的各 ThreadEntity 账本都参与匹配，避免把本引擎上一 Channel
+    // 的合法在途门铃误判为未知在途；仅对匹配不到记录的门铃有界等待硬件 head 前进。
+    std::vector<RtsqTakeoverLedger*> siblingLedgers;
+    {
+        std::lock_guard<std::mutex> lock(g_ledgerMutex);
+        for (const auto& entry : g_ledgers) {
+            if (entry.second != nullptr && entry.second->sqBaseAddr == rtsq.sqBaseAddr) {
+                siblingLedgers.push_back(entry.second.get());
+            }
+        }
+    }
+    InflightDoorbellClass doorbells =
+        classify_inflight_doorbells(siblingLedgers, rtsq.sqBaseAddr, rtsq.sqDepth, hwHead, hwTail);
+    if (doorbells.unknown > 0) {
         ASCCOMM_WARNING(
-            "[RTSQ_TAKEOVER] RTSQ not settled: in-flight doorbell SQE present, hwHead[%u] hwTail[%u] depth[%u] "
-            "pending[%u] mirrorHead[%u] mirrorTail[%u].",
-            hwHead, hwTail, rtsq.sqDepth, rtsq.pendingSqeCnt, rtsq.sqHead, rtsq.sqTail);
-        return RtsqTakeoverMode::NOT_RESOLVED;
+            "[RTSQ_TAKEOVER] RTSQ not settled: unknown in-flight doorbell SQE present, hwHead[%u] hwTail[%u] "
+            "depth[%u] owned[%u] unknown[%u] pending[%u] mirrorHead[%u] mirrorTail[%u].",
+            hwHead, hwTail, rtsq.sqDepth, doorbells.owned, doorbells.unknown, rtsq.pendingSqeCnt, rtsq.sqHead,
+            rtsq.sqTail);
+    }
+    const auto settleStart = std::chrono::steady_clock::now();
+    // 未知在途门铃的有界等待复用 SQ 满超时口径：timeout==0 与 asccomm_get_sq_full_timeout() 语义一致，
+    // 表示无限等待；否则按秒计。默认 1856s 对门禁过长，这里再施加 1s 上限，避免长时间占住提交线程。
+    const uint32_t sqFullTimeout = asccomm_get_sq_full_timeout();
+    const uint32_t settleTimeoutMs = (sqFullTimeout == 0) ? 0U : std::min(sqFullTimeout, 1U) * 1000U;
+    while (doorbells.unknown > 0) {
+        if (is_poisoned(localDevId, rtsq.sqId)) {
+            return RtsqTakeoverMode::NOT_RESOLVED;
+        }
+        if (query_sq_register(localDevId, rtsq.sqId, DRV_SQCQ_PROP_SQ_HEAD, hwHead) != ASCCOMM_SUCCESS ||
+            query_sq_register(localDevId, rtsq.sqId, DRV_SQCQ_PROP_SQ_TAIL, hwTail) != ASCCOMM_SUCCESS) {
+            mark_poisoned(localDevId, rtsq.sqId);
+            return RtsqTakeoverMode::NOT_RESOLVED;
+        }
+        doorbells = classify_inflight_doorbells(siblingLedgers, rtsq.sqBaseAddr, rtsq.sqDepth, hwHead, hwTail);
+        if (doorbells.unknown == 0) {
+            break;
+        }
+        if (settleTimeoutMs != 0 &&
+            std::chrono::steady_clock::now() - settleStart >= std::chrono::milliseconds(settleTimeoutMs)) {
+            mark_poisoned(localDevId, rtsq.sqId);
+            ASCCOMM_ERROR(
+                "[RTSQ_TAKEOVER] RTSQ not settled after bounded wait; unknown in-flight doorbell SQE present, "
+                "hwHead[%u] hwTail[%u] depth[%u] owned[%u] unknown[%u].",
+                hwHead, hwTail, rtsq.sqDepth, doorbells.owned, doorbells.unknown);
+            return RtsqTakeoverMode::NOT_RESOLVED;
+        }
+        (void)asccomm_try_launch_registered_threads();
+        std::this_thread::yield();
     }
 
     // 竞态保护：daemon 轮询可能在上面的门禁和下面建账本之间就把这条队列 poison 了。
@@ -551,7 +714,13 @@ Asc::RtsqTakeoverMode asccomm_rtsq_takeover_ensure(ThreadEntity& thread, Channel
         auto it = g_ledgers.find(threadHandle);
         if (it != g_ledgers.end()) {
             RtsqTakeoverLedger* existing = it->second.get();
-            if (existing->channel == &channel && existing->sqId == rtsq.sqId) {
+            if (existing->sqId == rtsq.sqId) {
+                if (!register_jetty_ledgers_locked(*existing, channel)) {
+                    ASCCOMM_ERROR(
+                        "[RTSQ_TAKEOVER] jetty ledger table full; refuse incremental register, sq[%u].",
+                        existing->sqId);
+                    return RtsqTakeoverMode::NOT_RESOLVED;
+                }
                 return (existing->errorState.load(std::memory_order_acquire) != 0) ? RtsqTakeoverMode::NOT_RESOLVED :
                                                                                      RtsqTakeoverMode::ACTIVE;
             }
@@ -581,7 +750,8 @@ Asc::RtsqTakeoverMode asccomm_rtsq_takeover_ensure(ThreadEntity& thread, Channel
         ledger->headDomainReady.store(false, std::memory_order_release);
         ledger->ascHeadCursor.store(hwTail, std::memory_order_release);
         ledger->phaseSubmittedSeq.store(hwTail, std::memory_order_release);
-        // 以注册时共享 tail 为序列锚点；若硬件还有非门铃在途，按前向距离回推实际 head。
+        // 以注册时共享 tail 为序列锚点；若硬件还有在途 SQE，按前向距离回推实际 head。
+        // 展开序列必须与 hwHead 的槽位一致：hwTail 是锚点，hwHead 落后若干步即按同一步数回推。
         uint32_t initialHeadSeq = hwTail;
         if (hwHead != hwTail) {
             const uint32_t inflight = (hwTail + rtsq.sqDepth - hwHead) % rtsq.sqDepth;
@@ -593,19 +763,11 @@ Asc::RtsqTakeoverMode asccomm_rtsq_takeover_ensure(ThreadEntity& thread, Channel
         ledger->dbSendSlots.assign(ledger->dbSendDepth, AscDbSendSlot{});
         ledger->dbSendHead.store(0, std::memory_order_release);
         ledger->dbSendTail.store(0, std::memory_order_release);
-        // Register() 前建好 per-jetty 序列表（key 为稳定的 ChannelEntity ubJfs 指针），之后只读，
-        // 提交与回调查表无需加锁。
-        ledger->jettyLedgers.clear();
-        for (uint32_t index = 0; index < channel.sqNum; ++index) {
-            if (channel.sqContextAddr[index].type != HCOMM_SQ_CONTEXT_TYPE_UB_JFS) {
-                continue;
-            }
-            AscJettyCiLedger jetty{};
-            jetty.dieId = channel.devInfo.dieId;
-            jetty.funcId = channel.devInfo.funcId;
-            jetty.jfs = &channel.sqContextAddr[index].contextInfo.ubJfs;
-            jetty.jettyId = jetty.jfs->jfsID;
-            ledger->jettyLedgers.push_back(std::move(jetty));
+        // Register() 前按 jfs 增量登记 per-jetty 序列表（key 为稳定的 ChannelEntity ubJfs 指针），
+        // 必须在账本入 g_ledgers 之前完成；入表后提交与回调只读访问，无需加锁。
+        if (!register_jetty_ledgers_locked(*ledger, channel)) {
+            ASCCOMM_ERROR("[RTSQ_TAKEOVER] jetty ledger table full; refuse register, sq[%u].", ledger->sqId);
+            return RtsqTakeoverMode::NOT_RESOLVED;
         }
         ledger->errorState.store(0, std::memory_order_release);
         ledger->generation = ++g_generation;
@@ -639,9 +801,10 @@ Asc::RtsqTakeoverMode asccomm_rtsq_takeover_ensure(ThreadEntity& thread, Channel
     }
     ASCCOMM_INFO(
         "[RTSQ_TAKEOVER] context registered, dev[%u] stream[%u] sq[%u] depth[%u] base[0x%llx] anchor[%u] "
-        "handle[0x%llx].",
+        "headSeq[%u] hwHead[%u] jettyNum[%u] handle[0x%llx].",
         thread.devInfo.devPhyId, rtsq.streamId, rtsq.sqId, rtsq.sqDepth,
-        static_cast<unsigned long long>(rtsq.sqBaseAddr), hwTail, static_cast<unsigned long long>(threadHandle));
+        static_cast<unsigned long long>(rtsq.sqBaseAddr), hwTail, inserted->rtsqHeadSeq.load(std::memory_order_acquire),
+        hwHead, static_cast<uint32_t>(inserted->jettyLedgers.size()), static_cast<unsigned long long>(threadHandle));
     return RtsqTakeoverMode::ACTIVE;
 }
 
