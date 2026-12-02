@@ -63,6 +63,26 @@ TEST_F(AsccommPrimitivesTest, LocalCopySplitsFourGiBIntoNonZeroSdmaTasks)
     EXPECT_EQ(g_runtimeStubState.copyCalls[1].src, reinterpret_cast<uint64_t>(&value) + fourGiB - 1U);
 }
 
+TEST_F(AsccommPrimitivesTest, LocalCopyRejectsOverflowLenWithoutSubmit)
+{
+    uint64_t buffer = 0;
+    const auto handle = ThreadHandleOf(thread_);
+    EXPECT_EQ(
+        asccomm_local_copy_on_thread(handle, &buffer, &buffer, std::numeric_limits<uint64_t>::max()), ASCCOMM_E_PARA);
+    EXPECT_EQ(
+        asccomm_local_copy_on_thread(handle, &buffer, &buffer, std::numeric_limits<uint64_t>::max() - 1),
+        ASCCOMM_E_PARA);
+    EXPECT_TRUE(g_runtimeStubState.copyCalls.empty());
+}
+
+TEST_F(AsccommPrimitivesTest, LocalCopyZeroLenGeneratesNoTask)
+{
+    uint64_t buffer = 0;
+    const auto handle = ThreadHandleOf(thread_);
+    EXPECT_EQ(asccomm_local_copy_on_thread(handle, &buffer, &buffer, 0), ASCCOMM_SUCCESS);
+    EXPECT_TRUE(g_runtimeStubState.copyCalls.empty());
+}
+
 TEST_F(AsccommPrimitivesTest, LocalReduceSplitsFourGiBAlignedToDataType)
 {
     int value = 0;

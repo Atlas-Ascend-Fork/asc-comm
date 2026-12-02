@@ -214,6 +214,16 @@ int32_t asccomm_local_copy_on_thread(ThreadHandle thread, void* dst, const void*
         CHK_PTR_NULL(src);
         ThreadEntity* threadEntity = nullptr;
         CHK_RET(get_thread_entity(thread, true, true, threadEntity));
+        const uintptr_t dstAddr = reinterpret_cast<uintptr_t>(dst);
+        const uintptr_t srcAddr = reinterpret_cast<uintptr_t>(src);
+        CHK_PRT_RET(
+            len > std::numeric_limits<uintptr_t>::max() - dstAddr ||
+                len > std::numeric_limits<uintptr_t>::max() - srcAddr,
+            ASCCOMM_ERROR(
+                "[%s] copy range overflows address space, dst[0x%llx], src[0x%llx], len[%llu].", __func__,
+                static_cast<unsigned long long>(dstAddr), static_cast<unsigned long long>(srcAddr),
+                static_cast<unsigned long long>(len)),
+            ASCCOMM_E_PARA);
         uint64_t offset = 0;
         while (offset < len) {
             const uint64_t remaining = len - offset;
