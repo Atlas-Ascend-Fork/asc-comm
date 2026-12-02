@@ -153,6 +153,22 @@ void record_rtsq_task(
     asccomm_ledger_record(record);
 }
 
+// 快恢挂起状态读缝：hcomm 写侧为 dmb sy + 按 HcommThreadStatus 宽度写（Release），本读侧 volatile 读 + dmb sy
+// （Acquire）配对——观察到 READY 时 RTSQ republish 等先行写入必已可见。布局契约见两仓
+// hcomm_res_entity_defs.h（status，偏移 96）；旧 hcomm 包不写该字段（零初始化为 READY），混装 fail-open。
+// 正常运行状态恒 READY，仅增加一次 volatile 读 + 屏障，控制流不变。
+inline bool is_thread_suspended(const ThreadEntity& thread)
+{
+    const volatile HcommThreadStatus* status = &thread.status;
+    const HcommThreadStatus current = *status;
+#if defined(__aarch64__) || defined(__arm__)
+    asm volatile("dmb sy" ::: "memory");
+#else
+    asm volatile("" ::: "memory");
+#endif
+    return current == HCOMM_THREAD_STATUS_SUSPENDING;
+}
+
 asccomm_result query_sq_value(
     uint32_t localDevId, const HcommRtsqContext& context, drvSqCqPropType_t property, uint32_t& value)
 {
@@ -503,6 +519,17 @@ asccomm_result refresh_rtsq(ThreadEntity& thread, bool* submitted = nullptr)
 
 asccomm_result launch_thread_sqes(ThreadEntity& thread, const char* caller, const uint32_t* resolvedDevice = nullptr)
 {
+    // suspend 读点：挂起时 pending SQE 属旧代，拒交并清账，避免 Resume 后按陈旧镜像继续提交。
+    // 该入口同时兜底覆盖 record / sdma_copy 等所有经 refresh_rtsq() 攒批的路径。
+    if (is_thread_suspended(thread)) {
+        HcommRtsqContext& suspendedRtsq = thread.sqContextAddr->contextInfo.rtsqContext;
+        ASCCOMM_ERROR(
+            "[%s] ASCCOMM_SUSPENDING: thread suspended, discard pending SQEs, sqId[%u] streamId[%u] "
+            "pendingSqeCnt[%u->0].",
+            caller, suspendedRtsq.sqId, suspendedRtsq.streamId, suspendedRtsq.pendingSqeCnt);
+        suspendedRtsq.pendingSqeCnt = 0;
+        return ASCCOMM_E_SUSPENDING;
+    }
     HcommRtsqContext& rtsq = thread.sqContextAddr->contextInfo.rtsqContext;
     uint32_t localDevId = resolvedDevice ? *resolvedDevice : 0;
     if (!resolvedDevice) {

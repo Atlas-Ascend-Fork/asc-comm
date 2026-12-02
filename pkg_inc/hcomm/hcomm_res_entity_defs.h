@@ -12,6 +12,7 @@
 #define HCOMM_RES_ENTITY_DEFS_H
 
 #include <stdint.h>
+#include <stddef.h>
 
 #include "hcomm_res_defs.h"
 
@@ -235,6 +236,12 @@ typedef struct {
     } contextInfo;
 } HcommThreadSqContext; // 128B
 
+typedef enum {
+    HCOMM_THREAD_STATUS_INVALID = -1,
+    HCOMM_THREAD_STATUS_READY = 0,
+    HCOMM_THREAD_STATUS_SUSPENDING = 1,
+} HcommThreadStatus;
+
 typedef struct {
     CommAbiHeader abiHeader;
     CommEngine engine;
@@ -245,8 +252,12 @@ typedef struct {
     HcommThreadSqContext* sqContextAddr;
     // Device 侧 AICPU Thread 对象地址，仅供 hcomm 内部兼容解包，跨仓消费者不得解引用。
     ThreadHandle compatThreadHandle;
-    uint8_t reserve[160];
-} HcommThreadEntity; // 256B
+    HcommThreadStatus status; // hcomm 写，asc-comm 只读，初始 READY
+    uint8_t reserve[156];     // 预留字段，必须清零
+} HcommThreadEntity;          // 256B
+
+// AICPU_TS数据面跨SO资源ABI。ChannelEntity/HcommThreadEntity同时作为hcomm内部实体和
+// asc-comm按句柄直取的公开POD契约，必须保持跨仓二进制布局一致。
 
 #ifdef __cplusplus
 #define HCOMM_RESOURCE_RTSQ_SQE_SIZE 64U
@@ -273,8 +284,6 @@ static constexpr RegedNotifyType HCOMM_REGED_NOTIFY_RMA_RT = REGED_NOTIFY_RMA_RT
 static constexpr RegedBufferType HCOMM_REGED_BUFFER_RMA = REGED_BUFFER_RMA;
 #endif
 
-// AICPU_TS数据面跨SO资源ABI。ChannelEntity/HcommThreadEntity同时作为hcomm内部实体和
-// asc-comm按句柄直取的公开POD契约，必须保持跨仓二进制布局一致。
 #define HCOMM_CHANNEL_ENTITY_VERSION 0U
 #define HCOMM_CHANNEL_ENTITY_MAGIC_WORD 0x0fcf0f5fU
 #define HCOMM_THREAD_ENTITY_VERSION 0U
