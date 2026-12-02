@@ -217,6 +217,14 @@ UbLedger* find_ub_ledger(ThreadEntity& thread)
     auto it = ubLedgers.find({thread.sqContextAddr, asccomm_ub_current_domain()});
     return it == ubLedgers.end() ? nullptr : it->second.get();
 }
+uint32_t get_tail_to_head_distance(const HcommRtsqContext& context)
+{
+    if (context.sqHead == context.sqTail) {
+        return context.sqDepth;
+    }
+    return context.sqTail < context.sqHead ? context.sqHead - context.sqTail :
+                                             context.sqDepth - (context.sqTail - context.sqHead);
+}
 asccomm_result check_ub_slots(ThreadEntity& thread, uint32_t device, HcommRtsqContext& q, UbLedger* bound = nullptr)
 {
     auto* ledger = bound ? bound : find_ub_ledger(thread);
@@ -224,18 +232,28 @@ asccomm_result check_ub_slots(ThreadEntity& thread, uint32_t device, HcommRtsqCo
         return ASCCOMM_SUCCESS;
     }
     for (uint32_t i = 0; i < q.pendingSqeCnt; ++i) {
-        const auto& tag = ledger->slots[(q.sqTail + i) % q.sqDepth];
-        if (!tag.Current() || tag.completion->done) {
+        const uint32_t slot = (q.sqTail + i) % q.sqDepth;
+        auto tag = ledger->slots[slot];
+        if (!tag.Current()) {
             continue;
         }
-        CHK_RET(query_sq_value(device, q, DRV_SQCQ_PROP_SQ_HEAD, q.sqHead));
-        for (uint32_t j = i; j < q.pendingSqeCnt; ++j) {
-            const auto& remaining = ledger->slots[(q.sqTail + j) % q.sqDepth];
-            if (remaining.Current() && !remaining.completion->done) {
+        if (!tag.completion->done) {
+            CHK_RET(query_sq_value(device, q, DRV_SQCQ_PROP_SQ_HEAD, q.sqHead));
+            const uint32_t freeDist = get_tail_to_head_distance(q);
+            const uint32_t ahead = (slot + q.sqDepth - q.sqTail) % q.sqDepth;
+            if (ahead >= freeDist) {
+                ASCCOMM_ERROR(
+                    "[check_ub_slots] in-flight UB tag in write window, sqId[%u], slot[%u], head[%u], tail[%u], "
+                    "pendCnt[%u].",
+                    q.sqId, slot, q.sqHead, q.sqTail, q.pendingSqeCnt);
                 return ASCCOMM_E_INTERNAL;
             }
+            ASCCOMM_WARNING(
+                "[check_ub_slots] settle stale UB doorbell tag, sqId[%u], slot[%u], head[%u], tail[%u], pendCnt[%u].",
+                q.sqId, slot, q.sqHead, q.sqTail, q.pendingSqeCnt);
+            tag.Complete();
         }
-        break;
+        ledger->slots[slot] = {};
     }
     return ASCCOMM_SUCCESS;
 }
@@ -295,15 +313,6 @@ asccomm_result config_sq_tail(uint32_t localDevId, const HcommRtsqContext& conte
             context.sqId, value, ret),
         ASCCOMM_E_INTERNAL);
     return ASCCOMM_SUCCESS;
-}
-
-uint32_t get_tail_to_head_distance(const HcommRtsqContext& context)
-{
-    if (context.sqHead == context.sqTail) {
-        return context.sqDepth;
-    }
-    return context.sqTail < context.sqHead ? context.sqHead - context.sqTail :
-                                             context.sqDepth - (context.sqTail - context.sqHead);
 }
 
 asccomm_result ensure_queue_space(uint32_t localDevId, ThreadEntity& thread, HcommRtsqContext& context)
