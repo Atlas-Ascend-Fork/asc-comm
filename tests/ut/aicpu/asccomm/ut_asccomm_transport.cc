@@ -691,6 +691,9 @@ protected:
         return *ledger;
     }
 
+    // PR 684 暂时关闭 Jetty 反压：ensure 必须固定返回 LEGACY，且不能注册回调或创建账本。
+    static bool BackpressureEnabled() { return false; }
+
     static constexpr uint32_t kSqDepth = 4;
     static constexpr uint32_t kSliceSize = 64;
 
@@ -704,9 +707,22 @@ protected:
 
 } // namespace
 
+TEST_F(AsccommTakeoverTest, DisabledReturnsLegacyWithoutRegistration)
+{
+    if (BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is enabled";
+    }
+    EXPECT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::LEGACY);
+    EXPECT_EQ(g_stubRegisterCalls, 0U);
+    EXPECT_EQ(ledger_for_test(thread_), nullptr);
+}
+
 // ===== 1. 首回调只建域：记录 firstHcommHead，不消费、不写 CI；下一轮回调才推进 =====
 TEST_F(AsccommTakeoverTest, FirstCallbackBuildsDomainWithoutConsuming)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     ASSERT_NE(g_stubCapturedCallback, nullptr);
     auto* ledger = ledger_for_test(thread_);
@@ -730,6 +746,9 @@ TEST_F(AsccommTakeoverTest, FirstCallbackBuildsDomainWithoutConsuming)
 // ===== 2. 增量映射 + 跳过他方槽位：只消费 wrapSlotIdx == ascHeadCursor 的自有记录 =====
 TEST_F(AsccommTakeoverTest, IncrementalAdvanceSkipsForeignSlots)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     auto* ledger = ledger_for_test(thread_);
     auto& jfs = sq_.contextInfo.ubJfs;
@@ -750,6 +769,9 @@ TEST_F(AsccommTakeoverTest, IncrementalAdvanceSkipsForeignSlots)
 // ===== 3. 一整圈推进不可安全消费：置 sticky error 并停止提交 =====
 TEST_F(AsccommTakeoverTest, FullLapSetsStickyError)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     g_stubCapturedCallback(ThreadHandleOf(thread_), 100);                    // 建域
     g_stubCapturedCallback(ThreadHandleOf(thread_), 100 + kTakeoverSqDepth); // 单轮增量 == depth
@@ -763,6 +785,9 @@ TEST_F(AsccommTakeoverTest, FullLapSetsStickyError)
 // ===== 4. CI 只前进：候选 PI 落后或越过 PI 都不得回退/越界写 sqTail =====
 TEST_F(AsccommTakeoverTest, CallbackRefusesBackwardEntityCi)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     auto* ledger = ledger_for_test(thread_);
     auto& jfs = sq_.contextInfo.ubJfs;
@@ -777,6 +802,9 @@ TEST_F(AsccommTakeoverTest, CallbackRefusesBackwardEntityCi)
 // ===== 4b. CI 按 seqIdx 顺序应用：先到的乱序记录入缓存，缺口补齐后再出队 =====
 TEST_F(AsccommTakeoverTest, CiAppliesInSeqIndexOrder)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     auto* ledger = ledger_for_test(thread_);
     auto& jfs = sq_.contextInfo.ubJfs;
@@ -803,6 +831,9 @@ TEST_F(AsccommTakeoverTest, CiAppliesInSeqIndexOrder)
 // ===== 5. PRIMING（首回调前）有界等待：首回调一到即放行，不把 E_AGAIN 抛给不重试的调用方 =====
 TEST_F(AsccommTakeoverTest, PrimingWaitsForFirstCallback)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     auto* ledger = ledger_for_test(thread_);
     ASSERT_NE(ledger, nullptr);
@@ -827,6 +858,9 @@ TEST_F(AsccommTakeoverTest, PrimingWaitsForFirstCallback)
 // ===== 5b. PRIMING 等不到首回调 → 1s 有界超时：置毒(-3)、返回 E_TIMEOUT，后续 ensure 不得复活 =====
 TEST_F(AsccommTakeoverTest, PrimingWaitTimesOutAndPoisons)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     auto* ledger = ledger_for_test(thread_);
     ASSERT_NE(ledger, nullptr);
@@ -841,6 +875,9 @@ TEST_F(AsccommTakeoverTest, PrimingWaitTimesOutAndPoisons)
 // ===== 6. Jetty 层满等待：PI-CI + wqeCount > jfs.sqDepth 时提交侧等待，回调推进 CI 后放行 =====
 TEST_F(AsccommTakeoverTest, WaitSpaceBlocksUntilCursorAdvances)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     auto* ledger = ledger_for_test(thread_);
     (void)PrepareDomain();
@@ -870,6 +907,9 @@ TEST_F(AsccommTakeoverTest, WaitSpaceBlocksUntilCursorAdvances)
 // ===== 6b. RTSQ 层满等待：availableSpace <= pendingSqeCnt 时等待，head 前进后放行 =====
 TEST_F(AsccommTakeoverTest, WaitSpaceBlocksUntilRtsqHeadAdvances)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     (void)PrepareDomain();
     auto& rtsq = rtsq_.contextInfo.rtsqContext;
@@ -902,6 +942,9 @@ TEST_F(AsccommTakeoverTest, WaitSpaceBlocksUntilRtsqHeadAdvances)
 // ===== 6c. 满队列跨 depth 边界释放：head 从槽 7 正常回绕到槽 0，等待必须放行 =====
 TEST_F(AsccommTakeoverTest, WaitSpaceAcceptsRtsqHeadWrapAcrossDepth)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     auto* ledger = ledger_for_test(thread_);
     (void)PrepareDomain();
@@ -941,6 +984,9 @@ TEST_F(AsccommTakeoverTest, WaitSpaceAcceptsRtsqHeadWrapAcrossDepth)
 // ===== 6d. refresh 路径同样接受硬件 head 从槽 7 回绕到槽 0 =====
 TEST_F(AsccommTakeoverTest, RefreshRtsqHeadAcceptsWrapAcrossDepth)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     auto* ledger = ledger_for_test(thread_);
     (void)PrepareDomain();
@@ -966,6 +1012,9 @@ TEST_F(AsccommTakeoverTest, RefreshRtsqHeadAcceptsWrapAcrossDepth)
 // ===== 7. 超时 → errorState 置位后拒绝 =====
 TEST_F(AsccommTakeoverTest, WaitSpaceTimeoutSetsErrorAndRejects)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     auto* ledger = ledger_for_test(thread_);
     (void)PrepareDomain();
@@ -985,6 +1034,9 @@ TEST_F(AsccommTakeoverTest, WaitSpaceTimeoutSetsErrorAndRejects)
 // ===== 7b. 提交记录环满无消费者 → 1856s 超时语义（此处注入 1s）→ poison，门铃不发送 =====
 TEST_F(AsccommTakeoverTest, SubmittedRingFullTimesOutAndPoisons)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     auto* ledger = ledger_for_test(thread_);
     (void)PrepareDomain();
@@ -1004,6 +1056,9 @@ TEST_F(AsccommTakeoverTest, SubmittedRingFullTimesOutAndPoisons)
 // ===== 8. 错误粘性：置错后 ensure 不得重建复活上下文 =====
 TEST_F(AsccommTakeoverTest, ErrorStateIsStickyAcrossEnsure)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     g_stubCapturedCallback(ThreadHandleOf(thread_), 100);
     g_stubCapturedCallback(ThreadHandleOf(thread_), 100 + kTakeoverSqDepth); // 整圈 → 置毒
@@ -1069,6 +1124,9 @@ TEST_F(AsccommTransportTest, BinaryTemplateOwnerUsesStartingSlotAcrossLaps)
 // ===== 9. 混装回退：符号缺失 → LEGACY 模式（走旧 u16 判据路径）=====
 TEST_F(AsccommTakeoverTest, MissingSymbolsFallsBackToLegacy)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     InjectMissingSymbols();
     EXPECT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::LEGACY);
     EXPECT_EQ(g_stubRegisterCalls, 0U);
@@ -1080,6 +1138,9 @@ TEST_F(AsccommTakeoverTest, MissingSymbolsFallsBackToLegacy)
 // ===== 10. 注册失败（未停稳 HCCL_E_UNAVAIL）→ 拒绝提交 =====
 TEST_F(AsccommTakeoverTest, RegisterUnavailRejectsSubmission)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     g_stubRegisterResult = 7;
     EXPECT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::NOT_RESOLVED);
     EXPECT_EQ(asccomm_rtsq_takeover_wait_space(thread_, channel_, 1), ASCCOMM_E_UNAVAIL);
@@ -1088,6 +1149,9 @@ TEST_F(AsccommTakeoverTest, RegisterUnavailRejectsSubmission)
 // ===== 11. 暂存 SQE 未发射但硬件已停稳：允许注册，anchor 对齐硬件 tail =====
 TEST_F(AsccommTakeoverTest, EnsureAllowsStagedSqeWhenHardwareQuiescent)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     rtsq_.contextInfo.rtsqContext.sqHead = 0;
     rtsq_.contextInfo.rtsqContext.sqTail = 0;
     rtsq_.contextInfo.rtsqContext.pendingSqeCnt = 1;
@@ -1107,6 +1171,9 @@ TEST_F(AsccommTakeoverTest, EnsureAllowsStagedSqeWhenHardwareQuiescent)
 // ===== 12. 在途等待网格 SQE（非门铃）可安全退休：注册并 anchor 到 hwTail =====
 TEST_F(AsccommTakeoverTest, EnsureAllowsInflightWaitGridSqe)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     rtsq_.contextInfo.rtsqContext.sqHead = 0;
     rtsq_.contextInfo.rtsqContext.sqTail = 0;
     rtsq_.contextInfo.rtsqContext.pendingSqeCnt = 1;
@@ -1127,6 +1194,9 @@ TEST_F(AsccommTakeoverTest, EnsureAllowsInflightWaitGridSqe)
 // ===== 13. 硬件空队列（hwHead==hwTail）注册，anchor 对齐 hwTail =====
 TEST_F(AsccommTakeoverTest, EnsureRegistersWhenHardwareQueueEmpty)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     rtsq_.contextInfo.rtsqContext.sqHead = 0;
     rtsq_.contextInfo.rtsqContext.sqTail = 0;
     g_injectedHeads = {1};
@@ -1143,6 +1213,9 @@ TEST_F(AsccommTakeoverTest, EnsureRegistersWhenHardwareQueueEmpty)
 // ===== 14. ensure 复用现有账本：不得重建导致建域状态/在途记录丢失 =====
 TEST_F(AsccommTakeoverTest, EnsureReusesLedgerAndKeepsDomain)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     g_stubCapturedCallback(ThreadHandleOf(thread_), 300); // 建域
     auto* ledger = ledger_for_test(thread_);
@@ -1159,6 +1232,9 @@ TEST_F(AsccommTakeoverTest, EnsureReusesLedgerAndKeepsDomain)
 // ===== 15. 提交后落位预测：门铃 slot=0，回调消费后 CI 推进到 PI =====
 TEST_F(AsccommTakeoverTest, SubmitRecordsDoorbellSlot)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     auto* ledger = ledger_for_test(thread_);
     auto& jfs = sq_.contextInfo.ubJfs;
@@ -1186,6 +1262,9 @@ TEST_F(AsccommTakeoverTest, SubmitRecordsDoorbellSlot)
 // ===== 16. 批量暂存：每条门铃按 pendingSqeCnt 预测落位，发射后重锚 =====
 TEST_F(AsccommTakeoverTest, SubmitRecordsBatchedDoorbellSlots)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     auto* ledger = ledger_for_test(thread_);
     auto& jfs = sq_.contextInfo.ubJfs;
@@ -1211,6 +1290,9 @@ TEST_F(AsccommTakeoverTest, SubmitRecordsBatchedDoorbellSlots)
 // ===== 17. 反向保护：硬件在途区间存在 UBDMA doorbell SQE（他方旧路径）时拒绝注册 =====
 TEST_F(AsccommTakeoverTest, EnsureStillRejectsInflightDoorbellSqe)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     rtsq_.contextInfo.rtsqContext.sqHead = 0;
     rtsq_.contextInfo.rtsqContext.sqTail = 0;
     memset(sqeMemory_.data(), 0, sqeMemory_.size());
@@ -1225,6 +1307,9 @@ TEST_F(AsccommTakeoverTest, EnsureStillRejectsInflightDoorbellSqe)
 
 TEST_F(AsccommTakeoverTest, ResetUnregistersCallbackOnce)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     ASSERT_EQ(g_stubUnregisterCalls, 0U);
 
@@ -1238,6 +1323,9 @@ TEST_F(AsccommTakeoverTest, ResetUnregistersCallbackOnce)
 
 TEST_F(AsccommTakeoverTest, CallbackProcessesOnlyCurrentContext)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     ChannelEntity staleChannel{};
     SqContext staleSq{};
     HcommThreadSqContext staleRtsq{};
@@ -1275,6 +1363,9 @@ TEST_F(AsccommTakeoverTest, CallbackProcessesOnlyCurrentContext)
 // ===== 18. 未注册 handle 的回调被忽略：map 查不到，不建域、不消费 =====
 TEST_F(AsccommTakeoverTest, UnregisteredHandleCallbackIgnored)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     auto* ledger = ledger_for_test(thread_);
     ASSERT_NE(ledger, nullptr);
@@ -1291,6 +1382,9 @@ TEST_F(AsccommTakeoverTest, UnregisteredHandleCallbackIgnored)
 // ===== 19. T1/T2 各自账本隔离：T1 的 curHead 不影响 T2 的游标/CI =====
 TEST_F(AsccommTakeoverTest, TwoHandlesKeepIndependentLedgers)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     TakeoverPeer peer(g_injectedBase, 77, 0x2233);
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(peer.thread, peer.channel), Asc::RtsqTakeoverMode::ACTIVE);
@@ -1328,6 +1422,9 @@ TEST_F(AsccommTakeoverTest, TwoHandlesKeepIndependentLedgers)
 // ===== 20. 按 handle 注销（reset）后不再消费，且每个 handle 各注销一次 =====
 TEST_F(AsccommTakeoverTest, UnregisterByHandleStopsConsumption)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     TakeoverPeer peer(g_injectedBase, 78, 0x3344);
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(peer.thread, peer.channel), Asc::RtsqTakeoverMode::ACTIVE);
@@ -1355,6 +1452,9 @@ TEST_F(AsccommTakeoverTest, UnregisterByHandleStopsConsumption)
 // ===== 21. handle 复用/代次校验：同地址换 sqId 时重建账本并重新注册 =====
 TEST_F(AsccommTakeoverTest, HandleReuseRebuildsLedgerForNewSq)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     auto* oldLedger = ledger_for_test(thread_);
     ASSERT_NE(oldLedger, nullptr);
@@ -1374,6 +1474,9 @@ TEST_F(AsccommTakeoverTest, HandleReuseRebuildsLedgerForNewSq)
 // ===== 22. ensure 注册失败回滚 map，之后可重新注册 =====
 TEST_F(AsccommTakeoverTest, RegisterFailureRollsBackLedger)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     g_stubRegisterResult = 7;
     EXPECT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::NOT_RESOLVED);
     EXPECT_EQ(g_stubRegisterCalls, 1U);
@@ -1393,6 +1496,9 @@ TEST_F(AsccommTakeoverTest, RegisterFailureRollsBackLedger)
 // ===== 23. 重复 ensure 幂等：同一 handle 只注册一次 =====
 TEST_F(AsccommTakeoverTest, RepeatedEnsureRegistersOnce)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     auto* ledger = ledger_for_test(thread_);
     ASSERT_NE(ledger, nullptr);
@@ -1419,6 +1525,9 @@ TEST(AsccommSeqDomainTest, RtsqSeqDistanceUsesWideDomain)
 // ===== 25. per-jetty 乱序互不阻塞：一个 jetty 的 seq 缺口不阻塞另一 jetty 的 CI =====
 TEST_F(AsccommTakeoverTest, PerJettyOutOfOrderDoesNotBlockOtherJetty)
 {
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
     std::array<SqContext, 2> sqs{};
     ChannelEntity channel{};
     channel.protocol = COMM_PROTOCOL_UBC_CTP;
