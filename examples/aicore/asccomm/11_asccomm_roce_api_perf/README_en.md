@@ -62,7 +62,9 @@ cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 ..
 make -j
 ```
 
-To enable `ASCENDC_DEBUG`, use `cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 -DASCENDC_DEBUG=ON ..`.
+To enable `ASCENDC_DEBUG`, set ASCENDC_DEBUG to ON in CMakeLists.txt.
+To enable the RoCE backend for the CX7 NIC, set ASCOMM_ROCE_BACKEND_MLX5 to ON in CMakeLists.txt.
+
 
 An MPI C++ compiler (mpicxx) is required.
 

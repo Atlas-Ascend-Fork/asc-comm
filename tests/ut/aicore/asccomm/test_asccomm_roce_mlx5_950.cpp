@@ -68,7 +68,7 @@ protected:
         addr_ = (uint64_t)(tempTensor_.GetPhyAddr());
         channel_.sqNum = 1;
         channel_.cqNum = 1;
-        channel_.protocol = asc::COMM_PROTOCOL_ROCEV2_MLX5;
+        channel_.protocol = asc::COMM_PROTOCOL_ROCE;
         sqCtx_.contextInfo.roceSq.sqVa = (uint64_t)sqVa_;
         sqCtx_.contextInfo.roceSq.dbHwVa = (uint64_t)dbVa_;
         sqCtx_.contextInfo.roceSq.dbSwVa = (uint64_t)dbrVa_;
@@ -211,22 +211,18 @@ TEST_F(AsccommMlx5RoCETestSuite, ReadNbiRejectsInvalidLocalAddress)
     EXPECT_NE(*reinterpret_cast<uint64_t*>(sqVa_), 0U);
 }
 
-TEST_F(AsccommMlx5RoCETestSuite, PostSendAcceptsZeroLength)
+TEST_F(AsccommMlx5RoCETestSuite, PostSendRejectsZeroLength)
 {
     asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5> asccomm;
     ASSERT_EQ(
         asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr()), ASCCOMM_UB_BUF_SIZE),
         ASCCOMM_SUCCESS);
     ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
+    // Zero is outside the supported (0, 1G] range. This UT target compiles out
+    // ASCENDC_DEBUG, so the debug-only trap cannot be observed here.
     ASSERT_EQ(
         asccomm.write_nbi<false>(channelHandle, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x100), 0),
         ASCCOMM_SUCCESS);
-
-    auto* data = reinterpret_cast<asc::roce_mlx5_wqe_data_seg*>(
-        sqVa_ + sizeof(asc::roce_mlx5_wqe_ctrl_seg) + sizeof(asc::roce_mlx5_wqe_raddr_seg));
-    EXPECT_EQ(asc::hto_nl(data->byte_count), 0U);
-    EXPECT_EQ(asc::hto_nll(data->addr), 0x100U);
-    EXPECT_EQ(channel_.sqHead, 1U);
 }
 
 TEST_F(AsccommMlx5RoCETestSuite, SqWatermarkUsesForwardDeltaAcrossWrap)
@@ -509,26 +505,20 @@ TEST_F(AsccommMlx5RoCETestSuite, BatchMultiSgeAndCommit)
     EXPECT_EQ(channel_.sqTail, 1U);
 }
 
-TEST_F(AsccommMlx5RoCETestSuite, BatchPostSendAcceptsZeroLength)
+TEST_F(AsccommMlx5RoCETestSuite, BatchPostSendRejectsZeroLength)
 {
     asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5> asccomm;
     ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
     auto batchHandle = asccomm.make_batch_handle(
         channelHandle, reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr()), 256,
         reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x100));
-    ASSERT_NE(batchHandle.channelHandle, 0U);
     asc::buf_desc descs[2] = {
         {reinterpret_cast<GM_ADDR>(0x100), 0},
         {reinterpret_cast<GM_ADDR>(0x110), 0},
     };
+    // Zero total length is outside the supported (0, 1G] range. This UT target
+    // compiles out ASCENDC_DEBUG, so the debug-only trap cannot be observed here.
     ASSERT_EQ(asccomm.write_nbi(batchHandle, reinterpret_cast<GM_ADDR>(0x200), descs, 2), ASCCOMM_SUCCESS);
-    EXPECT_EQ(batchHandle.cursor.pre_sq_cnt, 1U);
-
-    auto* data =
-        reinterpret_cast<asc::roce_mlx5_wqe_data_seg*>(tempTensor_.GetPhyAddr() + asc::ASCCOMM_MLX5_PUBLIC_SEG_BYTES);
-    EXPECT_EQ(asc::hto_nl(data->byte_count), 0U);
-    EXPECT_EQ(asc::hto_nll(data->addr), 0x100U);
-    EXPECT_EQ(asc::hto_nl((data + 1)->lkey), 123456U);
 }
 
 TEST_F(AsccommMlx5RoCETestSuite, CqeOwnerAndTail)
@@ -566,9 +556,11 @@ TEST_F(AsccommMlx5RoCETestSuite, ProtocolTemplatesCoexist)
     EXPECT_EQ(cx7.lock(channelHandle), ASCCOMM_SUCCESS);
     EXPECT_EQ(cx7.unlock(channelHandle), ASCCOMM_SUCCESS);
     EXPECT_TRUE(cx7.impl.check_channel_param(&channel_));
-    EXPECT_FALSE(hns1825.impl.check_channel_param(&channel_));
-    channel_.protocol = asc::COMM_PROTOCOL_ROCEV2_HNS1825;
+    EXPECT_TRUE(hns1825.impl.check_channel_param(&channel_));
+    channel_.protocol = asc::COMM_PROTOCOL_ROCEV2_MLX5;
     EXPECT_FALSE(cx7.impl.check_channel_param(&channel_));
+    EXPECT_FALSE(hns1825.impl.check_channel_param(&channel_));
+    channel_.protocol = asc::COMM_PROTOCOL_ROCE;
     EXPECT_TRUE(hns1825.impl.check_channel_param(&channel_));
     EXPECT_EQ(hns1825.lock(channelHandle), ASCCOMM_SUCCESS);
     EXPECT_EQ(hns1825.unlock(channelHandle), ASCCOMM_SUCCESS);

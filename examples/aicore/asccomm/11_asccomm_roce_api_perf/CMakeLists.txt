@@ -60,3 +60,11 @@ if(ASCENDC_DEBUG)
         ASCENDC_DEBUG
     )
 endif()
+
+# Set to ON to use the RoCE backend for the CX7 NIC. The default OFF builds the 1825 NIC path.
+option(ASCCOMM_ROCE_BACKEND_MLX5 "Build the RoCE API performance path with the backend for the CX7 NIC" OFF)
+if(ASCCOMM_ROCE_BACKEND_MLX5)
+    target_compile_definitions(asccomm_roce_api_perf PRIVATE
+        ASCOMM_ROCE_BACKEND_MLX5
+    )
+endif()

@@ -57,9 +57,11 @@ cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 ..
 make -j
 ```
 
-To enable `ASCENDC_DEBUG`, use `cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 -DASCENDC_DEBUG=ON ..`.
+To enable `ASCENDC_DEBUG`, set ASCENDC_DEBUG to ON in CMakeLists.txt.
+To enable the RoCE backend for the CX7 NIC, set ASCOMM_ROCE_BACKEND_MLX5 to ON in CMakeLists.txt.
 
-Select the RoCE backend with the kernel template argument: `asc::asccomm<asc::COMM_PROTOCOL_ROCE>` uses the default 1825 NIC (`COMM_PROTOCOL_ROCEV2_HNS1825` is its alias), and `asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5>` uses the RoCE backend for the CX7 NIC. This example defaults to the RoCE backend for the CX7 NIC on the kernel side because the 1825 data plane does not yet support atomic/inline APIs. The host side still creates communication channels with `COMM_PROTOCOL_ROCE`, independent of the NIC type.
+
+Select the RoCE backend with the kernel template argument: `asc::asccomm<asc::COMM_PROTOCOL_ROCE>` uses the default 1825 NIC (`COMM_PROTOCOL_ROCEV2_HNS1825` is its alias), and `asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5>` uses the RoCE backend for the CX7 NIC. This example defaults to the 1825 NIC on the kernel side and covers `atomic_faa_nbi`, `atomic_cas_nbi`, and `write_value_nbi`. The host side still creates communication channels with `COMM_PROTOCOL_ROCE`, independent of the NIC type.
 
 ## Enable MPI Environment Variables
 
@@ -92,6 +94,6 @@ RESULT | Example=asccomm_roce_atomic_inline | Status=PASS
 ## Notes
 
 - Running the sample requires at least two NPUs; the rank count must be even and must not exceed the available NPU count.
-- The host channel must use `COMM_PROTOCOL_ROCE`; the kernel-side `asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5>` selects the RoCE backend for the CX7 NIC.
+- The host channel must use `COMM_PROTOCOL_ROCE`; the kernel side defaults to the 1825 NIC, and `ASCCOMM_ROCE_BACKEND_MLX5` selects the RoCE backend for the CX7 NIC at build time.
 - All three data-plane interfaces use `commit=false`, so `commit` is required. Data is validated only after `drain` returns.
 - This sample validates the remote results modified by the peer; it does not validate the fetch buffers.

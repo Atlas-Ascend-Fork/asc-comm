@@ -71,11 +71,11 @@ __aicore__ inline bool asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::check_channel_pa
     const auto& sq = chnl_ptr->sqContextAddr[0].contextInfo.roceSq;
     const auto& cq = chnl_ptr->cqContextAddr[0].contextInfo.roceCq;
     const uint64_t db_hw_align_mask = sizeof(uint64_t) - 1U;
-    if (chnl_ptr->protocol != COMM_PROTOCOL_ROCEV2_MLX5 || sq.sqVa == 0 || sq.dbHwVa == 0 || sq.dbSwVa == 0 ||
-        sq.qpn == 0 || sq.wqeSize != ASCCOMM_MLX5_WQEBB_SIZE || sq.depth <= 1U ||
-        sq.depth > ASCCOMM_MLX5_SQ_INDEX_MASK || (sq.depth & (sq.depth - 1U)) != 0 ||
-        (sq.dbHwVa & db_hw_align_mask) != 0 || cq.cqVa == 0 || cq.dbSwVa == 0 || cq.cqeSize != ASCCOMM_MLX5_CQE_SIZE ||
-        cq.cqDepth == 0 || (cq.cqDepth & (cq.cqDepth - 1U)) != 0 || cq.headAddr == 0) {
+    if (chnl_ptr->protocol != COMM_PROTOCOL_ROCE || sq.sqVa == 0 || sq.dbHwVa == 0 || sq.dbSwVa == 0 || sq.qpn == 0 ||
+        sq.wqeSize != ASCCOMM_MLX5_WQEBB_SIZE || sq.depth <= 1U || sq.depth > ASCCOMM_MLX5_SQ_INDEX_MASK ||
+        (sq.depth & (sq.depth - 1U)) != 0 || (sq.dbHwVa & db_hw_align_mask) != 0 || cq.cqVa == 0 || cq.dbSwVa == 0 ||
+        cq.cqeSize != ASCCOMM_MLX5_CQE_SIZE || cq.cqDepth == 0 || (cq.cqDepth & (cq.cqDepth - 1U)) != 0 ||
+        cq.headAddr == 0) {
         ASCCOMM_KERNEL_LOG(KERNEL_ERROR, "Asccomm MLX5 check_channel_param failed: invalid SQ/CQ context.\n");
         return false;
     }
@@ -151,7 +151,7 @@ __aicore__ inline void asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::fill_ctrl_seg(
     __ubuf__ roce_mlx5_wqe_ctrl_seg* ctrl, asccomm_mlx5_op_type op_type, uint32_t wqebb_index, uint32_t qpn,
     uint32_t ds)
 {
-    static_assert(config.cqe <= 1U, "MLX5 only supports cqe values 0 and 1.");
+    static_assert(config.cqe <= 1U, "Asccomm MLX5 only supports cqe values 0 and 1.");
     ctrl->opmod_idx_opcode = hto_nl(((wqebb_index & 0xffffU) << 8U) | static_cast<uint32_t>(op_type));
     ctrl->qpn_ds = hto_nl((qpn << 8U) | ds);
     ctrl->signature = 0;
@@ -325,7 +325,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::post_send(
                 asccomm_find_buffer_idx(chnl_ptr->localBufferAddr, chnl_ptr->localBufferNum, src, len);
         ASCCOMM_DEBUG_TRAP_IF(
             local_idx < 0, "Asccomm MLX5 post_send failed with invalid local address %llu.\n",
-            reinterpret_cast<uint64_t>(src));
+            reinterpret_cast<uint64_t>(sge_mode == roce_sge_mode::MULTI ? local_descs[0].addr : src));
         local_key = chnl_ptr->localBufferAddr[local_idx].bufferInfo.rma.protectionInfo.memInfo.roce.lkey;
     }
 
@@ -417,7 +417,7 @@ template <bool commit, pipe_t commit_pipe, pipe_t req_pipe, auto const& config>
 __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::write_nbi(
     ChannelHandle channel, GM_ADDR dst, GM_ADDR src, uint64_t len)
 {
-    static_assert(asccomm_config_inline_en(config) == 0U, "MLX5 write_nbi requires inline_en = 0.");
+    static_assert(asccomm_config_inline_en(config) == 0U, "Asccomm MLX5 write_nbi requires inline_en = 0.");
     return post_send<commit, config, asccomm_mlx5_op_type::WRITE, uint64_t, roce_sge_mode::SINGLE>(
         channel, dst, src, len, uint64_t{0}, 0);
 }
@@ -426,7 +426,7 @@ template <bool commit, pipe_t commit_pipe, pipe_t req_pipe, auto const& config>
 __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::read_nbi(
     ChannelHandle channel, GM_ADDR dst, GM_ADDR src, uint64_t len)
 {
-    static_assert(asccomm_config_inline_en(config) == 0U, "MLX5 read_nbi requires inline_en = 0.");
+    static_assert(asccomm_config_inline_en(config) == 0U, "Asccomm MLX5 read_nbi requires inline_en = 0.");
     return post_send<commit, config, asccomm_mlx5_op_type::READ, uint64_t, roce_sge_mode::SINGLE>(
         channel, src, dst, len, uint64_t{0}, 0);
 }
@@ -435,7 +435,7 @@ template <bool commit, pipe_t commit_pipe, pipe_t req_pipe, auto const& config>
 __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::write_nbi(
     ChannelHandle channel, GM_ADDR dst, const buf_desc* src_descs, uint32_t src_num)
 {
-    static_assert(asccomm_config_inline_en(config) == 0U, "MLX5 multi-SGE write_nbi requires inline_en = 0.");
+    static_assert(asccomm_config_inline_en(config) == 0U, "Asccomm MLX5 multi-SGE write_nbi requires inline_en = 0.");
     (void)commit_pipe;
     (void)req_pipe;
     return post_send<commit, config, asccomm_mlx5_op_type::WRITE, uint64_t, roce_sge_mode::MULTI>(
@@ -446,7 +446,7 @@ template <bool commit, pipe_t commit_pipe, pipe_t req_pipe, auto const& config>
 __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::read_nbi(
     ChannelHandle channel, const buf_desc* dst_descs, uint32_t dst_num, GM_ADDR src)
 {
-    static_assert(asccomm_config_inline_en(config) == 0U, "MLX5 multi-SGE read_nbi requires inline_en = 0.");
+    static_assert(asccomm_config_inline_en(config) == 0U, "Asccomm MLX5 multi-SGE read_nbi requires inline_en = 0.");
     (void)commit_pipe;
     (void)req_pipe;
     return post_send<commit, config, asccomm_mlx5_op_type::READ, uint64_t, roce_sge_mode::MULTI>(
@@ -460,8 +460,8 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::write_value_n
     static_assert(
         sizeof(T) == sizeof(uint8_t) || sizeof(T) == sizeof(uint16_t) || sizeof(T) == sizeof(uint32_t) ||
             sizeof(T) == sizeof(uint64_t),
-        "MLX5 write_value_nbi supports 1-, 2-, 4-, and 8-byte scalar types.");
-    static_assert(asccomm_config_inline_en(config) == 1U, "MLX5 write_value_nbi requires inline_en = 1.");
+        "Asccomm MLX5 write_value_nbi supports 1-, 2-, 4-, and 8-byte scalar types.");
+    static_assert(asccomm_config_inline_en(config) == 1U, "Asccomm MLX5 write_value_nbi requires inline_en = 1.");
     constexpr uint32_t value_bytes = static_cast<uint32_t>(sizeof(T));
     ASCCOMM_DEBUG_TRAP_IF(
         dst == 0, "Asccomm MLX5 write_value_nbi failed: dst = %llu len = %u\n", reinterpret_cast<uint64_t>(dst),
@@ -496,9 +496,9 @@ template <typename T, bool commit, pipe_t commit_pipe, pipe_t req_pipe, auto con
 __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::atomic_faa_nbi(
     ChannelHandle channel, GM_ADDR dst, GM_ADDR fetch_addr, T add_val)
 {
-    static_assert(sizeof(T) == sizeof(uint64_t), "MLX5 atomic_faa_nbi only supports 64-bit scalar types.");
-    static_assert(asccomm_config_inline_en(config) == 0U, "MLX5 atomic_faa_nbi requires inline_en = 0.");
-    static_assert(config.cqe == 1U, "MLX5 atomic_faa_nbi requires cqe = 1.");
+    static_assert(sizeof(T) == sizeof(uint64_t), "Asccomm MLX5 atomic_faa_nbi only supports 64-bit scalar types.");
+    static_assert(asccomm_config_inline_en(config) == 0U, "Asccomm MLX5 atomic_faa_nbi requires inline_en = 0.");
+    static_assert(config.cqe == 1U, "Asccomm MLX5 atomic_faa_nbi requires cqe = 1.");
     ASCCOMM_DEBUG_TRAP_IF(
         dst == 0 || fetch_addr == 0, "Asccomm MLX5 atomic_faa_nbi failed: dst = %llu fetch_addr = %llu\n",
         reinterpret_cast<uint64_t>(dst), reinterpret_cast<uint64_t>(fetch_addr));
@@ -514,9 +514,9 @@ template <typename T, bool commit, pipe_t commit_pipe, pipe_t req_pipe, auto con
 __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::atomic_cas_nbi(
     ChannelHandle channel, GM_ADDR dst, GM_ADDR fetch_addr, T compare_val, T swap_val)
 {
-    static_assert(sizeof(T) == sizeof(uint64_t), "MLX5 atomic_cas_nbi only supports 64-bit scalar types.");
-    static_assert(asccomm_config_inline_en(config) == 0U, "MLX5 atomic_cas_nbi requires inline_en = 0.");
-    static_assert(config.cqe == 1U, "MLX5 atomic_cas_nbi requires cqe = 1.");
+    static_assert(sizeof(T) == sizeof(uint64_t), "Asccomm MLX5 atomic_cas_nbi only supports 64-bit scalar types.");
+    static_assert(asccomm_config_inline_en(config) == 0U, "Asccomm MLX5 atomic_cas_nbi requires inline_en = 0.");
+    static_assert(config.cqe == 1U, "Asccomm MLX5 atomic_cas_nbi requires cqe = 1.");
     ASCCOMM_DEBUG_TRAP_IF(
         dst == 0 || fetch_addr == 0, "Asccomm MLX5 atomic_cas_nbi failed: dst = %llu fetch_addr = %llu\n",
         reinterpret_cast<uint64_t>(dst), reinterpret_cast<uint64_t>(fetch_addr));
@@ -549,10 +549,12 @@ template <pipe_t pipe>
 __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::commit(ChannelHandle channel)
 {
     ASCCOMM_DEBUG_TRAP_IF(
-        !pending_valid || pending_channel != channel, "commit failed: no pending request for the channel.\n");
+        !pending_valid || pending_channel != channel,
+        "Asccomm MLX5 commit failed: no pending request for the channel.\n");
     __gm__ ChannelEntity* chnl_ptr = reinterpret_cast<__gm__ ChannelEntity*>(channel);
-    ASCCOMM_DEBUG_TRAP_IF(!check_channel_param(chnl_ptr), "commit failed with invalid channel.\n");
-    ASCCOMM_DEBUG_TRAP_IF(chnl_ptr->sqHead != pending_sq_head, "commit failed: pending SQ head changed.\n");
+    ASCCOMM_DEBUG_TRAP_IF(!check_channel_param(chnl_ptr), "Asccomm MLX5 commit failed with invalid channel.\n");
+    ASCCOMM_DEBUG_TRAP_IF(
+        chnl_ptr->sqHead != pending_sq_head, "Asccomm MLX5 commit failed: pending SQ head changed.\n");
     knock_door_bell(chnl_ptr, pending_sq_head, pending_db_value, wqe_ub);
     pending_valid = false;
     return ASCCOMM_SUCCESS;
@@ -749,7 +751,7 @@ template <auto const& config>
 __aicore__ inline void asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::update_batch_cursor(
     roce_batch_handle& batch_handle, uint32_t wqebb_advance)
 {
-    static_assert(config.cqe <= 1U, "MLX5 batch only supports cqe values 0 and 1.");
+    static_assert(config.cqe <= 1U, "Asccomm MLX5 batch only supports cqe values 0 and 1.");
     batch_handle.cursor.pre_sq_cnt += wqebb_advance;
     if constexpr (config.cqe == 1U) {
         batch_handle.cursor.cq_head += 1U;
@@ -767,29 +769,18 @@ __aicore__ inline bool asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::has_batch_sq_cap
 
 template <auto const& config, asccomm_mlx5_op_type op_type, roce_sge_mode sge_mode>
 __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::batch_post_send(
-    roce_batch_handle& batch_handle, GM_ADDR remote_addr, const buf_desc* local_descs, uint32_t seg_num)
+    roce_batch_handle& batch_handle, GM_ADDR remote_addr, GM_ADDR local_addr, uint32_t len, const buf_desc* local_descs,
+    uint32_t seg_num)
 {
     auto* chnl_ptr = reinterpret_cast<__gm__ ChannelEntity*>(batch_handle.channel_handle);
     ASCCOMM_DEBUG_TRAP_IF(
         batch_handle.channel_handle == 0U || remote_addr == 0U || !check_channel_param(chnl_ptr),
         "Asccomm MLX5 batch_post_send failed with invalid handle or request.\n");
 
-    if constexpr (sge_mode == roce_sge_mode::SINGLE) {
-        ASCCOMM_DEBUG_TRAP_IF(
-            local_descs == nullptr || local_descs[0].addr == 0U || local_descs[0].len == 0U ||
-                local_descs[0].len > ASCCOMM_MLX5_MAX_DATA_LEN,
-            "Asccomm MLX5 batch_post_send failed with invalid single request.\n");
-    } else {
+    if constexpr (sge_mode == roce_sge_mode::MULTI) {
         ASCCOMM_DEBUG_TRAP_IF(
             local_descs == nullptr || seg_num == 0U || seg_num > ASCCOMM_MLX5_MAX_SGE_NUM,
             "Asccomm MLX5 batch_post_send failed with invalid SGE request.\n");
-        uint64_t total_len = 0U;
-        for (uint32_t i = 0; i < seg_num; ++i) {
-            total_len += local_descs[i].len;
-        }
-        ASCCOMM_DEBUG_TRAP_IF(
-            total_len == 0U || total_len > ASCCOMM_MLX5_MAX_DATA_LEN,
-            "Asccomm MLX5 batch_post_send failed with invalid total length.\n");
     }
 
     const uint32_t segment_bytes = sge_mode == roce_sge_mode::SINGLE ?
@@ -814,14 +805,24 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::batch_post_se
     batch_state.last_wqe_wqebb_idx = pre_sq_cnt;
 
     auto* data = reinterpret_cast<__ubuf__ roce_mlx5_wqe_data_seg*>(scratch + ASCCOMM_MLX5_PUBLIC_SEG_BYTES);
+    uint64_t total_len = len;
     if constexpr (sge_mode == roce_sge_mode::SINGLE) {
-        fill_data_seg(data, local_descs[0].addr, local_descs[0].len, batch_handle.mr_key.l_key);
+        fill_data_seg(data, local_addr, len, batch_handle.mr_key.l_key);
     } else {
+        total_len = 0U;
         for (uint32_t i = 0; i < seg_num; ++i) {
+            ASCCOMM_DEBUG_TRAP_IF(
+                local_descs[i].len == 0U,
+                "Asccomm MLX5 batch_post_send failed: invalid SGE length. index = %u addr = %llu len = %u\n", i,
+                reinterpret_cast<uint64_t>(local_descs[i].addr), local_descs[i].len);
             fill_data_seg(data, local_descs[i].addr, local_descs[i].len, batch_handle.mr_key.l_key);
+            total_len += local_descs[i].len;
             data = reinterpret_cast<__ubuf__ roce_mlx5_wqe_data_seg*>(reinterpret_cast<__ubuf__ uint8_t*>(data + 1));
         }
     }
+    ASCCOMM_DEBUG_TRAP_IF(
+        total_len == 0U || total_len > ASCCOMM_MLX5_MAX_DATA_LEN,
+        "Asccomm MLX5 batch_post_send failed with invalid message length.\n");
 
     update_batch_cursor<config>(batch_handle, wqebb_num);
     return ASCCOMM_SUCCESS;
@@ -831,21 +832,16 @@ template <auto const& config>
 __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::write_nbi(
     roce_batch_handle& batch_handle, GM_ADDR dst, GM_ADDR src, uint32_t len)
 {
-    buf_desc src_desc;
-    src_desc.addr = src;
-    src_desc.len = len;
     return batch_post_send<config, asccomm_mlx5_op_type::WRITE, roce_sge_mode::SINGLE>(
-        batch_handle, dst, &src_desc, 1U);
+        batch_handle, dst, src, len, nullptr, 1U);
 }
 
 template <auto const& config>
 __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::read_nbi(
     roce_batch_handle& batch_handle, GM_ADDR dst, GM_ADDR src, uint32_t len)
 {
-    buf_desc dst_desc;
-    dst_desc.addr = dst;
-    dst_desc.len = len;
-    return batch_post_send<config, asccomm_mlx5_op_type::READ, roce_sge_mode::SINGLE>(batch_handle, src, &dst_desc, 1U);
+    return batch_post_send<config, asccomm_mlx5_op_type::READ, roce_sge_mode::SINGLE>(
+        batch_handle, src, dst, len, nullptr, 1U);
 }
 
 template <auto const& config>
@@ -853,7 +849,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::write_nbi(
     roce_batch_handle& batch_handle, GM_ADDR dst, const buf_desc* src_descs, uint32_t src_num)
 {
     return batch_post_send<config, asccomm_mlx5_op_type::WRITE, roce_sge_mode::MULTI>(
-        batch_handle, dst, src_descs, src_num);
+        batch_handle, dst, 0U, 0U, src_descs, src_num);
 }
 
 template <auto const& config>
@@ -861,7 +857,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::read_nbi(
     roce_batch_handle& batch_handle, const buf_desc* dst_descs, uint32_t dst_num, GM_ADDR src)
 {
     return batch_post_send<config, asccomm_mlx5_op_type::READ, roce_sge_mode::MULTI>(
-        batch_handle, src, dst_descs, dst_num);
+        batch_handle, src, 0U, 0U, dst_descs, dst_num);
 }
 
 __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::batch_commit(roce_batch_handle& batch_handle)

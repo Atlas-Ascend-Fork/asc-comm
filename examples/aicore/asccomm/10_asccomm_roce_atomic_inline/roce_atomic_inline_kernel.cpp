@@ -22,6 +22,12 @@
 namespace HcommRoceAtomicExample {
 
 class KernelHcommRoceAtomicInline {
+#ifdef ASCOMM_ROCE_BACKEND_MLX5
+    using AsccommType = asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5>;
+#else
+    using AsccommType = asc::asccomm<asc::COMM_PROTOCOL_ROCE>;
+#endif
+
 public:
     __aicore__ inline void Init(GM_ADDR context, AscendC::TPipe* pipe)
     {
@@ -112,7 +118,7 @@ public:
 private:
     AscendC::TBuf<AscendC::TPosition::VECOUT> hcommBuf_;
     AscendC::LocalTensor<uint8_t> hcommTensor_;
-    asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5> asccomm_;
+    AsccommType asccomm_;
     __gm__ CommContext* context_{nullptr};
     AscendC::ChannelHandle channel_{0};
     GM_ADDR localBuffer_{nullptr};

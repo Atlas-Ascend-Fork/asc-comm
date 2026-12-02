@@ -145,11 +145,6 @@ enum class asccomm_mlx5_wc_status : int32_t {
     WC_GENERAL_ERR,
 };
 
-enum class roce_sge_mode : uint32_t {
-    SINGLE,
-    MULTI,
-};
-
 struct roce_mlx5_batch_state {
     // WQEBB offset of the last request in the batch staging buffer. MLX5
     // BlueFlame/UAR requires the control qword from the last WQE, not from the
@@ -279,7 +274,8 @@ private:
     __aicore__ inline void update_batch_cursor(roce_batch_handle& batch_handle, uint32_t wqebb_advance);
     template <auto const& config, asccomm_mlx5_op_type op_type, roce_sge_mode sge_mode>
     __aicore__ inline int32_t batch_post_send(
-        roce_batch_handle& batch_handle, GM_ADDR remote_addr, const buf_desc* local_descs, uint32_t seg_num);
+        roce_batch_handle& batch_handle, GM_ADDR remote_addr, GM_ADDR local_addr, uint32_t len,
+        const buf_desc* local_descs, uint32_t seg_num);
     __aicore__ inline int32_t poll_batch_cq(roce_batch_handle& batch_handle, uint32_t expect_idx);
 
 private:

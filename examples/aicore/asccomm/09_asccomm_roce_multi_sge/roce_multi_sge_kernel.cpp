@@ -57,12 +57,7 @@ public:
         }
 
         if (context_->submissionMode == KERNEL_SUBMISSION_NORMAL) {
-#ifdef ASCCOMM_ROCE_BACKEND_MLX5
             RunNormal();
-#else
-            // The 1825 data plane does not support the normal multi-SGE path yet.
-            context_->result = KERNEL_NORMAL_UNSUPPORTED;
-#endif
         } else {
             RunBatch();
         }
@@ -136,7 +131,6 @@ private:
         }
     }
 
-#ifdef ASCCOMM_ROCE_BACKEND_MLX5
     __aicore__ inline void RunNormal()
     {
         if (context_->operation == KERNEL_WRITE) {
@@ -184,7 +178,6 @@ private:
             context_->result = KERNEL_READ_FAILED;
         }
     }
-#endif
 
     __aicore__ inline void RunWrite(asc::ubc_batch_handle& batchHandle)
     {

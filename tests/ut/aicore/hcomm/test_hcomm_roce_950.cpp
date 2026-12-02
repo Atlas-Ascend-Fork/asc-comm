@@ -50,12 +50,12 @@ inline void DataCopy(const GlobalTensor<uint32_t>& dst, const LocalTensor<uint32
 using namespace std;
 using namespace AscendC;
 
-static constexpr UrmaWqeEntry kRoceNoCqeCfg = {
+static constexpr asc::wqe_entry kRoceNoCqeCfg = {
     .odr = 0,
     .fence = 1,
     .se = 0,
     .cqe = 0,
-    .inlineEn = 0,
+    .inline_en = 0,
 };
 
 class HcommRoCETestSuite : public testing::Test {
@@ -605,15 +605,15 @@ TEST_F(HcommRoCETestSuite, BatchPostSendUses64BitWqeEncoding)
         HCOMM_SUCCESS);
 
     RoceWqeEntry expected[2]{};
-    hcomm.impl.fill_ctrl_seg<ROCE_DEFAULT_CFG>(&expected[0], 0, channel_.sqContextAddr[0].contextInfo.roceSq.depth);
+    hcomm.impl.fill_ctrl_seg<ROCE_DEFAULT_CFG>(&expected[0], 0, channel_.sqContextAddr[0].contextInfo.roceSq.depth, 1U);
     hcomm.impl.fill_task_seg<ROCE_DEFAULT_CFG, asc::asccomm_roce_op_type::WRITE>(
         &expected[0], reinterpret_cast<GM_ADDR>(0x200), 10, batchHandle.mr_key.r_key, batchHandle.mr_key.l_key);
-    hcomm.impl.fill_data_seg(&expected[0], reinterpret_cast<GM_ADDR>(0x110), 10, batchHandle.mr_key.l_key);
+    hcomm.impl.fill_data_seg(&expected[0].data, reinterpret_cast<GM_ADDR>(0x110), 10, batchHandle.mr_key.l_key, true);
 
-    hcomm.impl.fill_ctrl_seg<kRoceNoCqeCfg>(&expected[1], 1, channel_.sqContextAddr[0].contextInfo.roceSq.depth);
+    hcomm.impl.fill_ctrl_seg<kRoceNoCqeCfg>(&expected[1], 1, channel_.sqContextAddr[0].contextInfo.roceSq.depth, 1U);
     hcomm.impl.fill_task_seg<kRoceNoCqeCfg, asc::asccomm_roce_op_type::READ>(
         &expected[1], reinterpret_cast<GM_ADDR>(0x220), 11, batchHandle.mr_key.r_key, batchHandle.mr_key.l_key);
-    hcomm.impl.fill_data_seg(&expected[1], reinterpret_cast<GM_ADDR>(0x120), 11, batchHandle.mr_key.l_key);
+    hcomm.impl.fill_data_seg(&expected[1].data, reinterpret_cast<GM_ADDR>(0x120), 11, batchHandle.mr_key.l_key, true);
 
     auto* actualWords = reinterpret_cast<uint64_t*>(batchHandle.buffer.raw_buffer);
     auto* expectedWords = reinterpret_cast<uint64_t*>(expected);
@@ -639,7 +639,7 @@ TEST_F(HcommRoCETestSuite, BatchPostSendSharesPublicHeaderAcrossSges)
 
     auto* words = reinterpret_cast<uint64_t*>(batchHandle.buffer.raw_buffer);
     RoceWqeEntry expected{};
-    hcomm.impl.fill_ctrl_seg<ROCE_DEFAULT_CFG>(&expected, 0, channel_.sqContextAddr[0].contextInfo.roceSq.depth);
+    hcomm.impl.fill_ctrl_seg<ROCE_DEFAULT_CFG>(&expected, 0, channel_.sqContextAddr[0].contextInfo.roceSq.depth, 2U);
     expected.ctrl.wf_bdsl &= ~asc::hto_ns(
         static_cast<uint16_t>(0xffU << (asc::ROCE_1825_WQE_DATA_SEG_SHIFT - asc::ROCE_1825_WQE_SECTION_ALIGN_SHIFT)));
     expected.ctrl.wf_bdsl |= asc::hto_ns(

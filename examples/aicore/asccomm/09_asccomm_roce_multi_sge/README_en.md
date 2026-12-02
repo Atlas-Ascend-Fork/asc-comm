@@ -2,7 +2,7 @@
 
 ## Overview
 
-This example submits scattered memory segments through the multi-SGE `write_nbi` and `read_nbi` overloads on a RoCE channel. It supports both batch and normal modes, selected by `--mode batch|normal`; batch is the default. Use `--sge-counts` to select the SGE counts; the default run covers the boundary values 1, 8, and 24. The 1825 data plane does not support the normal multi-SGE path yet, so `--mode normal` is available only with the RoCE backend for the CX7 NIC.
+This example submits scattered memory segments through the multi-SGE `write_nbi` and `read_nbi` overloads on a RoCE channel. It supports both batch and normal modes, selected by `--mode batch|normal`; batch is the default. Use `--sge-counts` to select the SGE counts; the default run covers the boundary values 1, 8, and 24. Both the 1825 NIC and the RoCE backend for the CX7 NIC support normal multi-SGE.
 MPI manages the processes, exchanges HCCL root information, and synchronizes each phase.
 
 ## Supported Products and CANN Software Versions
@@ -64,15 +64,11 @@ cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 ..
 make -j
 ```
 
-To enable `ASCENDC_DEBUG`, use `cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 -DASCENDC_DEBUG=ON ..`.
+To enable `ASCENDC_DEBUG`, set ASCENDC_DEBUG to ON in CMakeLists.txt.
+To enable the RoCE backend for the CX7 NIC, set ASCOMM_ROCE_BACKEND_MLX5 to ON in CMakeLists.txt.
 
-The kernel side defaults to the 1825 NIC with `asc::asccomm<asc::COMM_PROTOCOL_ROCE>` (`COMM_PROTOCOL_ROCEV2_HNS1825` is its alias). The host side always creates communication channels with `COMM_PROTOCOL_ROCE`, independent of the NIC type. The 1825 data plane does not support normal multi-SGE yet, so `--mode normal` returns `KERNEL_NORMAL_UNSUPPORTED`.
+The kernel side defaults to the 1825 NIC with `asc::asccomm<asc::COMM_PROTOCOL_ROCE>` (`COMM_PROTOCOL_ROCEV2_HNS1825` is its alias). The host side always creates communication channels with `COMM_PROTOCOL_ROCE`, independent of the NIC type. The 1825 data plane now supports normal multi-SGE, so `--mode normal` invokes normal multi-SGE `write_nbi/read_nbi`, `commit`, and `drain`.
 
-To enable the RoCE backend for the CX7 NIC and normal multi-SGE, reconfigure CMake:
-
-```bash
-cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 -DASCCOMM_ROCE_BACKEND_MLX5=ON ..
-```
 
 ## Enable MPI Environment Variables
 

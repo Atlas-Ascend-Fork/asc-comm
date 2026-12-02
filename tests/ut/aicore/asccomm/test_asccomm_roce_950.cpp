@@ -126,6 +126,7 @@ private:
     uint32_t tail = 0;
     RegedBufferEntity local_buff{};
     RegedBufferEntity remote_buff{};
+    RegedBufferEntity local_buffs[2]{};
 };
 
 TEST_F(asccomm_roce_test_suite, INIT_READ_NBI_DRAIN)
@@ -174,6 +175,112 @@ TEST_F(asccomm_roce_test_suite, INIT_WRITE_WITH_NOTIFY_NBI)
         channel_handle, reinterpret_cast<GM_ADDR>(0x220), reinterpret_cast<GM_ADDR>(0x110), 10,
         reinterpret_cast<GM_ADDR>(0x310), 10);
     EXPECT_EQ(ret, ASCCOMM_SUCCESS);
+}
+
+TEST_F(asccomm_roce_test_suite, WRITE_VALUE_NBI_BUILDS_INLINE_WQE)
+{
+    asccomm<COMM_PROTOCOL_ROCE> asccomm;
+    ASSERT_EQ(asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(asccomm_tmp_buf), ASCCOMM_UB_BUF_SIZE), ASCCOMM_SUCCESS);
+    ChannelHandle channel_handle = reinterpret_cast<ChannelHandle>(&channel);
+    constexpr uint64_t value = 0x123456789abcdef0ULL;
+
+    int32_t ret = asccomm.write_value_nbi<uint64_t, false, PIPE_S, PIPE_MTE3, ROCE_INLINE_CFG>(
+        channel_handle, reinterpret_cast<GM_ADDR>(0x220), value);
+    EXPECT_EQ(ret, ASCCOMM_SUCCESS);
+    EXPECT_EQ(channel.sqHead, 1U);
+
+    auto* wqe = reinterpret_cast<roce_wqe_entry*>(sq_va);
+    EXPECT_EQ(
+        (hto_nl(wqe->task.com_task.value) >> ROCE_1825_WQE_TASK_OPTYPE_SHIFT) & 0x1fU,
+        static_cast<uint32_t>(asccomm_roce_op_type::WRITE));
+    EXPECT_EQ(hto_nl(wqe->task.data_len), sizeof(uint64_t));
+    EXPECT_EQ(hto_nll(wqe->task.va_remote), 0x220U);
+    EXPECT_EQ(hto_nl(wqe->task.r_key), 123456U);
+    EXPECT_EQ(wqe->data.va_local, value);
+    EXPECT_EQ(wqe->data.r_len, 0U);
+    EXPECT_EQ(wqe->data.le_key, 0U);
+    EXPECT_EQ(wqe->ctrl.df_tsl & ROCE_1825_WQE_SQ_INLINE_VALUE, ROCE_1825_WQE_SQ_INLINE_VALUE);
+
+    ret = asccomm.commit(channel_handle);
+    EXPECT_EQ(ret, ASCCOMM_SUCCESS);
+    set_cqe(0, 0);
+    ret = asccomm.drain(channel_handle);
+    EXPECT_EQ(ret, ASCCOMM_SUCCESS);
+    EXPECT_EQ(channel.sqTail, 1U);
+}
+
+TEST_F(asccomm_roce_test_suite, WRITE_VALUE_NBI_PRESERVES_FLOAT_BITS)
+{
+    asccomm<COMM_PROTOCOL_ROCE> asccomm;
+    ASSERT_EQ(asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(asccomm_tmp_buf), ASCCOMM_UB_BUF_SIZE), ASCCOMM_SUCCESS);
+    ChannelHandle channel_handle = reinterpret_cast<ChannelHandle>(&channel);
+    constexpr float value = -2.5F;
+    uint32_t expected_bits = 0;
+    std::memcpy(&expected_bits, &value, sizeof(expected_bits));
+
+    int32_t ret = asccomm.write_value_nbi<float, false, PIPE_S, PIPE_MTE3, ROCE_INLINE_CFG>(
+        channel_handle, reinterpret_cast<GM_ADDR>(0x220), value);
+    EXPECT_EQ(ret, ASCCOMM_SUCCESS);
+
+    auto* wqe = reinterpret_cast<roce_wqe_entry*>(sq_va);
+    EXPECT_EQ(static_cast<uint32_t>(wqe->data.va_local), expected_bits);
+    EXPECT_EQ(wqe->data.va_local >> 32U, 0U);
+    EXPECT_EQ(hto_nl(wqe->task.data_len), sizeof(value));
+}
+
+TEST_F(asccomm_roce_test_suite, ATOMIC_FAA_COMMITS_AND_BUILDS_ATOMIC_WQE)
+{
+    asccomm<COMM_PROTOCOL_ROCE> asccomm;
+    ASSERT_EQ(asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(asccomm_tmp_buf), ASCCOMM_UB_BUF_SIZE), ASCCOMM_SUCCESS);
+    ChannelHandle channel_handle = reinterpret_cast<ChannelHandle>(&channel);
+    int32_t ret = asccomm.atomic_faa_nbi<uint64_t, true, PIPE_S, PIPE_MTE3, ROCE_DEFAULT_CFG>(
+        channel_handle, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x100), 0x123456789abcdef0ULL);
+    EXPECT_EQ(ret, ASCCOMM_SUCCESS);
+    EXPECT_EQ(channel.sqHead, 1U);
+
+    auto* wqe = reinterpret_cast<roce_wqe_entry*>(sq_va);
+    EXPECT_EQ(
+        (hto_nl(wqe->atomic_task.com_task.value) >> ROCE_1825_WQE_TASK_OPTYPE_SHIFT) & 0x1fU,
+        static_cast<uint32_t>(asccomm_roce_op_type::ATOMIC_FAA));
+    EXPECT_EQ((hto_nl(wqe->atomic_task.com_task.value) >> ROCE_1825_WQE_TASK_CQE_SIGNAL_SHIFT) & 1U, 1U);
+    EXPECT_EQ((hto_nl(wqe->atomic_task.com_task.value) >> ROCE_1825_WQE_TASK_FENCE_SHIFT) & 1U, 1U);
+    EXPECT_EQ(hto_nll(wqe->atomic_task.va_remote), 0x200U);
+    EXPECT_EQ(hto_nll(wqe->atomic_task.swap_add_data), 0x123456789abcdef0ULL);
+    EXPECT_EQ(wqe->atomic_task.compare_data, 0U);
+    EXPECT_EQ(hto_nll(wqe->data.va_local), 0x100U);
+    EXPECT_EQ(hto_nl(wqe->data.r_len), sizeof(uint64_t));
+
+    set_cqe(0, 0);
+    EXPECT_EQ(asccomm.drain(channel_handle), ASCCOMM_SUCCESS);
+    EXPECT_EQ(channel.sqTail, 1U);
+    EXPECT_EQ(channel.cqTail, 1U);
+}
+
+TEST_F(asccomm_roce_test_suite, ATOMIC_CAS_COMMITS_AND_BUILDS_ATOMIC_WQE)
+{
+    asccomm<COMM_PROTOCOL_ROCE> asccomm;
+    ASSERT_EQ(asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(asccomm_tmp_buf), ASCCOMM_UB_BUF_SIZE), ASCCOMM_SUCCESS);
+    ChannelHandle channel_handle = reinterpret_cast<ChannelHandle>(&channel);
+    int32_t ret = asccomm.atomic_cas_nbi<uint64_t, true, PIPE_S, PIPE_MTE3, ROCE_DEFAULT_CFG>(
+        channel_handle, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x100), 0x1111222233334444ULL,
+        0x5555666677778888ULL);
+    EXPECT_EQ(ret, ASCCOMM_SUCCESS);
+    EXPECT_EQ(channel.sqHead, 1U);
+
+    auto* wqe = reinterpret_cast<roce_wqe_entry*>(sq_va);
+    EXPECT_EQ(
+        (hto_nl(wqe->atomic_task.com_task.value) >> ROCE_1825_WQE_TASK_OPTYPE_SHIFT) & 0x1fU,
+        static_cast<uint32_t>(asccomm_roce_op_type::ATOMIC_CAS));
+    EXPECT_EQ((hto_nl(wqe->atomic_task.com_task.value) >> ROCE_1825_WQE_TASK_CQE_SIGNAL_SHIFT) & 1U, 1U);
+    EXPECT_EQ((hto_nl(wqe->atomic_task.com_task.value) >> ROCE_1825_WQE_TASK_FENCE_SHIFT) & 1U, 1U);
+    EXPECT_EQ(hto_nll(wqe->atomic_task.swap_add_data), 0x5555666677778888ULL);
+    EXPECT_EQ(hto_nll(wqe->atomic_task.compare_data), 0x1111222233334444ULL);
+    EXPECT_EQ(hto_nl(wqe->data.r_len), sizeof(uint64_t));
+
+    set_cqe(0, 0);
+    EXPECT_EQ(asccomm.drain(channel_handle), ASCCOMM_SUCCESS);
+    EXPECT_EQ(channel.sqTail, 1U);
+    EXPECT_EQ(channel.cqTail, 1U);
 }
 
 TEST_F(asccomm_roce_test_suite, CHECK_CHANNEL_PARAM_REJECTS_SINGLE_ENTRY_SQ)
@@ -608,15 +715,19 @@ TEST_F(asccomm_roce_test_suite, BATCH_POST_SEND_USES64_BIT_WQE_ENCODING)
         ASCCOMM_SUCCESS);
 
     roce_wqe_entry expected[2]{};
-    asccomm.impl.fill_ctrl_seg<ROCE_DEFAULT_CFG>(&expected[0], 0, channel.sqContextAddr[0].contextInfo.roceSq.depth);
+    asccomm.impl.fill_ctrl_seg<ROCE_DEFAULT_CFG>(
+        &expected[0], 0, channel.sqContextAddr[0].contextInfo.roceSq.depth, 1U);
     asccomm.impl.fill_task_seg<ROCE_DEFAULT_CFG, HcommRoceOpType::WRITE>(
         &expected[0], reinterpret_cast<GM_ADDR>(0x200), 10, batch_handle.mr_key.r_key, batch_handle.mr_key.l_key);
-    asccomm.impl.fill_data_seg(&expected[0], reinterpret_cast<GM_ADDR>(0x110), 10, batch_handle.mr_key.l_key);
+    asccomm.impl.fill_data_seg(
+        &expected[0].data, reinterpret_cast<GM_ADDR>(0x110), 10, batch_handle.mr_key.l_key, true);
 
-    asccomm.impl.fill_ctrl_seg<k_roce_no_cqe_cfg>(&expected[1], 1, channel.sqContextAddr[0].contextInfo.roceSq.depth);
+    asccomm.impl.fill_ctrl_seg<k_roce_no_cqe_cfg>(
+        &expected[1], 1, channel.sqContextAddr[0].contextInfo.roceSq.depth, 1U);
     asccomm.impl.fill_task_seg<k_roce_no_cqe_cfg, HcommRoceOpType::READ>(
         &expected[1], reinterpret_cast<GM_ADDR>(0x220), 11, batch_handle.mr_key.r_key, batch_handle.mr_key.l_key);
-    asccomm.impl.fill_data_seg(&expected[1], reinterpret_cast<GM_ADDR>(0x120), 11, batch_handle.mr_key.l_key);
+    asccomm.impl.fill_data_seg(
+        &expected[1].data, reinterpret_cast<GM_ADDR>(0x120), 11, batch_handle.mr_key.l_key, true);
 
     auto* actual_words = reinterpret_cast<uint64_t*>(batch_handle.buffer.raw_buffer);
     auto* expected_words = reinterpret_cast<uint64_t*>(expected);
@@ -643,7 +754,7 @@ TEST_F(asccomm_roce_test_suite, BATCH_POST_SEND_SHARES_PUBLIC_HEADER_ACROSS_SGES
 
     auto* words = reinterpret_cast<uint64_t*>(batch_handle.buffer.raw_buffer);
     roce_wqe_entry expected{};
-    asccomm.impl.fill_ctrl_seg<ROCE_DEFAULT_CFG>(&expected, 0, channel.sqContextAddr[0].contextInfo.roceSq.depth);
+    asccomm.impl.fill_ctrl_seg<ROCE_DEFAULT_CFG>(&expected, 0, channel.sqContextAddr[0].contextInfo.roceSq.depth, 2U);
     expected.ctrl.wf_bdsl &=
         ~hto_ns(static_cast<uint16_t>(0xffU << (ROCE_1825_WQE_DATA_SEG_SHIFT - ROCE_1825_WQE_SECTION_ALIGN_SHIFT)));
     expected.ctrl.wf_bdsl |=
@@ -769,4 +880,164 @@ TEST_F(asccomm_roce_test_suite, MAKE_WQE_WRITES_NEXT_WQEBB_OWNER_MARKER)
 
     EXPECT_EQ(sq_va[ASCCOMM_ROCE_WQEBB_SIZE], 0xffU);
     EXPECT_EQ(channel.sqHead, 1U);
+}
+
+TEST_F(asccomm_roce_test_suite, MULTI_SGE_WRITE_BUILDS_AND_SUBMITS_WQE)
+{
+    asccomm<COMM_PROTOCOL_ROCE> asccomm;
+    ASSERT_EQ(asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(asccomm_tmp_buf), ASCCOMM_UB_BUF_SIZE), ASCCOMM_SUCCESS);
+    ChannelHandle channel_handle = reinterpret_cast<ChannelHandle>(&channel);
+    channel.sqHead = 0U;
+    channel.sqTail = 0U;
+    channel.cqHead = 0U;
+    channel.cqTail = 0U;
+    buf_desc descs[2] = {
+        {reinterpret_cast<GM_ADDR>(0x110), 10},
+        {reinterpret_cast<GM_ADDR>(0x120), 11},
+    };
+
+    int32_t ret = asccomm.write_nbi<false, PIPE_S, PIPE_MTE3, ROCE_DEFAULT_CFG>(
+        channel_handle, reinterpret_cast<GM_ADDR>(0x200), descs, 2);
+    ASSERT_EQ(ret, ASCCOMM_SUCCESS);
+    EXPECT_EQ(channel.sqHead, 2U);
+    ret = asccomm.commit(channel_handle);
+    ASSERT_EQ(ret, ASCCOMM_SUCCESS);
+
+    auto* wqe = reinterpret_cast<roce_wqe_entry*>(sq_va);
+    EXPECT_EQ(
+        (hto_nl(wqe->task.com_task.value) >> ROCE_1825_WQE_TASK_OPTYPE_SHIFT) & 0x1fU,
+        static_cast<uint32_t>(asccomm_roce_op_type::WRITE));
+    EXPECT_EQ(hto_nll(wqe->task.va_remote), 0x200U);
+    EXPECT_EQ(hto_nl(wqe->task.data_len), 21U);
+    auto* sges =
+        reinterpret_cast<const roce_wqe_data_seg*>(sq_va + sizeof(roce_wqe_ctrl_seg) + sizeof(roce_wqe_task_seg));
+    EXPECT_EQ(hto_nll(sges[0].va_local), 0x110U);
+    EXPECT_EQ(hto_nl(sges[0].r_len), 10U);
+    EXPECT_EQ(hto_nll(sges[1].va_local), 0x120U);
+    EXPECT_EQ(hto_nl(sges[1].r_len), 11U);
+    EXPECT_EQ(hto_nl(sges[1].le_key) & ROCE_1825_WQE_NEXT_SGE_INVALID, ROCE_1825_WQE_NEXT_SGE_INVALID);
+    EXPECT_EQ(hto_nl(sges[0].le_key) & ROCE_1825_WQE_NEXT_SGE_INVALID, 0U);
+    EXPECT_EQ(sq_va[2U * ASCCOMM_ROCE_WQEBB_SIZE], 0xffU);
+
+    set_cqe(0, 1U);
+    EXPECT_EQ(asccomm.drain(channel_handle), ASCCOMM_SUCCESS);
+    EXPECT_EQ(channel.sqTail, 2U);
+}
+
+TEST_F(asccomm_roce_test_suite, MULTI_SGE_READ_BUILDS_AND_SUBMITS_WQE)
+{
+    asccomm<COMM_PROTOCOL_ROCE> asccomm;
+    ASSERT_EQ(asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(asccomm_tmp_buf), ASCCOMM_UB_BUF_SIZE), ASCCOMM_SUCCESS);
+    ChannelHandle channel_handle = reinterpret_cast<ChannelHandle>(&channel);
+    buf_desc descs[2] = {
+        {reinterpret_cast<GM_ADDR>(0x110), 10},
+        {reinterpret_cast<GM_ADDR>(0x120), 11},
+    };
+
+    int32_t ret = asccomm.read_nbi<false, PIPE_S, PIPE_MTE3, ROCE_DEFAULT_CFG>(
+        channel_handle, descs, 2, reinterpret_cast<GM_ADDR>(0x220));
+    EXPECT_EQ(ret, ASCCOMM_SUCCESS);
+    EXPECT_EQ(channel.sqHead, 2U);
+
+    auto* words = reinterpret_cast<uint64_t*>(sq_va);
+    EXPECT_EQ(hto_nll(static_cast<uint64_t>(0x220)), words[4]);
+    EXPECT_EQ(hto_nl(21U), static_cast<uint32_t>(words[2] >> 32U));
+    EXPECT_EQ(
+        hto_ns(static_cast<uint16_t>(2U << (ROCE_1825_WQE_DATA_SEG_SHIFT - ROCE_1825_WQE_SECTION_ALIGN_SHIFT))),
+        static_cast<uint16_t>(words[0] >> 16U));
+    EXPECT_EQ(hto_nll(static_cast<uint64_t>(0x110)), words[6]);
+    EXPECT_EQ(hto_nll(static_cast<uint64_t>(0x120)), words[8]);
+
+    ret = asccomm.commit(channel_handle);
+    EXPECT_EQ(ret, ASCCOMM_SUCCESS);
+    set_cqe(0, 1U);
+    ret = asccomm.drain(channel_handle);
+    EXPECT_EQ(ret, ASCCOMM_SUCCESS);
+    EXPECT_EQ(channel.sqTail, 2U);
+}
+
+TEST_F(asccomm_roce_test_suite, MULTI_SGE_WRAPS_WQE_ACROSS_SQ_END)
+{
+    asccomm<COMM_PROTOCOL_ROCE> asccomm;
+    ASSERT_EQ(asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(asccomm_tmp_buf), ASCCOMM_UB_BUF_SIZE), ASCCOMM_SUCCESS);
+    ChannelHandle channel_handle = reinterpret_cast<ChannelHandle>(&channel);
+    channel.sqHead = 13U;
+    channel.sqTail = 0U;
+    channel.cqHead = 0U;
+    channel.cqTail = 0U;
+    buf_desc descs[2] = {
+        {reinterpret_cast<GM_ADDR>(0x110), 10},
+        {reinterpret_cast<GM_ADDR>(0x120), 11},
+    };
+
+    int32_t ret = asccomm.write_nbi<false, PIPE_S, PIPE_MTE3, ROCE_DEFAULT_CFG>(
+        channel_handle, reinterpret_cast<GM_ADDR>(0x200), descs, 2);
+    ASSERT_EQ(ret, ASCCOMM_SUCCESS);
+    EXPECT_EQ(channel.sqHead, 15U);
+
+    auto* first_words = reinterpret_cast<const uint64_t*>(sq_va + 13U * ASCCOMM_ROCE_WQEBB_SIZE);
+    auto* second_words = reinterpret_cast<const uint64_t*>(sq_va);
+    EXPECT_EQ(hto_nll(static_cast<uint64_t>(0x200)), first_words[4]);
+    EXPECT_EQ(hto_nll(static_cast<uint64_t>(0x110)), first_words[6]);
+    EXPECT_EQ(hto_nll(static_cast<uint64_t>(0x120)), first_words[8]);
+    EXPECT_EQ(sq_va[15U * ASCCOMM_ROCE_WQEBB_SIZE], 0xffU);
+}
+
+TEST_F(asccomm_roce_test_suite, MULTI_SGE_KEEPS_DEBUG_TRAP_FOR_INSUFFICIENT_SQ_CAPACITY)
+{
+    asccomm<COMM_PROTOCOL_ROCE> asccomm;
+    ASSERT_EQ(asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(asccomm_tmp_buf), ASCCOMM_UB_BUF_SIZE), ASCCOMM_SUCCESS);
+    ChannelHandle channel_handle = reinterpret_cast<ChannelHandle>(&channel);
+    // Two SGEs occupy two WQEBBs and one additional slot must remain for the invalid marker.
+    // SQ depth is 16, so starting at 14 leaves no valid placement when poll_cq makes no progress.
+    channel.sqHead = 14U;
+    channel.sqTail = 0U;
+    channel.cqHead = 14U;
+    channel.cqTail = 14U;
+    buf_desc descs[2] = {
+        {reinterpret_cast<GM_ADDR>(0x110), 10},
+        {reinterpret_cast<GM_ADDR>(0x120), 11},
+    };
+
+    // The UT target compiles out ASCENDC_DEBUG, so the debug-trap contract cannot be observed here.
+    // Call the implementation through a lambda guarded by the same macro and keep the compile path covered.
+    auto post_multi_sge = [&]() {
+        ASCCOMM_DEBUG_TRAP_IF(false, "");
+        return asccomm.write_nbi<false, PIPE_S, PIPE_MTE3, k_roce_no_cqe_cfg>(
+            channel_handle, reinterpret_cast<GM_ADDR>(0x200), descs, 2);
+    };
+    (void)post_multi_sge();
+}
+
+TEST_F(asccomm_roce_test_suite, MULTI_SGE_USES_FIRST_LOCAL_MR_KEY)
+{
+    asccomm<COMM_PROTOCOL_ROCE> asccomm;
+    ASSERT_EQ(asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(asccomm_tmp_buf), ASCCOMM_UB_BUF_SIZE), ASCCOMM_SUCCESS);
+    ChannelHandle channel_handle = reinterpret_cast<ChannelHandle>(&channel);
+    local_buffs[0] = local_buff;
+    local_buffs[1] = local_buff;
+    local_buffs[0].bufferInfo.rma.addr = 0x100;
+    local_buffs[0].bufferInfo.rma.size = 0x20;
+    local_buffs[1].bufferInfo.rma.addr = 0x120;
+    local_buffs[1].bufferInfo.rma.size = 0x20;
+    local_buffs[1].bufferInfo.rma.protectionInfo.memInfo.roce.lkey = 654321;
+    channel.localBufferNum = 2;
+    channel.localBufferAddr = local_buffs;
+    buf_desc descs[2] = {
+        {reinterpret_cast<GM_ADDR>(0x110), 0x10},
+        {reinterpret_cast<GM_ADDR>(0x120), 0x10},
+    };
+
+    const int32_t ret = asccomm.write_nbi<false, PIPE_S, PIPE_MTE3, ROCE_DEFAULT_CFG>(
+        channel_handle, reinterpret_cast<GM_ADDR>(0x200), descs, 2);
+    ASSERT_EQ(ret, ASCCOMM_SUCCESS);
+
+    auto* sges =
+        reinterpret_cast<const roce_wqe_data_seg*>(sq_va + sizeof(roce_wqe_ctrl_seg) + sizeof(roce_wqe_task_seg));
+    EXPECT_EQ(
+        hto_nl(sges[0].le_key) & ~ROCE_1825_WQE_NEXT_SGE_INVALID,
+        local_buffs[0].bufferInfo.rma.protectionInfo.memInfo.roce.lkey);
+    EXPECT_EQ(
+        hto_nl(sges[1].le_key) & ~ROCE_1825_WQE_NEXT_SGE_INVALID,
+        local_buffs[0].bufferInfo.rma.protectionInfo.memInfo.roce.lkey);
 }

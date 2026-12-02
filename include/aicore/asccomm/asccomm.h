@@ -295,7 +295,8 @@ public:
     /*!
      * @class asccomm
      * @brief @brief The task launching interface of the Fetch-and-add point-to-point communication operator.
-     * @tparam T: The data type of the atomic operation. Only int32_t, uint32_t, int64_t, uint64_t is supported.
+     * @tparam T: The data type of the atomic operation. The RoCE path supports int64_t and uint64_t; the UB_CTP
+     *            path additionally supports int32_t and uint32_t.
      * @tparam commit: true/false true: commit the task immediately; false: do not commit immediately.
      * @tparam commit_pipe: The pipe type to use for commit, PIPE_S supported as default.
      * @tparam req_pipe: The pipe type to use for req, PIPE_MTE3 supported as default.
@@ -316,7 +317,8 @@ public:
     /*!
      * @class asccomm
      * @brief @brief The task launching interface of the Compare-and-swap point-to-point communication operator.
-     * @tparam T: The data type of the atomic operation. Only int32_t, uint32_t, int64_t, uint64_t is supported.
+     * @tparam T: The data type of the atomic operation. The RoCE path supports int64_t and uint64_t; the UB_CTP
+     *            path additionally supports int32_t and uint32_t.
      * @tparam commit: true/false true: commit the task immediately; false: do not commit immediately.
      * @tparam commit_pipe: The pipe type to use for commit, PIPE_S supported as default.
      * @tparam req_pipe: The pipe type to use for req, PIPE_MTE3 supported as default.

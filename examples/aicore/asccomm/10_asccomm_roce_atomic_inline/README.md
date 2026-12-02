@@ -57,9 +57,11 @@ cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 ..
 make -j
 ```
 
-如果要使能 `ASCENDC_DEBUG`，请使用 `cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 -DASCENDC_DEBUG=ON ..`。
+如果要使能 `ASCENDC_DEBUG`，请将 CMakeLists.txt 中的 ASCENDC_DEBUG 设置为 ON。
+如需启用 支持 CX7 网卡的 RoCE 后端，请将 CMakeLists.txt 中的 ASCOMM_ROCE_BACKEND_MLX5 设置为 ON。
 
-RoCE 后端由 Kernel 侧模板参数选择：`asc::asccomm<asc::COMM_PROTOCOL_ROCE>` 默认使用 1825 网卡（`COMM_PROTOCOL_ROCEV2_HNS1825` 为其别名），`asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5>` 使用支持 CX7 网卡的 RoCE 后端。本样例默认在 Kernel 侧使用 支持 CX7 网卡的 RoCE 后端；当前 1825 数据面暂不支持 atomic/inline 接口。Host 侧创建通信通道仍使用 `COMM_PROTOCOL_ROCE`，与实际 NIC 类型无关。
+
+RoCE 后端由 Kernel 侧模板参数选择：`asc::asccomm<asc::COMM_PROTOCOL_ROCE>` 默认使用 1825 网卡（`COMM_PROTOCOL_ROCEV2_HNS1825` 为其别名），`asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5>` 使用支持 CX7 网卡的 RoCE 后端。本样例默认在 Kernel 侧使用 1825 网卡，已覆盖 `atomic_faa_nbi`、`atomic_cas_nbi` 和 `write_value_nbi`。Host 侧创建通信通道仍使用 `COMM_PROTOCOL_ROCE`，与实际 NIC 类型无关。
 
 ## 使能MPI环境变量
 
@@ -92,6 +94,6 @@ RESULT | Example=asccomm_roce_atomic_inline | Status=PASS
 ## 注意事项
 
 - 运行需要至少2张NPU，rank数必须为偶数且不超过当前可用NPU数量。
-- Host 侧通道必须使用 `COMM_PROTOCOL_ROCE`；Kernel 侧 `asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5>` 选择 支持 CX7 网卡的 RoCE 后端。
+- Host 侧通道必须使用 `COMM_PROTOCOL_ROCE`；Kernel 侧默认选择 1825 网卡，构建时可通过 `ASCCOMM_ROCE_BACKEND_MLX5` 选择 支持 CX7 网卡的 RoCE 后端。
 - 三个数据面接口均使用 `commit=false`，`commit` 是必要步骤；`drain` 返回后才校验数据。
 - 本样例验证每个rank被对端修改的远端结果，不校验fetch buffer内容。

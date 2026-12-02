@@ -505,11 +505,32 @@ typedef struct {
     uint32_t le_key;
 } roce_wqe_data_seg;
 
+enum class roce_sge_mode : uint32_t {
+    SINGLE,
+    MULTI,
+};
+
+typedef struct {
+    roce_wqe_task_com_seg com_task;
+    uint32_t r_key;
+    uint64_t va_remote;
+    uint64_t swap_add_data;
+    uint64_t compare_data;
+} roce_wqe_atomic_task_seg;
+
+static_assert(sizeof(roce_wqe_task_seg) == 32U, "roce_wqe_task_seg must match the 32-byte task section");
+static_assert(sizeof(roce_wqe_atomic_task_seg) == 32U, "roce_wqe_atomic_task_seg must match the 32-byte task section");
+
 typedef struct {
     roce_wqe_ctrl_seg ctrl;
-    roce_wqe_task_seg task;
+    union {
+        roce_wqe_task_seg task;
+        roce_wqe_atomic_task_seg atomic_task;
+    };
     roce_wqe_data_seg data;
 } roce_wqe_entry;
+
+static_assert(sizeof(roce_wqe_entry) == 64U, "roce_wqe_entry must fill one 64-byte WQEBB");
 
 typedef struct {
     uint32_t owner_id_qpn; // dw1: owner(31) + cqe_size(30:29) + dif_en(28) + wq_id(27:24) + err_code(23:20) + qpn(19:0)
@@ -778,6 +799,7 @@ using BatchHandle = asc::batch_handle<T>;
 using RoceWqeCtrlSeg = asc::roce_wqe_ctrl_seg;
 using RoceWqeTaskComSeg = asc::roce_wqe_task_com_seg;
 using RoceWqeTaskSeg = asc::roce_wqe_task_seg;
+using RoceWqeAtomicTaskSeg = asc::roce_wqe_atomic_task_seg;
 using RoceWqeDataSeg = asc::roce_wqe_data_seg;
 using RoceWqeEntry = asc::roce_wqe_entry;
 using RoceCqeEntry = asc::roce_cqe_entry;
@@ -817,6 +839,7 @@ using asc::ASCCOMM_FAILED;
 using asc::ASCCOMM_SUCCESS;
 using asc::ASCCOMM_UB_BUF_SIZE;
 using asc::ROCE_DEFAULT_CFG;
+using asc::ROCE_INLINE_CFG;
 using asc::URMA_DEFAULT_CFG;
 using asc::URMA_INLINE_CFG;
 

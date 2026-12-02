@@ -22,7 +22,11 @@
 namespace HcommRoceExample {
 
 class KernelHcommRoceWriteRead {
+#ifdef ASCCOMM_ROCE_BACKEND_MLX5
+    using AsccommType = asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5>;
+#else
     using AsccommType = asc::asccomm<asc::COMM_PROTOCOL_ROCE>;
+#endif
 
 public:
     __aicore__ inline void Init(GM_ADDR context, AscendC::TPipe* pipe)

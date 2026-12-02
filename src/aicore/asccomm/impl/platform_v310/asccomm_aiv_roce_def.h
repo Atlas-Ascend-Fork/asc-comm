@@ -35,9 +35,10 @@ constexpr uint32_t ROCE_SQ_INDEX_MASK = 0xffffU;
 constexpr uint32_t ROCE_1825_WQE_BYTE_BITS = 8U;
 constexpr uint32_t ROCE_1825_WQE_HALFWORD_BITS = 16U;
 constexpr uint32_t ROCE_1825_WQE_WORD_BITS = 32U;
-constexpr uint32_t ROCE_1825_WQE_OWNER_SHIFT = 7U;   // owner_sl owner bit
-constexpr uint32_t ROCE_1825_WQE_CTRL_VALUE = 0x40;  // owner_sl fixed part
-constexpr uint32_t ROCE_1825_WQE_SQ_VA_VALUE = 0x20; // df_tsl VA bit
+constexpr uint32_t ROCE_1825_WQE_OWNER_SHIFT = 7U;       // owner_sl owner bit
+constexpr uint32_t ROCE_1825_WQE_CTRL_VALUE = 0x40;      // owner_sl fixed part
+constexpr uint32_t ROCE_1825_WQE_SQ_VA_VALUE = 0x20;     // df_tsl VA bit
+constexpr uint32_t ROCE_1825_WQE_SQ_INLINE_VALUE = 0x40; // df_tsl DF bit: data is carried by the WQE
 constexpr uint32_t ROCE_1825_WQE_SQ_SIGNAL_SHIFT = 7U;
 constexpr uint32_t ROCE_1825_WQE_TASK_OPTYPE_SHIFT = 24U;
 constexpr uint32_t ROCE_1825_WQE_TASK_CQE_SIGNAL_SHIFT = 29U;
@@ -80,7 +81,7 @@ constexpr int64_t ROCE_1825_SYSTEM_CYCLE_HZ = 1000ULL * 1000 * 1000;
 constexpr int64_t ROCE_1825_POLL_CQ_TIMEOUT_SECONDS = 60ULL;
 constexpr int64_t ROCE_1825_POLL_CQ_TIMEOUT_CYCLES = ROCE_1825_POLL_CQ_TIMEOUT_SECONDS * ROCE_1825_SYSTEM_CYCLE_HZ;
 
-enum class asccomm_roce_op_type : uint32_t { WRITE = 4U, READ = 8U };
+enum class asccomm_roce_op_type : uint32_t { WRITE = 4U, READ = 8U, ATOMIC_CAS = 12U, ATOMIC_FAA = 13U };
 
 // Compatibility alias for the pre-rename spelling.
 using HcommRoceOpType = asccomm_roce_op_type;
@@ -107,11 +108,29 @@ public:
     template <
         bool commit = true, pipe_t commit_pipe = PIPE_S, pipe_t req_pipe = PIPE_MTE3,
         auto const& config = ROCE_DEFAULT_CFG>
+    __aicore__ inline int32_t write_nbi(
+        ChannelHandle channel, GM_ADDR dst, const buf_desc* src_descs, uint32_t src_num);
+    template <
+        bool commit = true, pipe_t commit_pipe = PIPE_S, pipe_t req_pipe = PIPE_MTE3,
+        auto const& config = ROCE_DEFAULT_CFG>
     __aicore__ inline int32_t read_nbi(ChannelHandle channel, GM_ADDR dst, GM_ADDR src, uint64_t len);
+    template <
+        bool commit = true, pipe_t commit_pipe = PIPE_S, pipe_t req_pipe = PIPE_MTE3,
+        auto const& config = ROCE_DEFAULT_CFG>
+    __aicore__ inline int32_t read_nbi(ChannelHandle channel, const buf_desc* dst_descs, uint32_t dst_num, GM_ADDR src);
+    template <
+        typename T, bool commit = true, pipe_t commit_pipe = PIPE_S, pipe_t req_pipe = PIPE_MTE3,
+        auto const& config = ROCE_INLINE_CFG>
+    __aicore__ inline int32_t write_value_nbi(ChannelHandle channel, GM_ADDR dst, T value);
     template <
         typename T, bool commit = true, pipe_t commit_pipe = PIPE_S, pipe_t req_pipe = PIPE_MTE3,
         auto const& config = ROCE_DEFAULT_CFG>
-    __aicore__ inline int32_t write_value_nbi(ChannelHandle channel, GM_ADDR dst, T value);
+    __aicore__ inline int32_t atomic_faa_nbi(ChannelHandle channel, GM_ADDR dst, GM_ADDR fetch_addr, T add_val);
+    template <
+        typename T, bool commit = true, pipe_t commit_pipe = PIPE_S, pipe_t req_pipe = PIPE_MTE3,
+        auto const& config = ROCE_DEFAULT_CFG>
+    __aicore__ inline int32_t atomic_cas_nbi(
+        ChannelHandle channel, GM_ADDR dst, GM_ADDR fetch_addr, T compare_val, T swap_val);
     template <
         bool commit = true, pipe_t commit_pipe = PIPE_S, pipe_t req_pipe = PIPE_MTE3,
         auto const& config = ROCE_DEFAULT_CFG>
@@ -146,17 +165,30 @@ public:
 
 private:
     template <auto const& config>
-    __aicore__ inline void fill_ctrl_seg(__ubuf__ roce_wqe_entry* wqe_ptr, uint32_t wqebb_index, uint32_t sq_depth);
+    __aicore__ inline void fill_ctrl_seg(
+        __ubuf__ roce_wqe_entry* wqe_ptr, uint32_t wqebb_index, uint32_t sq_depth, uint32_t sge_num);
+    template <typename T>
+    __aicore__ inline uint64_t make_inline_value(T value);
+    __aicore__ inline void fill_inline_data_seg(__ubuf__ roce_wqe_entry* wqe_ptr, uint64_t value);
     template <auto const& config, asccomm_roce_op_type op_type>
     __aicore__ inline void fill_task_seg(
-        __ubuf__ roce_wqe_entry* wqe_ptr, GM_ADDR dst, uint64_t len, uint32_t r_key, uint32_t l_key);
-    __aicore__ inline void fill_data_seg(__ubuf__ roce_wqe_entry* wqe_ptr, GM_ADDR src, uint64_t len, uint32_t l_key);
+        __ubuf__ roce_wqe_entry* wqe_ptr, GM_ADDR dst, uint64_t len, uint32_t r_key, uint32_t l_key,
+        uint64_t atomic_operand = 0, uint64_t compare_data = 0);
+    __aicore__ inline void fill_data_seg(
+        __ubuf__ roce_wqe_data_seg* sge, GM_ADDR src, uint32_t len, uint32_t l_key, bool last_sge);
+    __aicore__ inline void submit_wqe_to_sq(
+        uint64_t sq_base_addr, __ubuf__ uint32_t* src, uint32_t start_slot, uint32_t sq_depth, uint32_t wqebb_num,
+        uint32_t next_wqebb_index);
     __aicore__ inline void write_invalid_wqebb(__gm__ uint8_t* sq_addr, uint32_t sq_head, uint32_t sq_depth);
-    template <auto const& config, asccomm_roce_op_type op_type>
-    __aicore__ inline int32_t make_wqe(
-        __gm__ ChannelEntity* chnl_ptr, GM_ADDR dst, GM_ADDR src, uint64_t len, uint32_t sq_head, uint32_t sq_depth);
-    template <bool commit, auto const& config, asccomm_roce_op_type op_type>
-    __aicore__ inline int32_t post_send(ChannelHandle channel, GM_ADDR dst, GM_ADDR src, uint64_t len);
+    template <auto const& config, asccomm_roce_op_type op_type, roce_sge_mode sge_mode>
+    __aicore__ inline uint32_t make_wqe(
+        __gm__ ChannelEntity* chnl_ptr, GM_ADDR dst, GM_ADDR src, uint64_t len, uint32_t sq_head, uint32_t sq_depth,
+        uint64_t atomic_operand, uint64_t compare_data, uint64_t inline_value, const buf_desc* local_descs,
+        uint32_t sge_num, uint32_t wqebb_num);
+    template <bool commit, auto const& config, asccomm_roce_op_type op_type, roce_sge_mode sge_mode>
+    __aicore__ inline int32_t post_send(
+        ChannelHandle channel, GM_ADDR dst, GM_ADDR src, uint64_t len, const buf_desc* local_descs, uint32_t seg_num,
+        uint64_t atomic_operand = 0, uint64_t compare_data = 0, uint64_t inline_value = 0);
     __aicore__ inline uint64_t get_db_value(uint32_t sq_head, uint32_t qpn, uint64_t vendor);
     __aicore__ inline void knock_door_bell(__gm__ ChannelEntity* chnl_ptr, uint32_t sq_head);
     __aicore__ inline bool check_cqe_owner(uint32_t owner_id_qpn, uint32_t cq_tail, uint32_t depth);
@@ -170,6 +202,7 @@ private:
         __gm__ uint32_t* cqe_words, uint32_t cq_tail, uint32_t cq_depth, uint32_t expected_qpn, uint16_t wqebb_head,
         uint16_t& wqebb_tail, uint32_t& cqe_type);
     __aicore__ inline bool check_channel_param(__gm__ ChannelEntity* chnl_ptr);
+    __aicore__ inline uint64_t get_desc_total_len(const buf_desc* local_descs, uint32_t seg_num);
     template <auto const& config, asccomm_roce_op_type op_type>
     __aicore__ inline __ubuf__ uint64_t* fill_batch_wqe_header(
         __ubuf__ uint64_t* wqe, GM_ADDR remote_addr, uint64_t total_len, uint32_t base_wqebb_index, uint32_t sq_depth,
@@ -181,11 +214,10 @@ private:
     __aicore__ inline bool has_batch_sq_capacity(
         __gm__ ChannelEntity* chnl_ptr, const roce_batch_handle& batch_handle, uint32_t additional_wqebb_num = 0U);
     __aicore__ inline bool is_batch_sq_near_full(__gm__ ChannelEntity* chnl_ptr, const roce_batch_handle& batch_handle);
-    template <asccomm_roce_op_type op_type, auto const& config>
-    __aicore__ inline int32_t batch_post_send(roce_batch_handle& batch_handle, GM_ADDR dst, GM_ADDR src, uint32_t len);
-    template <asccomm_roce_op_type op_type, auto const& config>
+    template <asccomm_roce_op_type op_type, auto const& config, roce_sge_mode sge_mode = roce_sge_mode::SINGLE>
     __aicore__ inline int32_t batch_post_send(
-        roce_batch_handle& batch_handle, GM_ADDR remote_addr, const buf_desc* local_descs, uint32_t seg_num);
+        roce_batch_handle& batch_handle, GM_ADDR remote_addr, GM_ADDR local_addr, uint32_t len,
+        const buf_desc* local_descs, uint32_t seg_num);
     __aicore__ inline int32_t poll_batch_cq(roce_batch_handle& batch_handle, uint32_t expect_idx);
 
 private:
