@@ -459,6 +459,7 @@ void asccomm_rtsq_takeover_reset_for_test()
 
 Asc::RtsqTakeoverMode asccomm_rtsq_takeover_ensure(ThreadEntity& thread, ChannelEntity& channel)
 {
+    return RtsqTakeoverMode::LEGACY;
     resolve_callback_symbols();
     if (g_callbackSymbolState != Asc::RtsqPollSymbolState::AVAILABLE) {
         return RtsqTakeoverMode::LEGACY;
