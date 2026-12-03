@@ -47,7 +47,7 @@ ccu_result read_reduce(ChannelHandle ch, local_addr local, remote_addr remote,
 | local | 输入/输出 | 本端片上内存目标地址，类型为`local_addr`，同时也是归约的累加端。调用前须写入有效初值；硬件完成后更新为归约结果。 |
 | remote | 输入 | 对端源地址，类型为`remote_addr`。 |
 | len | 输入 | 操作字节数，类型为`variable`，实际值在执行期取自对应的通用寄存器。 |
-| data_type | 输入 | 数据类型，取值见`HcclDataType`枚举。仅支持`HCCL_DATA_TYPE_INT8`、`HCCL_DATA_TYPE_UINT8`、`HCCL_DATA_TYPE_INT16`、`HCCL_DATA_TYPE_UINT16`、`HCCL_DATA_TYPE_INT32`、`HCCL_DATA_TYPE_UINT32`、`HCCL_DATA_TYPE_FP16`、`HCCL_DATA_TYPE_BFP16`、`HCCL_DATA_TYPE_FP32`；其他取值会被拒绝并抛出异常（携带错误码）。 |
+| data_type | 输入 | 数据类型，取值见`HcclDataType`枚举。仅支持`HCCL_DATA_TYPE_INT8`、`HCCL_DATA_TYPE_INT16`、`HCCL_DATA_TYPE_INT32`、`HCCL_DATA_TYPE_UINT32`、`HCCL_DATA_TYPE_FP16`、`HCCL_DATA_TYPE_BFP16`、`HCCL_DATA_TYPE_FP32`。 |
 | op_type | 输入 | 归约算子，取值见`HcclReduceOp`枚举。仅支持`HCCL_REDUCE_SUM`（求和）、`HCCL_REDUCE_MAX`（最大值）、`HCCL_REDUCE_MIN`（最小值）；`HCCL_REDUCE_PROD`不支持，传入会被拒绝并抛出异常（携带错误码）。当采用SUM操作时，低精度输入数据的求和结果会先升精度、再调整为与输入数据相同的精度。 |
 | evt | 输入 | 完成事件对象，硬件归约读完成时自动将`evt`中`mask`对应的标志位设置为1，下游调用`event_wait(evt, mask)`等待。 |
 | mask | 输入 | 16位事件掩码，指定硬件完成时设置`evt`的哪些标志位。默认值为`1`，即只置位bit0。 |
@@ -69,6 +69,7 @@ ccu_result read_reduce(ChannelHandle ch, local_addr local, remote_addr remote,
 - 参数顺序为目的端在前、源端在后：`read_reduce(ch, local, remote, ...)`，`local`同时也是归约的累加端。
 - 同一kernel内所有[`ChannelHandle`](https://gitcode.com/cann/hcomm/blob/master/docs/zh/api_ref/comm_opdev/datatype_definition/ChannelHandle.md)须属于同一die，不同die的channel不可混入同一kernel。die一致性由`<<<>>>`统一校验，不一致时返回`ccu_result::CCU_E_PARA`，而非本接口的返回值。
 - `local`在调用前须已写入有效初值（如0或负无穷），否则归约结果未定义。
+- `data_type`/`op_type`超出支持范围时，接口抛出携带错误码的异常，由`<<<>>>`统一接住，不通过返回值表达。
 - 本接口为异步操作，须通过`event_wait(evt, mask)`等待归约完成后再读取结果。
 - `mask`不可为`0x0`，且标志位仅限bit0~bit15：`0x0`不含任何标志位，不置位也不等待任何信号，属无效输入；需要占用的标志位超过16个时，须拆分到多个`event`上分别置位与等待。该约束须由调用方自行保证。
 

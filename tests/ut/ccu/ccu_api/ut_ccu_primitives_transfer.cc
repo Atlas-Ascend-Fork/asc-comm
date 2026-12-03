@@ -16,6 +16,7 @@
 #include "ccu_api/resource/representation/reps/data/ccu_rep_bufwrite_v1.h"
 #include "ccu_api/resource/representation/reps/data/ccu_rep_loccpy_v1.h"
 #include "ccu_api/resource/representation/reps/data/ccu_rep_write_v1.h"
+#include "ccu_api/resource/representation/reps/data/ccu_rep_bufreduce_v1.h"
 #include "ccu_api/resource/representation/reps/translator/ccu_ins_generater_v1.h"
 
 #include "ccu_api/resource/microcode/ccu_assist_v1.h"
@@ -287,6 +288,82 @@ TEST_F(CcuWriteReduceTransferTest, InvalidHandles_ReturnNotFound)
             0xF),
         ccu_result::CCU_E_NOT_FOUND);
     EXPECT_EQ(kernel_.get_rep_sequence().size(), 0U);
+}
+
+// local_reduce N-buffer通路膨胀槽位回归：硬件输出区{ms_id[K-1]..ms_id[0]}仅由数据类型膨胀比决定
+// （int8→fp32为4片），与count无关；ms_id列表须携带max(count, K)个真实MSId（历史缺陷：只传count个，
+// K>count时ms_id[count..K-1]为0即die0的0号MS，膨胀输出会写坏）。
+class CcuLocalBufferReduceTransferTest : public CcuTransferKernelTest {
+protected:
+    void SetUp() override
+    {
+        CcuTransferKernelTest::SetUp();
+        for (uint32_t i = 0; i < kBufNum; i++) {
+            ASSERT_EQ(kernel_.buffer_alloc(&bufHandles_[i]), ccu_result::CCU_SUCCESS);
+        }
+    }
+
+    static constexpr uint32_t kBufNum = 4;
+    ccu_buffer_handle bufHandles_[kBufNum] = {0};
+};
+
+TEST_F(CcuLocalBufferReduceTransferTest, SumExpansionCarriesAllMsSlots)
+{
+    // count=2（输入路数）、INT8→FP32（膨胀4片）：指令ms_id须携带4个真实MSId
+    ASSERT_EQ(
+        kernel_.local_buffer_reduce(
+            bufHandles_, 2, HCCL_DATA_TYPE_INT8, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_SUM, len_, event_, 0xF),
+        ccu_result::CCU_SUCCESS);
+    ASSERT_EQ(kernel_.get_rep_sequence().size(), 1U);
+    ASSERT_EQ(kernel_.get_rep_sequence()[0]->type(), asc::ccu_rep::ccu_rep_type::buf_reduce);
+
+    auto* representation = dynamic_cast<asc::ccu_rep::ccu_rep_buf_reduce*>(kernel_.get_rep_sequence()[0].get());
+    ASSERT_NE(representation, nullptr);
+    EXPECT_EQ(representation->get_count(), 2U);
+    ASSERT_EQ(representation->get_mem().size(), 4U);
+
+    asc::ccu_rep::ccu_instr instructions[8] = {};
+    asc::ccu_rep::ccu_instr* instruction = instructions;
+    uint16_t instructionId = 0;
+    asc::ccu_rep::trans_dep dependency{};
+    EXPECT_TRUE(representation->translate(nullptr, instruction, instructionId, dependency));
+    EXPECT_GT(instructionId, 0U);
+
+    EXPECT_EQ(instructions[0].v1.add.count, 0U);     // 2路输入 → 编码N-2=0
+    EXPECT_EQ(instructions[0].v1.add.data_type, 6U); // INT8
+    EXPECT_EQ(instructions[0].v1.add.cast_en, 0U);   // FP32输出不转换
+    for (uint32_t i = 0; i < 4; i++) {
+        EXPECT_EQ(instructions[0].v1.add.ms_id[i], representation->get_mem()[i].id())
+            << "ms_id[" << i << "]须携带真实MSId（膨胀输出区）";
+    }
+}
+
+TEST_F(CcuLocalBufferReduceTransferTest, IllegalCombo_RejectedBeforeHandleRead)
+{
+    // 非SUM误传升精度组合：读缓冲区句柄前即拒绝（CCU_E_NOT_SUPPORT），不追加rep，
+    // 避免按升精度SUM的槽位数读取count之外的元素
+    EXPECT_EQ(
+        kernel_.local_buffer_reduce(
+            bufHandles_, 2, HCCL_DATA_TYPE_INT8, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_MAX, len_, event_, 0xF),
+        ccu_result::CCU_E_NOT_SUPPORT);
+    EXPECT_EQ(
+        kernel_.local_buffer_reduce(
+            bufHandles_, 4, HCCL_DATA_TYPE_FP16, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_SUM, len_, event_, 0xF),
+        ccu_result::CCU_E_NOT_SUPPORT);
+    EXPECT_EQ(kernel_.get_rep_sequence().size(), 0U);
+}
+
+TEST_F(CcuLocalBufferReduceTransferTest, SamePrecisionKeepsCountSlots)
+{
+    // 同精度（K=1）：槽位数=count，无膨胀
+    ASSERT_EQ(
+        kernel_.local_buffer_reduce(
+            bufHandles_, 4, HCCL_DATA_TYPE_FP16, HCCL_DATA_TYPE_FP16, HCCL_REDUCE_SUM, len_, event_, 0xF),
+        ccu_result::CCU_SUCCESS);
+    auto* representation = dynamic_cast<asc::ccu_rep::ccu_rep_buf_reduce*>(kernel_.get_rep_sequence()[0].get());
+    ASSERT_NE(representation, nullptr);
+    EXPECT_EQ(representation->get_count(), 4U);
+    ASSERT_EQ(representation->get_mem().size(), 4U);
 }
 
 } // namespace

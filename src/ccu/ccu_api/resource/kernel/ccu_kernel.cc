@@ -1125,8 +1125,17 @@ ccu_result ccu_kernel::local_buffer_reduce(
     CCU_CHK_RET(get_variable_by_handle(len_handle, &len));
     ccu_rep::completed_event* event{nullptr};
     CCU_CHK_RET(get_event_by_handle(event_handle, &event));
-    std::vector<ccu_rep::ccu_buf> bufs(count);
-    for (uint32_t i = 0; i < count; i++) {
+    // 指令ms_id列表须携带max(输入路数, 输出膨胀比例)个条目：硬件输出区{ms_id[K-1]..ms_id[0]}仅由
+    // 数据类型膨胀比K决定、与count无关。历史实现只收集count个句柄，K>count时膨胀输出区的MSId
+    // 无法进指令（ms_id[K-1..count]为0，即die0的0号MS），升精度大len场景输出会写坏——此为修复。
+    // 调用方已按文档预留max(count, K)个物理连续buffer（ccu_primitives_api层按同规则收集句柄）。
+    // 非法组合（升精度非SUM、非同精度等）返回0：须在读句柄前拒绝，避免读取count之外的元素。
+    const uint32_t ms_slot = ccu_rep::get_buf_reduce_ms_slot_count(count, data_type, output_data_type, op_type);
+    if (ms_slot == 0) {
+        return HCCL_TO_CCU_RET(HCCL_E_NOT_SUPPORT);
+    }
+    std::vector<ccu_rep::ccu_buf> bufs(ms_slot);
+    for (uint32_t i = 0; i < ms_slot; i++) {
         ccu_rep::ccu_buf* buf{nullptr};
         CCU_CHK_RET(get_buffer_by_handle(buf_handles[i], &buf));
         bufs[i] = *buf;
@@ -2031,8 +2040,12 @@ HcclResult ccu_kernel::local_reduce_nb(
         return HCCL_E_NOT_SUPPORT;
     }
 
-    std::vector<ccu_rep::ccu_buf> ccu_bufs(count);
-    for (uint32_t i = 0; i < count; i++) {
+    // bufs由local_buffer_reduce按max(count, 膨胀比例)收集（膨胀输出区MSId须进指令ms_id列表）；
+    // rep的mem_承载全部槽位、count_保持输入路数（编码为指令count字段N-2），两者可不相等。
+    // 组合合法性已在入口校验（get_buf_reduce_ms_slot_count），此处组合必然合法。
+    const uint32_t ms_slot = ccu_rep::get_buf_reduce_ms_slot_count(count, data_type, output_data_type, op_type);
+    std::vector<ccu_rep::ccu_buf> ccu_bufs(ms_slot);
+    for (uint32_t i = 0; i < ms_slot; i++) {
         ccu_bufs[i] = bufs[i];
     }
 
@@ -2062,6 +2075,7 @@ HcclResult ccu_kernel::read_reduce_nb(
     const ccu_rep::variable& len, HcclDataType data_type, HcclReduceOp op_type, ccu_rep::completed_event event,
     uint32_t mask)
 {
+    ccu_rep::check_ub_reduce_types("read_reduce", data_type, op_type);
     channels_.insert(channel);
     auto rep = std::make_shared<ccu_rep::ccu_rep_read>(
         ins_generator_, channel, loc, rem, len, ccu_rep::get_ub_data_type(data_type),
@@ -2088,6 +2102,7 @@ HcclResult ccu_kernel::write_reduce_nb(
     const ccu_rep::variable& len, HcclDataType data_type, HcclReduceOp op_type, ccu_rep::completed_event event,
     uint32_t mask)
 {
+    ccu_rep::check_ub_reduce_types("write_reduce", data_type, op_type);
     channels_.insert(channel);
     auto rep = std::make_shared<ccu_rep::ccu_rep_write>(
         ins_generator_, channel, rem, loc, len, ccu_rep::get_ub_data_type(data_type),
@@ -2136,6 +2151,7 @@ HcclResult ccu_kernel::local_reduce_nb(
     const ccu_rep::local_addr& dst, const ccu_rep::local_addr& src, const ccu_rep::variable& len,
     HcclDataType data_type, HcclReduceOp op_type, ccu_rep::completed_event event, uint32_t mask)
 {
+    ccu_rep::check_ub_reduce_types("local_reduce", data_type, op_type);
     auto rep = std::make_shared<ccu_rep::ccu_rep_loc_cpy>(
         ins_generator_, dst, src, len, ccu_rep::get_ub_data_type(data_type), ccu_rep::get_ub_reduce_type(op_type),
         event, mask);

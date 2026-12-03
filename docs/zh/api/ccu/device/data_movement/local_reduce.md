@@ -57,8 +57,8 @@
 | --- | --- | --- |
 | dst | 输入/输出 | 目标片上内存地址（`local_addr`，本端片上内存 -> 本端片上内存）。调用前须写入有效初值；硬件完成后更新为归约结果。 |
 | src | 输入 | 源片上内存地址（`local_addr`，本端片上内存 -> 本端片上内存）。 |
-| buffers | 输入/输出 | ccu_buffer数组首地址（`ccu_buffer*`，N个本端CCU Buffer -> `buffers[0]`），不可为`nullptr`。推荐通过`ccu::array<ccu_buffer>`申请以保证物理连续。`buffers[0]`为归约结果的输出位置，调用前须写入有效初值。精度膨胀场景（低精度输入 + SUM 升精度输出，如INT8→FP32时输出元素4×于输入）下，传入的ccu_buffer数组须同时覆盖输入与膨胀后的输出占用（例如2路INT8输入升FP32输出时须预留4个ccu_buffer，而非2个）；预留不足会导致硬件读写越界、行为未定义。 |
-| count | 输入 | ccu_buffer数量（N个本端CCU Buffer -> `buffers[0]`）。取值范围为`[2, 8]`（超过上限会抛出异常并携带错误码）。`count == 0`会被直接拒绝并返回`ccu_result::CCU_E_PARA`；`count == 1`不会被拒绝但硬件行为未定义，单个ccu_buffer场景请用“本端片上内存 -> 本端片上内存”通路。`count`须等于`buffers`数组实际长度。 |
+| buffers | 输入/输出 | ccu_buffer数组首地址（`ccu_buffer*`，N个本端CCU Buffer -> `buffers[0]`），不可为`nullptr`。推荐通过`ccu::array<ccu_buffer>`申请以保证物理连续。`buffers[0]`为归约结果的输出位置，调用前须写入有效初值。精度膨胀场景（低精度输入 + SUM，升精度输出，如INT8→FP32）下，传入的ccu_buffer数组长度须不小于`max(count, 膨胀比例)`；膨胀比例为输出与输入单个元素字节数之比（INT8→FP32为4，INT8→FP16/BFP16为2，同精度为1），例如2路INT8输入升FP32输出时须预留4个ccu_buffer，而非2个。预留不足会导致硬件读写越界、行为未定义。 |
+| count | 输入 | 实际参与归约的ccu_buffer数量（N个本端CCU Buffer -> `buffers[0]`）。取值范围为`[2, 8]`（超过上限会抛出异常并携带错误码）。`count == 0`会被直接拒绝并返回`ccu_result::CCU_E_PARA`；`count == 1`不会被拒绝但硬件行为未定义，单个ccu_buffer场景请用“本端片上内存 -> 本端片上内存”通路。 |
 | data_type | 输入 | 输入数据类型，取值见`HcclDataType`枚举。支持的类型集与通路及归约算子相关，详见[data_type 支持的数据类型](#data-type-table)；不在支持集合内的取值会被拒绝并抛出异常（携带错误码）。 |
 | output_data_type | 输入 | 输出数据类型（仅“N个本端CCU Buffer -> `buffers[0]`”通路），取值见`HcclDataType`枚举。支持两种组合：①同精度——取值与`data_type`相同；②升精度——仅在`op_type == HCCL_REDUCE_SUM`时支持，将低精度输入归约后升至高精度输出（如`HCCL_DATA_TYPE_INT8`→`HCCL_DATA_TYPE_FP32`，见“调用示例 - 场景2”）。其他`data_type`/`output_data_type`组合返回`ccu_result::CCU_E_NOT_SUPPORT`（见返回值表）。升精度场景下`buffers`须按精度膨胀比例预留ccu_buffer，详见`buffers`参数说明。 |
 | op_type | 输入 | 归约算子，取值见`HcclReduceOp`枚举。仅支持`HCCL_REDUCE_SUM`、`HCCL_REDUCE_MAX`、`HCCL_REDUCE_MIN`；`HCCL_REDUCE_PROD`不支持，传入会被拒绝并抛出异常（携带错误码）。当采用SUM操作时，低精度输入数据的求和结果会先升精度、再调整为与输入数据相同的精度（“N个本端CCU Buffer -> `buffers[0]`”通路下若指定了升精度的`output_data_type`，则按输出精度保留，不再调回输入精度）。 |
@@ -73,9 +73,8 @@
 | 数据类型 | 本端片上内存 -> 本端片上内存 | N个本端CCU Buffer -> `buffers[0]`（`HCCL_REDUCE_SUM`） | N个本端CCU Buffer -> `buffers[0]`（`HCCL_REDUCE_MAX`/`HCCL_REDUCE_MIN`） |
 | --- | --- | --- | --- |
 | `HCCL_DATA_TYPE_INT8` | 支持 | 仅作低精度输入，须搭配升精度输出 | 支持（仅同精度） |
-| `HCCL_DATA_TYPE_UINT8` | 支持 | 支持（同精度） | 支持（同精度） |
+| `HCCL_DATA_TYPE_UINT8` | 不支持 | 支持（同精度） | 支持（同精度） |
 | `HCCL_DATA_TYPE_INT16` | 支持 | 支持（同精度） | 支持（同精度） |
-| `HCCL_DATA_TYPE_UINT16` | 支持 | 不支持 | 不支持 |
 | `HCCL_DATA_TYPE_INT32` | 支持 | 支持（同精度） | 支持（同精度） |
 | `HCCL_DATA_TYPE_UINT32` | 支持 | 不支持 | 不支持 |
 | `HCCL_DATA_TYPE_FP16` | 支持 | 支持（同精度） | 支持（同精度） |

@@ -495,6 +495,37 @@ TEST_F(CcuRepBufReduceTest, Translate_Min)
     EXPECT_TRUE(result);
 }
 
+TEST_F(CcuRepBufReduceTest, Translate_SumExpansion_CarriesOutputMsIds)
+{
+    // 硬件契约：{ms_id[3]..ms_id[0]} = ms_id[0]+ms_id[1]（int8→fp32输出区4片，与count无关）。
+    // 膨胀场景 mem.size()>count：全部4个MSId须进指令ms_id列表，count字段=输入路数-2。
+    ccu_rep_context context_;
+    std::vector<ccu_buf> mem_ = {ccu_buf{&context_}, ccu_buf{&context_}, ccu_buf{&context_}, ccu_buf{&context_}};
+    mem_[0].reset(0x10);
+    mem_[1].reset(0x11);
+    mem_[2].reset(0x12);
+    mem_[3].reset(0x13);
+    variable len_{&context_};
+    completed_event sem_{&context_};
+
+    // count=2（输入路数），data_type=6(INT8)，output_data_type=0(FP32)，op=SUM
+    ccu_rep_buf_reduce rep(&insGen, mem_, 2, 6, 0, 0, sem_, len_, 1);
+    ccu_instr instr_;
+    ccu_instr* instrPtr = &instr_;
+    uint16_t instrId = 0;
+    trans_dep dep = {};
+
+    EXPECT_TRUE(rep.translate(nullptr, instrPtr, instrId, dep));
+
+    EXPECT_EQ(instr_.v1.add.ms_id[0], 0x10);
+    EXPECT_EQ(instr_.v1.add.ms_id[1], 0x11);
+    EXPECT_EQ(instr_.v1.add.ms_id[2], 0x12); // 膨胀输出区MSId进指令（历史缺陷点：曾为0）
+    EXPECT_EQ(instr_.v1.add.ms_id[3], 0x13);
+    EXPECT_EQ(instr_.v1.add.count, 0U);     // 2路输入 → 编码N-2=0
+    EXPECT_EQ(instr_.v1.add.data_type, 6U); // INT8
+    EXPECT_EQ(instr_.v1.add.cast_en, 0U);   // FP32输出不转换
+}
+
 TEST_F(CcuRepBufReduceTest, Translate_CountLessThanMin)
 {
     ccu_rep_context context_;
