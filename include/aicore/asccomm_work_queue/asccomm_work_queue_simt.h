@@ -90,6 +90,13 @@ private:
     asccomm_work_queue_impl<comm_protocol> impl;
 };
 
+/*!
+ * @brief Alias for the URMA work queue.
+ * @tparam comm_protocol: Communication protocol forwarded to asccomm_work_queue.
+ */
+template <CommProtocol comm_protocol = COMM_PROTOCOL_UB_CTP>
+using urma_jetty = asccomm_work_queue<comm_protocol>;
+
 } // namespace asc::simt
 
 // Must stay after class asccomm_work_queue: it defines the member functions declared above.
