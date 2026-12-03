@@ -122,15 +122,7 @@ set(CCU_FEATURES_IMPL_SOURCES
     ${CCU_REP_DIR}/reps/common/ccu_rep_block.cc
     ${CCU_REP_DIR}/reps/arithmetic/ccu_rep_add.cc
     ${CCU_REP_DIR}/reps/arithmetic/ccu_rep_assign.cc
-    ${CCU_REP_DIR}/reps/arithmetic/ccu_rep_sub.cc
-    ${CCU_REP_DIR}/reps/arithmetic/ccu_rep_mul.cc
     ${CCU_REP_DIR}/reps/arithmetic/ccu_operator.cc
-    ${CCU_REP_DIR}/reps/logical/ccu_rep_and.cc
-    ${CCU_REP_DIR}/reps/logical/ccu_rep_or.cc
-    ${CCU_REP_DIR}/reps/logical/ccu_rep_not.cc
-    ${CCU_REP_DIR}/reps/logical/ccu_rep_xor.cc
-    ${CCU_REP_DIR}/reps/shift/ccu_rep_shl.cc
-    ${CCU_REP_DIR}/reps/shift/ccu_rep_shr.cc
     ${CCU_REP_DIR}/reps/translator/ccu_ins_generater_v1.cc
     ${CCU_REP_DIR}/reps/translator/ccu_rep_translator.cc
     ${CCU_REP_DIR}/reps/translator/ccu_rep_reference_manager.cc
@@ -293,8 +285,6 @@ add_subdirectory(resource/representation/reps/common)
 add_subdirectory(resource/representation/reps/data)
 add_subdirectory(resource/representation/reps/arithmetic)
 add_subdirectory(resource/representation/reps/loop)
-add_subdirectory(resource/representation/reps/logical)
-add_subdirectory(resource/representation/reps/shift)
 add_subdirectory(resource/representation/context)
 add_subdirectory(resource/representation/interface)
 add_subdirectory(resource/representation/translator)

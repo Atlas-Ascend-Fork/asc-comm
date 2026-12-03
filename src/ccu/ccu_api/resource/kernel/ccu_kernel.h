@@ -184,31 +184,10 @@ public:
         ccu_buffer_handle* buf_handles, uint32_t count, HcclDataType data_type, HcclDataType output_data_type,
         HcclReduceOp op_type, ccu_variable_handle len_handle, ccu_event_handle event_handle, uint32_t mask);
 
-    // 运算重载 相关接口
+    // 运算重载 相关接口（仅保留 CcuV1 微码支持的赋值与加法；sub/mul/logic/shift 及 imm 算术随 CcuV2 数据面删除）
     ccu_result variable_assign_imm(ccu_variable_handle var, uint64_t immediate);
     ccu_result variable_assign_var(ccu_variable_handle var, ccu_variable_handle var_a);
     ccu_result variable_add_var_to_var(
-        ccu_variable_handle var_handle, ccu_variable_handle var_a_handle, ccu_variable_handle var_b_handle);
-    ccu_result variable_sub_var_to_var(
-        ccu_variable_handle var_handle, ccu_variable_handle var_a_handle, ccu_variable_handle var_b_handle);
-    ccu_result variable_mul_var_to_var(
-        ccu_variable_handle var_handle, ccu_variable_handle var_a_handle, ccu_variable_handle var_b_handle);
-    ccu_result variable_add_imm_to_var(
-        ccu_variable_handle var_handle, ccu_variable_handle var_a_handle, uint16_t immediate);
-    ccu_result variable_sub_imm_to_var(
-        ccu_variable_handle var_handle, ccu_variable_handle var_a_handle, uint16_t immediate);
-    ccu_result variable_mul_imm_to_var(
-        ccu_variable_handle var_handle, ccu_variable_handle var_a_handle, uint16_t immediate);
-    ccu_result variable_and_var_to_var(
-        ccu_variable_handle var_handle, ccu_variable_handle var_a_handle, ccu_variable_handle var_b_handle);
-    ccu_result variable_or_var_to_var(
-        ccu_variable_handle var_handle, ccu_variable_handle var_a_handle, ccu_variable_handle var_b_handle);
-    ccu_result variable_xor_var_to_var(
-        ccu_variable_handle var_handle, ccu_variable_handle var_a_handle, ccu_variable_handle var_b_handle);
-    ccu_result variable_not_var(ccu_variable_handle var_handle, ccu_variable_handle var_a_handle);
-    ccu_result variable_shl_var_to_var(
-        ccu_variable_handle var_handle, ccu_variable_handle var_a_handle, ccu_variable_handle var_b_handle);
-    ccu_result variable_shr_var_to_var(
         ccu_variable_handle var_handle, ccu_variable_handle var_a_handle, ccu_variable_handle var_b_handle);
     ccu_result address_assign_imm(ccu_address_handle addr, uint64_t immediate);
     ccu_result address_assign_var(ccu_address_handle addr_handle, ccu_variable_handle var_handle);

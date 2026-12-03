@@ -167,6 +167,94 @@ TEST_F(CcuAssistTest, GetUBDataType_Unsupported)
     EXPECT_THROW(get_ub_data_type(HCCL_DATA_TYPE_RESERVED), CcuUtException);
 }
 
+TEST_F(CcuAssistTest, GetUBDataType_Uint8Uint16_Unsupported)
+{
+    // 随路reduce硬件类型集不含uint8/uint16（曾为超卖映射，已移除），须拒绝。
+    EXPECT_THROW(get_ub_data_type(HCCL_DATA_TYPE_UINT8), CcuUtException);
+    EXPECT_THROW(get_ub_data_type(HCCL_DATA_TYPE_UINT16), CcuUtException);
+}
+
+TEST_F(CcuAssistTest, GetUBDataType_Uint32_Supported) { EXPECT_EQ(get_ub_data_type(HCCL_DATA_TYPE_UINT32), 5); }
+
+TEST_F(CcuAssistTest, CheckUBReduceTypes_LegalSet_Passes)
+{
+    // 随路reduce合法类型集7类 × 3算子，均应在 rep 构造前通过校验（不抛异常）
+    const HcclDataType legal_types[] = {
+        HCCL_DATA_TYPE_INT8, HCCL_DATA_TYPE_INT16, HCCL_DATA_TYPE_INT32, HCCL_DATA_TYPE_UINT32,
+        HCCL_DATA_TYPE_FP16, HCCL_DATA_TYPE_BFP16, HCCL_DATA_TYPE_FP32,
+    };
+    const HcclReduceOp legal_ops[] = {HCCL_REDUCE_SUM, HCCL_REDUCE_MAX, HCCL_REDUCE_MIN};
+    for (HcclDataType t : legal_types) {
+        for (HcclReduceOp op : legal_ops) {
+            EXPECT_NO_THROW(check_ub_reduce_types("ut_inline_reduce", t, op));
+        }
+    }
+}
+
+TEST_F(CcuAssistTest, CheckUBReduceTypes_IllegalDataType_Rejected)
+{
+    // 超卖修复后 UINT8/UINT16 以及低精度类型须在 rep 构造前被拦截，异常携带 CCU_E_NOT_SUPPORT
+    const HcclDataType illegal_types[] = {
+        HCCL_DATA_TYPE_UINT8,   HCCL_DATA_TYPE_UINT16,  HCCL_DATA_TYPE_HIF8,
+        HCCL_DATA_TYPE_FP8E4M3, HCCL_DATA_TYPE_FP8E5M2, HCCL_DATA_TYPE_RESERVED,
+    };
+    for (HcclDataType t : illegal_types) {
+        try {
+            check_ub_reduce_types("ut_inline_reduce", t, HCCL_REDUCE_SUM);
+            FAIL() << "should throw for data_type " << static_cast<int>(t);
+        } catch (const CcuUtException& e) {
+            EXPECT_EQ(e.code(), ccu_result::CCU_E_NOT_SUPPORT);
+            EXPECT_NE(std::string(e.what()).find("ut_inline_reduce"), std::string::npos);
+        }
+    }
+}
+
+TEST_F(CcuAssistTest, CheckUBReduceTypes_IllegalOp_Rejected)
+{
+    try {
+        check_ub_reduce_types("ut_inline_reduce", HCCL_DATA_TYPE_FP16, HCCL_REDUCE_PROD);
+        FAIL() << "should throw for HCCL_REDUCE_PROD";
+    } catch (const CcuUtException& e) {
+        EXPECT_EQ(e.code(), ccu_result::CCU_E_NOT_SUPPORT);
+        EXPECT_NE(std::string(e.what()).find("ut_inline_reduce"), std::string::npos);
+    }
+}
+
+TEST_F(CcuAssistTest, GetBufReduceMsSlotCount_ExpansionDominates)
+{
+    // 硬件契约：ms_id槽位数 = max(输入路数, 输出膨胀比例)；输出区仅由膨胀比决定、与count无关
+    // 1字节低精度输入升FP32=4片、升FP16/BFP16=2片
+    EXPECT_EQ(get_buf_reduce_ms_slot_count(2, HCCL_DATA_TYPE_INT8, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_SUM), 4u);
+    EXPECT_EQ(get_buf_reduce_ms_slot_count(3, HCCL_DATA_TYPE_INT8, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_SUM), 4u);
+    EXPECT_EQ(get_buf_reduce_ms_slot_count(2, HCCL_DATA_TYPE_HIF8, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_SUM), 4u);
+    EXPECT_EQ(get_buf_reduce_ms_slot_count(2, HCCL_DATA_TYPE_FP8E4M3, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_SUM), 4u);
+    EXPECT_EQ(get_buf_reduce_ms_slot_count(2, HCCL_DATA_TYPE_FP8E5M2, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_SUM), 4u);
+    EXPECT_EQ(get_buf_reduce_ms_slot_count(2, HCCL_DATA_TYPE_INT8, HCCL_DATA_TYPE_FP16, HCCL_REDUCE_SUM), 2u);
+    EXPECT_EQ(get_buf_reduce_ms_slot_count(2, HCCL_DATA_TYPE_INT8, HCCL_DATA_TYPE_BFP16, HCCL_REDUCE_SUM), 2u);
+}
+
+TEST_F(CcuAssistTest, GetBufReduceMsSlotCount_CountDominates)
+{
+    // count ≥ 膨胀比例时槽位数 = count；同精度及其它合法组合无膨胀（K=1）
+    EXPECT_EQ(get_buf_reduce_ms_slot_count(4, HCCL_DATA_TYPE_INT8, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_SUM), 4u);
+    EXPECT_EQ(get_buf_reduce_ms_slot_count(8, HCCL_DATA_TYPE_INT8, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_SUM), 8u);
+    EXPECT_EQ(get_buf_reduce_ms_slot_count(4, HCCL_DATA_TYPE_INT8, HCCL_DATA_TYPE_FP16, HCCL_REDUCE_SUM), 4u);
+    EXPECT_EQ(get_buf_reduce_ms_slot_count(2, HCCL_DATA_TYPE_FP16, HCCL_DATA_TYPE_FP16, HCCL_REDUCE_SUM), 2u);
+    EXPECT_EQ(get_buf_reduce_ms_slot_count(4, HCCL_DATA_TYPE_UINT8, HCCL_DATA_TYPE_UINT8, HCCL_REDUCE_SUM), 4u);
+    EXPECT_EQ(get_buf_reduce_ms_slot_count(4, HCCL_DATA_TYPE_FP16, HCCL_DATA_TYPE_FP16, HCCL_REDUCE_MAX), 4u);
+}
+
+TEST_F(CcuAssistTest, GetBufReduceMsSlotCount_IllegalCombo_Rejected)
+{
+    // 非法组合返回0（读缓冲区句柄前拒绝，避免按升精度SUM的槽位数越界读取）：
+    // 升精度仅SUM支持；非SUM须同精度；低精度输入的SUM须搭配升精度输出；非低精度输入的SUM须同精度
+    EXPECT_EQ(get_buf_reduce_ms_slot_count(2, HCCL_DATA_TYPE_INT8, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_MAX), 0u);
+    EXPECT_EQ(get_buf_reduce_ms_slot_count(2, HCCL_DATA_TYPE_INT8, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_MIN), 0u);
+    EXPECT_EQ(get_buf_reduce_ms_slot_count(3, HCCL_DATA_TYPE_INT8, HCCL_DATA_TYPE_INT8, HCCL_REDUCE_SUM), 0u);
+    EXPECT_EQ(get_buf_reduce_ms_slot_count(4, HCCL_DATA_TYPE_FP16, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_SUM), 0u);
+    EXPECT_EQ(get_buf_reduce_ms_slot_count(4, HCCL_DATA_TYPE_FP16, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_MAX), 0u);
+}
+
 TEST_F(CcuAssistTest, GetParallelParamV2_EncodesFields)
 {
     uint64_t result = get_parallel_param_v2(/*repeat_num=*/3, /*repeat_loop_index=*/2, /*total_loop_num=*/7);

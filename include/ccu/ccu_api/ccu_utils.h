@@ -59,9 +59,8 @@ static_assert(
         sizeof(ccu_exception) - (sizeof(std::exception) + sizeof(ccu_result) + ccu_exception::what_buf_len) <
             alignof(ccu_exception),
     "ccu_exception layout is part of the cross-SO boundary and must stay frozen");
-enum class ccu_arithmetic_operator_type { addition, subtraction, multiplication, invalid };
-enum class ccu_logic_operator_type { and_op, or_op, xor_op, not_op, invalid };
-enum class ccu_shift_operator_type { left, right, invalid };
+// CcuV1 数据面仅支持加法；subtraction/multiplication 及位逻辑/移位算子随 CcuV2 数据面删除。
+enum class ccu_arithmetic_operator_type { addition, invalid };
 
 template <typename lhs_t, typename rhs_t>
 class ccu_operator {
@@ -86,55 +85,6 @@ public:
     }
 
     ccu_arithmetic_operator_type type_{ccu_arithmetic_operator_type::invalid};
-};
-
-// 二元逻辑运算(and/or/xor)算子，仅支持变量-变量，不支持立即数
-template <typename lhs_t, typename rhs_t>
-class ccu_logic_operator : public ccu_operator<lhs_t, rhs_t> {
-public:
-    ccu_logic_operator(lhs_t lhs, rhs_t rhs, ccu_logic_operator_type type)
-        : ccu_operator<lhs_t, rhs_t>(lhs, rhs), type_(type)
-    {
-        check();
-    }
-    void check() const
-    {
-        throw ::asc::ccu::detail::ccu_exception(ccu_result::CCU_E_PARA, "ccu_logic_operator: invalid operand types");
-    }
-
-    ccu_logic_operator_type type_{ccu_logic_operator_type::invalid};
-};
-
-// 一元逻辑运算(not)算子
-template <typename lhs_t>
-class ccu_logic_unary_operator {
-public:
-    ccu_logic_unary_operator(lhs_t lhs, ccu_logic_operator_type type) : lhs(lhs), type_(type) { check(); }
-    void check() const
-    {
-        throw ::asc::ccu::detail::ccu_exception(
-            ccu_result::CCU_E_PARA, "ccu_logic_unary_operator: invalid operand types");
-    }
-
-    lhs_t lhs;
-    ccu_logic_operator_type type_{ccu_logic_operator_type::invalid};
-};
-
-// 二元移位运算(shl/shr)算子，仅支持变量-变量，不支持立即数
-template <typename lhs_t, typename rhs_t>
-class ccu_shift_operator : public ccu_operator<lhs_t, rhs_t> {
-public:
-    ccu_shift_operator(lhs_t lhs, rhs_t rhs, ccu_shift_operator_type type)
-        : ccu_operator<lhs_t, rhs_t>(lhs, rhs), type_(type)
-    {
-        check();
-    }
-    void check() const
-    {
-        throw ::asc::ccu::detail::ccu_exception(ccu_result::CCU_E_PARA, "ccu_shift_operator: invalid operand types");
-    }
-
-    ccu_shift_operator_type type_{ccu_shift_operator_type::invalid};
 };
 
 } // namespace detail

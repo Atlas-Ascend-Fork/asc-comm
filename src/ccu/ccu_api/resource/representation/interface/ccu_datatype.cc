@@ -67,14 +67,6 @@ void arithmetic_append_to_context(ccu_rep_context* context, dst_t& dst, ccu_arit
             append_to_context(
                 context, std::make_shared<ccu_rep_add>(context->get_ins_generator(), dst, op.lhs, op.rhs));
             break;
-        case ccu_arithmetic_operator_type::multiplication:
-            append_to_context(
-                context, std::make_shared<ccu_rep_mul>(context->get_ins_generator(), dst, op.lhs, op.rhs));
-            break;
-        case ccu_arithmetic_operator_type::subtraction:
-            append_to_context(
-                context, std::make_shared<ccu_rep_sub>(context->get_ins_generator(), dst, op.lhs, op.rhs));
-            break;
         default:
             asc::throw_ccu_not_support("Not supported Arithmetic operator[%d].", op.type);
     }
@@ -87,150 +79,12 @@ void variable::var_var_append_to_context(ccu_arithmetic_operator<variable, varia
 
 void variable::operator=(ccu_arithmetic_operator<variable, variable> op) { var_var_append_to_context(op); }
 
-void variable::var_immed_append_to_context(ccu_arithmetic_operator<variable, uint16_t> op)
-{
-    arithmetic_append_to_context(context_, *this, op);
-}
-
-void variable::operator=(ccu_arithmetic_operator<variable, uint16_t> op) { var_immed_append_to_context(op); }
-
-void variable::addr_immed_append_to_context(ccu_arithmetic_operator<address, uint16_t> op)
-{
-    arithmetic_append_to_context(context_, *this, op);
-}
-
-void variable::operator=(ccu_arithmetic_operator<address, uint16_t> op) { addr_immed_append_to_context(op); }
-
-void variable::addr_addr_append_to_context(ccu_arithmetic_operator<address, address> op)
-{
-    switch (op.type) {
-        case ccu_arithmetic_operator_type::addition: {
-            append_to_context(
-                context_, std::make_shared<ccu_rep_add>(context_->get_ins_generator(), *this, op.lhs, op.rhs));
-            break;
-        }
-        default: {
-            asc::throw_ccu_not_support("Not supported Arithmetic operate in variable = addr (op) addr.");
-        }
-    }
-}
-
-void variable::operator=(ccu_arithmetic_operator<address, address> op) { addr_addr_append_to_context(op); }
-
 void variable::operator+=(const variable& other)
 {
     append_to_context(context_, std::make_shared<ccu_rep_add>(context_->get_ins_generator(), *this, other));
 }
 
-void variable::operator+=(const uint16_t immediate)
-{
-    append_to_context(context_, std::make_shared<ccu_rep_add>(context_->get_ins_generator(), *this, immediate));
-}
-
-void variable::operator*=(const variable& other)
-{
-    append_to_context(context_, std::make_shared<ccu_rep_mul>(context_->get_ins_generator(), *this, other));
-}
-
-void variable::operator*=(const uint16_t immediate)
-{
-    append_to_context(context_, std::make_shared<ccu_rep_mul>(context_->get_ins_generator(), *this, immediate));
-}
-
-void variable::operator-=(const variable& other)
-{
-    append_to_context(context_, std::make_shared<ccu_rep_sub>(context_->get_ins_generator(), *this, other));
-}
-
-void variable::operator-=(const uint16_t immediate)
-{
-    append_to_context(context_, std::make_shared<ccu_rep_sub>(context_->get_ins_generator(), *this, immediate));
-}
-
-void variable::operator&=(const variable& other)
-{
-    append_to_context(context_, std::make_shared<ccu_rep_and>(context_->get_ins_generator(), *this, other));
-}
-
-void variable::operator|=(const variable& other)
-{
-    append_to_context(context_, std::make_shared<ccu_rep_or>(context_->get_ins_generator(), *this, other));
-}
-
-void variable::operator^=(const variable& other)
-{
-    append_to_context(context_, std::make_shared<ccu_rep_xor>(context_->get_ins_generator(), *this, other));
-}
-
-void variable::var_var_logic_append_to_context(ccu_logic_operator<variable, variable> op)
-{
-    switch (op.type) {
-        case ccu_logic_operator_type::and_op: {
-            append_to_context(
-                context_, std::make_shared<ccu_rep_and>(context_->get_ins_generator(), *this, op.lhs, op.rhs));
-            break;
-        }
-        case ccu_logic_operator_type::or_op: {
-            append_to_context(
-                context_, std::make_shared<ccu_rep_or>(context_->get_ins_generator(), *this, op.lhs, op.rhs));
-            break;
-        }
-        case ccu_logic_operator_type::xor_op: {
-            append_to_context(
-                context_, std::make_shared<ccu_rep_xor>(context_->get_ins_generator(), *this, op.lhs, op.rhs));
-            break;
-        }
-        default: {
-            asc::throw_ccu_not_support("Not supported Logic operate between var and var");
-        }
-    }
-}
-
-void variable::addr_logic_append_to_context(ccu_logic_operator<variable> op)
-{
-    switch (op.type) {
-        case ccu_logic_operator_type::not_op: {
-            append_to_context(context_, std::make_shared<ccu_rep_not>(context_->get_ins_generator(), *this, op.lhs));
-            break;
-        }
-        default: {
-            asc::throw_ccu_not_support("Not supported Logic operate between addr and immedB.");
-        }
-    }
-}
-
-void variable::operator=(ccu_logic_operator<variable, variable> op) { var_var_logic_append_to_context(op); }
-
-void variable::operator=(ccu_logic_operator<variable> op) { addr_logic_append_to_context(op); }
-
-void variable::operator=(ccu_shift_operator<variable, variable> op)
-{
-    switch (op.type) {
-        case ccu_shift_type::right: {
-            append_to_context(
-                context_, std::make_shared<ccu_rep_sh_r>(context_->get_ins_generator(), *this, op.lhs, op.rhs));
-            break;
-        }
-        case ccu_shift_type::left: {
-            append_to_context(
-                context_, std::make_shared<ccu_rep_sh_l>(context_->get_ins_generator(), *this, op.lhs, op.rhs));
-            break;
-        }
-        default: {
-            asc::throw_ccu_not_support("Not supported shift bit operate between var and immed.");
-        }
-    }
-}
-
-void variable::operator<<=(const variable& other) const
-{
-    append_to_context(context_, std::make_shared<ccu_rep_sh_l>(context_->get_ins_generator(), *this, other));
-}
-
-void variable::operator>>=(const variable& other) const
-{
-    append_to_context(context_, std::make_shared<ccu_rep_sh_r>(context_->get_ins_generator(), *this, other));
-}
+// （原有 variable 的 imm 算术 / 位逻辑 / 移位 sink 已随 CcuV2 数据面删除：CcuV1 无对应微码通路。）
 
 address::address(ccu_rep_context* context) : ccu_vir_res(context) {}
 
@@ -265,16 +119,6 @@ void address::var_addr_append_to_context(ccu_arithmetic_operator<variable, addre
         case ccu_arithmetic_operator_type::addition: {
             append_to_context(
                 context_, std::make_shared<ccu_rep_add>(context_->get_ins_generator(), *this, op.rhs, op.lhs));
-            break;
-        }
-        case ccu_arithmetic_operator_type::multiplication: {
-            append_to_context(
-                context_, std::make_shared<ccu_rep_mul>(context_->get_ins_generator(), *this, op.lhs, op.rhs));
-            break;
-        }
-        case ccu_arithmetic_operator_type::subtraction: {
-            append_to_context(
-                context_, std::make_shared<ccu_rep_sub>(context_->get_ins_generator(), *this, op.rhs, op.lhs));
             break;
         }
         default: {
@@ -320,11 +164,6 @@ void address::var_var_append_to_context(ccu_arithmetic_operator<variable, variab
                 context_, std::make_shared<ccu_rep_add>(context_->get_ins_generator(), *this, op.lhs, op.rhs));
             break;
         }
-        case ccu_arithmetic_operator_type::multiplication: {
-            append_to_context(
-                context_, std::make_shared<ccu_rep_mul>(context_->get_ins_generator(), *this, op.lhs, op.rhs));
-            break;
-        }
         default: {
             asc::throw_ccu_not_support("Not supported Arithmetic operate between var and var.");
         }
@@ -341,55 +180,6 @@ void address::operator+=(const variable& other)
 void address::operator+=(const uint16_t immediate)
 {
     append_to_context(context_, std::make_shared<ccu_rep_add>(context_->get_ins_generator(), *this, immediate));
-}
-
-void address::operator*=(const variable& other)
-{
-    append_to_context(context_, std::make_shared<ccu_rep_mul>(context_->get_ins_generator(), *this, other));
-}
-
-void address::operator*=(const uint16_t immediate)
-{
-    append_to_context(context_, std::make_shared<ccu_rep_mul>(context_->get_ins_generator(), *this, immediate));
-}
-
-void address::operator-=(const variable& other)
-{
-    append_to_context(context_, std::make_shared<ccu_rep_sub>(context_->get_ins_generator(), *this, other));
-}
-
-void address::operator-=(const uint16_t immediate)
-{
-    append_to_context(context_, std::make_shared<ccu_rep_sub>(context_->get_ins_generator(), *this, immediate));
-}
-
-void address::operator=(ccu_shift_operator<variable, variable> op)
-{
-    switch (op.type) {
-        case ccu_shift_type::left: {
-            append_to_context(
-                context_, std::make_shared<ccu_rep_sh_l>(context_->get_ins_generator(), *this, op.lhs, op.rhs));
-            break;
-        }
-        case ccu_shift_type::right: {
-            append_to_context(
-                context_, std::make_shared<ccu_rep_sh_r>(context_->get_ins_generator(), *this, op.lhs, op.rhs));
-            break;
-        }
-        default: {
-            asc::throw_ccu_not_support("Not supported shift bit operate between var and var.");
-        }
-    }
-}
-
-void address::operator<<=(const variable& other) const
-{
-    append_to_context(context_, std::make_shared<ccu_rep_sh_l>(context_->get_ins_generator(), *this, other));
-}
-
-void address::operator>>=(const variable& other) const
-{
-    append_to_context(context_, std::make_shared<ccu_rep_sh_r>(context_->get_ins_generator(), *this, other));
 }
 
 local_notify::local_notify(ccu_rep_context* context) : ccu_vir_res(context) {}

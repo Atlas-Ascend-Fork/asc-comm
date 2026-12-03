@@ -49,7 +49,7 @@ protected:
     void TearDown() override { asc::ut::set_current_kernel(nullptr); }
 };
 
-// ==================== cond_expr：与立即数比较（is_var_compare=false） ====================
+// ==================== cond_expr：与立即数比较（is_var_compare=false，仅 eq/ne） ====================
 
 TEST_F(CcuVariableOperatorTest, CondExpr_CompareWithImmediate_AllConditions)
 {
@@ -68,31 +68,11 @@ TEST_F(CcuVariableOperatorTest, CondExpr_CompareWithImmediate_AllConditions)
     EXPECT_EQ(cNe.imm, 101u);
     EXPECT_FALSE(cNe.is_var_compare);
 
-    auto cLt = var < uint64_t(102);
-    EXPECT_EQ(cLt.cond, ccu_condition_lt);
-    EXPECT_EQ(cLt.imm, 102u);
-    EXPECT_FALSE(cLt.is_var_compare);
-
-    auto cLe = var <= uint64_t(103);
-    EXPECT_EQ(cLe.cond, ccu_condition_le);
-    EXPECT_EQ(cLe.imm, 103u);
-    EXPECT_FALSE(cLe.is_var_compare);
-
-    auto cGt = var > uint64_t(104);
-    EXPECT_EQ(cGt.cond, ccu_condition_gt);
-    EXPECT_EQ(cGt.imm, 104u);
-    EXPECT_FALSE(cGt.is_var_compare);
-
-    auto cGe = var >= uint64_t(105);
-    EXPECT_EQ(cGe.cond, ccu_condition_ge);
-    EXPECT_EQ(cGe.imm, 105u);
-    EXPECT_FALSE(cGe.is_var_compare);
-
     // 纯比较表达式不触发任何 primitive 调用
     EXPECT_TRUE(asc::ut::calls().empty());
 }
 
-// ==================== cond_expr：与变量比较（is_var_compare=true） ====================
+// ==================== cond_expr：与变量比较（is_var_compare=true，仅 eq/ne） ====================
 
 TEST_F(CcuVariableOperatorTest, CondExpr_CompareWithVariable_AllConditions)
 {
@@ -108,17 +88,13 @@ TEST_F(CcuVariableOperatorTest, CondExpr_CompareWithVariable_AllConditions)
     EXPECT_TRUE(cEq.is_var_compare);
 
     EXPECT_EQ((lhs != rhs).cond, ccu_condition_ne);
-    EXPECT_EQ((lhs < rhs).cond, ccu_condition_lt);
-    EXPECT_EQ((lhs <= rhs).cond, ccu_condition_le);
-    EXPECT_EQ((lhs > rhs).cond, ccu_condition_gt);
-    EXPECT_EQ((lhs >= rhs).cond, ccu_condition_ge);
 
     for (const kernel_call& call : asc::ut::calls()) {
         EXPECT_EQ(call.name, std::string("variable_alloc")) << "比较表达式不应触发 primitive 调用";
     }
 }
 
-// ==================== 算术运算符：operator=（变量-变量） ====================
+// ==================== 算术运算符：operator=（变量-变量，仅加法） ====================
 
 TEST_F(CcuVariableOperatorTest, Assign_VarArithVarToVar)
 {
@@ -131,41 +107,10 @@ TEST_F(CcuVariableOperatorTest, Assign_VarArithVarToVar)
     ASSERT_NE(asc::ut::last_call("variable_add_var_to_var"), nullptr);
     EXPECT_ARGS(asc::ut::last_call("variable_add_var_to_var"), res.handle, varA.handle, varB.handle);
 
-    res = varA - varB;
-    ASSERT_NE(asc::ut::last_call("variable_sub_var_to_var"), nullptr);
-    EXPECT_ARGS(asc::ut::last_call("variable_sub_var_to_var"), res.handle, varA.handle, varB.handle);
-
-    res = varA * varB;
-    ASSERT_NE(asc::ut::last_call("variable_mul_var_to_var"), nullptr);
-    EXPECT_ARGS(asc::ut::last_call("variable_mul_var_to_var"), res.handle, varA.handle, varB.handle);
-
-    EXPECT_EQ(asc::ut::calls().size(), 3u);
+    EXPECT_EQ(asc::ut::calls().size(), 1u);
 }
 
-// ==================== 算术运算符：operator=（变量-立即数） ====================
-
-TEST_F(CcuVariableOperatorTest, Assign_VarArithImmToVar)
-{
-    ccu::variable res;
-    ccu::variable varA;
-    asc::ut::clear_calls();
-
-    res = varA + uint16_t(7);
-    ASSERT_NE(asc::ut::last_call("variable_add_imm_to_var"), nullptr);
-    EXPECT_ARGS(asc::ut::last_call("variable_add_imm_to_var"), res.handle, varA.handle, uint64_t(7));
-
-    res = varA - uint16_t(8);
-    ASSERT_NE(asc::ut::last_call("variable_sub_imm_to_var"), nullptr);
-    EXPECT_ARGS(asc::ut::last_call("variable_sub_imm_to_var"), res.handle, varA.handle, uint64_t(8));
-
-    res = varA * uint16_t(9);
-    ASSERT_NE(asc::ut::last_call("variable_mul_imm_to_var"), nullptr);
-    EXPECT_ARGS(asc::ut::last_call("variable_mul_imm_to_var"), res.handle, varA.handle, uint64_t(9));
-
-    EXPECT_EQ(asc::ut::calls().size(), 3u);
-}
-
-// ==================== 算术复合赋值：+= -= *= ====================
+// ==================== 算术复合赋值：+=（变量） ====================
 
 TEST_F(CcuVariableOperatorTest, CompoundAssign_VariableAndImmediate)
 {
@@ -177,95 +122,7 @@ TEST_F(CcuVariableOperatorTest, CompoundAssign_VariableAndImmediate)
     ASSERT_NE(asc::ut::last_call("variable_add_var_to_var"), nullptr);
     EXPECT_ARGS(asc::ut::last_call("variable_add_var_to_var"), varA.handle, varA.handle, varB.handle);
 
-    varA -= varB;
-    ASSERT_NE(asc::ut::last_call("variable_sub_var_to_var"), nullptr);
-    EXPECT_ARGS(asc::ut::last_call("variable_sub_var_to_var"), varA.handle, varA.handle, varB.handle);
-
-    varA *= varB;
-    ASSERT_NE(asc::ut::last_call("variable_mul_var_to_var"), nullptr);
-    EXPECT_ARGS(asc::ut::last_call("variable_mul_var_to_var"), varA.handle, varA.handle, varB.handle);
-
-    varA += uint16_t(3);
-    ASSERT_NE(asc::ut::last_call("variable_add_imm_to_var"), nullptr);
-    EXPECT_ARGS(asc::ut::last_call("variable_add_imm_to_var"), varA.handle, varA.handle, uint64_t(3));
-
-    varA -= uint16_t(4);
-    ASSERT_NE(asc::ut::last_call("variable_sub_imm_to_var"), nullptr);
-    EXPECT_ARGS(asc::ut::last_call("variable_sub_imm_to_var"), varA.handle, varA.handle, uint64_t(4));
-
-    varA *= uint16_t(5);
-    ASSERT_NE(asc::ut::last_call("variable_mul_imm_to_var"), nullptr);
-    EXPECT_ARGS(asc::ut::last_call("variable_mul_imm_to_var"), varA.handle, varA.handle, uint64_t(5));
-
-    EXPECT_EQ(asc::ut::calls().size(), 6u);
-}
-
-// ==================== 逻辑运算符：operator= 与复合赋值 ====================
-
-TEST_F(CcuVariableOperatorTest, Assign_LogicOperators)
-{
-    ccu::variable res;
-    ccu::variable varA;
-    ccu::variable varB;
-    asc::ut::clear_calls();
-
-    res = varA & varB;
-    ASSERT_NE(asc::ut::last_call("variable_and_var_to_var"), nullptr);
-    EXPECT_ARGS(asc::ut::last_call("variable_and_var_to_var"), res.handle, varA.handle, varB.handle);
-
-    res = varA | varB;
-    ASSERT_NE(asc::ut::last_call("variable_or_var_to_var"), nullptr);
-    EXPECT_ARGS(asc::ut::last_call("variable_or_var_to_var"), res.handle, varA.handle, varB.handle);
-
-    res = varA ^ varB;
-    ASSERT_NE(asc::ut::last_call("variable_xor_var_to_var"), nullptr);
-    EXPECT_ARGS(asc::ut::last_call("variable_xor_var_to_var"), res.handle, varA.handle, varB.handle);
-
-    res = ~varA;
-    ASSERT_NE(asc::ut::last_call("variable_not_var"), nullptr);
-    EXPECT_ARGS(asc::ut::last_call("variable_not_var"), res.handle, varA.handle);
-
-    varA &= varB;
-    ASSERT_NE(asc::ut::last_call("variable_and_var_to_var"), nullptr);
-    EXPECT_ARGS(asc::ut::last_call("variable_and_var_to_var"), varA.handle, varA.handle, varB.handle);
-
-    varA |= varB;
-    ASSERT_NE(asc::ut::last_call("variable_or_var_to_var"), nullptr);
-    EXPECT_ARGS(asc::ut::last_call("variable_or_var_to_var"), varA.handle, varA.handle, varB.handle);
-
-    varA ^= varB;
-    ASSERT_NE(asc::ut::last_call("variable_xor_var_to_var"), nullptr);
-    EXPECT_ARGS(asc::ut::last_call("variable_xor_var_to_var"), varA.handle, varA.handle, varB.handle);
-
-    EXPECT_EQ(asc::ut::calls().size(), 7u);
-}
-
-// ==================== 移位运算符（回归覆盖） ====================
-
-TEST_F(CcuVariableOperatorTest, Assign_ShiftOperators)
-{
-    ccu::variable res;
-    ccu::variable varA;
-    ccu::variable varB;
-    asc::ut::clear_calls();
-
-    res = varA << varB;
-    ASSERT_NE(asc::ut::last_call("variable_shl_var_to_var"), nullptr);
-    EXPECT_ARGS(asc::ut::last_call("variable_shl_var_to_var"), res.handle, varA.handle, varB.handle);
-
-    res = varA >> varB;
-    ASSERT_NE(asc::ut::last_call("variable_shr_var_to_var"), nullptr);
-    EXPECT_ARGS(asc::ut::last_call("variable_shr_var_to_var"), res.handle, varA.handle, varB.handle);
-
-    varA <<= varB;
-    ASSERT_NE(asc::ut::last_call("variable_shl_var_to_var"), nullptr);
-    EXPECT_ARGS(asc::ut::last_call("variable_shl_var_to_var"), varA.handle, varA.handle, varB.handle);
-
-    varA >>= varB;
-    ASSERT_NE(asc::ut::last_call("variable_shr_var_to_var"), nullptr);
-    EXPECT_ARGS(asc::ut::last_call("variable_shr_var_to_var"), varA.handle, varA.handle, varB.handle);
-
-    EXPECT_EQ(asc::ut::calls().size(), 4u);
+    EXPECT_EQ(asc::ut::calls().size(), 1u);
 }
 
 // ==================== 运算符对象构造：类型与操作数元数据 ====================
@@ -280,40 +137,6 @@ TEST_F(CcuVariableOperatorTest, OperatorObject_Metadata)
     EXPECT_EQ(addVV.type_, ccu::detail::ccu_arithmetic_operator_type::addition);
     EXPECT_EQ(addVV.lhs.handle, varA.handle);
     EXPECT_EQ(addVV.rhs.handle, varB.handle);
-
-    auto subVV = varA - varB;
-    EXPECT_EQ(subVV.type_, ccu::detail::ccu_arithmetic_operator_type::subtraction);
-
-    auto mulVV = varA * varB;
-    EXPECT_EQ(mulVV.type_, ccu::detail::ccu_arithmetic_operator_type::multiplication);
-
-    auto addVI = varA + uint16_t(11);
-    EXPECT_EQ(addVI.type_, ccu::detail::ccu_arithmetic_operator_type::addition);
-    EXPECT_EQ(addVI.lhs.handle, varA.handle);
-    EXPECT_EQ(addVI.rhs, uint16_t(11));
-
-    auto subVI = varA - uint16_t(12);
-    EXPECT_EQ(subVI.type_, ccu::detail::ccu_arithmetic_operator_type::subtraction);
-    EXPECT_EQ(subVI.rhs, uint16_t(12));
-
-    auto mulVI = varA * uint16_t(13);
-    EXPECT_EQ(mulVI.type_, ccu::detail::ccu_arithmetic_operator_type::multiplication);
-    EXPECT_EQ(mulVI.rhs, uint16_t(13));
-
-    auto andOp = varA & varB;
-    EXPECT_EQ(andOp.type_, ccu::detail::ccu_logic_operator_type::and_op);
-    EXPECT_EQ(andOp.lhs.handle, varA.handle);
-    EXPECT_EQ(andOp.rhs.handle, varB.handle);
-
-    EXPECT_EQ((varA | varB).type_, ccu::detail::ccu_logic_operator_type::or_op);
-    EXPECT_EQ((varA ^ varB).type_, ccu::detail::ccu_logic_operator_type::xor_op);
-
-    auto notOp = ~varA;
-    EXPECT_EQ(notOp.type_, ccu::detail::ccu_logic_operator_type::not_op);
-    EXPECT_EQ(notOp.lhs.handle, varA.handle);
-
-    EXPECT_EQ((varA << varB).type_, ccu::detail::ccu_shift_operator_type::left);
-    EXPECT_EQ((varA >> varB).type_, ccu::detail::ccu_shift_operator_type::right);
 }
 
 // ==================== 非法算子类型：operator= default 分支抛 ccu_exception ====================
@@ -328,21 +151,6 @@ TEST_F(CcuVariableOperatorTest, Assign_InvalidOperatorType_Throws)
     ccu::detail::ccu_arithmetic_operator<ccu::variable, ccu::variable> badArithVar(
         varA, varB, ccu::detail::ccu_arithmetic_operator_type::invalid);
     EXPECT_THROW(res = badArithVar, ccu::detail::ccu_exception);
-
-    ccu::detail::ccu_arithmetic_operator<ccu::variable, uint16_t> badArithImm(
-        varA, uint16_t(1), ccu::detail::ccu_arithmetic_operator_type::invalid);
-    EXPECT_THROW(res = badArithImm, ccu::detail::ccu_exception);
-
-    ccu::detail::ccu_logic_operator<ccu::variable, ccu::variable> badLogic(
-        varA, varB, ccu::detail::ccu_logic_operator_type::invalid);
-    EXPECT_THROW(res = badLogic, ccu::detail::ccu_exception);
-
-    ccu::detail::ccu_logic_unary_operator<ccu::variable> badUnary(varA, ccu::detail::ccu_logic_operator_type::invalid);
-    EXPECT_THROW(res = badUnary, ccu::detail::ccu_exception);
-
-    ccu::detail::ccu_shift_operator<ccu::variable, ccu::variable> badShift(
-        varA, varB, ccu::detail::ccu_shift_operator_type::invalid);
-    EXPECT_THROW(res = badShift, ccu::detail::ccu_exception);
 
     // 校验异常码与消息
     try {
@@ -368,23 +176,6 @@ TEST_F(CcuVariableOperatorTest, KernelFailure_ThrowsCcUException)
     // 失败被消费，后续恢复正常
     res = varA + varB;
     ASSERT_NE(asc::ut::last_call("variable_add_var_to_var"), nullptr);
-
-    asc::ut::fail_next(ccu_result::CCU_E_INTERNAL);
-    EXPECT_THROW(res = varA * uint16_t(2), ccu::detail::ccu_exception);
-    try {
-        asc::ut::fail_next(ccu_result::CCU_E_INTERNAL);
-        res = varA & varB;
-        FAIL() << "should throw";
-    } catch (const ccu::detail::ccu_exception& e) {
-        EXPECT_EQ(e.code(), ccu_result::CCU_E_INTERNAL);
-        EXPECT_NE(std::string(e.what()).find("ccu_variable_and_var_to_var"), std::string::npos);
-    }
-
-    asc::ut::fail_next(ccu_result::CCU_E_PARA);
-    EXPECT_THROW(varA += uint16_t(6), ccu::detail::ccu_exception);
-
-    asc::ut::fail_next(ccu_result::CCU_E_PARA);
-    EXPECT_THROW(res = ~varA, ccu::detail::ccu_exception);
 }
 
 // ==================== 无 current kernel：构造/接口错误路径 ====================
@@ -397,16 +188,7 @@ TEST_F(CcuVariableOperatorTest, NoCurrentKernel_ErrorPaths)
     EXPECT_THROW(ccu::variable var, ccu::detail::ccu_exception);
     EXPECT_THROW(ccu::address addr, ccu::detail::ccu_exception);
 
-    // 新增 C 接口在无 kernel 时返回 ccu_result::CCU_E_PTR
-    EXPECT_EQ(asc::ccu_variable_sub_var_to_var(1, 2, 3), ccu_result::CCU_E_PTR);
-    EXPECT_EQ(asc::ccu_variable_mul_var_to_var(1, 2, 3), ccu_result::CCU_E_PTR);
-    EXPECT_EQ(asc::ccu_variable_add_imm_to_var(1, 2, 3), ccu_result::CCU_E_PTR);
-    EXPECT_EQ(asc::ccu_variable_sub_imm_to_var(1, 2, 3), ccu_result::CCU_E_PTR);
-    EXPECT_EQ(asc::ccu_variable_mul_imm_to_var(1, 2, 3), ccu_result::CCU_E_PTR);
-    EXPECT_EQ(asc::ccu_variable_and_var_to_var(1, 2, 3), ccu_result::CCU_E_PTR);
-    EXPECT_EQ(asc::ccu_variable_or_var_to_var(1, 2, 3), ccu_result::CCU_E_PTR);
-    EXPECT_EQ(asc::ccu_variable_xor_var_to_var(1, 2, 3), ccu_result::CCU_E_PTR);
-    EXPECT_EQ(asc::ccu_variable_not_var(1, 2), ccu_result::CCU_E_PTR);
+    // C 接口在无 kernel 时返回 ccu_result::CCU_E_PTR
     EXPECT_EQ(asc::ccu_address_add_imm_to_addr(1, 2, 3), ccu_result::CCU_E_PTR);
     EXPECT_EQ(asc::ccu_if_begin_var(1, 2, ccu_condition_eq, "lbl"), ccu_result::CCU_E_PTR);
     EXPECT_EQ(asc::ccu_while_begin_var(1, 2, ccu_condition_ne, "lbl"), ccu_result::CCU_E_PTR);
@@ -418,17 +200,6 @@ TEST_F(CcuVariableOperatorTest, NoCurrentKernel_ErrorPaths)
 TEST_F(CcuVariableOperatorTest, NewCApi_SuccessPathRecordsArguments)
 {
     asc::ut::clear_calls();
-
-    EXPECT_EQ(asc::ccu_variable_sub_var_to_var(11, 22, 33), ccu_result::CCU_SUCCESS);
-    EXPECT_ARGS(asc::ut::last_call("variable_sub_var_to_var"), uint64_t(11), uint64_t(22), uint64_t(33));
-
-    EXPECT_EQ(asc::ccu_variable_mul_var_to_var(11, 22, 33), ccu_result::CCU_SUCCESS);
-    EXPECT_EQ(asc::ccu_variable_mul_imm_to_var(11, 22, 33), ccu_result::CCU_SUCCESS);
-    EXPECT_ARGS(asc::ut::last_call("variable_mul_imm_to_var"), uint64_t(11), uint64_t(22), uint64_t(33));
-
-    EXPECT_EQ(asc::ccu_variable_xor_var_to_var(11, 22, 33), ccu_result::CCU_SUCCESS);
-    EXPECT_EQ(asc::ccu_variable_not_var(11, 22), ccu_result::CCU_SUCCESS);
-    EXPECT_ARGS(asc::ut::last_call("variable_not_var"), uint64_t(11), uint64_t(22));
 
     EXPECT_EQ(asc::ccu_address_add_imm_to_addr(44, 55, 66), ccu_result::CCU_SUCCESS);
     EXPECT_ARGS(asc::ut::last_call("address_add_imm_to_addr"), uint64_t(44), uint64_t(55), uint64_t(66));
@@ -481,13 +252,13 @@ TEST_F(CcuVariableOperatorTest, ControlFlow_CcuIfImmediateCompare)
     ccu::variable varA;
     asc::ut::clear_calls();
 
-    CCU_IF(varA <= uint64_t(20)) {}
+    CCU_IF(varA == uint64_t(20)) {}
 
     const kernel_call* begin = asc::ut::last_call("if_begin");
     ASSERT_NE(begin, nullptr);
     EXPECT_EQ(begin->args[0], varA.handle);
     EXPECT_EQ(begin->args[1], uint64_t(20));
-    EXPECT_EQ(begin->args[2], static_cast<uint64_t>(ccu_condition_le));
+    EXPECT_EQ(begin->args[2], static_cast<uint64_t>(ccu_condition_eq));
     EXPECT_EQ(asc::ut::count_of("if_begin_var"), 0u);
     EXPECT_EQ(asc::ut::count_of("if_label_stack_push"), 1u);
 }
@@ -501,19 +272,10 @@ TEST_F(CcuVariableOperatorTest, ControlFlow_CcuIfAllVarConditions)
     CCU_IF(varA != varB) {}
     EXPECT_EQ(asc::ut::last_call("if_begin_var")->args[2], static_cast<uint64_t>(ccu_condition_ne));
 
-    CCU_IF(varA < varB) {}
-    EXPECT_EQ(asc::ut::last_call("if_begin_var")->args[2], static_cast<uint64_t>(ccu_condition_lt));
+    CCU_IF(varA == varB) {}
+    EXPECT_EQ(asc::ut::last_call("if_begin_var")->args[2], static_cast<uint64_t>(ccu_condition_eq));
 
-    CCU_IF(varA <= varB) {}
-    EXPECT_EQ(asc::ut::last_call("if_begin_var")->args[2], static_cast<uint64_t>(ccu_condition_le));
-
-    CCU_IF(varA > varB) {}
-    EXPECT_EQ(asc::ut::last_call("if_begin_var")->args[2], static_cast<uint64_t>(ccu_condition_gt));
-
-    CCU_IF(varA >= varB) {}
-    EXPECT_EQ(asc::ut::last_call("if_begin_var")->args[2], static_cast<uint64_t>(ccu_condition_ge));
-
-    EXPECT_EQ(asc::ut::count_of("if_begin_var"), 5u);
+    EXPECT_EQ(asc::ut::count_of("if_begin_var"), 2u);
 }
 
 TEST_F(CcuVariableOperatorTest, ControlFlow_CcuIfBeginFailure_SkipsBody)
@@ -555,13 +317,13 @@ TEST_F(CcuVariableOperatorTest, ControlFlow_CcuWhileImmediateCompare)
     ccu::variable varA;
     asc::ut::clear_calls();
 
-    CCU_WHILE(varA < uint64_t(8)) {}
+    CCU_WHILE(varA != uint64_t(8)) {}
 
     const kernel_call* begin = asc::ut::last_call("while_begin");
     ASSERT_NE(begin, nullptr);
     EXPECT_EQ(begin->args[0], varA.handle);
     EXPECT_EQ(begin->args[1], uint64_t(8));
-    EXPECT_EQ(begin->args[2], static_cast<uint64_t>(ccu_condition_lt));
+    EXPECT_EQ(begin->args[2], static_cast<uint64_t>(ccu_condition_ne));
     EXPECT_EQ(asc::ut::count_of("while_begin_var"), 0u);
     EXPECT_EQ(asc::ut::count_of("while_end"), 1u);
 }

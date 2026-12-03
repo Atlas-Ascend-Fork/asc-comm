@@ -232,15 +232,49 @@ uint16_t get_ub_reduce_type(HcclReduceOp reduce_op)
 
 uint16_t get_ub_data_type(HcclDataType data_type)
 {
+    // 随路reduce硬件类型集：int8/int16/int32/uint32/fp16_normal/fp32/bf16（另fp16_sat未对外暴露）。
+    // uint8/uint16不属于该指令类型集，此前属超卖映射，已移除。
     static std::map<HcclDataType, uint16_t> ub_data_type_map = {
-        {HCCL_DATA_TYPE_FP32, 7},  {HCCL_DATA_TYPE_FP16, 6},   {HCCL_DATA_TYPE_BFP16, 8},
-        {HCCL_DATA_TYPE_INT8, 0},  {HCCL_DATA_TYPE_UINT8, 3},  {HCCL_DATA_TYPE_INT16, 1},
-        {HCCL_DATA_TYPE_INT32, 2}, {HCCL_DATA_TYPE_UINT16, 4}, {HCCL_DATA_TYPE_UINT32, 5}};
+        {HCCL_DATA_TYPE_FP32, 7},  {HCCL_DATA_TYPE_FP16, 6},  {HCCL_DATA_TYPE_BFP16, 8}, {HCCL_DATA_TYPE_INT8, 0},
+        {HCCL_DATA_TYPE_INT16, 1}, {HCCL_DATA_TYPE_INT32, 2}, {HCCL_DATA_TYPE_UINT32, 5}};
 
     if (ub_data_type_map.find(data_type) == ub_data_type_map.end()) {
         asc::throw_ccu_internal("Unsupported DataType[%s] for UB Reduce", describe_data_type(data_type).c_str());
     }
     return ub_data_type_map[data_type];
+}
+
+void check_ub_reduce_types(const char* api_name, HcclDataType data_type, HcclReduceOp op_type)
+{
+    // 随路reduce硬件类型集不含 uint8/uint16（历史超卖已移除），也不含 fp8/hif8 等低精度类型
+    // （低精度仅 local_reduce 的 N-buffer 通路按升精度输入支持）。非法取值在 rep 构造前拦截，
+    // 异常携带 CCU_E_NOT_SUPPORT，由 kernel register 入口的 CCU_EXCEPTION_HANDLE 统一接住。
+    switch (data_type) {
+        case HCCL_DATA_TYPE_INT8:
+        case HCCL_DATA_TYPE_INT16:
+        case HCCL_DATA_TYPE_INT32:
+        case HCCL_DATA_TYPE_UINT32:
+        case HCCL_DATA_TYPE_FP16:
+        case HCCL_DATA_TYPE_BFP16:
+        case HCCL_DATA_TYPE_FP32:
+            break;
+        default:
+            asc::throw_ccu_not_support(
+                "[check_ub_reduce_types] %s: unsupported data_type[%d] for inline reduce; supported set: "
+                "INT8/INT16/INT32/UINT32/FP16/BFP16/FP32",
+                api_name, static_cast<int>(data_type));
+    }
+
+    switch (op_type) {
+        case HCCL_REDUCE_SUM:
+        case HCCL_REDUCE_MAX:
+        case HCCL_REDUCE_MIN:
+            break;
+        default:
+            asc::throw_ccu_not_support(
+                "[check_ub_reduce_types] %s: unsupported reduce op[%d]; supported set: SUM/MAX/MIN", api_name,
+                static_cast<int>(op_type));
+    }
 }
 
 uint64_t get_token_info(uint64_t va, uint64_t size)

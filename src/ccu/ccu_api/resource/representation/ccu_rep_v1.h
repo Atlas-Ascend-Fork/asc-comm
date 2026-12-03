@@ -15,8 +15,6 @@
 #include "ccu_api/resource/representation/reps/common/ccu_rep_loadarg_v1.h"
 #include "ccu_api/resource/representation/reps/arithmetic/ccu_rep_add_v1.h"
 #include "ccu_api/resource/representation/reps/arithmetic/ccu_rep_assign_v1.h"
-#include "ccu_api/resource/representation/reps/arithmetic/ccu_rep_mul_v1.h"
-#include "ccu_api/resource/representation/reps/arithmetic/ccu_rep_sub_v1.h"
 
 #include "ccu_api/resource/representation/reps/loop/ccu_rep_setloop_v1.h"
 #include "ccu_api/resource/representation/reps/loop/ccu_rep_loop_v1.h"
@@ -59,13 +57,5 @@
 
 #include "ccu_api/resource/representation/interface/ccu_datatype_v1.h"
 #include "ccu_api/resource/microcode/ccu_microcode_v1.h"
-
-#include "ccu_api/resource/representation/reps/logical/ccu_rep_and.h"
-#include "ccu_api/resource/representation/reps/logical/ccu_rep_or.h"
-#include "ccu_api/resource/representation/reps/logical/ccu_rep_not.h"
-#include "ccu_api/resource/representation/reps/logical/ccu_rep_xor.h"
-
-#include "ccu_api/resource/representation/reps/shift/ccu_rep_shl.h"
-#include "ccu_api/resource/representation/reps/shift/ccu_rep_shr.h"
 
 #endif // HCCL_CCU_REPRESENTATION

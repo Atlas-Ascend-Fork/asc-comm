@@ -47,14 +47,6 @@ set(CCU_SYNC_IMPL_SOURCES
     ${ASCCOMM_ROOT}/src/ccu/ccu_api/common/ccu_device_context.cc
     ${CCU_REP_DIR}/reps/arithmetic/ccu_rep_assign.cc
     ${CCU_REP_DIR}/reps/arithmetic/ccu_rep_add.cc
-    ${CCU_REP_DIR}/reps/arithmetic/ccu_rep_sub.cc
-    ${CCU_REP_DIR}/reps/arithmetic/ccu_rep_mul.cc
-    ${CCU_REP_DIR}/reps/logical/ccu_rep_and.cc
-    ${CCU_REP_DIR}/reps/logical/ccu_rep_or.cc
-    ${CCU_REP_DIR}/reps/logical/ccu_rep_not.cc
-    ${CCU_REP_DIR}/reps/logical/ccu_rep_xor.cc
-    ${CCU_REP_DIR}/reps/shift/ccu_rep_shl.cc
-    ${CCU_REP_DIR}/reps/shift/ccu_rep_shr.cc
     ${CCU_REP_DIR}/reps/arithmetic/ccu_operator.cc
     ${CCU_REP_DIR}/interface/ccu_datatype.cc
     ${CCU_MICROCODE_DIR}/ccu_microcode.cc

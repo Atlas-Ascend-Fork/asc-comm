@@ -50,31 +50,10 @@ extern ccu_result ccu_variable_get_by_index(
 
 extern ccu_result ccu_event_get_by_index(ccu_event_handle acq_handle, uint32_t index, ccu_event_handle* event_handle);
 
-// variable操作类 相关接口
+// variable操作类 相关接口（仅保留 CcuV1 微码支持的赋值与加法；sub/mul/logic/shift 及 imm 算术随 CcuV2 数据面删除）
 extern ccu_result ccu_variable_assign_imm(ccu_variable_handle res_var, uint64_t immediate);
 extern ccu_result ccu_variable_assign_var(ccu_variable_handle dst_var_handle, ccu_variable_handle src_var_handle);
 extern ccu_result ccu_variable_add_var_to_var(
-    ccu_variable_handle res_var, ccu_variable_handle var_a, ccu_variable_handle var_b);
-extern ccu_result ccu_variable_sub_var_to_var(
-    ccu_variable_handle res_var, ccu_variable_handle var_a, ccu_variable_handle var_b);
-extern ccu_result ccu_variable_mul_var_to_var(
-    ccu_variable_handle res_var, ccu_variable_handle var_a, ccu_variable_handle var_b);
-extern ccu_result ccu_variable_add_imm_to_var(
-    ccu_variable_handle res_var, ccu_variable_handle var_a, uint16_t immediate);
-extern ccu_result ccu_variable_sub_imm_to_var(
-    ccu_variable_handle res_var, ccu_variable_handle var_a, uint16_t immediate);
-extern ccu_result ccu_variable_mul_imm_to_var(
-    ccu_variable_handle res_var, ccu_variable_handle var_a, uint16_t immediate);
-extern ccu_result ccu_variable_and_var_to_var(
-    ccu_variable_handle res_var, ccu_variable_handle var_a, ccu_variable_handle var_b);
-extern ccu_result ccu_variable_or_var_to_var(
-    ccu_variable_handle res_var, ccu_variable_handle var_a, ccu_variable_handle var_b);
-extern ccu_result ccu_variable_xor_var_to_var(
-    ccu_variable_handle res_var, ccu_variable_handle var_a, ccu_variable_handle var_b);
-extern ccu_result ccu_variable_not_var(ccu_variable_handle res_var, ccu_variable_handle var_a);
-extern ccu_result ccu_variable_shl_var_to_var(
-    ccu_variable_handle res_var, ccu_variable_handle var_a, ccu_variable_handle var_b);
-extern ccu_result ccu_variable_shr_var_to_var(
     ccu_variable_handle res_var, ccu_variable_handle var_a, ccu_variable_handle var_b);
 
 // address操作类 相关接口

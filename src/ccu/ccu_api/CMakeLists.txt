@@ -48,8 +48,6 @@ target_sources(asccomm_ccu_obj PRIVATE
     resource/representation/reps/arithmetic/ccu_operator.cc
     resource/representation/reps/arithmetic/ccu_rep_add.cc
     resource/representation/reps/arithmetic/ccu_rep_assign.cc
-    resource/representation/reps/arithmetic/ccu_rep_mul.cc
-    resource/representation/reps/arithmetic/ccu_rep_sub.cc
     resource/representation/reps/common/ccu_rep_base.cc
     resource/representation/reps/common/ccu_rep_block.cc
     resource/representation/reps/common/ccu_rep_load.cc
@@ -71,17 +69,11 @@ target_sources(asccomm_ccu_obj PRIVATE
     resource/representation/reps/data/ccu_rep_read.cc
     resource/representation/reps/data/ccu_rep_remMem.cc
     resource/representation/reps/data/ccu_rep_write.cc
-    resource/representation/reps/logical/ccu_rep_and.cc
-    resource/representation/reps/logical/ccu_rep_not.cc
-    resource/representation/reps/logical/ccu_rep_or.cc
-    resource/representation/reps/logical/ccu_rep_xor.cc
     resource/representation/reps/loop/ccu_rep_loop.cc
     resource/representation/reps/loop/ccu_rep_loopblock.cc
     resource/representation/reps/loop/ccu_rep_loopcall.cc
     resource/representation/reps/loop/ccu_rep_loopgroup_bundle.cc
     resource/representation/reps/loop/ccu_rep_setloop.cc
-    resource/representation/reps/shift/ccu_rep_shl.cc
-    resource/representation/reps/shift/ccu_rep_shr.cc
     resource/representation/reps/sync/ccu_rep_loc_record_event.cc
     resource/representation/reps/sync/ccu_rep_loc_wait_event.cc
     resource/representation/reps/sync/ccu_rep_loc_wait_notify.cc

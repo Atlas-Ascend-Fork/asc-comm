@@ -378,14 +378,7 @@ TEST_F(CcuRepInterfaceTest, Variable_ArithmeticAssignment)
     var_b_.reset(2);
 
     var_a_ = var_a_ + var_b_;
-    var_a_ = var_a_ - var_b_;
-    var_a_ = var_a_ * var_b_;
     var_a_ += var_b_;
-    var_a_ += uint16_t(10);
-    var_a_ -= var_b_;
-    var_a_ -= uint16_t(10);
-    var_a_ *= var_b_;
-    var_a_ *= uint16_t(10);
 }
 
 TEST_F(CcuRepInterfaceTest, Address_ArithmeticAssignment)
@@ -448,125 +441,6 @@ TEST_F(CcuRepInterfaceTest, Variable_PlusEqualVariable)
     EXPECT_EQ(context_.current_block()->get_reps().size(), 1u);
 }
 
-TEST_F(CcuRepInterfaceTest, Variable_PlusEqualImmediate)
-{
-    ccu_rep_context context_;
-    ccu_ins_generater_v1 insGen{};
-    context_.set_ins_generater(&insGen);
-    variable var_a_(&context_);
-    var_a_.reset(1);
-    var_a_ += uint16_t(10);
-    EXPECT_EQ(context_.current_block()->get_reps().size(), 1u);
-}
-
-TEST_F(CcuRepInterfaceTest, Variable_MulEqualVariable)
-{
-    ccu_rep_context context_;
-    ccu_ins_generater_v1 insGen{};
-    context_.set_ins_generater(&insGen);
-    variable var_a_(&context_);
-    variable var_b_(&context_);
-    var_a_.reset(1);
-    var_b_.reset(2);
-    var_a_ *= var_b_;
-    EXPECT_EQ(context_.current_block()->get_reps().size(), 1u);
-}
-
-TEST_F(CcuRepInterfaceTest, Variable_MulEqualImmediate)
-{
-    ccu_rep_context context_;
-    ccu_ins_generater_v1 insGen{};
-    context_.set_ins_generater(&insGen);
-    variable var_a_(&context_);
-    var_a_.reset(1);
-    var_a_ *= uint16_t(10);
-    EXPECT_EQ(context_.current_block()->get_reps().size(), 1u);
-}
-
-TEST_F(CcuRepInterfaceTest, Variable_SubEqualVariable)
-{
-    ccu_rep_context context_;
-    ccu_ins_generater_v1 insGen{};
-    context_.set_ins_generater(&insGen);
-    variable var_a_(&context_);
-    variable var_b_(&context_);
-    var_a_.reset(1);
-    var_b_.reset(2);
-    var_a_ -= var_b_;
-    EXPECT_EQ(context_.current_block()->get_reps().size(), 1u);
-}
-
-TEST_F(CcuRepInterfaceTest, Variable_SubEqualImmediate)
-{
-    ccu_rep_context context_;
-    ccu_ins_generater_v1 insGen{};
-    context_.set_ins_generater(&insGen);
-    variable var_a_(&context_);
-    var_a_.reset(1);
-    var_a_ -= uint16_t(10);
-    EXPECT_EQ(context_.current_block()->get_reps().size(), 1u);
-}
-
-TEST_F(CcuRepInterfaceTest, Variable_AndEqualVariable)
-{
-    ccu_rep_context context_;
-    ccu_ins_generater_v1 insGen{};
-    context_.set_ins_generater(&insGen);
-    variable var_a_(&context_);
-    variable var_b_(&context_);
-    var_a_.reset(1);
-    var_b_.reset(2);
-    EXPECT_ANY_THROW(var_a_ &= var_b_);
-}
-
-TEST_F(CcuRepInterfaceTest, Variable_OrEqualVariable)
-{
-    ccu_rep_context context_;
-    ccu_ins_generater_v1 insGen{};
-    context_.set_ins_generater(&insGen);
-    variable var_a_(&context_);
-    variable var_b_(&context_);
-    var_a_.reset(1);
-    var_b_.reset(2);
-    EXPECT_ANY_THROW(var_a_ |= var_b_);
-}
-
-TEST_F(CcuRepInterfaceTest, Variable_XorEqualVariable)
-{
-    ccu_rep_context context_;
-    ccu_ins_generater_v1 insGen{};
-    context_.set_ins_generater(&insGen);
-    variable var_a_(&context_);
-    variable var_b_(&context_);
-    var_a_.reset(1);
-    var_b_.reset(2);
-    EXPECT_ANY_THROW(var_a_ ^= var_b_);
-}
-
-TEST_F(CcuRepInterfaceTest, Variable_ShiftLeftEqual)
-{
-    ccu_rep_context context_;
-    ccu_ins_generater_v1 insGen{};
-    context_.set_ins_generater(&insGen);
-    variable var_a_(&context_);
-    variable var_b_(&context_);
-    var_a_.reset(1);
-    var_b_.reset(2);
-    EXPECT_ANY_THROW(var_a_ <<= var_b_);
-}
-
-TEST_F(CcuRepInterfaceTest, Variable_ShiftRightEqual)
-{
-    ccu_rep_context context_;
-    ccu_ins_generater_v1 insGen{};
-    context_.set_ins_generater(&insGen);
-    variable var_a_(&context_);
-    variable var_b_(&context_);
-    var_a_.reset(1);
-    var_b_.reset(2);
-    EXPECT_ANY_THROW(var_a_ >>= var_b_);
-}
-
 TEST_F(CcuRepInterfaceTest, Variable_AssignArithmeticVarVar)
 {
     ccu_rep_context context_;
@@ -579,32 +453,6 @@ TEST_F(CcuRepInterfaceTest, Variable_AssignArithmeticVarVar)
     var_b_.reset(2);
     var_c_.reset(3);
     var_c_ = var_a_ + var_b_;
-    EXPECT_EQ(context_.current_block()->get_reps().size(), 1u);
-}
-
-TEST_F(CcuRepInterfaceTest, Variable_AssignArithmeticVarImmed)
-{
-    ccu_rep_context context_;
-    ccu_ins_generater_v1 insGen{};
-    context_.set_ins_generater(&insGen);
-    variable var_a_(&context_);
-    var_a_.reset(1);
-    var_a_ = var_a_ + uint16_t(10);
-    EXPECT_EQ(context_.current_block()->get_reps().size(), 1u);
-}
-
-TEST_F(CcuRepInterfaceTest, Variable_AssignArithmeticAddrAddr)
-{
-    ccu_rep_context context_;
-    ccu_ins_generater_v1 insGen{};
-    context_.set_ins_generater(&insGen);
-    address addr_a_(&context_);
-    address addr_b_(&context_);
-    variable var_c_(&context_);
-    addr_a_.reset(1);
-    addr_b_.reset(2);
-    var_c_.reset(3);
-    var_c_ = addr_a_ + addr_b_;
     EXPECT_EQ(context_.current_block()->get_reps().size(), 1u);
 }
 
@@ -678,34 +526,6 @@ TEST_F(CcuRepInterfaceTest, Address_MoveAssign)
     addr_b_.reset(4);
     addr_b_ = std::move(addr_a_);
     EXPECT_EQ(addr_b_.id(), 3u);
-}
-
-TEST_F(CcuRepInterfaceTest, Variable_AssignLogicOperator)
-{
-    ccu_rep_context context_;
-    ccu_ins_generater_v1 insGen{};
-    context_.set_ins_generater(&insGen);
-    variable var_a_(&context_);
-    variable var_b_(&context_);
-    variable var_c_(&context_);
-    var_a_.reset(1);
-    var_b_.reset(2);
-    var_c_.reset(3);
-    EXPECT_ANY_THROW(var_c_ = (var_a_ & var_b_));
-}
-
-TEST_F(CcuRepInterfaceTest, Variable_AssignShiftOperator)
-{
-    ccu_rep_context context_;
-    ccu_ins_generater_v1 insGen{};
-    context_.set_ins_generater(&insGen);
-    variable var_a_(&context_);
-    variable var_b_(&context_);
-    variable var_c_(&context_);
-    var_a_.reset(1);
-    var_b_.reset(2);
-    var_c_.reset(3);
-    EXPECT_ANY_THROW(var_c_ = (var_a_ << var_b_));
 }
 
 TEST_F(CcuRepInterfaceTest, CcuRepContext_MissionId)
@@ -895,18 +715,8 @@ TEST_F(CcuDatatypeOperatorTest, VariableArithmeticAssignmentOps)
     c.reset(3);
 
     EXPECT_NO_FATAL_FAILURE({ a = b + c; });
-    EXPECT_NO_FATAL_FAILURE({ a = b - c; });
-    EXPECT_NO_FATAL_FAILURE({ a = b * c; });
-    EXPECT_NO_FATAL_FAILURE({ a = b + uint16_t(10); });
-    EXPECT_NO_FATAL_FAILURE({ a = b - uint16_t(10); });
-    EXPECT_NO_FATAL_FAILURE({ a = b * uint16_t(10); });
 
     EXPECT_NO_FATAL_FAILURE({ a += b; });
-    EXPECT_NO_FATAL_FAILURE({ a += uint16_t(5); });
-    EXPECT_NO_FATAL_FAILURE({ a -= b; });
-    EXPECT_NO_FATAL_FAILURE({ a -= uint16_t(5); });
-    EXPECT_NO_FATAL_FAILURE({ a *= b; });
-    EXPECT_NO_FATAL_FAILURE({ a *= uint16_t(5); });
 }
 
 TEST_F(CcuDatatypeOperatorTest, AddressArithmeticAssignmentOps)
@@ -920,78 +730,11 @@ TEST_F(CcuDatatypeOperatorTest, AddressArithmeticAssignmentOps)
 
     EXPECT_NO_FATAL_FAILURE({ x = b + y; });
     EXPECT_NO_FATAL_FAILURE({ x = y + y; });
-    EXPECT_NO_FATAL_FAILURE({ x = b + uint16_t(10); });
     EXPECT_NO_FATAL_FAILURE({ x = y + uint16_t(10); });
     EXPECT_NO_FATAL_FAILURE({ x = b + c; });
-    EXPECT_NO_FATAL_FAILURE({ x = b * y; });
-    EXPECT_NO_FATAL_FAILURE({ x = b * uint16_t(10); });
-    EXPECT_NO_FATAL_FAILURE({ x = y * uint16_t(10); });
-    EXPECT_NO_FATAL_FAILURE({ x = b + y; });
-    EXPECT_NO_FATAL_FAILURE({ x = y + y; });
-    EXPECT_NO_FATAL_FAILURE({ x = b - y; });
-    EXPECT_NO_FATAL_FAILURE({ x = y - uint16_t(10); });
 
     EXPECT_NO_FATAL_FAILURE({ x += b; });
     EXPECT_NO_FATAL_FAILURE({ x += uint16_t(5); });
-    EXPECT_NO_FATAL_FAILURE({ x -= b; });
-    EXPECT_NO_FATAL_FAILURE({ x -= uint16_t(5); });
-    EXPECT_NO_FATAL_FAILURE({ x *= b; });
-    EXPECT_NO_FATAL_FAILURE({ x *= uint16_t(5); });
-}
-
-TEST_F(CcuDatatypeOperatorTest, VariableLogicAssignmentOps)
-{
-    variable a(&context_), b(&context_), c(&context_);
-    a.reset(1);
-    b.reset(2);
-    c.reset(3);
-
-    EXPECT_NO_FATAL_FAILURE({ a = b & c; });
-    EXPECT_NO_FATAL_FAILURE({ a = b | c; });
-    EXPECT_NO_FATAL_FAILURE({ a = b ^ c; });
-    EXPECT_NO_FATAL_FAILURE({ a = ~b; });
-    EXPECT_NO_FATAL_FAILURE({ a &= b; });
-    EXPECT_NO_FATAL_FAILURE({ a |= b; });
-    EXPECT_NO_FATAL_FAILURE({ a ^= b; });
-}
-
-TEST_F(CcuDatatypeOperatorTest, VariableShiftAssignmentOps)
-{
-    variable a(&context_), b(&context_), c(&context_);
-    a.reset(1);
-    b.reset(2);
-    c.reset(3);
-
-    EXPECT_NO_FATAL_FAILURE({ a = b >> c; });
-    EXPECT_NO_FATAL_FAILURE({ a = b << c; });
-    EXPECT_NO_FATAL_FAILURE({ a <<= c; });
-    EXPECT_NO_FATAL_FAILURE({ a >>= c; });
-}
-
-TEST_F(CcuDatatypeOperatorTest, AddressShiftAssignmentOps)
-{
-    address x(&context_);
-    variable b(&context_), c(&context_);
-    x.reset(1);
-    b.reset(2);
-    c.reset(3);
-
-    EXPECT_NO_FATAL_FAILURE({ x = b >> c; });
-    EXPECT_NO_FATAL_FAILURE({ x = b << c; });
-    EXPECT_NO_FATAL_FAILURE({ x <<= c; });
-    EXPECT_NO_FATAL_FAILURE({ x >>= c; });
-}
-
-TEST_F(CcuDatatypeOperatorTest, VariableAddressAssignFromAddrArithmetic)
-{
-    variable a(&context_);
-    address x(&context_), y(&context_);
-    a.reset(1);
-    x.reset(2);
-    y.reset(3);
-
-    EXPECT_NO_FATAL_FAILURE({ a = x + uint16_t(10); });
-    EXPECT_NO_FATAL_FAILURE({ a = x + y; });
 }
 
 TEST_F(CcuDatatypeOperatorTest, MixedLogicRelationalOperatorConstruction)
@@ -1002,20 +745,6 @@ TEST_F(CcuDatatypeOperatorTest, MixedLogicRelationalOperatorConstruction)
     w.reset(2);
     a1.reset(3);
     a2.reset(4);
-
-    EXPECT_NO_FATAL_FAILURE({ (void)(v & w); });
-    EXPECT_NO_FATAL_FAILURE({ (void)(v | w); });
-    EXPECT_NO_FATAL_FAILURE({ (void)(v ^ w); });
-    EXPECT_NO_FATAL_FAILURE({ (void)(~v); });
-    EXPECT_NO_FATAL_FAILURE({ (void)(v & a1); });
-    EXPECT_NO_FATAL_FAILURE({ (void)(v | a1); });
-    EXPECT_NO_FATAL_FAILURE({ (void)(v ^ a1); });
-    EXPECT_NO_FATAL_FAILURE({ (void)(a1 & a2); });
-    EXPECT_NO_FATAL_FAILURE({ (void)(a1 | a2); });
-    EXPECT_NO_FATAL_FAILURE({ (void)(a1 ^ a2); });
-    EXPECT_NO_FATAL_FAILURE({ (void)(a1 & v); });
-    EXPECT_NO_FATAL_FAILURE({ (void)(a1 | v); });
-    EXPECT_NO_FATAL_FAILURE({ (void)(a1 ^ v); });
 
     EXPECT_NO_FATAL_FAILURE({ (void)(v == uint64_t(1)); });
     EXPECT_NO_FATAL_FAILURE({ (void)(v != uint64_t(1)); });
@@ -1033,11 +762,9 @@ TEST_F(CcuDatatypeOperatorTest, AddressArithmeticUnsupportedTypes_Throw)
     y.reset(2);
     b.reset(3);
 
-    // address (op addr) addr 仅支持 addition; 其它抛 not_support
-    EXPECT_ANY_THROW({ x = y * y; });
-    EXPECT_ANY_THROW({ x = y - y; });
-    // address = var (op) var 仅支持 addition 与 multiplication
-    EXPECT_ANY_THROW({ x = b - b; });
+    // address = var (op) var 仅支持 addition；非法 type 抛 not_support
+    ccu_arithmetic_operator<variable, variable> op(b, b, ccu_arithmetic_operator_type::invalid);
+    EXPECT_ANY_THROW({ x = op; });
 }
 
 TEST_F(CcuDatatypeOperatorTest, VariableArithmeticUnsupportedDefault_Throw)
@@ -1047,21 +774,9 @@ TEST_F(CcuDatatypeOperatorTest, VariableArithmeticUnsupportedDefault_Throw)
     b.reset(2);
     c.reset(3);
 
-    // variable = var (op) var 仅支持 add/sub/mul; 通过非法 type 触发 default
+    // variable = var (op) var 仅支持 addition；通过非法 type 触发 default
     ccu_arithmetic_operator<variable, variable> op(b, c, ccu_arithmetic_operator_type::invalid);
     EXPECT_ANY_THROW({ a = op; });
-}
-
-TEST_F(CcuDatatypeOperatorTest, VariableAssignAddrArithUnsupported_Throw)
-{
-    variable a(&context_);
-    address x(&context_), y(&context_);
-    a.reset(1);
-    x.reset(2);
-    y.reset(3);
-
-    // variable = addr (op) addr 仅支持 addition
-    EXPECT_ANY_THROW({ a = x * y; });
 }
 
 } // namespace

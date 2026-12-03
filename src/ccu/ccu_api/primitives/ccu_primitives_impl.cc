@@ -186,122 +186,6 @@ ccu_result ccu_variable_add_var_to_var(
     return ccu_result::CCU_SUCCESS;
 }
 
-ccu_result ccu_variable_shl_var_to_var(
-    ccu_variable_handle res_var, ccu_variable_handle var_a, ccu_variable_handle var_b)
-{
-    const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
-    auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
-    CCU_CHK_PTR_NULL_ASC(kernel);
-    CCU_CHK_RET_ASC(kernel->variable_shl_var_to_var(res_var, var_a, var_b));
-
-    return ccu_result::CCU_SUCCESS;
-}
-
-ccu_result ccu_variable_shr_var_to_var(
-    ccu_variable_handle res_var, ccu_variable_handle var_a, ccu_variable_handle var_b)
-{
-    const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
-    auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
-    CCU_CHK_PTR_NULL_ASC(kernel);
-    CCU_CHK_RET_ASC(kernel->variable_shr_var_to_var(res_var, var_a, var_b));
-
-    return ccu_result::CCU_SUCCESS;
-}
-
-ccu_result ccu_variable_sub_var_to_var(
-    ccu_variable_handle res_var, ccu_variable_handle var_a, ccu_variable_handle var_b)
-{
-    const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
-    auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
-    CCU_CHK_PTR_NULL_ASC(kernel);
-    CCU_CHK_RET_ASC(kernel->variable_sub_var_to_var(res_var, var_a, var_b));
-
-    return ccu_result::CCU_SUCCESS;
-}
-
-ccu_result ccu_variable_mul_var_to_var(
-    ccu_variable_handle res_var, ccu_variable_handle var_a, ccu_variable_handle var_b)
-{
-    const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
-    auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
-    CCU_CHK_PTR_NULL_ASC(kernel);
-    CCU_CHK_RET_ASC(kernel->variable_mul_var_to_var(res_var, var_a, var_b));
-
-    return ccu_result::CCU_SUCCESS;
-}
-
-ccu_result ccu_variable_add_imm_to_var(ccu_variable_handle res_var, ccu_variable_handle var_a, uint16_t immediate)
-{
-    const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
-    auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
-    CCU_CHK_PTR_NULL_ASC(kernel);
-    CCU_CHK_RET_ASC(kernel->variable_add_imm_to_var(res_var, var_a, immediate));
-
-    return ccu_result::CCU_SUCCESS;
-}
-
-ccu_result ccu_variable_sub_imm_to_var(ccu_variable_handle res_var, ccu_variable_handle var_a, uint16_t immediate)
-{
-    const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
-    auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
-    CCU_CHK_PTR_NULL_ASC(kernel);
-    CCU_CHK_RET_ASC(kernel->variable_sub_imm_to_var(res_var, var_a, immediate));
-
-    return ccu_result::CCU_SUCCESS;
-}
-
-ccu_result ccu_variable_mul_imm_to_var(ccu_variable_handle res_var, ccu_variable_handle var_a, uint16_t immediate)
-{
-    const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
-    auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
-    CCU_CHK_PTR_NULL_ASC(kernel);
-    CCU_CHK_RET_ASC(kernel->variable_mul_imm_to_var(res_var, var_a, immediate));
-
-    return ccu_result::CCU_SUCCESS;
-}
-
-ccu_result ccu_variable_and_var_to_var(
-    ccu_variable_handle res_var, ccu_variable_handle var_a, ccu_variable_handle var_b)
-{
-    const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
-    auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
-    CCU_CHK_PTR_NULL_ASC(kernel);
-    CCU_CHK_RET_ASC(kernel->variable_and_var_to_var(res_var, var_a, var_b));
-
-    return ccu_result::CCU_SUCCESS;
-}
-
-ccu_result ccu_variable_or_var_to_var(ccu_variable_handle res_var, ccu_variable_handle var_a, ccu_variable_handle var_b)
-{
-    const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
-    auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
-    CCU_CHK_PTR_NULL_ASC(kernel);
-    CCU_CHK_RET_ASC(kernel->variable_or_var_to_var(res_var, var_a, var_b));
-
-    return ccu_result::CCU_SUCCESS;
-}
-
-ccu_result ccu_variable_xor_var_to_var(
-    ccu_variable_handle res_var, ccu_variable_handle var_a, ccu_variable_handle var_b)
-{
-    const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
-    auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
-    CCU_CHK_PTR_NULL_ASC(kernel);
-    CCU_CHK_RET_ASC(kernel->variable_xor_var_to_var(res_var, var_a, var_b));
-
-    return ccu_result::CCU_SUCCESS;
-}
-
-ccu_result ccu_variable_not_var(ccu_variable_handle res_var, ccu_variable_handle var_a)
-{
-    const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
-    auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
-    CCU_CHK_PTR_NULL_ASC(kernel);
-    CCU_CHK_RET_ASC(kernel->variable_not_var(res_var, var_a));
-
-    return ccu_result::CCU_SUCCESS;
-}
-
 /*
 Address 相关接口
 */
@@ -545,6 +429,11 @@ ccu_result ccu_local_buffer_reduce(
         HCCL_ERROR("[ccu_local_buffer_reduce] invalid args, buffers[%p] count[%u]", buffers, count);
         return ccu_result::CCU_E_PARA;
     }
+    // 契约：buffers数组须提供max(count, 膨胀比例)个有效句柄。
+    // buffers 同时作为输入和输出，作为输入要求数组长度 >= count；作为输出时要求数组长度 >=
+    // 膨胀比例（升精度SUM场景膨胀比例 = 输出/输入元素大小比）。
+    // kernel层按该槽位数读取以填充指令ms_id列表；count仍为输入路数。
+    // 公共C++ API（ccu_primitives_api.cc）已按同规则收集，直接调用本C接口须自行保证。
     const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
     auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
     CCU_CHK_PTR_NULL_ASC(kernel);

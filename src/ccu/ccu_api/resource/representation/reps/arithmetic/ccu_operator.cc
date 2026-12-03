@@ -25,11 +25,6 @@ void ccu_arithmetic_operator<variable, address>::check() const
     // nothing
 }
 template <>
-void ccu_arithmetic_operator<variable, uint16_t>::check() const
-{
-    // nothing
-}
-template <>
 void ccu_arithmetic_operator<address, address>::check() const
 {
     // nothing
@@ -60,37 +55,6 @@ ccu_arithmetic_operator<variable, address> variable::operator+(const address& ad
     return ccu_arithmetic_operator<variable, address>(*this, addr_b, ccu_arithmetic_operator_type::addition);
 }
 
-ccu_arithmetic_operator<variable, uint16_t> variable::operator+(const uint16_t offset) const
-{
-    return ccu_arithmetic_operator<variable, uint16_t>(*this, offset, ccu_arithmetic_operator_type::addition);
-}
-
-ccu_arithmetic_operator<variable, variable> variable::operator*(const variable& var_b) const
-{
-    return ccu_arithmetic_operator<variable, variable>(*this, var_b, ccu_arithmetic_operator_type::multiplication);
-}
-ccu_arithmetic_operator<variable, address> variable::operator*(const address& addr_b) const
-{
-    return ccu_arithmetic_operator<variable, address>(*this, addr_b, ccu_arithmetic_operator_type::multiplication);
-}
-ccu_arithmetic_operator<variable, uint16_t> variable::operator*(const uint16_t offset) const
-{
-    return ccu_arithmetic_operator<variable, uint16_t>(*this, offset, ccu_arithmetic_operator_type::multiplication);
-}
-
-ccu_arithmetic_operator<variable, variable> variable::operator-(const variable& var_b) const
-{
-    return ccu_arithmetic_operator<variable, variable>(*this, var_b, ccu_arithmetic_operator_type::subtraction);
-}
-ccu_arithmetic_operator<variable, address> variable::operator-(const address& addr_b) const
-{
-    return ccu_arithmetic_operator<variable, address>(*this, addr_b, ccu_arithmetic_operator_type::subtraction);
-}
-ccu_arithmetic_operator<variable, uint16_t> variable::operator-(const uint16_t offset) const
-{
-    return ccu_arithmetic_operator<variable, uint16_t>(*this, offset, ccu_arithmetic_operator_type::subtraction);
-}
-
 ccu_arithmetic_operator<variable, address> address::operator+(const variable& var_b) const
 {
     return ccu_arithmetic_operator<variable, address>(var_b, *this, ccu_arithmetic_operator_type::addition);
@@ -103,32 +67,6 @@ ccu_arithmetic_operator<address, address> address::operator+(const address& addr
 ccu_arithmetic_operator<address, uint16_t> address::operator+(const uint16_t offset) const
 {
     return ccu_arithmetic_operator<address, uint16_t>(*this, offset, ccu_arithmetic_operator_type::addition);
-}
-
-ccu_arithmetic_operator<variable, address> address::operator*(const variable& var_b) const
-{
-    return ccu_arithmetic_operator<variable, address>(var_b, *this, ccu_arithmetic_operator_type::multiplication);
-}
-ccu_arithmetic_operator<address, address> address::operator*(const address& addr_b) const
-{
-    return ccu_arithmetic_operator<address, address>(*this, addr_b, ccu_arithmetic_operator_type::multiplication);
-}
-ccu_arithmetic_operator<address, uint16_t> address::operator*(const uint16_t offset) const
-{
-    return ccu_arithmetic_operator<address, uint16_t>(*this, offset, ccu_arithmetic_operator_type::multiplication);
-}
-
-ccu_arithmetic_operator<variable, address> address::operator-(const variable& var_b) const
-{
-    return ccu_arithmetic_operator<variable, address>(var_b, *this, ccu_arithmetic_operator_type::subtraction);
-}
-ccu_arithmetic_operator<address, address> address::operator-(const address& addr_b) const
-{
-    return ccu_arithmetic_operator<address, address>(*this, addr_b, ccu_arithmetic_operator_type::subtraction);
-}
-ccu_arithmetic_operator<address, uint16_t> address::operator-(const uint16_t offset) const
-{
-    return ccu_arithmetic_operator<address, uint16_t>(*this, offset, ccu_arithmetic_operator_type::subtraction);
 }
 
 ccu_relational_operator<variable, uint64_t> variable::operator!=(uint64_t immediate) const
@@ -159,129 +97,6 @@ ccu_relational_operator<variable, variable> variable::operator<=(const variable&
 ccu_relational_operator<variable, variable> variable::operator>(const variable& var_b) const
 {
     return ccu_relational_operator<variable, variable>(*this, var_b, ccu_relational_operator_type::greater_than);
-}
-
-template <>
-void ccu_logic_operator<variable, variable>::check() const
-{
-    // nothing
-}
-
-template <>
-void ccu_logic_operator<variable, address>::check() const
-{
-    // nothing
-}
-
-template <>
-void ccu_logic_operator<variable, uint64_t>::check() const
-{
-    // nothing
-}
-
-template <>
-void ccu_logic_operator<address, address>::check() const
-{
-    // nothing
-}
-
-template <>
-void ccu_logic_operator<address, uint16_t>::check() const
-{
-    // nothing
-}
-
-template <>
-void ccu_logic_operator<variable>::check() const
-{
-    // nothing
-}
-
-template <>
-void ccu_logic_operator<address>::check() const
-{
-    // nothing
-}
-
-ccu_logic_operator<variable, variable> variable::operator&(const variable& var_b) const
-{
-    return ccu_logic_operator<variable, variable>(*this, var_b, ccu_logic_operator_type::and_op);
-}
-
-ccu_logic_operator<variable, address> variable::operator&(const address& addr_b) const
-{
-    return ccu_logic_operator<variable, address>(*this, addr_b, ccu_logic_operator_type::and_op);
-}
-
-ccu_logic_operator<variable, variable> variable::operator|(const variable& var_b) const
-{
-    return ccu_logic_operator<variable, variable>(*this, var_b, ccu_logic_operator_type::or_op);
-}
-
-ccu_logic_operator<variable, address> variable::operator|(const address& addr_b) const
-{
-    return ccu_logic_operator<variable, address>(*this, addr_b, ccu_logic_operator_type::or_op);
-}
-
-ccu_logic_operator<variable, variable> variable::operator^(const variable& var_b) const
-{
-    return ccu_logic_operator<variable, variable>(*this, var_b, ccu_logic_operator_type::xor_op);
-}
-
-ccu_logic_operator<variable, address> variable::operator^(const address& addr_b) const
-{
-    return ccu_logic_operator<variable, address>(*this, addr_b, ccu_logic_operator_type::xor_op);
-}
-
-ccu_logic_operator<variable> variable::operator~() const
-{
-    return ccu_logic_operator<variable>(*this, ccu_logic_operator_type::not_op);
-}
-
-ccu_logic_operator<address, address> address::operator^(const address& addr_b) const
-{
-    return ccu_logic_operator<address, address>(*this, addr_b, ccu_logic_operator_type::xor_op);
-}
-
-ccu_logic_operator<variable, address> address::operator^(const variable& var_b) const
-{
-    return ccu_logic_operator<variable, address>(var_b, *this, ccu_logic_operator_type::xor_op);
-}
-
-ccu_logic_operator<address, address> address::operator&(const address& addr_b) const
-{
-    return ccu_logic_operator<address, address>(*this, addr_b, ccu_logic_operator_type::and_op);
-}
-
-ccu_logic_operator<variable, address> address::operator&(const variable& var_b) const
-{
-    return ccu_logic_operator<variable, address>(var_b, *this, ccu_logic_operator_type::and_op);
-}
-
-ccu_logic_operator<address, address> address::operator|(const address& addr_b) const
-{
-    return ccu_logic_operator<address, address>(*this, addr_b, ccu_logic_operator_type::or_op);
-}
-
-ccu_logic_operator<variable, address> address::operator|(const variable& var_b) const
-{
-    return ccu_logic_operator<variable, address>(var_b, *this, ccu_logic_operator_type::or_op);
-}
-
-template <>
-void ccu_shift_operator<variable, variable>::check() const
-{
-    // nothing
-}
-
-ccu_shift_operator<variable, variable> variable::operator>>(const variable& other) const
-{
-    return ccu_shift_operator<variable, variable>(*this, other, ccu_shift_type::right);
-}
-
-ccu_shift_operator<variable, variable> variable::operator<<(const variable& other) const
-{
-    return ccu_shift_operator<variable, variable>(*this, other, ccu_shift_type::left);
 }
 
 }; // namespace ccu_rep

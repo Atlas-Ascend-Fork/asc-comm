@@ -41,6 +41,8 @@ struct cond_expr {
     bool is_var_compare{false};
 };
 
+// 运算符面说明：CcuV1 微码通路仅支持赋值、加法与 eq/ne 条件比较；
+// sub/mul/位逻辑/移位及立即数算术随 CcuV2 数据面一并移除。
 class variable final {
 public:
     variable();
@@ -59,19 +61,7 @@ public:
 
     void operator=(detail::ccu_arithmetic_operator<variable, variable> op) const;
 
-    void operator=(detail::ccu_arithmetic_operator<variable, uint16_t> op) const;
-
     void operator+=(const variable& other) const;
-
-    void operator-=(const variable& other) const;
-
-    void operator*=(const variable& other) const;
-
-    void operator+=(uint16_t immediate) const;
-
-    void operator-=(uint16_t immediate) const;
-
-    void operator*=(uint16_t immediate) const;
 
     detail::ccu_arithmetic_operator<variable, variable> operator+(const variable& that) const
     {
@@ -79,93 +69,9 @@ public:
             *this, that, detail::ccu_arithmetic_operator_type::addition);
     }
 
-    detail::ccu_arithmetic_operator<variable, variable> operator-(const variable& that) const
-    {
-        return detail::ccu_arithmetic_operator<variable, variable>(
-            *this, that, detail::ccu_arithmetic_operator_type::subtraction);
-    }
-
-    detail::ccu_arithmetic_operator<variable, variable> operator*(const variable& that) const
-    {
-        return detail::ccu_arithmetic_operator<variable, variable>(
-            *this, that, detail::ccu_arithmetic_operator_type::multiplication);
-    }
-
-    detail::ccu_arithmetic_operator<variable, uint16_t> operator+(uint16_t immediate) const
-    {
-        return detail::ccu_arithmetic_operator<variable, uint16_t>(
-            *this, immediate, detail::ccu_arithmetic_operator_type::addition);
-    }
-
-    detail::ccu_arithmetic_operator<variable, uint16_t> operator-(uint16_t immediate) const
-    {
-        return detail::ccu_arithmetic_operator<variable, uint16_t>(
-            *this, immediate, detail::ccu_arithmetic_operator_type::subtraction);
-    }
-
-    detail::ccu_arithmetic_operator<variable, uint16_t> operator*(uint16_t immediate) const
-    {
-        return detail::ccu_arithmetic_operator<variable, uint16_t>(
-            *this, immediate, detail::ccu_arithmetic_operator_type::multiplication);
-    }
-
-    void operator=(detail::ccu_logic_operator<variable, variable> op) const;
-
-    void operator=(detail::ccu_logic_unary_operator<variable> op) const;
-
-    void operator=(detail::ccu_shift_operator<variable, variable> op) const;
-
-    detail::ccu_logic_operator<variable, variable> operator&(const variable& that) const
-    {
-        return detail::ccu_logic_operator<variable, variable>(*this, that, detail::ccu_logic_operator_type::and_op);
-    }
-
-    detail::ccu_logic_operator<variable, variable> operator|(const variable& that) const
-    {
-        return detail::ccu_logic_operator<variable, variable>(*this, that, detail::ccu_logic_operator_type::or_op);
-    }
-
-    detail::ccu_logic_operator<variable, variable> operator^(const variable& that) const
-    {
-        return detail::ccu_logic_operator<variable, variable>(*this, that, detail::ccu_logic_operator_type::xor_op);
-    }
-
-    detail::ccu_logic_unary_operator<variable> operator~() const
-    {
-        return detail::ccu_logic_unary_operator<variable>(*this, detail::ccu_logic_operator_type::not_op);
-    }
-
-    void operator&=(const variable& other) const;
-
-    void operator|=(const variable& other) const;
-
-    void operator^=(const variable& other) const;
-
-    detail::ccu_shift_operator<variable, variable> operator<<(const variable& that) const
-    {
-        return detail::ccu_shift_operator<variable, variable>(*this, that, detail::ccu_shift_operator_type::left);
-    }
-
-    detail::ccu_shift_operator<variable, variable> operator>>(const variable& that) const
-    {
-        return detail::ccu_shift_operator<variable, variable>(*this, that, detail::ccu_shift_operator_type::right);
-    }
-
-    void operator<<=(const variable& other) const;
-
-    void operator>>=(const variable& other) const;
-
     cond_expr operator==(uint64_t immediate) const { return cond_expr{handle, 0, immediate, ccu_condition_eq, false}; }
 
     cond_expr operator!=(uint64_t immediate) const { return cond_expr{handle, 0, immediate, ccu_condition_ne, false}; }
-
-    cond_expr operator<(uint64_t immediate) const { return cond_expr{handle, 0, immediate, ccu_condition_lt, false}; }
-
-    cond_expr operator<=(uint64_t immediate) const { return cond_expr{handle, 0, immediate, ccu_condition_le, false}; }
-
-    cond_expr operator>(uint64_t immediate) const { return cond_expr{handle, 0, immediate, ccu_condition_gt, false}; }
-
-    cond_expr operator>=(uint64_t immediate) const { return cond_expr{handle, 0, immediate, ccu_condition_ge, false}; }
 
     cond_expr operator==(const variable& other) const
     {
@@ -175,26 +81,6 @@ public:
     cond_expr operator!=(const variable& other) const
     {
         return cond_expr{handle, other.handle, 0, ccu_condition_ne, true};
-    }
-
-    cond_expr operator<(const variable& other) const
-    {
-        return cond_expr{handle, other.handle, 0, ccu_condition_lt, true};
-    }
-
-    cond_expr operator<=(const variable& other) const
-    {
-        return cond_expr{handle, other.handle, 0, ccu_condition_le, true};
-    }
-
-    cond_expr operator>(const variable& other) const
-    {
-        return cond_expr{handle, other.handle, 0, ccu_condition_gt, true};
-    }
-
-    cond_expr operator>=(const variable& other) const
-    {
-        return cond_expr{handle, other.handle, 0, ccu_condition_ge, true};
     }
 
     ccu_variable_handle handle{0};
@@ -214,22 +100,6 @@ private:
 
 template <>
 inline void asc::ccu::detail::ccu_arithmetic_operator<asc::ccu::variable, asc::ccu::variable>::check() const
-{}
-
-template <>
-inline void asc::ccu::detail::ccu_arithmetic_operator<asc::ccu::variable, uint16_t>::check() const
-{}
-
-template <>
-inline void asc::ccu::detail::ccu_logic_operator<asc::ccu::variable, asc::ccu::variable>::check() const
-{}
-
-template <>
-inline void asc::ccu::detail::ccu_logic_unary_operator<asc::ccu::variable>::check() const
-{}
-
-template <>
-inline void asc::ccu::detail::ccu_shift_operator<asc::ccu::variable, asc::ccu::variable>::check() const
 {}
 
 #endif // CCU_VARIABLE_H

@@ -15,9 +15,6 @@ set(src_to_test_list
     ${ASCCOMM_ROOT}/src/ccu/ccu_api/resource/representation/reps/common/ccu_rep_base.cc
     ${ASCCOMM_ROOT}/src/ccu/ccu_api/resource/channel/ccu_channel.cc
     ${ASCCOMM_ROOT}/src/ccu/ccu_api/common/ccu_device_context.cc
-    ${ASCCOMM_ROOT}/src/ccu/ccu_api/resource/representation/reps/arithmetic/ccu_rep_sub.cc
-    ${ASCCOMM_ROOT}/src/ccu/ccu_api/resource/representation/reps/arithmetic/ccu_rep_mul.cc
-    ${ASCCOMM_ROOT}/src/ccu/ccu_api/resource/representation/reps/logical/ccu_rep_and.cc
     ${ASCCOMM_ROOT}/src/ccu/ccu_api/resource/representation/reps/control/ccu_rep_funcblock.cc
     ${ASCCOMM_ROOT}/src/ccu/ccu_api/resource/representation/reps/loop/ccu_rep_loop.cc
     ${ASCCOMM_ROOT}/src/ccu/ccu_api/resource/representation/reps/loop/ccu_rep_loopblock.cc
@@ -33,11 +30,6 @@ set(src_to_test_list
     ${ASCCOMM_ROOT}/src/ccu/ccu_api/resource/representation/reps/common/ccu_rep_nop.cc
     ${ASCCOMM_ROOT}/src/ccu/ccu_api/resource/representation/reps/common/ccu_rep_loadarg.cc
     ${ASCCOMM_ROOT}/src/ccu/ccu_api/resource/representation/reps/control/ccu_rep_funccall.cc
-    ${ASCCOMM_ROOT}/src/ccu/ccu_api/resource/representation/reps/logical/ccu_rep_or.cc
-    ${ASCCOMM_ROOT}/src/ccu/ccu_api/resource/representation/reps/logical/ccu_rep_not.cc
-    ${ASCCOMM_ROOT}/src/ccu/ccu_api/resource/representation/reps/logical/ccu_rep_xor.cc
-    ${ASCCOMM_ROOT}/src/ccu/ccu_api/resource/representation/reps/shift/ccu_rep_shl.cc
-    ${ASCCOMM_ROOT}/src/ccu/ccu_api/resource/representation/reps/shift/ccu_rep_shr.cc
     ${ASCCOMM_ROOT}/src/ccu/ccu_api/resource/representation/reps/translator/ccu_rep_translator.cc
     ${ASCCOMM_ROOT}/src/ccu/ccu_api/resource/representation/reps/translator/ccu_ins_generater_v1.cc
     ${ASCCOMM_ROOT}/src/ccu/ccu_api/resource/representation/reps/translator/ccu_rep_reference_manager.cc

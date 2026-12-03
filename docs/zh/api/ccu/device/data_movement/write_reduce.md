@@ -51,7 +51,7 @@ ccu_result write_reduce(ChannelHandle ch, remote_addr remote, local_addr local,
 | remote | 输入 | 对端片上内存目标地址。对端内存在调用前须已写入有效初值，由对端kernel负责；硬件完成后该地址内容更新为归约结果。 |
 | local | 输入 | 本端片上内存源地址。 |
 | len | 输入 | 操作字节数，类型为`variable`，实际值在执行期取自对应的通用寄存器。 |
-| data_type | 输入 | 数据类型，取值见`HcclDataType`枚举。 |
+| data_type | 输入 | 数据类型，取值见`HcclDataType`枚举。仅支持`HCCL_DATA_TYPE_INT8`、`HCCL_DATA_TYPE_INT16`、`HCCL_DATA_TYPE_INT32`、`HCCL_DATA_TYPE_UINT32`、`HCCL_DATA_TYPE_FP16`、`HCCL_DATA_TYPE_BFP16`、`HCCL_DATA_TYPE_FP32`。 |
 | op_type | 输入 | 归约算子，取值见`HcclReduceOp`枚举。当采用SUM操作时，低精度输入数据的求和结果会先升精度、再调整为与输入数据相同的精度。 |
 | evt | 输入 | 完成事件对象，硬件归约写完成时自动将`evt`中`mask`对应的标志位设置为1，下游调用`event_wait(evt, mask)`等待。 |
 | mask | 输入 | 16位事件掩码，指定硬件完成时设置`evt`的哪些标志位。默认值为`1`，即只置位bit0。 |
@@ -73,10 +73,9 @@ ccu_result write_reduce(ChannelHandle ch, remote_addr remote, local_addr local,
 - `len`必须大于0，否则硬件会发生未定义行为；该约束须由调用方自行保证。
 - `len`须小于256MB；该上限须由调用方自行保证，超出时硬件会发生未定义行为，超长数据须拆分为多次搬运。
 - 同一kernel内所有channel须属于同一die，该约束由`<<<>>>`统一校验，违反时返回`ccu_result::CCU_E_PARA`。
-- `data_type`仅支持`HCCL_DATA_TYPE_INT8`、`HCCL_DATA_TYPE_UINT8`、`HCCL_DATA_TYPE_INT16`、`HCCL_DATA_TYPE_UINT16`、`HCCL_DATA_TYPE_INT32`、`HCCL_DATA_TYPE_UINT32`、`HCCL_DATA_TYPE_FP16`、`HCCL_DATA_TYPE_BFP16`、`HCCL_DATA_TYPE_FP32`。
 - `op_type`仅支持`HCCL_REDUCE_SUM`、`HCCL_REDUCE_MAX`、`HCCL_REDUCE_MIN`。
 - `mask`不可为`0x0`，且标志位仅限bit0~bit15：`0x0`不含任何标志位，不置位也不等待任何信号，属无效输入；需要占用的标志位超过16个时，须拆分到多个`event`上分别置位与等待。该约束须由调用方自行保证。
-- `data_type`/`op_type`不在支持范围内时抛出异常（携带错误码），会被`<<<>>>`统一接住。
+- `data_type`/`op_type`超出支持范围时，接口抛出携带错误码的异常，由`<<<>>>`统一接住，不通过返回值表达。
 - 本接口为异步操作，须通过`event_wait(evt, mask)`等待归约完成，方可保证对端数据可见。
 
 ## 调用示例

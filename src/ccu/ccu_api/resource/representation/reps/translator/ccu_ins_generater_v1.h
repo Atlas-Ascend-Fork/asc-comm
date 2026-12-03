@@ -61,29 +61,11 @@ public:
     HcclResult ccu_rep_loc_wait_notify_translate(
         ccu_kernel* ccu_kernel, ccu_instr*& instr, ccu_rep_loc_wait_notify* ccu_rep_loc_wait_notify) override;
 
-    // logical
-    HcclResult ccu_rep_or_translate(
-        ccu_kernel* ccu_kernel, ccu_instr*& instr, ccu_rep_or* ccu_rep_or, const trans_dep& dep) override;
-    HcclResult ccu_rep_xor_translate(
-        ccu_kernel* ccu_kernel, ccu_instr*& instr, ccu_rep_xor* ccu_rep_xor, const trans_dep& dep) override;
-    HcclResult ccu_rep_and_translate(
-        ccu_kernel* ccu_kernel, ccu_instr*& instr, ccu_rep_and* ccu_rep_and, const trans_dep& dep) override;
-    HcclResult ccu_rep_not_translate(
-        ccu_kernel* ccu_kernel, ccu_instr*& instr, ccu_rep_not* ccu_rep_not, const trans_dep& dep) override;
-
     // arithmetic
     HcclResult ccu_rep_add_translate(
         ccu_kernel* ccu_kernel, ccu_instr*& instr, ccu_rep_add* ccu_rep_add, const trans_dep& dep) override;
     HcclResult ccu_rep_assign_translate(
         ccu_kernel* ccu_kernel, ccu_instr*& instr, ccu_rep_assign* ccu_rep_assign, const trans_dep& dep) override;
-    HcclResult ccu_rep_mul_translate(ccu_kernel* ccu_kernel, ccu_instr*& instr, ccu_rep_mul* ccu_rep_mul) override;
-    HcclResult ccu_rep_sub_translate(ccu_kernel* ccu_kernel, ccu_instr*& instr, ccu_rep_sub* ccu_rep_sub) override;
-
-    // shift
-    HcclResult ccu_rep_sh_l_translate(
-        ccu_kernel* ccu_kernel, ccu_instr*& instr, ccu_rep_sh_l* ccu_rep_sh_l, const trans_dep& dep) override;
-    HcclResult ccu_rep_sh_r_translate(
-        ccu_kernel* ccu_kernel, ccu_instr*& instr, ccu_rep_sh_r* ccu_rep_sh_r, const trans_dep& dep) override;
 
     // loop
     HcclResult ccu_rep_loop_translate(

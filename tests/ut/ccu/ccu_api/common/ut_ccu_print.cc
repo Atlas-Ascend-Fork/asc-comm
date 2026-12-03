@@ -134,16 +134,6 @@ ccu_result ccu_variable_add_var_to_var(ccu_variable_handle out, ccu_variable_han
     Record([=] { xn[out] = xn[a] + xn[b]; });
     return ccu_result::CCU_SUCCESS;
 }
-ccu_result ccu_variable_sub_var_to_var(ccu_variable_handle out, ccu_variable_handle a, ccu_variable_handle b)
-{
-    Record([=] { xn[out] = xn[a] - xn[b]; });
-    return ccu_result::CCU_SUCCESS;
-}
-ccu_result ccu_variable_mul_var_to_var(ccu_variable_handle out, ccu_variable_handle a, ccu_variable_handle b)
-{
-    Record([=] { xn[out] = xn[a] * xn[b]; });
-    return ccu_result::CCU_SUCCESS;
-}
 ccu_result ccu_load_var(uint64_t address, ccu_variable_handle out, uint32_t count)
 {
     EXPECT_EQ(count, 1U);

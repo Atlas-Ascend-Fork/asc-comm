@@ -65,36 +65,11 @@ public:
     void operator=(uint64_t immediate);
     void operator=(const variable& other);
     void operator=(ccu_arithmetic_operator<variable, variable> op);
-    void operator=(ccu_arithmetic_operator<variable, uint16_t> op);
-    void operator=(ccu_arithmetic_operator<address, uint16_t> op);
-    void operator=(ccu_arithmetic_operator<address, address> op);
-
-    void operator=(ccu_logic_operator<variable, variable> op);
-    void operator=(ccu_logic_operator<variable> op);
-
-    void operator=(ccu_shift_operator<variable, variable> op);
 
     ccu_arithmetic_operator<variable, variable> operator+(const variable& var_b) const;
-    ccu_arithmetic_operator<variable, uint16_t> operator+(const uint16_t offset) const;
     ccu_arithmetic_operator<variable, address> operator+(const address& addr_b) const;
 
-    ccu_arithmetic_operator<variable, variable> operator*(const variable& var_b) const;
-    ccu_arithmetic_operator<variable, uint16_t> operator*(const uint16_t offset) const;
-    ccu_arithmetic_operator<variable, address> operator*(const address& addr_b) const;
-
-    ccu_arithmetic_operator<variable, variable> operator-(const variable& var_b) const;
-    ccu_arithmetic_operator<variable, address> operator-(const address& addr_b) const;
-    ccu_arithmetic_operator<variable, uint16_t> operator-(const uint16_t offset) const;
-
     void operator+=(const variable& other);
-    void operator+=(const uint16_t immediate);
-    void operator+=(const address& addr_b);
-    void operator*=(const variable& other);
-    void operator*=(const uint16_t immediate);
-    void operator*=(const address& addr_b);
-    void operator-=(const variable& other);
-    void operator-=(const uint16_t immediate);
-    void operator-=(const address& addr_b);
     ccu_relational_operator<variable, uint64_t> operator!=(uint64_t immediate) const;
     ccu_relational_operator<variable, uint64_t> operator==(uint64_t immediate) const;
     ccu_relational_operator<variable, uint64_t> operator<=(uint64_t immediate) const;
@@ -102,33 +77,7 @@ public:
     ccu_relational_operator<variable, variable> operator<=(const variable& var_b) const;
     ccu_relational_operator<variable, variable> operator>(const variable& var_b) const;
 
-    ccu_logic_operator<variable, variable> operator&(const variable& var_b) const;
-    ccu_logic_operator<variable, address> operator&(const address& addr_b) const;
-    ccu_logic_operator<variable, variable> operator|(const variable& var_b) const;
-    ccu_logic_operator<variable, address> operator|(const address& addr_b) const;
-    ccu_logic_operator<variable, variable> operator^(const variable& var_b) const;
-    ccu_logic_operator<variable, address> operator^(const address& addr_b) const;
-    ccu_logic_operator<variable> operator~() const;
-
-    void operator&=(const variable& other);
-    void operator&=(const address& addr_b);
-    void operator|=(const variable& other);
-    void operator|=(const address& addr_b);
-    void operator^=(const variable& other);
-    void operator^=(const address& addr_b);
-
-    ccu_shift_operator<variable, variable> operator<<(const variable& other) const;
-    void operator<<=(const variable& other) const;
-    ccu_shift_operator<variable, variable> operator>>(const variable& other) const;
-    void operator>>=(const variable& other) const;
-
     void var_var_append_to_context(ccu_arithmetic_operator<variable, variable> op);
-    void var_immed_append_to_context(ccu_arithmetic_operator<variable, uint16_t> op);
-    void addr_immed_append_to_context(ccu_arithmetic_operator<address, uint16_t> op);
-    void addr_addr_append_to_context(ccu_arithmetic_operator<address, address> op);
-
-    void var_var_logic_append_to_context(ccu_logic_operator<variable, variable> op);
-    void addr_logic_append_to_context(ccu_logic_operator<variable> op);
 };
 
 class address : public ccu_vir_res {
@@ -148,41 +97,12 @@ public:
     void operator=(ccu_arithmetic_operator<variable, variable> op);
     void operator=(ccu_arithmetic_operator<variable, uint16_t> op);
 
-    void operator=(ccu_logic_operator<variable, address> op);
-    void operator=(ccu_logic_operator<address, address> op);
-    void operator=(ccu_logic_operator<variable, variable> op);
-    void operator=(ccu_logic_operator<variable> op);
-    void operator=(ccu_shift_operator<variable, variable> op);
-
     ccu_arithmetic_operator<address, uint16_t> operator+(const uint16_t offset) const;
     ccu_arithmetic_operator<variable, address> operator+(const variable& var_b) const;
     ccu_arithmetic_operator<address, address> operator+(const address& addr_b) const;
-    ccu_arithmetic_operator<address, address> operator*(const address& var_b) const;
-    ccu_arithmetic_operator<variable, address> operator*(const variable& addr_b) const;
-    ccu_arithmetic_operator<address, uint16_t> operator*(const uint16_t offset) const;
-
-    ccu_arithmetic_operator<variable, address> operator-(const variable& var_b) const;
-    ccu_arithmetic_operator<address, address> operator-(const address& addr_b) const;
-    ccu_arithmetic_operator<address, uint16_t> operator-(const uint16_t offset) const;
 
     void operator+=(const variable& other);
     void operator+=(const uint16_t immediate);
-    void operator*=(const variable& other);
-    void operator*=(const uint16_t immediate);
-    void operator-=(const variable& other);
-    void operator-=(const uint16_t immediate);
-
-    ccu_logic_operator<variable, address> operator&(const variable& var_b) const;
-    ccu_logic_operator<address, address> operator&(const address& addr_b) const;
-    ccu_logic_operator<variable, address> operator|(const variable& var_b) const;
-    ccu_logic_operator<address, address> operator|(const address& addr_b) const;
-    ccu_logic_operator<variable, address> operator^(const variable& var_b) const;
-    ccu_logic_operator<address, address> operator^(const address& addr_b) const;
-
-    ccu_shift_operator<variable, variable> operator<<(const variable& other) const;
-    void operator<<=(const variable& other) const;
-    ccu_shift_operator<variable, variable> operator>>(const variable& other) const;
-    void operator>>=(const variable& other) const;
 
     void var_addr_append_to_context(ccu_arithmetic_operator<variable, address> op);
     void addr_addr_append_to_context(ccu_arithmetic_operator<address, address> op);
