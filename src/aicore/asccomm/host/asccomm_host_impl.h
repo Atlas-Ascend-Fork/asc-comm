@@ -30,6 +30,8 @@
 
 #include "../common/asccomm_host_utils.h"
 
+namespace asc {
+
 typedef struct {
     uint64_t remote_buffer_addr;
     uint32_t remote_buffer_num;
@@ -370,7 +372,7 @@ static inline HcommResult build_multi_channel_entity(
     return HCCL_SUCCESS;
 }
 
-static inline HcclResult make_multi_channel_handle(
+inline HcclResult make_multi_channel_handle(
     HcclComm comm, const char* shared_queue_tag, const HcclChannelDesc* channel_descs, uint32_t channel_num,
     multi_channel_handle* multi_channel)
 {
@@ -421,7 +423,7 @@ static inline HcclResult make_multi_channel_handle(
     return HCCL_SUCCESS;
 }
 
-static inline HcommResult make_multi_channel_handle(
+inline HcommResult make_multi_channel_handle(
     EndpointHandle endpoint_handle, HcommChannelDesc* channel_descs, uint32_t channel_num,
     multi_channel_handle* multi_channel)
 {
@@ -486,7 +488,7 @@ static inline HcommResult make_multi_channel_handle(
     return HCCL_SUCCESS;
 }
 
-static inline HcommResult destroy_multi_channel_handle(multi_channel_handle multi_channel)
+inline HcommResult destroy_multi_channel_handle(multi_channel_handle multi_channel)
 {
     multi_channel_entity entity;
     ChannelHandle* channels = NULL;
@@ -555,6 +557,8 @@ static inline HcommResult destroy_multi_channel_handle(multi_channel_handle mult
     (void)aclrtFreeHost(channels);
     return ret == HCCL_SUCCESS && acl_ret != ACL_SUCCESS ? HCCL_E_RUNTIME : ret;
 }
+
+} // namespace asc
 
 #endif // IMPL_COMM_API_AICORE_ASCCOMM_HOST_ASCCOMM_HOST_IMPL_H
 
