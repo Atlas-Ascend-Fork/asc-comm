@@ -35,6 +35,7 @@ RuntimeNotifyApi LoadRuntimeNotifyApi()
     }
     api.record = reinterpret_cast<NotifyRecordFunc>(dlsym(handle, "rtsNotifyRecord"));
     api.wait = reinterpret_cast<NotifyWaitFunc>(dlsym(handle, "rtsNotifyWaitAndReset"));
+    dlclose(handle);
     return api;
 }
 
