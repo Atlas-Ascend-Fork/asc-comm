@@ -55,6 +55,7 @@ namespace asc::simt {
  * @note An asccomm object is lane-private. Non-batch interfaces are called by one lane. For each
  *       group batch posting round, one lane plans the SQ range and every lane writes its assigned slot.
  *       All group lanes call batch_commit after the requests have been added.
+ * @note For non-batch posting, call init first and keep the transfer length within the interface limits.
  * @note When the send queue has insufficient free basic blocks, a non-batch posting interface polls
  *       completed CQEs to release SQ space and retries the reservation. It returns -1 without changing
  *       the SQ head if no completion arrives before the retry limit. Deferred posts reserve two basic
@@ -88,8 +89,8 @@ public:
      * @note The 256-byte workspace holds a 128-byte shared context and a 128-byte publisher
      *       DWQE image. Each lane writes its request directly to the SQ, so the workspace
      *       size does not grow with the group size.
-     * @note On failure this function returns a zero-valued handle (context == nullptr). The
-     *       caller must check it before any batch posting, batch_commit or drain operation.
+     * @note The caller must provide valid storage before calling this function. The returned
+     *       handle is opaque and does not report invalid arguments.
      * @note Every remote data and notify range appended through the returned handle must stay in
      *       the remote registered buffers of this channel. The caller owns this contract.
      * @note The handle keeps the group size fixed for its lifetime. Every appended request re-plans the batch
@@ -110,7 +111,8 @@ public:
      *       Every lane must pass the same channel, buff and buff_len. Each live group handle needs
      *       an exclusive channel and a separate workspace of at least 256 bytes aligned to 16 bytes.
      *       Workspaces used by concurrent group batch handles must not overlap.
-     * @note Check that the returned context is non-null before using the handle.
+     * @note The caller must meet the workspace and group requirements before calling this
+     *       function. The returned handle is opaque and does not report invalid arguments.
      * @note In each round, every lane must call the same communication function with the group argument
      *       and matching template arguments. Lanes may supply their own request data. One or more successful
      *       rounds can be submitted in one commit. All rounds in a batch must use the same WQE width.

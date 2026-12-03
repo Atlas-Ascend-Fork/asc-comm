@@ -220,9 +220,6 @@ AllGather：遍历全部对端通道，将本端分片（位于`rank_id * SHARD_
   alignas(16) __ubuf__ uint8_t batch_workspace[WORKSPACE_BYTES];
 
   auto batch_handle = asccomm.make_batch_handle(channel, batch_workspace, WORKSPACE_BYTES);
-  if (batch_handle.context == nullptr) {
-      return;
-  }
 
   // 前置条件：remote_dst/local_src/len为写任务的目的/源GM地址与长度，由调用方按业务准备
   // 每批仅添加一个任务并提交，逐批复用同一句柄
@@ -238,7 +235,7 @@ AllGather：遍历全部对端通道，将本端分片（位于`rank_id * SHARD_
 
 每轮由group内每个lane各添加一个任务。成功添加一轮后，所有lane即可共同调用`batch_commit`，也可继续添加多轮再统一提交。每个lane各自持有asccomm对象。协作组须满足[make_batch_handle](../../api/aicore/asccomm/simt_make_batch_handle.md)的线程数和对齐约束。
 
-以下示例使用`cooperative_groups::this_thread_block()`获取协作组并提交一轮写任务。示例检查句柄是否有效，省略后续接口的返回值检查与错误处理。
+以下示例使用`cooperative_groups::this_thread_block()`获取协作组并提交一轮写任务。调用方须在创建句柄前保证工作区和协作组满足约束。示例省略任务添加和提交的返回值检查与错误处理。
 
   ```cpp
   // 通过simt_api/cooperative_groups.h中的接口获取当前线程块组。
@@ -246,9 +243,6 @@ AllGather：遍历全部对端通道，将本端分片（位于`rank_id * SHARD_
 
   // remote_dst_for_lane和local_src_for_lane是各lane写任务的目的和源GM地址。
   auto batch_handle = asccomm.make_batch_handle(channel, batch_workspace, WORKSPACE_BYTES, group);
-  if (batch_handle.context == nullptr) {
-      return;
-  }
   asccomm.write_nbi(batch_handle, remote_dst_for_lane, local_src_for_lane, len, group);
   asccomm.batch_commit(batch_handle, group);
   // 组内同步后，由一个lane等待任务完成。

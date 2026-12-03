@@ -59,6 +59,7 @@ class asccomm;
 **通用约束**
 
 - 调用通信接口前，通信通道资源需要由调用方完成初始化。
+- 使用普通任务提交接口前，调用方须先调用[init](./simt_init.md)，并保证传输长度满足对应接口的约束。提交接口的状态码不用于验证这些前置条件。
 - asccomm对象为lane（线程）私有：普通接口由单个线程调用；批量Group协作重载中，一个线程规划SQ（Send Queue）范围，组内每个线程写入各自的任务槽位，[batch_commit](./simt_batch_commit.md)在这些写入就绪后统一发布。
 - SIMT路径没有独立的Commit接口。`commit`为`false`的任务驻留在发送队列中，直到后续`commit`为`true`的任务触发提交。
 - 同一通道不能同时被本类和SIMD的`asc::asccomm`驱动。

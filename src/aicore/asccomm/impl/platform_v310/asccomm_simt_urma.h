@@ -101,7 +101,9 @@ struct alignas(sizeof(ulonglong2)) asccomm_simt_batch_static_context {
     uint32_t cached_cq_tail;
 
     uint32_t round_start; // SQ counter before the current group reservation.
-    uint32_t item_bb;     // WQE width in basic blocks; zero when a collective batch is empty.
+    // Different lanes initialize, publish and clear this field. Keep the UB accesses explicit
+    // across group.sync(), including when BiSheng inlines single-warp tile synchronization.
+    volatile uint32_t item_bb; // WQE width in basic blocks; zero when a collective batch is empty.
     uint32_t group_size;
     int32_t reservation_status; // Result of the latest reservation attempt.
 };
@@ -527,9 +529,9 @@ __simt_callee__ inline ubc_ctp_batch_handle asccomm_impl<COMM_PROTOCOL_UB_CTP>::
 {
     ubc_ctp_batch_handle batch_handle;
     constexpr uint32_t workspace_bytes = ASCCOMM_SIMT_BATCH_CONTEXT_BYTES + ASCCOMM_SIMT_BATCH_ITEM_BYTES;
-    if (buff == nullptr || buff_len < workspace_bytes) {
-        return batch_handle;
-    }
+    ASCCOMM_SIMT_DEBUG_TRAP_IF(
+        buff == nullptr || buff_len < workspace_bytes, "SIMT URMA make_batch_handle failed: buff_len=%u required=%u\n",
+        buff_len, workspace_bytes);
     __ubuf__ asccomm_simt_batch_static_context* context =
         reinterpret_cast<__ubuf__ asccomm_simt_batch_static_context*>(buff);
     // Publisher WQEs fill the first three vectors; the full DWQE copy also includes the fourth.
@@ -539,11 +541,11 @@ __simt_callee__ inline ubc_ctp_batch_handle asccomm_impl<COMM_PROTOCOL_UB_CTP>::
          word < ASCCOMM_SIMT_BATCH_ITEM_BYTES / sizeof(uint64_t); ++word) {
         publisher_words[word] = 0U;
     }
-    context->head_addr = 0U;
     asccomm_simt_resolved_post post;
-    if (resolve_post(channel, post) != ASCCOMM_SUCCESS) {
-        return batch_handle;
-    }
+    const int32_t resolve_status = resolve_post(channel, post);
+    ASCCOMM_SIMT_DEBUG_TRAP_IF(
+        resolve_status != ASCCOMM_SUCCESS, "SIMT URMA make_batch_handle failed to resolve post\n");
+    (void)resolve_status;
 
     context->head_addr = reinterpret_cast<uint64_t>(post.head_addr);
     context->sq_tail_addr = reinterpret_cast<uint64_t>(post.sq_tail_addr);
@@ -579,34 +581,29 @@ __simt_callee__ inline ubc_ctp_batch_handle asccomm_impl<COMM_PROTOCOL_UB_CTP>::
     constexpr uint32_t workspace_bytes = ASCCOMM_SIMT_BATCH_CONTEXT_BYTES + ASCCOMM_SIMT_BATCH_ITEM_BYTES;
     const uint32_t size = static_cast<uint32_t>(group.size());
     // All lanes must supply the same arguments; reject invalid storage before any lane reads it.
-    if (buff == nullptr || buff_len < workspace_bytes || size < ASCCOMM_SIMT_DWQE_LANES) {
-        return batch_handle;
-    }
+    ASCCOMM_SIMT_DEBUG_TRAP_IF(
+        buff == nullptr || buff_len < workspace_bytes || size < ASCCOMM_SIMT_DWQE_LANES,
+        "SIMT URMA group make_batch_handle failed: buff_len=%u required=%u size=%u\n", buff_len, workspace_bytes, size);
     const uint32_t rank = static_cast<uint32_t>(group.thread_rank());
     __ubuf__ asccomm_simt_batch_static_context* context =
         reinterpret_cast<__ubuf__ asccomm_simt_batch_static_context*>(buff);
     if (rank == 0U) {
-        const auto handle = make_batch_handle(channel, buff, buff_len, 0U, size);
+        (void)make_batch_handle(channel, buff, buff_len, 0U, size);
         const uint32_t tid = threadIdx.x + blockDim.x * (threadIdx.y + blockDim.y * threadIdx.z);
         // With consecutive hardware lanes in rank order, this keeps all DWQE writers in one half warp.
-        if (handle.context == nullptr || tid % ASCCOMM_SIMT_DWQE_LANES != 0U) {
-            context->head_addr = 0U;
-        } else {
-            auto entity = reinterpret_cast<__gm__ asccomm_simt_channel_entity*>(channel);
-            auto cq = reinterpret_cast<__gm__ CqContext*>(entity->cqContextAddr);
-            const auto& jfc = cq[ASCCOMM_URMA_DEFAULT_QP_IDX].contextInfo.ubJfc;
-            auto cq_tail = reinterpret_cast<__gm__ uint32_t*>(jfc.tailAddr);
-            context->cq_tail_addr = jfc.tailAddr;
-            context->cq_depth = jfc.cqDepth;
-            asc_dcci_single(cq_tail);
-            context->cached_cq_tail = *cq_tail;
-        }
+        ASCCOMM_SIMT_DEBUG_TRAP_IF(
+            tid % ASCCOMM_SIMT_DWQE_LANES != 0U, "SIMT URMA group make_batch_handle failed: misaligned first lane\n");
+        auto entity = reinterpret_cast<__gm__ asccomm_simt_channel_entity*>(channel);
+        auto cq = reinterpret_cast<__gm__ CqContext*>(entity->cqContextAddr);
+        const auto& jfc = cq[ASCCOMM_URMA_DEFAULT_QP_IDX].contextInfo.ubJfc;
+        auto cq_tail = reinterpret_cast<__gm__ uint32_t*>(jfc.tailAddr);
+        context->cq_tail_addr = jfc.tailAddr;
+        context->cq_depth = jfc.cqDepth;
+        asc_dcci_single(cq_tail);
+        context->cached_cq_tail = *cq_tail;
     }
     group.sync();
 
-    if (context->head_addr == 0U) {
-        return batch_handle;
-    }
     batch_handle.channel = channel;
     batch_handle.context = reinterpret_cast<__ubuf__ uint64_t*>(context);
     batch_handle.group_rank = rank;
@@ -1055,18 +1052,15 @@ __simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::post_wqe(
     static_assert(
         post_desc::commit ? bb_cnt == ASCCOMM_URMA_DWQE_BB_CNT : true, "An immediate WQE must fill the DWQE window");
 
-    if (!initialized) {
-        return ASCCOMM_FAILED;
-    }
+    ASCCOMM_SIMT_DEBUG_TRAP_IF(!initialized, "SIMT URMA post_wqe failed before init\n");
     // asccomm_urma_sge_ctx::len is 32-bit; URMA transfers cap at 256MB.
-    if (desc.target_len > ASCCOMM_URMA_MAX_TRANSFER_BYTES) {
-        return ASCCOMM_FAILED;
-    }
+    ASCCOMM_SIMT_DEBUG_TRAP_IF(
+        desc.target_len > ASCCOMM_URMA_MAX_TRANSFER_BYTES, "SIMT URMA post_wqe failed: target_len exceeds 256MB\n");
 
     asccomm_simt_resolved_post post;
-    if (resolve_post(channel, post) != ASCCOMM_SUCCESS) {
-        return ASCCOMM_FAILED;
-    }
+    const int32_t resolve_status = resolve_post(channel, post);
+    ASCCOMM_SIMT_DEBUG_TRAP_IF(resolve_status != ASCCOMM_SUCCESS, "SIMT URMA post_wqe failed to resolve post\n");
+    (void)resolve_status;
 
     uint64_t head_val = 0U;
     if (!reserve_post<post_desc>(channel, post, head_val)) {
@@ -1102,9 +1096,8 @@ __simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::batch_post_wq
 {
     __ubuf__ asccomm_simt_batch_static_context* context =
         reinterpret_cast<__ubuf__ asccomm_simt_batch_static_context*>(batch_handle.context);
-    return context == nullptr ? ASCCOMM_FAILED :
-                                asccomm_simt_append_final_batch_wqe(
-                                    context, batch_handle.group_rank, batch_handle.group_size, desc, group);
+    ASCCOMM_SIMT_DEBUG_TRAP_IF(context == nullptr, "SIMT URMA group batch_post failed with null batch context\n");
+    return asccomm_simt_append_final_batch_wqe(context, batch_handle.group_rank, batch_handle.group_size, desc, group);
 }
 
 template <bool commit, auto const& config>
@@ -1317,9 +1310,7 @@ __simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::batch_commit(
     const uint32_t size = static_cast<uint32_t>(group.size());
     __ubuf__ asccomm_simt_batch_static_context* context =
         reinterpret_cast<__ubuf__ asccomm_simt_batch_static_context*>(batch_handle.context);
-    if (context == nullptr) {
-        return ASCCOMM_FAILED;
-    }
+    ASCCOMM_SIMT_DEBUG_TRAP_IF(context == nullptr, "SIMT URMA group batch_commit failed with null batch context\n");
     // A successful append sets item_bb to the WQE width. A failed append leaves it unchanged.
     const bool has_pending_batch = context->item_bb != 0U;
     if (has_pending_batch) {

@@ -133,12 +133,7 @@ __simt_vf__ __launch_bounds__(32) inline void simt_batch_perf_vf(
     // 单lane批量：每批仅提交一个任务请求，逐批添加并batch_commit，批次间复用同一句柄；
     // 批量工作区至少256字节，由asccomm_make_batch_handle绑定（不经过asccomm_init）。
     asc::simt::ubc_ctp_batch_handle batch = asccomm.make_batch_handle(channel, batch_buffer, BATCH_BUFFER_BYTES);
-    if (batch.context == nullptr) {
-        status = asc::HCOMM_FAILED;
-    } else {
-        status =
-            submit_batch_series<api>(asccomm, batch, remote, local, payload_bytes, slot_bytes, warmup, publish_count);
-    }
+    status = submit_batch_series<api>(asccomm, batch, remote, local, payload_bytes, slot_bytes, warmup, publish_count);
     if (status != 0) {
         timing[STATUS_INDEX] = static_cast<uint64_t>(status);
         timing[PUBLISH_COUNT_INDEX] = publish_count;
@@ -192,9 +187,6 @@ __simt_callee__ inline void run_group_batch_perf(
     asc::simt::asccomm<> asccomm;
     int32_t status = asccomm.init(nullptr, 0U);
     auto batch = asccomm.make_batch_handle(channel, batch_buffer, BATCH_BUFFER_BYTES, group);
-    if (batch.context == nullptr) {
-        status = asc::HCOMM_FAILED;
-    }
     uint32_t publish_count = 0U;
     if (status == 0) {
         status = submit_group_batches<api>(

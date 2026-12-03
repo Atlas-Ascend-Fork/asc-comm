@@ -99,7 +99,6 @@ asc::simt::asccomm<> asccomm;
 if (asccomm.init(nullptr, 0U) != 0) return;
 auto batch = asccomm.make_batch_handle(
     channel, reinterpret_cast<__ubuf__ uint8_t*>(workspace), bytes);
-if (batch.context == nullptr) return;
 if (asccomm.write_nbi(batch, remote, local, 64U) != 0) return;
 if (asccomm.batch_commit(batch) != 0) return;
 if (asccomm.drain(batch) != 0) return;
@@ -111,7 +110,6 @@ GroupBatch调用使用同一个不保存Group的asccomm对象，并在每轮任�
 // 以下调用由group所有lane参与；每lane每轮构造自己的一个请求。
 auto batch = asccomm.make_batch_handle(
     channel, reinterpret_cast<__ubuf__ uint8_t*>(workspace), bytes, group);
-if (batch.context == nullptr) return;
 uint32_t rounds = 0U;
 for (; rounds < 2U; ++rounds) {
     const bool first = rounds == 0U;
