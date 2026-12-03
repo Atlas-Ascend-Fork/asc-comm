@@ -19,6 +19,7 @@
 // CCU host 侧下发接口；同时保留 hcomm 旧调用方的驼峰入口，仅用于过渡期兼容。
 #include <stdint.h>
 
+#include "ccu/ccu_api/ccu_common.h"
 #include "ccu/ccu_api/ccu_types.h"
 
 #ifndef ASCCOMM_CCU_HOST_LAUNCH_HAS_ACLRT_STREAM
@@ -55,6 +56,7 @@ typedef struct {
  * @param[in] args kernel 入参
  * @return ccu_result
  */
+ASC_DEPRECATED(9.3.0, "2027/12/31", <<<>>>)
 extern ccu_result asccomm_ccu_host_kernel_launch(
     const void* kernel_func, const char* kernel_name, const asccomm_launch_kernel_cfg* cfg, void* args);
 
@@ -81,9 +83,11 @@ typedef struct {
 } HcommLaunchKernelCfg;
 
 // 兼容入口
+ASC_DEPRECATED(9.3.0, "2027/12/31", <<<>>>)
 extern ccu_result HcommCcuHostKernelLaunch(
     const void* kernel_func, const char* kernel_name, const HcommLaunchKernelCfg* cfg, void* args);
 
+ASC_DEPRECATED(9.3.0, "2027/12/31", asccomm_ccu_get_launch_hash_tag)
 extern uint64_t HcommCcuGetLaunchHashTag(const char* tag);
 
 #ifdef __cplusplus
