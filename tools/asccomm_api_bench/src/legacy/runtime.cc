@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -21,6 +22,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "mpi.h"
@@ -727,6 +729,7 @@ int HcclOpBaseTest::hccl_op_base_test()
             return ret;
     }
 
+    const auto warmup_started = std::chrono::steady_clock::now();
     for (int iteration = 0; iteration < options->warmup_iters; ++iteration) {
         if (!reuse_executor) {
             ret = prepare_iteration_executor("warmup", iteration);
@@ -757,8 +760,21 @@ int HcclOpBaseTest::hccl_op_base_test()
     ret = aclrtSynchronizeStream(context->stream);
     if (ret != ACL_SUCCESS)
         return ret;
+    if (options->warmup_min_wall_ms != 0) {
+        std::this_thread::sleep_until(warmup_started + std::chrono::milliseconds(options->warmup_min_wall_ms));
+    }
     MPI_Barrier(MPI_COMM_WORLD);
+    context->warmup_elapsed_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - warmup_started).count();
+    if (options->warmup_min_wall_ms != 0) {
+        std::fprintf(
+            stdout, "CCU startup warmup ready: rank=%d min_wall_ms=%u elapsed_ms=%.3f warmup_iters=%d\n", context->rank,
+            options->warmup_min_wall_ms, context->warmup_elapsed_ms, options->warmup_iters);
+        std::fflush(stdout);
+    }
 
+    // Host diagnostics bracket whole phases, outside per-iteration Event/Wait boundaries.
+    const auto measurement_started = std::chrono::steady_clock::now();
     std::vector<double> root_rank_time_us;
     if (context->rank == 0) {
         root_rank_time_us.resize(static_cast<size_t>(options->iters), 0.0);
@@ -971,10 +987,15 @@ int HcclOpBaseTest::hccl_op_base_test()
         }
     }
 
+    const auto validation_started = std::chrono::steady_clock::now();
+    context->measurement_elapsed_ms =
+        std::chrono::duration<double, std::milli>(validation_started - measurement_started).count();
     const int local_check = check_buf_result();
     MPI_Allreduce(&local_check, &check_err, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
     ret = print_execution_time(root_rank_time_us, rank_spread_us, root_rank_wait_ns);
     MPI_Barrier(MPI_COMM_WORLD);
+    context->validation_elapsed_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - validation_started).count();
     return check_err == 0 && ret == 0 ? 0 : -1;
 }
 
@@ -1040,34 +1061,64 @@ int HcclOpBaseTest::print_execution_time(
                 wait_available ? static_cast<double>(sorted_wait_ns[p50_index]) / 1000.0 : p50_time_us;
             const double p95_comm_time_us =
                 wait_available ? static_cast<double>(sorted_wait_ns[p95_index]) / 1000.0 : p95_time_us;
-            const double framework_time_us = wait_available ? mean_time_us - mean_comm_time_us : 0.0;
-            const double algorithm_bandwidth_gbytes_s =
-                mean_comm_time_us > 0.0 ? static_cast<double>(case_shape.data_bytes) / mean_comm_time_us * 1.0e-3 : 0.0;
+            std::vector<double> communication_samples = root_rank_time_us;
+            if (wait_available) {
+                for (size_t index = 0; index < communication_samples.size(); ++index)
+                    communication_samples[index] = static_cast<double>(root_rank_wait_ns[index]);
+            }
+            BenchTimingStatistics statistics;
+            statistics.wait_based = wait_available;
+            statistics.communication = SummarizeInliers(communication_samples);
+            if (wait_available) {
+                // Select in the report's nanosecond domain. Converting before
+                // the comparison can round an exact 5x boundary into an outlier.
+                statistics.communication.raw_mean /= 1000.0;
+                statistics.communication.mean /= 1000.0;
+                statistics.communication.median /= 1000.0;
+            }
+            double event_total = 0;
+            double framework_total = 0;
+            for (size_t index : statistics.communication.retained_indices) {
+                event_total += root_rank_time_us[index];
+                if (wait_available)
+                    framework_total +=
+                        root_rank_time_us[index] - static_cast<double>(root_rank_wait_ns[index]) / 1000.0;
+            }
+            statistics.event_mean = event_total / statistics.communication.retained_indices.size();
+            statistics.framework_mean = framework_total / statistics.communication.retained_indices.size();
+            statistics.bandwidth_gbps = statistics.communication.mean > 0 ? static_cast<double>(case_shape.data_bytes) /
+                                                                                statistics.communication.mean * 1.0e-3 :
+                                                                            0.0;
+            if (context->statistics)
+                context->statistics(statistics);
 
             if (print_header) {
                 if (wait_available) {
                     std::printf(
-                        "%-18s | %-14s | %-14s | %-14s | %-20s | %-22s | %-22s | %s\n", "data_size(Bytes)",
-                        "mean_time(us)", "p50_time(us)", "p95_time(us)", "mean_rank_spread(us)",
+                        "%-18s | %-14s | %-18s | %-14s | %-14s | %-20s | %-22s | %-22s | %s\n", "data_size(Bytes)",
+                        "mean_time(us)", "内点均值(us)", "p50_time(us)", "p95_time(us)", "mean_rank_spread(us)",
                         "api_framework_time(us)", "alg_bandwidth(GB/s)", "check_result");
                 } else {
                     std::printf(
-                        "%-18s | %-14s | %-14s | %-14s | %-20s | %-22s | %s\n", "data_size(Bytes)", "mean_time(us)",
-                        "p50_time(us)", "p95_time(us)", "mean_rank_spread(us)", "alg_bandwidth(GB/s)", "check_result");
+                        "%-18s | %-14s | %-18s | %-14s | %-14s | %-20s | %-22s | %s\n", "data_size(Bytes)",
+                        "mean_time(us)", "内点均值(us)", "p50_time(us)", "p95_time(us)", "mean_rank_spread(us)",
+                        "alg_bandwidth(GB/s)", "check_result");
                 }
                 print_header = false;
             }
             const char* check_text = options->check == 0 ? "NULL" : (check_err == 0 ? "success" : "failed");
             if (wait_available) {
                 std::printf(
-                    "%-18llu | %-14.2f | %-14.2f | %-14.2f | %-20.2f | %-22.2f | %-22.5f | %s\n",
-                    static_cast<unsigned long long>(case_shape.requested_bytes), mean_comm_time_us, p50_comm_time_us,
-                    p95_comm_time_us, mean_spread_us, framework_time_us, algorithm_bandwidth_gbytes_s, check_text);
+                    "%-18llu | %-14.2f | %-18.2f | %-14.2f | %-14.2f | %-20.2f | %-22.2f | %-22.5f | %s\n",
+                    static_cast<unsigned long long>(case_shape.requested_bytes), mean_comm_time_us,
+                    statistics.communication.mean, p50_comm_time_us, p95_comm_time_us, mean_spread_us,
+                    statistics.framework_mean, statistics.bandwidth_gbps, check_text);
             } else {
                 std::printf(
-                    "%-18llu | %-14.2f | %-14.2f | %-14.2f | %-20.2f | %-22.5f | %s\n",
-                    static_cast<unsigned long long>(case_shape.requested_bytes), mean_time_us, p50_time_us, p95_time_us,
-                    mean_spread_us, algorithm_bandwidth_gbytes_s, check_text);
+                    "%-18llu | %-14.2f | %-18.2f | %-14.2f | %-14.2f | %-20.2f | %-22.5f | %s\n",
+                    static_cast<unsigned long long>(case_shape.requested_bytes), mean_time_us,
+                    statistics.communication.mean, p50_time_us, p95_time_us, mean_spread_us, statistics.bandwidth_gbps,
+                    check_text);
             }
         }
     }

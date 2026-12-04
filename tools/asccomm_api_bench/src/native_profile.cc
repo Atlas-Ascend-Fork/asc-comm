@@ -12,6 +12,7 @@
 
 #include <cerrno>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <dirent.h>
@@ -77,7 +78,8 @@ void Shape(std::ostream& output, const CaseShape& shape)
            << ",\"per_rank_count\":" << shape.per_rank_count << ",\"per_peer_count\":" << shape.per_peer_count << '}';
 }
 
-void Numbers(std::ostream& output, const std::vector<uint64_t>& values)
+template <typename T>
+void Numbers(std::ostream& output, const std::vector<T>& values)
 {
     output << '[';
     for (size_t index = 0; index < values.size(); ++index) {
@@ -130,6 +132,11 @@ void NativeProfilingSession::Record(
     if (!profile_.started || finished_ || !measured.validated || iterations == 0 ||
         measured.iteration_samples.size() != static_cast<uint64_t>(warmup) + iterations)
         throw std::runtime_error("profiling submission coverage differs from the validated execution");
+    if (measured.warmup_min_wall_ms != 0 &&
+        (!std::isfinite(measured.warmup_elapsed_ms) || measured.warmup_elapsed_ms < measured.warmup_min_wall_ms))
+        throw std::runtime_error("CCU profiling startup warmup did not reach its wall-clock lower bound");
+    if (measured.startup_warmup_exempt && (options_.engine == Engine::AicpuTs || measured.warmup_min_wall_ms != 0))
+        throw std::runtime_error("startup warmup exemption must be a CCU run without a wall-clock floor");
     uint32_t measured_count = 0, warmup_count = 0;
     for (const auto& sample : measured.iteration_samples) {
         const uint32_t expected = sample.measured ? ++measured_count : warmup_count++;
@@ -153,9 +160,13 @@ void NativeProfilingSession::Finish()
         return;
     // The AICPU server runs on an attached stream. Its full tail must finish
     // before stopping the collector; synchronizing only the client is insufficient.
+    const auto drain_started = std::chrono::steady_clock::now();
     if (profile_.started)
         Check(aclrtSynchronizeDevice(), "aclrtSynchronizeDevice(profiling)");
+    const auto stop_started = std::chrono::steady_clock::now();
     Check(Release(), "profiling stop/finalize");
+    const double stop_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - stop_started).count();
+    const double drain_seconds = std::chrono::duration<double>(stop_started - drain_started).count();
     const std::string temporary = directory_ + "/native_capture.json.tmp";
     std::ofstream output(temporary.c_str(), std::ios::out | std::ios::trunc);
     output.imbue(std::locale::classic());
@@ -168,7 +179,10 @@ void NativeProfilingSession::Finish()
            << Quote(soc_name_)
            // Ascend950 GetSystemCycle uses the 1 GHz SYS_CNT clock. The
            // constructor rejects other CCU SoCs rather than applying this scale.
-           << ",\"cycles_per_us\":" << (options_.engine == Engine::AicpuTs ? 0 : 1000) << ",\"entries\":[";
+           << ",\"cycles_per_us\":" << (options_.engine == Engine::AicpuTs ? 0 : 1000)
+           << ",\"host_phase_timings\":{\"initialization_seconds\":" << initialization_seconds_
+           << ",\"device_drain_seconds\":" << drain_seconds << ",\"profiling_stop_seconds\":" << stop_seconds
+           << "},\"entries\":[";
     for (size_t index = 0; index < entries_.size(); ++index) {
         const auto& entry = entries_[index];
         if (index != 0)
@@ -176,7 +190,28 @@ void NativeProfilingSession::Finish()
         output << "{\"entry_id\":" << entry.result.entry.id << ",\"batch\":" << entry.result.batch
                << ",\"requested_bytes\":" << entry.result.entry.requested_bytes << ",\"shape\":";
         Shape(output, entry.result.shape);
-        output << ",\"iterations\":" << entry.iterations << ",\"warmup\":" << entry.warmup;
+        output << ",\"iterations\":" << entry.iterations << ",\"warmup\":" << entry.warmup
+               << ",\"warmup_min_wall_ms\":" << entry.measured.warmup_min_wall_ms
+               << ",\"startup_warmup_exempt\":" << (entry.measured.startup_warmup_exempt ? "true" : "false")
+               << ",\"warmup_elapsed_ms\":" << entry.measured.warmup_elapsed_ms
+               << ",\"host_phase_timings\":{\"execution_total_seconds\":" << entry.measured.execution_elapsed_ms / 1000
+               << ",\"warmup_seconds\":" << entry.measured.warmup_elapsed_ms / 1000
+               << ",\"measurement_seconds\":" << entry.measured.measurement_elapsed_ms / 1000
+               << ",\"validation_and_statistics_seconds\":" << entry.measured.validation_elapsed_ms / 1000 << '}';
+        if (entry.measured.bench_statistics_present) {
+            const auto& statistics = entry.measured.bench_statistics;
+            output << ",\"bench_statistics\":{\"policy\":\"median_5x_min5_v1\",\"wait_based\":"
+                   << (statistics.wait_based ? "true" : "false")
+                   << ",\"sample_count\":" << statistics.communication.sample_count
+                   << ",\"raw_mean_us\":" << statistics.communication.raw_mean
+                   << ",\"inlier_mean_us\":" << statistics.communication.mean
+                   << ",\"median_us\":" << statistics.communication.median
+                   << ",\"event_mean_us\":" << statistics.event_mean
+                   << ",\"framework_mean_us\":" << statistics.framework_mean
+                   << ",\"bandwidth_gbps\":" << statistics.bandwidth_gbps << ",\"retained_indices\":";
+            Numbers(output, statistics.communication.retained_indices);
+            output << '}';
+        }
         if (options_.op == Op::AllToAllVWrite) {
             const auto plan = MakeAllToAllVWritePlan(
                 options_, entry.result.entry.requested_bytes, rank_, entry.measured.window_capacity_bytes);

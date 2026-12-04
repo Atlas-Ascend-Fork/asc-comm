@@ -20,6 +20,7 @@ import json
 
 from . import api_core as api
 from . import ccu_core as ccu
+from . import ccu_diagnostics
 from .native_capture import require, uint, validate_submission
 
 SOURCE_COMMIT = "138ac18b6c496ca3faebab0fa8e8038757ec19a7"
@@ -117,7 +118,7 @@ class LegacyCaptureReader:
                         event.tid,
                         str(event.start),
                         str(event.duration),
-                        json.dumps(event.args, sort_keys=True),
+                        json.dumps(event.args, sort_keys=True, default=str),
                     )
                     previous = origins.setdefault(identity, trace_index)
                     require(
@@ -173,6 +174,7 @@ class LegacyCaptureReader:
                     ),
                     "legacy CCU launcher operator differs from execution plan",
                 )
+            probe_analysis = {}
             samples, _windows, parse_audit = ccu.parse_ccu_profile(
                 profile,
                 trace,
@@ -182,6 +184,7 @@ class LegacyCaptureReader:
                 warmup,
                 iterations,
                 reader.ranks,
+                probe_analysis=probe_analysis,
             )
             source = "legacy_ccu_launcher_order"
         record = dict(
@@ -197,6 +200,12 @@ class LegacyCaptureReader:
             diagnostics=diagnostics,
         )
         self.audit.append(record)
+        if reader.engine != "aicpu_ts":
+            record.update(
+                ccu_diagnostics.startup_audit(
+                    trace, entries, probe_analysis=probe_analysis
+                )
+            )
         require(
             parse_audit.status == "PASS" and len(samples) == len(entries) * iterations,
             "legacy capture sample count or phase parsing failed: "

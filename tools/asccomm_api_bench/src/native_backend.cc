@@ -31,6 +31,7 @@
 #endif
 
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -51,6 +52,7 @@ namespace {
 struct BackendOptions {
     Options options;
     bool query_stub = false;
+    bool plan_only = false;
 #ifdef MC2_BENCH_NATIVE_PROFILING
     bool profiling = true;
 #else
@@ -87,6 +89,10 @@ uint32_t IterationCount(const std::string& text, bool allow_zero)
 BackendOptions ParseBackend(int argc, char** argv)
 {
     BackendOptions result;
+    const std::string plan_only = Environment("MC2_BENCH_CCU_PLAN_ONLY");
+    if (!plan_only.empty() && plan_only != "0" && plan_only != "1")
+        throw std::invalid_argument("MC2_BENCH_CCU_PLAN_ONLY must be 0 or 1");
+    result.plan_only = plan_only == "1";
     const std::string measurement_mode = Environment("MC2_BENCH_MEASUREMENT_MODE");
     if (!measurement_mode.empty())
         result.measurement_mode = measurement_mode;
@@ -305,7 +311,8 @@ int RunBackend(const BackendOptions& backend, Coordinator& coordinator)
     const std::string signature = run_mode + ':' + query_source + ':' +
                                   (backend.query_stub ? MockQueryScenarioName(backend.scenario) : "") + ':' +
                                   std::to_string(backend.warmup) + ':' + std::to_string(backend.iterations) + ':' +
-                                  (backend.profiling ? "profiling" : "event") + ':' + backend.measurement_mode;
+                                  (backend.profiling ? "profiling" : "event") + ':' + backend.measurement_mode + ':' +
+                                  (backend.plan_only ? "plan_only" : "execute");
     if (!coordinator.AllTrue(coordinator.Broadcast(signature) == signature))
         throw std::runtime_error(
             "ranks disagree on run mode, query source, stub, iteration counts or measurement mode");
@@ -346,6 +353,8 @@ int RunBackend(const BackendOptions& backend, Coordinator& coordinator)
 #endif
         if (backend.query_stub)
             metadata["query_stub"] = MockQueryScenarioName(backend.scenario);
+        if (backend.plan_only)
+            metadata["plan_only"] = "true";
 #ifndef MC2_BENCH_QUERY_ONLY
         if (options.op == Op::AllToAllVWrite) {
             metadata["write_event_scope"] = "kernel_including_receive_copy";
@@ -429,6 +438,9 @@ int RunBackend(const BackendOptions& backend, Coordinator& coordinator)
     };
     try {
         const auto initialize = [&] {
+#ifdef MC2_BENCH_NATIVE_PROFILING
+            const auto initialization_started = std::chrono::steady_clock::now();
+#endif
             if (writer)
                 std::cout << "Initializing ACL runtime and NPU devices...\n";
             CheckAcl(aclInit(nullptr), "aclInit");
@@ -470,6 +482,11 @@ int RunBackend(const BackendOptions& backend, Coordinator& coordinator)
             if (writer)
                 std::cout << "HCCL communicator ready.\n";
             initialized = true;
+#ifdef MC2_BENCH_NATIVE_PROFILING
+            if (profiling)
+                profiling->RecordInitialization(
+                    std::chrono::duration<double>(std::chrono::steady_clock::now() - initialization_started).count());
+#endif
         };
         if (!backend.query_stub)
             initialize();
@@ -547,6 +564,13 @@ int RunBackend(const BackendOptions& backend, Coordinator& coordinator)
         }
         if (writer)
             std::cout << "Test plan: executable_entries=" << runnable << " skipped_entries=" << skipped << '\n';
+        if (backend.plan_only) {
+            if (writer)
+                std::cout << "CCU partition planning complete; no performance iterations executed.\n";
+            finish_profiling();
+            cleanup();
+            return 0;
+        }
         if (runnable == 0) {
             if (writer)
                 std::cout << "No executable candidates; measured_entries=0. No NPU warmup or measurement was run.\n";

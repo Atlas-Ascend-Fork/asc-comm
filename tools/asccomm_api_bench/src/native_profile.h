@@ -30,6 +30,7 @@ public:
     void Record(const TestResult& result, const NativeDeviceResult& measured, uint32_t warmup, uint32_t iterations);
     // Stop and flush collection before publishing the submission manifest.
     void Finish();
+    void RecordInitialization(double seconds) { initialization_seconds_ = seconds; }
 
 private:
     struct Entry {
@@ -45,6 +46,7 @@ private:
     uint32_t device_ = 0;
     hccl_api_test::ProfileState profile_;
     bool finished_ = false;
+    double initialization_seconds_ = 0;
     std::vector<Entry> entries_;
 };
 

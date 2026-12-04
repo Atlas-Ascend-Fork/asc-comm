@@ -26,6 +26,7 @@ import re
 import sys
 
 from profiling.external_algorithms import is_external_name as _external_algorithm
+from profiling import ccu_probe_policy
 
 # Human-facing headers follow hccl_api_test; structured records retain their
 # stable field names and metric keys for collection and profiling adapters.
@@ -930,10 +931,31 @@ def build_report(records):
             )
         missing = "PARSE_FAIL" if status == "parse_failed" else "-"
         metrics = record.get("metrics", {})
+        probe_quality = None
+        if (
+            options["engine"] in {"ccu_sched", "ccu_ms"}
+            and status in SUCCESS
+            and job.get("metadata", {}).get("ccu_probes", {}).get("requested", True)
+            and "api_probe_expected_samples" in metrics
+        ):
+            # Recompute from raw counts instead of trusting a stale annotation.
+            # Keep raw five-stage values in JSON; only presentation is masked.
+            probe_quality = ccu_probe_policy.assess(
+                metrics,
+                dict(
+                    complete_samples=metrics.get("api_probe_complete_samples"),
+                    expected_samples=metrics["api_probe_expected_samples"],
+                ),
+            )
+            record["probe_quality"] = probe_quality
         # Match the delayed-Commit diagnostic presentation while preserving
         # numeric raw measurements in JSON. Missing/failed values stay missing.
         values = [
-            "NA"
+            "-"
+            if probe_quality is not None
+            and not probe_quality["accepted"]
+            and name in ccu_probe_policy.PROBE_FIELDS
+            else "NA"
             if measurement_mode == "comm_only"
             and status in SUCCESS
             and name in {"api_expand_us", "api_kernel_us"}
@@ -1023,6 +1045,15 @@ def build_report(records):
         "phase_record_count": len(phases),
         "profiling_association_verified": False,
     }
+    if options["engine"] in {"ccu_sched", "ccu_ms"}:
+        summary["ccu_probe_quality"] = {
+            quality: sum(
+                record["status"] in SUCCESS
+                and record.get("probe_quality", {}).get("classification") == quality
+                for record in diagnostics
+            )
+            for quality in ("normal", "low_coverage", "unavailable")
+        }
     if schema_version == 2:
         summary.update(
             query_mode=query_mode,

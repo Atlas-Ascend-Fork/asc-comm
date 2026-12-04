@@ -11,6 +11,7 @@
 """Associate real device events with selected benchmark entries, without guessing."""
 
 import copy
+from concurrent.futures import ThreadPoolExecutor
 import csv
 from dataclasses import asdict, replace
 from decimal import Decimal
@@ -22,10 +23,13 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 
 from . import api_core as api
 from . import ccu_core as ccu
+from . import ccu_probe_policy
 from . import native_capture
+from . import inlier_statistics
 from . import legacy_capture
 from . import algorithm_evidence
 
@@ -54,6 +58,7 @@ DTYPE_BYTES = {
     **dict.fromkeys(("int32", "uint32", "fp32"), 4),
     **dict.fromkeys(("int64", "uint64", "fp64"), 8),
 }
+CCU_EXPORT_WORKERS = 2
 
 
 class AssociationError(ValueError):
@@ -311,6 +316,16 @@ def package_provenance(run_dir, owner, job, audit):
     require(
         deployment.get("marker") == marker, "deployment marker fields/text conflict"
     )
+    if "package_identity" in deployment:
+        expected_identity = deployment["package_identity"]
+        require(
+            isinstance(expected_identity, dict)
+            and set(expected_identity) == {"source_fingerprint", "build_fingerprint"}
+            and all(
+                marker.get(name) == value for name, value in expected_identity.items()
+            ),
+            "installed package differs from archived source/build identity",
+        )
     node_markers = deployment.get("node_markers")
     require(
         isinstance(node_markers, dict) and set(node_markers) == set(nodes),
@@ -446,6 +461,99 @@ class DeviceReader:
         self.msprof, self.work_dir = msprof, work_dir
         self.traces, self.raw = {}, {}
         self.exports = []
+        self.export_paths, self.export_errors = {}, {}
+        self.timings = {
+            "export_workers": CCU_EXPORT_WORKERS,
+            "parallel_export_wall_seconds": 0.0,
+            "trace_load_seconds": 0.0,
+        }
+
+    @staticmethod
+    def _timelines(path):
+        return sorted(path.glob("mindstudio_profiler_output/msprof_*.json")) + sorted(
+            path.glob("device_*/mindstudio_profiler_output/msprof_*.json")
+        )
+
+    def _export(self, path):
+        """Each worker owns a separate working copy; never mutate reader caches."""
+        receipt = {"source": str(path)}
+        started = time.monotonic()
+        try:
+            exports = self._timelines(path)
+            if not exports:
+                executable = self.msprof or ccu.resolve_msprof()
+                require(
+                    executable is not None,
+                    "raw PROF export requires msprof (PATH/MSPROF_BIN/--msprof)",
+                )
+                require(
+                    Path(executable).is_file() and os.access(executable, os.X_OK),
+                    "msprof is not executable",
+                )
+                receipt.update(
+                    exporter=str(executable), exporter_sha256=sha256(executable)
+                )
+                copied = (
+                    self.work_dir
+                    / hashlib.sha256(str(path).encode()).hexdigest()[:20]
+                    / path.name
+                )
+                copied.parent.mkdir(parents=True, exist_ok=True)
+                copy_started = time.monotonic()
+                shutil.copytree(path, copied)
+                receipt["copy_seconds"] = time.monotonic() - copy_started
+                export_started = time.monotonic()
+                try:
+                    result = subprocess.run(
+                        [str(executable), "--export=on", "--output=" + str(copied)],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                        timeout=300,
+                        check=False,
+                    )
+                finally:
+                    receipt["export_seconds"] = time.monotonic() - export_started
+                receipt.update(
+                    returncode=result.returncode, output=result.stdout[-16384:]
+                )
+                require(
+                    result.returncode == 0,
+                    "msprof export failed: " + result.stdout[-4096:],
+                )
+                exports = self._timelines(copied)
+                receipt["exported_sha256"] = {
+                    str(item.relative_to(copied)): sha256(item) for item in exports
+                }
+            require(exports, "msprof produced no exported timeline")
+            receipt["status"] = "PASS"
+            return exports, receipt, None
+        except Exception as exc:
+            receipt.update(status="FAIL", error=str(exc))
+            return [], receipt, exc
+        finally:
+            receipt["elapsed_seconds"] = time.monotonic() - started
+
+    def prepare_exports(self, paths):
+        """Bound export concurrency; consume receipts in stable source order."""
+        paths = sorted(
+            set(paths) - self.export_paths.keys() - self.export_errors.keys()
+        )
+        if not paths:
+            return
+        started = time.monotonic()
+        with ThreadPoolExecutor(
+            max_workers=min(CCU_EXPORT_WORKERS, len(paths))
+        ) as workers:
+            for path, (exports, receipt, error) in zip(
+                paths, workers.map(self._export, paths)
+            ):
+                self.exports.append(receipt)
+                if error is not None:
+                    self.export_errors[path] = error
+                else:
+                    self.export_paths[path] = exports
+        self.timings["parallel_export_wall_seconds"] += time.monotonic() - started
 
     def exported_traces(self, path):
         if not path.is_dir():
@@ -457,62 +565,17 @@ class DeviceReader:
             return [self.traces[path]]
         # Export a working copy: collected evidence remains immutable.
         if path not in self.traces:
-            exports = sorted(path.glob("mindstudio_profiler_output/msprof_*.json"))
-            exports += sorted(
-                path.glob("device_*/mindstudio_profiler_output/msprof_*.json")
-            )
-            if not exports:
-                executable = self.msprof or ccu.resolve_msprof()
-                require(
-                    executable is not None,
-                    "raw PROF export requires msprof (PATH/MSPROF_BIN/--msprof)",
-                )
-                require(
-                    Path(executable).is_file() and os.access(executable, os.X_OK),
-                    "msprof is not executable",
-                )
-                copied = (
-                    self.work_dir
-                    / (hashlib.sha256(str(path).encode()).hexdigest()[:20])
-                    / path.name
-                )
-                copied.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copytree(path, copied)
-                result = subprocess.run(
-                    [str(executable), "--export=on", "--output=" + str(copied)],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    timeout=300,
-                    check=False,
-                )
-                self.exports.append(
-                    {
-                        "source": str(path),
-                        "exporter": str(executable),
-                        "exporter_sha256": sha256(executable),
-                        "returncode": result.returncode,
-                        "output": result.stdout[-16384:],
-                    }
-                )
-                require(
-                    result.returncode == 0,
-                    "msprof export failed: " + result.stdout[-4096:],
-                )
-                exports = sorted(
-                    copied.glob("mindstudio_profiler_output/msprof_*.json")
-                )
-                exports += sorted(
-                    copied.glob("device_*/mindstudio_profiler_output/msprof_*.json")
-                )
-            require(exports, "msprof produced no exported timeline")
-            if self.exports and self.exports[-1]["source"] == str(path):
-                self.exports[-1]["exported_sha256"] = {
-                    str(item.relative_to(copied)): sha256(item) for item in exports
-                }
-            self.traces[path] = [
-                api.load_trace(item, ccu.should_retain_ccu_event) for item in exports
-            ]
+            self.prepare_exports([path])
+            if path in self.export_errors:
+                raise self.export_errors[path]
+            started = time.monotonic()
+            try:
+                self.traces[path] = [
+                    api.load_trace(item, ccu.should_retain_ccu_event)
+                    for item in self.export_paths[path]
+                ]
+            finally:
+                self.timings["trace_load_seconds"] += time.monotonic() - started
         return self.traces[path]
 
     def exported(self, path, selector, native=False):
@@ -762,15 +825,9 @@ def printed_result(
     )
     hash_input(path, rank_dir, hashes)
     text = path.read_text(encoding="utf-8")
-    rows = [
-        ccu.API_PRINT_FRAMEWORK_RESULT_RE.search(line)
-        or ccu.API_PRINT_RESULT_RE.search(line)
-        for line in text.splitlines()
-    ]
-    rows = [row for row in rows if row]
+    rows = [row for _number, row in ccu.printed_result_rows(text)]
     require(
-        len(rows) == 1
-        and rows[0].group("result").upper() in {"PASS", "SUCCESS", "NULL"},
+        len(rows) == 1 and rows[0]["result"].upper() in {"PASS", "SUCCESS", "NULL"},
         "printed result must contain exactly one non-failed measured point",
     )
     # Reuse the source parser on a private one-point view; never let its
@@ -829,6 +886,8 @@ def analyze_run(run_dir, records_path, output_dir, *, msprof=None):
     Successful entries survive failures elsewhere. All complete rank/iteration
     sets are required before a selected result receives any performance metric.
     """
+    analysis_started = time.monotonic()
+    post_export_started = None
     run_dir, records_path, output_dir = (
         Path(value).resolve() for value in (run_dir, records_path, output_dir)
     )
@@ -1031,6 +1090,23 @@ def analyze_run(run_dir, records_path, output_dir, *, msprof=None):
                         "collector_device_id": index["collector_device_id"],
                         "profile": index["collector_profile"],
                     }
+                    audit.setdefault("rank_host_timings", {})[str(rank)] = {
+                        "runtime": index.get("host_phase_timings", {}),
+                        "entries": [
+                            {
+                                "entry_id": entry.get("entry_id"),
+                                "batch": entry.get("batch"),
+                                "warmup_min_wall_ms": entry.get(
+                                    "warmup_min_wall_ms", 0
+                                ),
+                                "startup_warmup_exempt": entry.get(
+                                    "startup_warmup_exempt", False
+                                ),
+                                **entry.get("host_phase_timings", {}),
+                            }
+                            for entry in index["entries"]
+                        ],
+                    }
                 require(
                     index.get("schema_version") == 1
                     and index.get("run_id") == run_id
@@ -1169,6 +1245,20 @@ def analyze_run(run_dir, records_path, output_dir, *, msprof=None):
                 engine, operator, dtype, ranks, msprof, Path(temporary)
             )
             audit["exports"] = reader.exports
+            audit["timings"] = reader.timings
+            if native and engine != "aicpu_ts":
+                # Only independent, already collected rank captures are exported
+                # concurrently. Parsing and global event-uniqueness checks stay serial.
+                reader.prepare_exports(
+                    [
+                        contained(
+                            rank_root / ("rank_%06d" % rank) / "profiling",
+                            index["collector_profile"],
+                        )
+                        for rank, index in sorted(rank_indices.items())
+                    ]
+                )
+            post_export_started = time.monotonic()
             legacy_reader = legacy_capture.LegacyCaptureReader(reader)
             if native:
                 audit["legacy_parsers"] = legacy_reader.audit
@@ -1494,6 +1584,10 @@ def analyze_run(run_dir, records_path, output_dir, *, msprof=None):
                         api_kernel_skew_p95_us=skew.node_local_p95_us,
                         api_kernel_skew_max_us=skew.node_local_max_us,
                     )
+                entry_statistics = {}
+                audit.setdefault("inlier_statistics", []).append(
+                    dict(entry_id=key[0], batch=key[1], metrics=entry_statistics)
+                )
                 source = "aicpu_condition_boundaries"
                 if engine == "aicpu_ts":
                     for target, field in (
@@ -1504,10 +1598,23 @@ def analyze_run(run_dir, records_path, output_dir, *, msprof=None):
                         ("api_kernel_us", "api_kernel_us"),
                     ):
                         metrics[target] = accumulator.mean(field)
+                    # Preserve AICPU's profiling communication boundaries. The
+                    # bench's Event column is a different measurement scope.
+                    communication_statistics = inlier_statistics.summarize(
+                        api.quantize_time(sample.api_communication_us)
+                        for sample in values
+                        if sample.api_communication_us is not None
+                    )
+                    metrics["api_comm_us"] = communication_statistics["mean_us"]
+                    entry_statistics["api_comm_us"] = dict(
+                        communication_statistics,
+                        source="aicpu_communication_phase",
+                        sample_scope="rank_x_iteration",
+                    )
                 else:
                     metrics["api_loopgroup_us"] = accumulator.mean("api_loopgroup_us")
-                    # Use PR42's summary builder, including its partial-sample
-                    # means and denominator, rather than a separate statistic.
+                    # Keep the legacy coverage denominator before filtering
+                    # complete probe samples for the stage means below.
                     probe_metrics = ccu.probe_summary_metrics(
                         accumulator,
                         operator,
@@ -1516,6 +1623,32 @@ def analyze_run(run_dir, records_path, output_dir, *, msprof=None):
                         ranks,
                         len(parsed[key][0]),
                     )
+                    # Filter each stage independently, using only samples whose
+                    # window has a complete mission before interval merging.
+                    # Coverage is kept raw:
+                    # outliers are observed samples, not missing probe records.
+                    complete_samples = [
+                        sample
+                        for sample in values
+                        if all(
+                            getattr(sample, field) is not None
+                            for field, _ in ccu.API_PROBE_COLUMNS
+                        )
+                    ]
+                    for field, _label in ccu.API_PROBE_COLUMNS:
+                        stage_statistics = inlier_statistics.summarize(
+                            api.quantize_time(getattr(sample, field))
+                            for sample in complete_samples
+                        )
+                        if stage_statistics["mean_us"] is None:
+                            probe_metrics.pop(field, None)
+                        else:
+                            probe_metrics[field] = stage_statistics["mean_us"]
+                        entry_statistics[field] = dict(
+                            stage_statistics,
+                            source="complete_ccu_probe_stage",
+                            sample_scope="rank_x_iteration_complete_mission",
+                        )
                     metrics.update(probe_metrics)
                     complete = probe_metrics["api_probe_complete_samples"]
                     expected = probe_metrics["api_probe_expected_samples"]
@@ -1532,6 +1665,17 @@ def analyze_run(run_dir, records_path, output_dir, *, msprof=None):
                         if complete
                         else "unavailable",
                     }
+                    coverage["complete_samples_by_rank"] = {
+                        str(rank): sum(
+                            all(
+                                getattr(sample, field) is not None
+                                for field, _ in ccu.API_PROBE_COLUMNS
+                            )
+                            for sample in rank_samples
+                        )
+                        for rank, rank_samples in sorted(parsed[key].items())
+                    }
+                    coverage["quality"] = ccu_probe_policy.assess(metrics, coverage)
                     audit["ccu_probes"]["entries"].append(coverage)
                     if audit["ccu_probes"]["requested"] and complete != expected:
                         audit.setdefault("warnings", []).append(
@@ -1540,17 +1684,9 @@ def analyze_run(run_dir, records_path, output_dir, *, msprof=None):
                                 warning="CCU probe means use complete five-stage samples only",
                             )
                         )
-                        if complete == 0:
-                            # Match PR42's enabled-path summary check: an empty
-                            # probe result is an issue, but preserve base timings.
-                            audit["issues"].append(
-                                dict(
-                                    entry_id=key[0],
-                                    batch=key[1],
-                                    stage="ccu_probes",
-                                    error="CCU profiling has no complete five-stage samples",
-                                )
-                            )
+                        # Probe availability is independent of the validated
+                        # Event/Wait and profiling association below. Missing
+                        # probes remain warnings, never successful fake samples.
                     try:
                         # The original tool's printed Event/Wait aggregate belongs
                         # to rank zero; report that scope explicitly, not as an
@@ -1559,7 +1695,9 @@ def analyze_run(run_dir, records_path, output_dir, *, msprof=None):
                         if native:
                             communication, framework = (
                                 native_capture.wait_and_framework(
-                                    entry, rank_indices[0]["cycles_per_us"]
+                                    entry,
+                                    rank_indices[0]["cycles_per_us"],
+                                    entry_statistics,
                                 )
                             )
                             event = (
@@ -1604,6 +1742,24 @@ def analyze_run(run_dir, records_path, output_dir, *, msprof=None):
                     / communication
                     / 1000.0
                 )
+                if (
+                    engine != "aicpu_ts"
+                    and native
+                    and entry.get("bench_statistics") is not None
+                ):
+                    bandwidth = entry["bench_statistics"].get("bandwidth_gbps")
+                    if not (
+                        type(bandwidth) in (int, float)
+                        and math.isfinite(bandwidth)
+                        and math.isclose(
+                            bandwidth,
+                            metrics["api_comm_gbps"],
+                            rel_tol=1e-9,
+                            abs_tol=1e-9,
+                        )
+                    ):
+                        issue(key, "bench inlier bandwidth differs from actual shape")
+                        continue
                 if not all(
                     type(value) in {int, float} and math.isfinite(value) and value >= 0
                     for value in metrics.values()
@@ -1637,6 +1793,8 @@ def analyze_run(run_dir, records_path, output_dir, *, msprof=None):
                 )
                 if key[1] == selected[key[0]]["batch"]:
                     selected[key[0]]["metrics"] = metrics
+                    if engine != "aicpu_ts" and audit["ccu_probes"]["requested"]:
+                        selected[key[0]]["probe_quality"] = coverage["quality"]
         for key, failures in errors.items():
             audit["issues"].extend(
                 dict(entry_id=key[0], batch=key[1], **failure) for failure in failures
@@ -1721,6 +1879,13 @@ def analyze_run(run_dir, records_path, output_dir, *, msprof=None):
         encoding="utf-8",
     )
     audit["enriched_records_sha256"] = sha256(enriched_path)
+    analysis_finished = time.monotonic()
+    timings = audit.setdefault("timings", {})
+    timings["analysis_total_seconds"] = analysis_finished - analysis_started
+    if post_export_started is not None:
+        timings["post_export_analysis_seconds"] = (
+            analysis_finished - post_export_started
+        )
     write_json(audit_path, audit)
     write_json(output_dir / "per_rank_summary.json", per_rank)
     write_json(output_dir / "entry_summary.json", entry_rows)
@@ -1757,6 +1922,7 @@ def analyze_run(run_dir, records_path, output_dir, *, msprof=None):
             )
     return {
         "returncode": 0 if not audit["issues"] else 1,
+        "timings": timings,
         "enriched_records": str(enriched_path),
         "audit_path": str(audit_path),
         "enriched_records_sha256": audit["enriched_records_sha256"],
