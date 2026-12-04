@@ -228,26 +228,35 @@ TEST_F(InstructionSchedulerTest, CkeIdZero_TrackedAsNoDependency)
 
 TEST_F(InstructionSchedulerTest, LoopStartEndRemappedAfterNopInsertion)
 {
-    // setcke + nop 填充 + loop: loop 引用的 start/end 应平移到插入 nop 后的新位置
+    // setcke 写 cke 后紧跟 clearcke 读同一 cke, 触发补 (latency-1) 条 nop;
+    // loop 引用的 start/end 应平移到插入 nop 后的新全局 ID
     constexpr int64_t latency = ccu_rep::ccu_cke_raw_latency;
+    // 输入布局: [0]setcke(写) [1]clearcke(读) [2]load1 [3]load2 [4]loop(引用两条 load)
+    constexpr uint16_t startId = 10;
+    constexpr uint16_t load1LocalId = 2;
+    constexpr uint16_t load2LocalId = 3;
+    constexpr int64_t expectedNops = latency - 1;
+    // setcke 与 clearcke 必须操作同一 cke 才构成写后读依赖; load 的 xn 寄存器号任意, 复用布局下标
+    constexpr uint16_t ckeId = 5;
+    // loop 原始引用: 指向两条 load 的原始全局 ID
+    constexpr uint16_t loopOrigStart = static_cast<uint16_t>(startId + load1LocalId);
+    constexpr uint16_t loopOrigEnd = static_cast<uint16_t>(startId + load2LocalId);
     ccu_rep::ccu_instr_info input;
-    input.start_instr_id = 10;
-    input.instr_vec.push_back(make_set_cke(5));
-    // 构造 latency-1 条无关指令, 使后续 loop 的引用被平移
-    for (int64_t i = 0; i + 2 < latency; ++i) {
-        input.instr_vec.push_back(make_load_imd(static_cast<uint16_t>(i)));
-    }
-    input.instr_vec.push_back(make_loop(/*start_id=*/10 + 1, /*end_id=*/10 + 2));
+    input.start_instr_id = startId;
+    input.instr_vec = {
+        make_set_cke(ckeId), make_clear_cke(ckeId), make_load_imd(load1LocalId), make_load_imd(load2LocalId),
+        make_loop(loopOrigStart, loopOrigEnd)};
     input.instr_count = static_cast<uint16_t>(input.instr_vec.size());
 
     auto out = sched_.schedule(input);
-    ASSERT_FALSE(out.instr_vec.empty());
+    ASSERT_EQ(out.instr_vec.size(), input.instr_vec.size() + static_cast<size_t>(expectedNops));
+    EXPECT_EQ(sched_.stats().nop_inserted, static_cast<uint32_t>(expectedNops));
     const auto& last = out.instr_vec.back();
     ASSERT_EQ(last.header.type, code::ctrl_type);
     ASSERT_EQ(last.header.code, code::loop_code);
-    // 未插入 nop (间隔已满足), 引用原样保留
-    EXPECT_EQ(last.v2.loop.start_instr_id, 11u);
-    EXPECT_EQ(last.v2.loop.end_instr_id, 12u);
+    // nop 全部插在读者 clearcke 之前, 引用平移量 = 插入 nop 数
+    EXPECT_EQ(last.v2.loop.start_instr_id, static_cast<uint16_t>(loopOrigStart + expectedNops));
+    EXPECT_EQ(last.v2.loop.end_instr_id, static_cast<uint16_t>(loopOrigEnd + expectedNops));
 }
 
 TEST_F(InstructionSchedulerTest, LoopGroupStartRemapped)
