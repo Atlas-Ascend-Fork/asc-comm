@@ -58,9 +58,13 @@ struct HcommContext {
     struct CachedKernel {
         const uint8_t* ccuobj = nullptr;
         uint64_t ccuobjSize = 0;
+        const void* kernelDataTable = nullptr;
+        uint32_t kernelDataCount = 0;
+        uint32_t descriptorFlags = 0;
         uint32_t kernelIndex = UINT32_MAX;
         uint32_t rank = 0;
         uint32_t rankSize = 0;
+        uint32_t dieId = 0;
         std::vector<uint64_t> channels;
         uint32_t kernelId = UINT32_MAX;
     };
@@ -99,8 +103,11 @@ ccu_status_t validateLaunchArguments(
     return CCU_STATUS_SUCCESS;
 }
 
-ccu_status_t bindLaunchChannels(HcommContext* context, HcomCcuSchd schd)
+ccu_status_t bindLaunchChannels(HcommContext* context, HcomCcuSchd schd, uint32_t* dieId)
 {
+    if (!dieId)
+        return CCU_STATUS_INVALID_ARGUMENT;
+    *dieId = 0;
     if (schd.channelSize != 0 && !schd.channelList)
         return CCU_STATUS_INVALID_ARGUMENT;
     if (schd.channelSize > UINT32_MAX)
@@ -114,13 +121,13 @@ ccu_status_t bindLaunchChannels(HcommContext* context, HcomCcuSchd schd)
             if (channel == 0)
                 return CCU_STATUS_INVALID_ARGUMENT;
     }
-    if (context->channelsBound)
-        return context->boundChannels == channels ? CCU_STATUS_SUCCESS : CCU_STATUS_INVALID_ARGUMENT;
+    if (context->channelsBound && context->boundChannels != channels)
+        return CCU_STATUS_INVALID_ARGUMENT;
     if (channels.empty())
         return CCU_STATUS_SUCCESS;
 
-    const ccu_status_t status =
-        mapCoreError(ccu_aot_bind_channels(context->runtime, channels.data(), static_cast<uint32_t>(channels.size())));
+    const ccu_status_t status = mapCoreError(
+        ccu_aot_bind_channels(context->runtime, channels.data(), static_cast<uint32_t>(channels.size()), dieId));
     if (status == CCU_STATUS_SUCCESS) {
         context->boundChannels = std::move(channels);
         context->channelsBound = true;
@@ -180,13 +187,34 @@ ccu_status_t convertExternalArguments(
 ccu_status_t registerKernel(
     HcommContext* context, const ccu_kernel_descriptor_t* descriptor, uint32_t kernelIndex,
     const std::vector<CcuAotExternalArg>& externalArguments, const std::vector<uint64_t>& taskArguments,
-    const std::vector<ccu_jit_action_t>& jitActions, uint32_t& kernelId)
+    const std::vector<ccu_jit_action_t>& jitActions, uint32_t dieId, uint32_t& kernelId)
 {
-    CcuAotError error = ccu_aot_register_kernel_with_jit(
+    ccu_elf_kernel_entry_t selectedElfKernel{};
+    const ccu_elf_kernel_entry_t* elfKernel = nullptr;
+    constexpr uint32_t elfDieFlags = CCU_KERNEL_DESCRIPTOR_FLAG_JIT_PLAN | CCU_KERNEL_DESCRIPTOR_FLAG_ELF_KERNEL_DATA |
+                                     CCU_KERNEL_DESCRIPTOR_FLAG_DIE_KERNEL_DATA;
+    if (descriptor->descriptor_flags != elfDieFlags)
+        return CCU_STATUS_INVALID_OBJECT;
+    if (dieId > 1)
+        return CCU_STATUS_INVALID_ARGUMENT;
+
+    const auto* entries = static_cast<const ccu_elf_kernel_entry_t*>(descriptor->jit_plans);
+    for (uint32_t index = 0; index < descriptor->jit_plan_count; ++index) {
+        const ccu_elf_kernel_entry_t& candidate = entries[index];
+        if (candidate.kernel_index == kernelIndex && candidate.die_id == dieId) {
+            selectedElfKernel = candidate;
+            elfKernel = &selectedElfKernel;
+            break;
+        }
+    }
+    if (!elfKernel)
+        return CCU_STATUS_INVALID_OBJECT;
+    CcuAotError error = ccu_aot_register_kernel_with_elf(
         context->runtime, descriptor->image->ccuobj, descriptor->image->ccuobj_size, kernelIndex,
         externalArguments.empty() ? nullptr : externalArguments.data(), static_cast<uint32_t>(externalArguments.size()),
         taskArguments.empty() ? nullptr : taskArguments.data(), static_cast<uint32_t>(taskArguments.size()),
-        jitActions.empty() ? nullptr : jitActions.data(), static_cast<uint32_t>(jitActions.size()), &kernelId);
+        jitActions.empty() ? nullptr : jitActions.data(), static_cast<uint32_t>(jitActions.size()), elfKernel, dieId,
+        &kernelId);
     return mapCoreError(error);
 }
 
@@ -276,9 +304,31 @@ public:
         return CCU_STATUS_INVALID_ARGUMENT;
     }
 
+    ccu_status_t selectDie(void* context, HcomCcuSchd schd, uint32_t* dieId) noexcept override
+    {
+        auto* hcommContext = static_cast<HcommContext*>(context);
+        if (!hcommContext || !dieId)
+            return CCU_STATUS_INVALID_ARGUMENT;
+        if (schd.rankSize != 0) {
+            if (schd.rankId >= schd.rankSize)
+                return CCU_STATUS_INVALID_ARGUMENT;
+            hcommContext->rank = schd.rankId;
+            hcommContext->rankSize = schd.rankSize;
+        } else if (schd.rankId != 0) {
+            if (schd.rankId >= hcommContext->rankSize)
+                return CCU_STATUS_INVALID_ARGUMENT;
+            hcommContext->rank = schd.rankId;
+        }
+        const CcuAotError topologyError =
+            ccu_aot_bind_topology(hcommContext->runtime, hcommContext->rank, hcommContext->rankSize);
+        if (topologyError != CCU_AOT_SUCCESS)
+            return mapCoreError(topologyError);
+        return bindLaunchChannels(hcommContext, schd, dieId);
+    }
+
     ccu_status_t launch(
         void* context, const ccu_kernel_descriptor_t* descriptor, uint32_t kernelIndex, void* stream, HcomCcuSchd schd,
-        const uint64_t* arguments, uint32_t argumentCount, const BackendExternalArg* externalArguments,
+        uint32_t dieId, const uint64_t* arguments, uint32_t argumentCount, const BackendExternalArg* externalArguments,
         uint32_t externalArgumentCount, const ccu_jit_action_t* jitActions, uint32_t jitActionCount,
         void** launchHandle) noexcept override
     {
@@ -288,7 +338,6 @@ public:
             externalArgumentCount);
         if (argumentStatus != CCU_STATUS_SUCCESS)
             return argumentStatus;
-
         if (schd.rankSize != 0) {
             if (schd.rankId >= schd.rankSize)
                 return CCU_STATUS_INVALID_ARGUMENT;
@@ -304,9 +353,12 @@ public:
         if (topologyError != CCU_AOT_SUCCESS)
             return mapCoreError(topologyError);
 
-        const ccu_status_t bindStatus = bindLaunchChannels(hcommContext, schd);
+        uint32_t boundDieId = 0;
+        const ccu_status_t bindStatus = bindLaunchChannels(hcommContext, schd, &boundDieId);
         if (bindStatus != CCU_STATUS_SUCCESS)
             return bindStatus;
+        if (boundDieId != dieId)
+            return CCU_STATUS_INVALID_ARGUMENT;
 
         try {
             auto created = std::make_unique<HcommLaunch>();
@@ -332,15 +384,18 @@ public:
             if (cache != hcommContext->kernelCache.end()) {
                 const HcommContext::CachedKernel& entry = cache->second;
                 if (entry.ccuobj != descriptor->image->ccuobj || entry.ccuobjSize != descriptor->image->ccuobj_size ||
-                    entry.kernelIndex != kernelIndex || entry.rank != hcommContext->rank ||
-                    entry.rankSize != hcommContext->rankSize || entry.channels != hcommContext->boundChannels)
+                    entry.kernelDataTable != descriptor->jit_plans ||
+                    entry.kernelDataCount != descriptor->jit_plan_count ||
+                    entry.descriptorFlags != descriptor->descriptor_flags || entry.kernelIndex != kernelIndex ||
+                    entry.rank != hcommContext->rank || entry.rankSize != hcommContext->rankSize ||
+                    entry.dieId != dieId || entry.channels != hcommContext->boundChannels)
                     return CCU_STATUS_INVALID_ARGUMENT;
                 created->kernelId = entry.kernelId;
                 created->cachedKernel = true;
             } else {
                 const ccu_status_t registerStatus = registerKernel(
                     hcommContext, descriptor, kernelIndex, externalAotArguments, taskArguments, selectedJitActions,
-                    created->kernelId);
+                    dieId, created->kernelId);
                 if (registerStatus != CCU_STATUS_SUCCESS)
                     return registerStatus;
                 if (schd.cacheTag != 0) {
@@ -348,9 +403,13 @@ public:
                         HcommContext::CachedKernel entry{};
                         entry.ccuobj = descriptor->image->ccuobj;
                         entry.ccuobjSize = descriptor->image->ccuobj_size;
+                        entry.kernelDataTable = descriptor->jit_plans;
+                        entry.kernelDataCount = descriptor->jit_plan_count;
+                        entry.descriptorFlags = descriptor->descriptor_flags;
                         entry.kernelIndex = kernelIndex;
                         entry.rank = hcommContext->rank;
                         entry.rankSize = hcommContext->rankSize;
+                        entry.dieId = dieId;
                         entry.channels = hcommContext->boundChannels;
                         entry.kernelId = created->kernelId;
                         hcommContext->kernelCache.emplace(schd.cacheTag, std::move(entry));

@@ -62,11 +62,20 @@ public:
         (void)instance;
         return CCU_STATUS_SUCCESS;
     }
+    virtual ccu_status_t selectDie(void* context, HcomCcuSchd schd, uint32_t* dieId) noexcept
+    {
+        (void)context;
+        (void)schd;
+        if (!dieId)
+            return CCU_STATUS_INVALID_ARGUMENT;
+        *dieId = 0;
+        return CCU_STATUS_SUCCESS;
+    }
     virtual ccu_status_t externalEventVa(void* context, uint32_t count, void** eventSet, uint64_t* vas) noexcept = 0;
     virtual ccu_status_t externalXnVa(void* context, uint32_t count, void** xnSet, uint64_t* vas) noexcept = 0;
     virtual ccu_status_t launch(
         void* context, const ccu_kernel_descriptor_t* descriptor, uint32_t kernelIndex, void* stream, HcomCcuSchd schd,
-        const uint64_t* arguments, uint32_t argumentCount, const BackendExternalArg* externalArguments,
+        uint32_t dieId, const uint64_t* arguments, uint32_t argumentCount, const BackendExternalArg* externalArguments,
         uint32_t externalArgumentCount, const ccu_jit_action_t* jitActions, uint32_t jitActionCount,
         void** launch) noexcept = 0;
     virtual BackendSyncResult synchronize(void* launch, uint64_t syncTimeoutMs, uint64_t abortTimeoutMs) noexcept = 0;

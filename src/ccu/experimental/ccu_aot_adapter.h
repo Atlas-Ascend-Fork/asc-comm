@@ -76,7 +76,7 @@ CcuAotError ccu_aot_bind_topology(CcuAotContext* ctx, uint32_t rank, uint32_t wo
 
 /* Borrow channels created by the caller's HComm control-plane flow. The
  * caller retains ownership; finalize must not destroy these handles. */
-CcuAotError ccu_aot_bind_channels(CcuAotContext* ctx, const uint64_t* channels, uint32_t channelCount);
+CcuAotError ccu_aot_bind_channels(CcuAotContext* ctx, const uint64_t* channels, uint32_t channelCount, uint32_t* dieId);
 
 /* Bind the caller-owned HComm instance selected by the public control plane.
  * This is an internal backend handoff; it does not create or destroy the
@@ -93,14 +93,21 @@ CcuAotError ccu_aot_bind_instance(CcuAotContext* ctx, uint32_t rank, uint64_t in
  */
 CcuAotError ccu_aot_register_kernel_with_external(
     CcuAotContext* ctx, const void* ccuobj, size_t size, uint32_t kernelIndex, const CcuAotExternalArg* externalArgs,
-    uint32_t externalArgCount, uint32_t* kernelId);
+    uint32_t externalArgCount, uint32_t dieId, uint32_t* kernelId);
 
 /** Register one kernel and apply launch-specific JIT actions before instruction
  * relocation and loading. Actions and taskArgs are borrowed only for this call. */
 CcuAotError ccu_aot_register_kernel_with_jit(
     CcuAotContext* ctx, const void* ccuobj, size_t size, uint32_t kernelIndex, const CcuAotExternalArg* externalArgs,
     uint32_t externalArgCount, const uint64_t* taskArgs, uint32_t taskArgCount, const ccu_jit_action_t* jitActions,
-    uint32_t jitActionCount, uint32_t* kernelId);
+    uint32_t jitActionCount, uint32_t dieId, uint32_t* kernelId);
+
+/** Register with ELF-resident instruction and metadata sections while keeping
+ * the .ccuobj as the source of resource relocation records. */
+CcuAotError ccu_aot_register_kernel_with_elf(
+    CcuAotContext* ctx, const void* ccuobj, size_t size, uint32_t kernelIndex, const CcuAotExternalArg* externalArgs,
+    uint32_t externalArgCount, const uint64_t* taskArgs, uint32_t taskArgCount, const ccu_jit_action_t* jitActions,
+    uint32_t jitActionCount, const ccu_elf_kernel_entry_t* elfKernel, uint32_t dieId, uint32_t* kernelId);
 
 /** Unregister one terminal kernel and release its instruction/resource lease. */
 CcuAotError ccu_aot_unregister_kernel(CcuAotContext* ctx, uint32_t kernelId);

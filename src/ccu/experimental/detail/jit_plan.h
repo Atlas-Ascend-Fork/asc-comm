@@ -51,22 +51,22 @@ inline uint64_t readJit64(const uint8_t* bytes)
 }
 
 inline bool parseJitPlan(
-    const ccu_jit_plan_entry_t& entry, uint32_t expectedArgumentCount, uint32_t instructionCount,
-    std::vector<ccu_jit_action_t>& actions)
+    uint32_t kernelIndex, const uint8_t* plan, uint32_t planSize, uint32_t expectedArgumentCount,
+    uint32_t instructionCount, std::vector<ccu_jit_action_t>& actions)
 {
     // 将该节视为外部输入：先校验整体格式以及所有指令和参数索引，再返回解析出的动作。
-    if (!entry.plan || entry.plan_size < kJitPlanHeaderSize)
+    if (!plan || planSize < kJitPlanHeaderSize)
         return false;
     for (size_t index = 0; index < sizeof(kJitPlanMagic); ++index) {
-        if (entry.plan[index] != kJitPlanMagic[index])
+        if (plan[index] != kJitPlanMagic[index])
             return false;
     }
 
-    const uint32_t version = readJit32(entry.plan + 8);
-    const uint32_t argumentCount = readJit32(entry.plan + 12);
-    const uint32_t actionCount = readJit32(entry.plan + 16);
-    const uint32_t recordSize = readJit32(entry.plan + 20);
-    const size_t remainingSize = entry.plan_size - kJitPlanHeaderSize;
+    const uint32_t version = readJit32(plan + 8);
+    const uint32_t argumentCount = readJit32(plan + 12);
+    const uint32_t actionCount = readJit32(plan + 16);
+    const uint32_t recordSize = readJit32(plan + 20);
+    const size_t remainingSize = planSize - kJitPlanHeaderSize;
     if (version != kJitPlanVersion || argumentCount != expectedArgumentCount || recordSize != kJitPlanRecordSize ||
         actionCount > remainingSize / kJitPlanRecordSize ||
         static_cast<size_t>(actionCount) * kJitPlanRecordSize != remainingSize)
@@ -77,9 +77,9 @@ inline bool parseJitPlan(
     parsed.reserve(actionCount);
     std::vector<uint8_t> targetSeen(instructionCount, 0);
     for (uint32_t index = 0; index < actionCount; ++index) {
-        const uint8_t* record = entry.plan + kJitPlanHeaderSize + static_cast<size_t>(index) * kJitPlanRecordSize;
+        const uint8_t* record = plan + kJitPlanHeaderSize + static_cast<size_t>(index) * kJitPlanRecordSize;
         ccu_jit_action_t action{};
-        action.kernel_index = entry.kernel_index;
+        action.kernel_index = kernelIndex;
         action.source_instruction = readJit32(record);
         action.constant_instruction = readJit32(record + 4);
         action.target_instruction = readJit32(record + 8);

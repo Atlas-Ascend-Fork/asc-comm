@@ -40,6 +40,7 @@
 #include "detail/reloc_apply.h"
 // The reader owns .ccuobj parsing; the adapter consumes its validated result.
 #include "detail/ccuobj_reader.h"
+#include "detail/ccu_elf_metadata.h"
 #include "detail/ccu_resource_encoding.h"
 #include "detail/jit_patch.h"
 #include "ccu_runtime_external.h"
@@ -309,6 +310,7 @@ struct CcuAotKernelState {
             AotResourceRecord resources;
         };
         std::vector<uint8_t> blob;
+        std::vector<uint8_t> elfInstructionBytes;
         CcuobjParsed parsed;
         std::vector<RankKernelRecord> rankRecords; // [ndev]
         bool active = false;
@@ -393,6 +395,8 @@ enum CcuAotHcommResourceType : uint32_t {
 };
 
 static constexpr uint32_t kCcuAotMaxDieNum = 2;
+static constexpr uint32_t kCcuDie0Id = 0;
+static constexpr uint32_t kCcuDie1Id = 1;
 static constexpr uint32_t kCcuAotChannelResourceCapacity = 16;
 
 static const CcuAotPod* getPod(const CcuAotContext* ctx, uint32_t rank)
@@ -477,9 +481,12 @@ static bool validPod(const CcuAotPod* pod)
 
 static uint32_t choosePodDie(const CcuAotPod* pod, int preferredDie)
 {
-    if (preferredDie >= 0 && static_cast<uint32_t>(preferredDie) < pod->dieNum &&
-        (pod->validDieMask & (1u << preferredDie)) && pod->die[preferredDie].enabled)
-        return static_cast<uint32_t>(preferredDie);
+    if (preferredDie >= 0) {
+        if (static_cast<uint32_t>(preferredDie) < pod->dieNum && (pod->validDieMask & (1u << preferredDie)) &&
+            pod->die[preferredDie].enabled)
+            return static_cast<uint32_t>(preferredDie);
+        return UINT32_MAX;
+    }
 
     for (uint32_t candidate = 0; candidate < pod->dieNum; ++candidate) {
         if ((pod->validDieMask & (1u << candidate)) && pod->die[candidate].enabled)
@@ -572,7 +579,7 @@ static bool fillResBaseFromPod(
 }
 
 static bool materializeAotResourceBase(
-    CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed, CcuAotResourceBase& out);
+    CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed, uint32_t dieId, CcuAotResourceBase& out);
 
 // die index of the first non-empty segment (-1 if none). The kernel/mission
 // runs on the die where hcomm allocated its resources; microcode must be
@@ -1061,27 +1068,56 @@ static int chooseChannelResourceDie(CcuAotContext* ctx, uint32_t rank)
     return -1;
 }
 
-extern "C" CcuAotError ccu_aot_bind_channels(CcuAotContext* ctx, const uint64_t* channels, uint32_t channelCount)
+static CcuAotError queryBoundChannelsDie(CcuAotContext* ctx, uint32_t rank, uint32_t& dieId)
 {
-    if (!ctx || !channels || channelCount == 0 || ctx->ndev != 1 || ctx->rankBinding.worldSize < kMinWorldSize ||
-        channelCount != ctx->rankBinding.worldSize - 1)
+    if (!ctx || rank >= ctx->peerChannels.size())
         return CCU_AOT_E_PARAM;
-    if (ctx->channelsAcquired)
-        return ctx->borrowedChannels ? CCU_AOT_SUCCESS : CCU_AOT_E_REGISTER;
+    bool foundDie = false;
+    for (ChannelHandle channel : ctx->peerChannels[rank]) {
+        uint32_t channelDie = UINT32_MAX;
+        if (!queryChannelDie(ctx, rank, channel, channelDie)) {
+            CCU_AOT_LOGE("rank=%u cannot query bound HComm channel die\n", rank);
+            return CCU_AOT_E_INIT;
+        }
+        if (foundDie && channelDie != dieId) {
+            CCU_AOT_LOGE("rank=%u bound HComm channels use different dies: %u and %u\n", rank, dieId, channelDie);
+            return CCU_AOT_E_PARAM;
+        }
+        dieId = channelDie;
+        foundDie = true;
+    }
+    return foundDie ? CCU_AOT_SUCCESS : CCU_AOT_E_PARAM;
+}
+
+extern "C" CcuAotError ccu_aot_bind_channels(
+    CcuAotContext* ctx, const uint64_t* channels, uint32_t channelCount, uint32_t* dieId)
+{
+    if (!ctx || !channels || !dieId || channelCount == 0 || ctx->ndev != 1 ||
+        ctx->rankBinding.worldSize < kMinWorldSize || channelCount != ctx->rankBinding.worldSize - 1)
+        return CCU_AOT_E_PARAM;
+    if (ctx->channelsAcquired && !ctx->borrowedChannels)
+        return CCU_AOT_E_REGISTER;
     for (uint32_t i = 0; i < channelCount; ++i)
         if (channels[i] == 0)
             return CCU_AOT_E_PARAM;
     if (ctx->peerChannels.size() != 1 || ctx->peerRanks.size() != 1)
         return CCU_AOT_E_PARAM;
-    ctx->peerChannels[0].assign(channels, channels + channelCount);
-    ctx->borrowedChannels = true;
-    ctx->channelsAcquired = true;
-    CCU_AOT_LOGI("rank=%u bound %u caller-owned HComm channels\n", ctx->rankBinding.globalRank, channelCount);
-    return CCU_AOT_SUCCESS;
+    if (!ctx->channelsAcquired) {
+        ctx->peerChannels[0].assign(channels, channels + channelCount);
+        ctx->borrowedChannels = true;
+        ctx->channelsAcquired = true;
+        CCU_AOT_LOGI("rank=%u bound %u caller-owned HComm channels\n", ctx->rankBinding.globalRank, channelCount);
+    } else {
+        const auto& boundChannels = ctx->peerChannels[0];
+        if (boundChannels.size() != channelCount ||
+            !std::equal(channels, channels + channelCount, boundChannels.begin()))
+            return CCU_AOT_E_PARAM;
+    }
+    return queryBoundChannelsDie(ctx, 0, *dieId);
 }
 
 static bool materializeAotResourceBase(
-    CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed, CcuAotResourceBase& out)
+    CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed, uint32_t dieId, CcuAotResourceBase& out)
 {
     if (!ctx || rank >= ctx->ndev)
         return false;
@@ -1089,9 +1125,11 @@ static bool materializeAotResourceBase(
     if (!pod)
         return false;
 
+    if (dieId >= kCcuAotMaxDieNum)
+        return false;
+
     ResBase materialized;
-    const int preferredDie = chooseChannelResourceDie(ctx, rank);
-    if (!fillResBaseFromPod(pod, parsed, materialized, preferredDie))
+    if (!fillResBaseFromPod(pod, parsed, materialized, static_cast<int>(dieId)))
         return false;
 
     uint32_t missionStart = 0;
@@ -1872,13 +1910,46 @@ static bool parseRegisteredKernelBlob(
     return true;
 }
 
-static bool registrationSupportsExternalArgs(uint32_t externalArgCount)
+static bool validateAndAdoptElfKernel(
+    CcuAotKernelState::RegisteredKernel& entry, const ccu_elf_kernel_entry_t& elfKernel,
+    const std::vector<ccu_jit_action_t>& jitActions, uint32_t kernelIndex)
 {
-    if (externalArgCount == 0)
-        return true;
-    CCU_AOT_LOGE("AOT external resource registration is not supported by the "
-                 "POD-only path yet\n");
-    return false;
+    if (elfKernel.kernel_index != kernelIndex || !elfKernel.instructions || !elfKernel.metadata ||
+        elfKernel.die_id > 1 || elfKernel.reserved != 0)
+        return false;
+
+    ccu::experimental::detail::CcuElfMetadata metadata;
+    if (!ccu::experimental::detail::parseCcuElfMetadata(elfKernel.metadata, elfKernel.metadata_size, metadata))
+        return false;
+    if (metadata.kernelType != ccu::experimental::detail::ccuElfMetadataDetail::kCcuKernelType ||
+        metadata.instructionCount == 0 ||
+        static_cast<uint64_t>(metadata.instructionCount) * ccu::ccuobj::detail::kCcuInstrSize !=
+            elfKernel.instruction_size ||
+        metadata.instructionCount != entry.parsed.instrCount || metadata.maxArgs != entry.parsed.taskArgCount ||
+        metadata.missionStart != entry.parsed.missionStartInstrId ||
+        metadata.missionCount != entry.parsed.missionInstrCount)
+        return false;
+
+    for (const ccu_jit_action_t& action : jitActions) {
+        if (action.kernel_index != kernelIndex || action.argument_index >= entry.parsed.taskArgCount)
+            return false;
+    }
+
+    entry.elfInstructionBytes.assign(elfKernel.instructions, elfKernel.instructions + elfKernel.instruction_size);
+    entry.parsed.microcode = entry.elfInstructionBytes.data();
+    return true;
+}
+
+static bool registrationSupportsExternalArgs(const CcuobjParsed& parsed)
+{
+    // 外部参数可能随调用传入，但只有真正引用外部资源的 relocation 才需要
+    // 物理编号。当前 C 接口只传句柄，不能从句柄可靠取得编号；这种对象必须
+    // 在申请指令空间之前拒绝，避免把逻辑槽号当物理编号下发。
+    const bool needsExternal = relocsNeedPool(parsed.relocs, ccu::ccuobj::RelocPool::ExternalXn) ||
+                               relocsNeedPool(parsed.relocs, ccu::ccuobj::RelocPool::ExternalCke);
+    if (needsExternal)
+        CCU_AOT_LOGE("kernel[%u] external resource relocation requires physical IDs\n", parsed.kernelIndex);
+    return !needsExternal;
 }
 
 static bool registrationHasRequiredChannels(CcuAotContext* ctx, const CcuobjParsed& parsed)
@@ -1898,23 +1969,22 @@ static bool registrationHasRequiredChannels(CcuAotContext* ctx, const CcuobjPars
     return true;
 }
 
-static void logRegisteredKernel(
-    const std::vector<CcuobjParsed>& parsedKernels, uint32_t kernelId,
-    const CcuAotKernelState::RegisteredKernel& kernel)
+static void logRegisteredKernel(uint32_t kernelId, const CcuAotKernelState::RegisteredKernel& kernel, bool fromElf)
 {
     CCU_AOT_LOGI(
-        "Parsed %zu kernels; register kernelId=%u kernel[%u]=%s instr=%u, "
+        "Register kernelId=%u source=%s kernel[%u]=%s instr=%u, "
         "channels=%u, taskArgs=%u | manifest var=%u event=%u localAddr=%u "
         "remoteAddr=%u ms=%u\n",
-        parsedKernels.size(), kernelId, kernel.parsed.kernelIndex, kernel.parsed.name.c_str(), kernel.parsed.instrCount,
-        kernel.parsed.channelArgCount, kernel.parsed.taskArgCount, kernel.parsed.varCount, kernel.parsed.eventCount,
-        kernel.parsed.localAddrCount, kernel.parsed.remoteAddrCount, kernel.parsed.msCount);
+        kernelId, fromElf ? "ELF" : ".ccuobj", kernel.parsed.kernelIndex, kernel.parsed.name.c_str(),
+        kernel.parsed.instrCount, kernel.parsed.channelArgCount, kernel.parsed.taskArgCount, kernel.parsed.varCount,
+        kernel.parsed.eventCount, kernel.parsed.localAddrCount, kernel.parsed.remoteAddrCount, kernel.parsed.msCount);
 }
 
 static void registerRankKernel(
     CcuAotContext* ctx, uint32_t rank, uint32_t newKernelId, CcuAotKernelState::RegisteredKernel& kernel,
     CcuAotKernelState::RegisteredKernel::RankKernelRecord& rankRecord, CcuAotError& status,
-    const ccu_jit_action_t* jitActions, uint32_t jitActionCount, const uint64_t* taskArgs, uint32_t taskArgCount)
+    const ccu_jit_action_t* jitActions, uint32_t jitActionCount, const uint64_t* taskArgs, uint32_t taskArgCount,
+    uint32_t dieId)
 {
     aclrtSetDevice(ctx->devices[rank]);
     rankRecord.handle = static_cast<CcuKernelHandle>(newKernelId + 1);
@@ -1930,7 +2000,7 @@ static void registerRankKernel(
     }
 
     CcuAotResourceBase materializedBase{};
-    if (!materializeAotResourceBase(ctx, rank, kernel.parsed, materializedBase)) {
+    if (!materializeAotResourceBase(ctx, rank, kernel.parsed, dieId, materializedBase)) {
         CCU_AOT_LOGE(
             "rank=%u kernel[%u] AOT registration "
             "stage=resource-materialization failed\n",
@@ -1967,7 +2037,8 @@ static CcuAotError rollbackRegisteredKernel(CcuAotContext* ctx, uint32_t kernelI
 
 static CcuAotError registerRanksInParallel(
     CcuAotContext* ctx, uint32_t newKernelId, CcuAotKernelState::RegisteredKernel& kernel,
-    const ccu_jit_action_t* jitActions, uint32_t jitActionCount, const uint64_t* taskArgs, uint32_t taskArgCount)
+    const ccu_jit_action_t* jitActions, uint32_t jitActionCount, const uint64_t* taskArgs, uint32_t taskArgCount,
+    uint32_t dieId)
 {
     std::vector<CcuAotError> statuses(ctx->ndev, CCU_AOT_SUCCESS);
     std::vector<std::thread> threads;
@@ -1976,7 +2047,7 @@ static CcuAotError registerRanksInParallel(
         threads.emplace_back([&, rank]() {
             registerRankKernel(
                 ctx, rank, newKernelId, kernel, kernel.rankRecords[rank], statuses[rank], jitActions, jitActionCount,
-                taskArgs, taskArgCount);
+                taskArgs, taskArgCount, dieId);
         });
     }
     for (auto& thread : threads)
@@ -2002,16 +2073,18 @@ static CcuAotError rollbackRegisteredKernel(CcuAotContext* ctx, uint32_t kernelI
     return releaseRc;
 }
 
-CcuAotError ccu_aot_register_kernel_with_jit(
+CcuAotError ccu_aot_register_kernel_with_elf(
     CcuAotContext* ctx, const void* ccuobj, size_t size, uint32_t kernelIndex, const CcuAotExternalArg* externalArgs,
     uint32_t externalArgCount, const uint64_t* taskArgs, uint32_t taskArgCount, const ccu_jit_action_t* jitActions,
-    uint32_t jitActionCount, uint32_t* kernelId)
+    uint32_t jitActionCount, const ccu_elf_kernel_entry_t* elfKernel, uint32_t dieId, uint32_t* kernelId)
 {
     if (!ctx || !ccuobj || size == 0)
         return CCU_AOT_E_PARAM;
     if (externalArgCount != 0 && !externalArgs)
         return CCU_AOT_E_PARAM;
     if (jitActionCount != 0 && (!jitActions || !taskArgs))
+        return CCU_AOT_E_PARAM;
+    if (dieId >= kCcuAotMaxDieNum)
         return CCU_AOT_E_PARAM;
     if (!validExternalRegistrationArgs(externalArgs, externalArgCount))
         return CCU_AOT_E_PARAM;
@@ -2021,15 +2094,26 @@ CcuAotError ccu_aot_register_kernel_with_jit(
     CcuAotKernelState::RegisteredKernel entry;
     entry.rankRecords.resize(ctx->ndev);
     std::vector<CcuobjParsed> parsedKernels;
-    if (!parseRegisteredKernelBlob(ccuobj, size, kernelIndex, entry, parsedKernels))
-        return kernelIndex >= parsedKernels.size() ? CCU_AOT_E_PARAM : CCU_AOT_E_REGISTER;
-    if (jitActionCount != 0 && taskArgCount != entry.parsed.taskArgCount)
-        return CCU_AOT_E_PARAM;
     for (uint32_t index = 0; index < jitActionCount; ++index) {
         if (jitActions[index].kernel_index != kernelIndex)
             return CCU_AOT_E_PARAM;
     }
-    if (!registrationSupportsExternalArgs(externalArgCount))
+    if (elfKernel) {
+        if (!parseRegisteredKernelBlob(ccuobj, size, kernelIndex, entry, parsedKernels))
+            return kernelIndex >= parsedKernels.size() ? CCU_AOT_E_PARAM : CCU_AOT_E_REGISTER;
+        std::vector<ccu_jit_action_t> kernelActions;
+        if (jitActionCount != 0)
+            kernelActions.assign(jitActions, jitActions + jitActionCount);
+        if (!validateAndAdoptElfKernel(entry, *elfKernel, kernelActions, kernelIndex) ||
+            taskArgCount != entry.parsed.taskArgCount)
+            return CCU_AOT_E_PARAM;
+    } else {
+        if (!parseRegisteredKernelBlob(ccuobj, size, kernelIndex, entry, parsedKernels))
+            return kernelIndex >= parsedKernels.size() ? CCU_AOT_E_PARAM : CCU_AOT_E_REGISTER;
+        if (jitActionCount != 0 && taskArgCount != entry.parsed.taskArgCount)
+            return CCU_AOT_E_PARAM;
+    }
+    if (!registrationSupportsExternalArgs(entry.parsed))
         return CCU_AOT_E_REGISTER;
     if (!registrationHasRequiredChannels(ctx, entry.parsed))
         return CCU_AOT_E_REGISTER;
@@ -2037,10 +2121,10 @@ CcuAotError ccu_aot_register_kernel_with_jit(
     const uint32_t newKernelId = static_cast<uint32_t>(ctx->kernelState->registeredKernels.size());
     ctx->kernelState->registeredKernels.push_back(std::move(entry));
     auto& kernel = ctx->kernelState->registeredKernels.back();
-    logRegisteredKernel(parsedKernels, newKernelId, kernel);
+    logRegisteredKernel(newKernelId, kernel, elfKernel != nullptr);
 
     const CcuAotError status =
-        registerRanksInParallel(ctx, newKernelId, kernel, jitActions, jitActionCount, taskArgs, taskArgCount);
+        registerRanksInParallel(ctx, newKernelId, kernel, jitActions, jitActionCount, taskArgs, taskArgCount, dieId);
     if (status != CCU_AOT_SUCCESS)
         return status;
 
@@ -2054,12 +2138,22 @@ CcuAotError ccu_aot_register_kernel_with_jit(
     return CCU_AOT_SUCCESS;
 }
 
+CcuAotError ccu_aot_register_kernel_with_jit(
+    CcuAotContext* ctx, const void* ccuobj, size_t size, uint32_t kernelIndex, const CcuAotExternalArg* externalArgs,
+    uint32_t externalArgCount, const uint64_t* taskArgs, uint32_t taskArgCount, const ccu_jit_action_t* jitActions,
+    uint32_t jitActionCount, uint32_t dieId, uint32_t* kernelId)
+{
+    return ccu_aot_register_kernel_with_elf(
+        ctx, ccuobj, size, kernelIndex, externalArgs, externalArgCount, taskArgs, taskArgCount, jitActions,
+        jitActionCount, nullptr, dieId, kernelId);
+}
+
 CcuAotError ccu_aot_register_kernel_with_external(
     CcuAotContext* ctx, const void* ccuobj, size_t size, uint32_t kernelIndex, const CcuAotExternalArg* externalArgs,
-    uint32_t externalArgCount, uint32_t* kernelId)
+    uint32_t externalArgCount, uint32_t dieId, uint32_t* kernelId)
 {
     return ccu_aot_register_kernel_with_jit(
-        ctx, ccuobj, size, kernelIndex, externalArgs, externalArgCount, nullptr, 0, nullptr, 0, kernelId);
+        ctx, ccuobj, size, kernelIndex, externalArgs, externalArgCount, nullptr, 0, nullptr, 0, dieId, kernelId);
 }
 
 CcuAotError ccu_aot_unregister_kernel(CcuAotContext* ctx, uint32_t kernelId)
