@@ -16,7 +16,9 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -110,7 +112,7 @@ drvError_t halSqCqQuery(uint32_t, struct halSqCqQueryInfo* info)
         return DRV_ERROR_NONE;
     }
     if (g_injectedHeads.empty()) {
-        info->value[0] = 0;
+        info->value[0] = g_useSharedHead ? g_injectedSharedHead.load(std::memory_order_acquire) : 0U;
         return DRV_ERROR_NONE;
     }
     if (g_useSharedHead) {
@@ -691,8 +693,12 @@ protected:
         return *ledger;
     }
 
-    // PR 684 暂时关闭 Jetty 反压：ensure 必须固定返回 LEGACY，且不能注册回调或创建账本。
-    static bool BackpressureEnabled() { return false; }
+    // takeover 默认启用；ASCCOMM_RTSQ_TAKEOVER_DISABLE=1 时回退 LEGACY（与实现读取同一开关）。
+    static bool BackpressureEnabled()
+    {
+        const char* env = getenv("ASCCOMM_RTSQ_TAKEOVER_DISABLE");
+        return env == nullptr || env[0] != '1';
+    }
 
     static constexpr uint32_t kSqDepth = 4;
     static constexpr uint32_t kSliceSize = 64;
@@ -707,14 +713,351 @@ protected:
 
 } // namespace
 
+// RAII：作用域内设置回退开关，退出时恢复原值（可能原本未设置）。
+class TakeoverDisableGuard {
+public:
+    explicit TakeoverDisableGuard(const char* value)
+    {
+        const char* previous = getenv("ASCCOMM_RTSQ_TAKEOVER_DISABLE");
+        hadPrevious_ = previous != nullptr;
+        if (hadPrevious_) {
+            previous_ = previous;
+        }
+        setenv("ASCCOMM_RTSQ_TAKEOVER_DISABLE", value, 1);
+    }
+
+    ~TakeoverDisableGuard()
+    {
+        if (hadPrevious_) {
+            setenv("ASCCOMM_RTSQ_TAKEOVER_DISABLE", previous_.c_str(), 1);
+        } else {
+            unsetenv("ASCCOMM_RTSQ_TAKEOVER_DISABLE");
+        }
+    }
+
+    TakeoverDisableGuard(const TakeoverDisableGuard&) = delete;
+    TakeoverDisableGuard& operator=(const TakeoverDisableGuard&) = delete;
+
+private:
+    bool hadPrevious_{false};
+    std::string previous_;
+};
+
+// RAII：保存并在作用域结束时恢复 sq_full_timeout，避免用例异常退出时把超时值泄漏给后续用例。
+class SqFullTimeoutGuard {
+public:
+    explicit SqFullTimeoutGuard(uint32_t value) : previous_(asccomm_get_sq_full_timeout())
+    {
+        asccomm_set_sq_full_timeout(value);
+    }
+
+    ~SqFullTimeoutGuard() { asccomm_set_sq_full_timeout(previous_); }
+
+    SqFullTimeoutGuard(const SqFullTimeoutGuard&) = delete;
+    SqFullTimeoutGuard& operator=(const SqFullTimeoutGuard&) = delete;
+
+private:
+    uint32_t previous_;
+};
+
+// 开关关闭时：ensure 固定返回 LEGACY，且不注册回调、不建账本。
 TEST_F(AsccommTakeoverTest, DisabledReturnsLegacyWithoutRegistration)
 {
-    if (BackpressureEnabled()) {
-        GTEST_SKIP() << "Jetty backpressure is enabled";
-    }
+    TakeoverDisableGuard disable("1");
+    ASSERT_FALSE(BackpressureEnabled());
     EXPECT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::LEGACY);
     EXPECT_EQ(g_stubRegisterCalls, 0U);
     EXPECT_EQ(ledger_for_test(thread_), nullptr);
+
+    // 关闭态下提交侧不记账、不接管，由旧路径流控。
+    auto& jfs = sq_.contextInfo.ubJfs;
+    EXPECT_EQ(asccomm_rtsq_takeover_submitted(thread_, channel_, jfs, 1), ASCCOMM_SUCCESS);
+    EXPECT_EQ(asccomm_rtsq_takeover_wait_space(thread_, channel_, 1), ASCCOMM_E_UNAVAIL);
+}
+
+// 开关打开（默认）时 takeover 正常启用，不受关闭态残留影响。
+TEST_F(AsccommTakeoverTest, EnabledByDefaultRegistersNormally)
+{
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "takeover disabled by ASCCOMM_RTSQ_TAKEOVER_DISABLE";
+    }
+    ASSERT_TRUE(BackpressureEnabled());
+    EXPECT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    EXPECT_EQ(g_stubRegisterCalls, 1U);
+    EXPECT_NE(ledger_for_test(thread_), nullptr);
+}
+
+// ===== T1. 同一 ThreadEntity/RTSQ 上依次 preflight 5 个 UB Channel：只注册一次、账本复用、jetty 增量追加 =====
+TEST_F(AsccommTakeoverTest, EnsureRegistersOnceAcrossFiveChannelsOnSameThread)
+{
+    constexpr uint32_t channelNum = 5;
+    std::array<SqContext, channelNum> sqs{};
+    std::array<ChannelEntity, channelNum> channels{};
+    for (uint32_t index = 0; index < channelNum; ++index) {
+        sqs[index].type = HCOMM_SQ_CONTEXT_TYPE_UB_JFS;
+        auto& jfs = sqs[index].contextInfo.ubJfs;
+        jfs.jfsID = static_cast<uint32_t>(0x600U + index);
+        jfs.sqDepth = kSqDepth;
+        jfs.sqVa = reinterpret_cast<uint64_t>(sqMemory_.data());
+        jfs.sqHead = 0;
+        jfs.sqTail = 0;
+        channels[index].protocol = COMM_PROTOCOL_UBC_CTP;
+        channels[index].sqNum = 1;
+        channels[index].sqContextAddr = &sqs[index];
+    }
+
+    for (uint32_t index = 0; index < channelNum; ++index) {
+        ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channels[index]), Asc::RtsqTakeoverMode::ACTIVE) << index;
+    }
+
+    EXPECT_EQ(g_stubRegisterCalls, 1U);
+    auto* ledger = ledger_for_test(thread_);
+    ASSERT_NE(ledger, nullptr);
+    EXPECT_EQ(ledger->jettyLedgers.size(), channelNum);
+    EXPECT_EQ(g_stubRegisterHandles.size(), 1U);
+    // 每次复用都返回同一本账本。
+    for (uint32_t index = 0; index < channelNum; ++index) {
+        ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channels[index]), Asc::RtsqTakeoverMode::ACTIVE);
+        EXPECT_EQ(ledger_for_test(thread_), ledger);
+    }
+    EXPECT_EQ(g_stubRegisterCalls, 1U);
+    EXPECT_EQ(ledger->jettyLedgers.size(), channelNum);
+}
+
+// ===== T2. Channel A 留下在途门铃后切到 Channel B：不得因“RTSQ not settled”拒绝，A 的记录保留 =====
+TEST_F(AsccommTakeoverTest, ChannelSwitchKeepsInflightDoorbellAndAllowsSubmit)
+{
+    // 两个独立 Channel，各自一个 UB JFS。
+    std::array<SqContext, 2> sqs{};
+    std::array<ChannelEntity, 2> channels{};
+    for (uint32_t index = 0; index < 2; ++index) {
+        sqs[index].type = HCOMM_SQ_CONTEXT_TYPE_UB_JFS;
+        auto& jfs = sqs[index].contextInfo.ubJfs;
+        jfs.jfsID = static_cast<uint32_t>(0x700U + index);
+        jfs.sqDepth = kSqDepth;
+        jfs.sqVa = reinterpret_cast<uint64_t>(sqMemory_.data());
+        channels[index].protocol = COMM_PROTOCOL_UBC_CTP;
+        channels[index].sqNum = 1;
+        channels[index].sqContextAddr = &sqs[index];
+    }
+    auto& jfsA = sqs[0].contextInfo.ubJfs;
+    auto& jfsB = sqs[1].contextInfo.ubJfs;
+
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channels[0]), Asc::RtsqTakeoverMode::ACTIVE);
+    auto* ledger = ledger_for_test(thread_);
+    ASSERT_NE(ledger, nullptr);
+    (void)PrepareDomain();
+
+    // Channel A 提交一条门铃并留在在途：记录环预测槽位 0，硬件区间 [0, 1) 内是对应 doorbell SQE。
+    ASSERT_EQ(asccomm_rtsq_takeover_submitted(thread_, channels[0], jfsA, 3), ASCCOMM_SUCCESS);
+    BuildUbDoorbellSqe(sqeMemory_.data(), 0x700U, 3, 0, 0); // slot 0
+    rtsq_.contextInfo.rtsqContext.sqHead = 0;
+    rtsq_.contextInfo.rtsqContext.sqTail = 1;
+    g_injectedHeads = {0};
+    g_injectedTails = {1};
+
+    // 切到 Channel B：门禁应把 slot 0 识别为已登记的自有在途，直接 ACTIVE。
+    EXPECT_EQ(asccomm_rtsq_takeover_ensure(thread_, channels[1]), Asc::RtsqTakeoverMode::ACTIVE);
+    EXPECT_EQ(g_stubRegisterCalls, 1U);
+    EXPECT_EQ(ledger_for_test(thread_), ledger);
+    // A 的门铃记录与账本游标全部保留。
+    EXPECT_EQ(ledger->dbSendTail.load(), 1U);
+    EXPECT_EQ(ledger->dbSendSlots[0].jfs, &jfsA);
+    EXPECT_EQ(ledger->dbSendSlots[0].wrapSlotIdx, 0U);
+
+    // B 的提交仍可成功记账（槽位 1），且 A 的记录未被覆盖。
+    ASSERT_EQ(asccomm_rtsq_takeover_submitted(thread_, channels[1], jfsB, 5), ASCCOMM_SUCCESS);
+    EXPECT_EQ(ledger->dbSendSlots[1].jfs, &jfsB);
+    EXPECT_EQ(ledger->dbSendSlots[0].jfs, &jfsA);
+}
+
+// ===== T3. Channel A 的乱序完成在切到 B 后到达：outOfOrderCis 不丢失，缺口补齐后 CI 正确前向 =====
+TEST_F(AsccommTakeoverTest, ChannelSwitchKeepsOutOfOrderCiAndAppliesAfterGapFill)
+{
+    std::array<SqContext, 2> sqs{};
+    std::array<ChannelEntity, 2> channels{};
+    for (uint32_t index = 0; index < 2; ++index) {
+        sqs[index].type = HCOMM_SQ_CONTEXT_TYPE_UB_JFS;
+        auto& jfs = sqs[index].contextInfo.ubJfs;
+        jfs.jfsID = static_cast<uint32_t>(0x710U + index);
+        jfs.sqDepth = kSqDepth;
+        jfs.sqVa = reinterpret_cast<uint64_t>(sqMemory_.data());
+        channels[index].protocol = COMM_PROTOCOL_UBC_CTP;
+        channels[index].sqNum = 1;
+        channels[index].sqContextAddr = &sqs[index];
+    }
+    auto& jfsA = sqs[0].contextInfo.ubJfs;
+
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channels[0]), Asc::RtsqTakeoverMode::ACTIVE);
+    auto* ledger = ledger_for_test(thread_);
+    ASSERT_NE(ledger, nullptr);
+    auto* jettyA = find_jetty_ledger(*ledger, &jfsA);
+    ASSERT_NE(jettyA, nullptr);
+    // 本用例的乱序完成覆盖到 seq1(pi=7)，jetty PI 需已推进到 7。
+    jfsA.sqHead = 7;
+
+    // Channel A 的乱序完成先到：seq1 入 outOfOrderCis，CI 不动。
+    AscDbSendSlot seq1{};
+    seq1.seqIdx = 1;
+    seq1.piValue = 7;
+    seq1.jfs = &jfsA;
+    apply_completed_ci(*ledger, seq1);
+    ASSERT_EQ(jettyA->outOfOrderCis.size(), 1U);
+    EXPECT_EQ(jfsA.sqTail, 0U);
+
+    // 切到 Channel B 再切回 A：per-jetty 状态必须保留。
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channels[1]), Asc::RtsqTakeoverMode::ACTIVE);
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channels[0]), Asc::RtsqTakeoverMode::ACTIVE);
+    auto* jettyAAfter = find_jetty_ledger(*ledger, &jfsA);
+    ASSERT_NE(jettyAAfter, nullptr);
+    EXPECT_EQ(jettyAAfter, jettyA);
+    EXPECT_EQ(jettyAAfter->outOfOrderCis.size(), 1U);
+    EXPECT_EQ(jettyAAfter->dbDoneSeq, 0U);
+
+    // 缺口 seq0 补齐：3 后紧跟 7，CI 前向到 7。
+    AscDbSendSlot seq0{};
+    seq0.seqIdx = 0;
+    seq0.piValue = 3;
+    seq0.jfs = &jfsA;
+    apply_completed_ci(*ledger, seq0);
+    EXPECT_EQ(jfsA.sqTail, 7U);
+    EXPECT_EQ(jettyAAfter->outOfOrderCis.size(), 0U);
+    EXPECT_EQ(jettyAAfter->dbDoneSeq, 2U);
+}
+
+// ===== T4. 未登记 doorbell 长期不前进：有界等待后 NOT_RESOLVED 并置毒，不无限阻塞 =====
+TEST_F(AsccommTakeoverTest, UnregisteredDoorbellTimesOutAndPoisons)
+{
+    // 硬件区间 [0, 1) 内是一个未登记的 UBDMA doorbell SQE，且 head 永不前进。
+    memset(sqeMemory_.data(), 0, sqeMemory_.size());
+    BuildUbDoorbellSqe(sqeMemory_.data(), 0x1234, 3, 0, 0);
+    rtsq_.contextInfo.rtsqContext.sqHead = 0;
+    rtsq_.contextInfo.rtsqContext.sqTail = 1;
+    g_injectedHeads = {0};
+    g_injectedTails = {1};
+    // 作用域结束自动恢复原超时，避免 1s 泄漏到后续用例。
+    SqFullTimeoutGuard timeoutGuard(1);
+
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::NOT_RESOLVED);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    // 有界等待：不早于 1s 的等待下限语义，也不应长时间阻塞。
+    EXPECT_GE(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count(), 1000);
+    EXPECT_LT(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count(), 5000);
+
+    // 置毒后拒绝后续提交，且不留下账本。
+    EXPECT_EQ(g_stubRegisterCalls, 0U);
+    EXPECT_EQ(ledger_for_test(thread_), nullptr);
+    EXPECT_EQ(asccomm_rtsq_takeover_wait_space(thread_, channel_, 1), ASCCOMM_E_UNAVAIL);
+    // 重复 ensure 不应重新注册。
+    EXPECT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::NOT_RESOLVED);
+    EXPECT_EQ(g_stubRegisterCalls, 0U);
+}
+
+// ===== T4b. per-jetty 表达到上限（64）后：增量登记失败，ensure 返回 NOT_RESOLVED =====
+// ===== T4d. timeout==0 表示无限等待：门铃在 1s 之后才被消费，仍必须等到并成功注册 =====
+TEST_F(AsccommTakeoverTest, ZeroTimeoutWaitsForeverForSettle)
+{
+    memset(sqeMemory_.data(), 0, sqeMemory_.size());
+    BuildUbDoorbellSqe(sqeMemory_.data(), 0x1234, 3, 0, 0);
+    rtsq_.contextInfo.rtsqContext.sqHead = 0;
+    rtsq_.contextInfo.rtsqContext.sqTail = 1;
+    // head 走共享原子量，便于后台线程推进；tail 恒为 1。
+    g_injectedHeads.clear();
+    g_injectedTails = {1};
+    g_injectedSharedHead.store(0, std::memory_order_release);
+    g_useSharedHead = true;
+    SqFullTimeoutGuard timeoutGuard(0); // 0 = 无限等待，作用域结束自动恢复
+
+    // 1.5s 后硬件 head 前进到 tail，在途区间清空；若误把 0 当作 0ms 则会提前 NOT_RESOLVED。
+    // g_injectedSharedHead 是 thread_local，必须把主线程实例的地址带进后台线程。
+    std::thread settler(
+        [](std::atomic<uint32_t>* sharedHead) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+            sharedHead->store(1, std::memory_order_release);
+        },
+        &g_injectedSharedHead);
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    settler.join();
+    EXPECT_GE(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count(), 1000);
+    EXPECT_EQ(g_stubRegisterCalls, 1U);
+    g_useSharedHead = false;
+}
+
+TEST_F(AsccommTakeoverTest, JettyLedgerCapRejectsFurtherChannels)
+{
+    // 先用满 64 个 jetty 表项（1 个来自首次 ensure，63 个来自后续 Channel 切换）。
+    std::array<SqContext, Asc::RTSQ_TAKEOVER_MAX_JETTIES> sqs{};
+    std::array<ChannelEntity, Asc::RTSQ_TAKEOVER_MAX_JETTIES> channels{};
+    for (uint32_t index = 0; index < Asc::RTSQ_TAKEOVER_MAX_JETTIES; ++index) {
+        sqs[index].type = HCOMM_SQ_CONTEXT_TYPE_UB_JFS;
+        auto& jfs = sqs[index].contextInfo.ubJfs;
+        jfs.jfsID = static_cast<uint32_t>(0x800U + index);
+        jfs.sqDepth = kSqDepth;
+        jfs.sqVa = reinterpret_cast<uint64_t>(sqMemory_.data());
+        channels[index].protocol = COMM_PROTOCOL_UBC_CTP;
+        channels[index].sqNum = 1;
+        channels[index].sqContextAddr = &sqs[index];
+    }
+
+    for (uint32_t index = 0; index < Asc::RTSQ_TAKEOVER_MAX_JETTIES; ++index) {
+        ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channels[index]), Asc::RtsqTakeoverMode::ACTIVE) << index;
+    }
+    auto* ledger = ledger_for_test(thread_);
+    ASSERT_NE(ledger, nullptr);
+    EXPECT_EQ(ledger->jettyLedgers.size(), Asc::RTSQ_TAKEOVER_MAX_JETTIES);
+
+    // 第 65 个 Channel 无法登记，必须显式失败而不是静默丢表项。
+    SqContext overflowSq{};
+    ChannelEntity overflowChannel{};
+    overflowSq.type = HCOMM_SQ_CONTEXT_TYPE_UB_JFS;
+    overflowSq.contextInfo.ubJfs.jfsID = 0x900U;
+    overflowSq.contextInfo.ubJfs.sqDepth = kSqDepth;
+    overflowChannel.protocol = COMM_PROTOCOL_UBC_CTP;
+    overflowChannel.sqNum = 1;
+    overflowChannel.sqContextAddr = &overflowSq;
+    EXPECT_EQ(asccomm_rtsq_takeover_ensure(thread_, overflowChannel), Asc::RtsqTakeoverMode::NOT_RESOLVED);
+    // 表项数不增长，已登记的 jetty 不受影响。
+    EXPECT_EQ(ledger->jettyLedgers.size(), Asc::RTSQ_TAKEOVER_MAX_JETTIES);
+    EXPECT_EQ(find_jetty_ledger(*ledger, &sqs[0].contextInfo.ubJfs) != nullptr, true);
+    EXPECT_EQ(find_jetty_ledger(*ledger, &overflowSq.contextInfo.ubJfs), nullptr);
+}
+
+// ===== T4c. 共享同一硬件 SQ 的兄弟账本：其已登记门铃不得被误判为未知在途 =====
+TEST_F(AsccommTakeoverTest, SiblingLedgerDoorbellOnSharedSqIsOwned)
+{
+    // 两个 ThreadEntity 指向同一条硬件 SQ（sqBaseAddr 相同），但 sqId 不同，各自持独立账本。
+    TakeoverPeer sibling(g_injectedBase, 67, 0x4444);
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(sibling.thread, sibling.channel), Asc::RtsqTakeoverMode::ACTIVE);
+    auto* ledger1 = ledger_for_test(thread_);
+    auto* ledger2 = ledger_for_test(sibling.thread);
+    ASSERT_NE(ledger1, nullptr);
+    ASSERT_NE(ledger2, nullptr);
+    ASSERT_NE(ledger1, ledger2);
+    (void)PrepareDomain();
+    ledger2->headDomainReady.store(true, std::memory_order_release);
+    ledger2->firstHcommHead = 0;
+
+    // 兄弟账本（ledger2）登记一条门铃，落在共享 SQ 的槽 0；主账本（ledger1）槽位表为空。
+    auto& jfs2 = sibling.sq.contextInfo.ubJfs;
+    ASSERT_EQ(asccomm_rtsq_takeover_submitted(sibling.thread, sibling.channel, jfs2, 3), ASCCOMM_SUCCESS);
+    ASSERT_EQ(ledger2->dbSendTail.load(), 1U);
+    EXPECT_EQ(ledger2->dbSendSlots[0].wrapSlotIdx, 0U);
+    BuildUbDoorbellSqe(sqeMemory_.data(), 0x4444, 3, 0, 0); // 硬件槽 0 上是该门铃
+
+    // 直接验证分类逻辑：共享 SQ 上的该门铃应归属 ledger2，而不是 unknown。
+    std::vector<Asc::RtsqTakeoverLedger*> ledgers{ledger1, ledger2};
+    const InflightDoorbellClass cls = classify_inflight_doorbells(ledgers, g_injectedBase, kTakeoverSqDepth, 0, 1);
+    EXPECT_EQ(cls.owned, 1U);
+    EXPECT_EQ(cls.unknown, 0U);
+
+    // 仅用主账本分类时才算 unknown，证明归属判定确实依赖兄弟账本。
+    const InflightDoorbellClass alone = classify_inflight_doorbells({ledger1}, g_injectedBase, kTakeoverSqDepth, 0, 1);
+    EXPECT_EQ(alone.owned, 0U);
+    EXPECT_EQ(alone.unknown, 1U);
 }
 
 // ===== 1. 首回调只建域：记录 firstHcommHead，不消费、不写 CI；下一轮回调才推进 =====
