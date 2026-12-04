@@ -592,6 +592,9 @@ extern "C" ccu_result asccomm_ccu_host_kernel_launch(
 extern "C" ccu_result HcommCcuHostKernelLaunch(
     const void* kernel_func, const char* kernel_name, const HcommLaunchKernelCfg* cfg, void* args)
 {
+    // 兼容入口转发到已标记 deprecated 的 asccomm_ccu_host_kernel_launch，按预期触发 -Wdeprecated-declarations，此处屏蔽。
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
     if (cfg == nullptr) {
         return asccomm_ccu_host_kernel_launch(kernel_func, kernel_name, nullptr, args);
     }
@@ -605,6 +608,7 @@ extern "C" ccu_result HcommCcuHostKernelLaunch(
     asccomm_cfg.stream = cfg->stream;
     asccomm_cfg.attrs = cfg->attrs;
     return asccomm_ccu_host_kernel_launch(kernel_func, kernel_name, &asccomm_cfg, args);
+#pragma GCC diagnostic pop
 }
 
 extern "C" uint64_t HcommCcuGetLaunchHashTag(const char* tag) { return asccomm_ccu_get_launch_hash_tag(tag); }

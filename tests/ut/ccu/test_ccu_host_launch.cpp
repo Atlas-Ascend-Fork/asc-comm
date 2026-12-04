@@ -16,6 +16,9 @@
 #include "hcomm/hcomm_res_defs.h" // ThreadHandle/CommEngine/HcommResult（hcomm 旧接口桩签名）
 #include "stub/ccu_launch_stub.h"
 
+// 本测试覆盖已标记 deprecated 的预留/兼容入口，按预期触发 -Wdeprecated-declarations，此处屏蔽。
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
 namespace {
 constexpr const char* DUMMY_KERNEL_NAME = "DummyKernel";
 uint32_t g_dummyKernelCallCount = 0;
