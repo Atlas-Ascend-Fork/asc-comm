@@ -54,7 +54,7 @@ inline ccu_result CcuFuncCallInLoopInvalidDemoKernel(ccu_kernel_arg arg)
 
     ccu_result bodyRet = ccu_result::CCU_SUCCESS;
     ccu::func body([&]() { bodyRet = ccu::call_func<CcuFuncCallBasicFunc>(x); });
-    ccu::loop_config dummyCfg{};
+    ccu_loop_config dummyCfg{};
     ccu::loop loop(dummyCfg, body);
     return bodyRet;
 }

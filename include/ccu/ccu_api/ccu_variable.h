@@ -20,6 +20,7 @@
 #include <type_traits>
 
 #include "ccu/ccu_api/ccu_types.h"
+#include "ccu/ccu_api/ccu_types_detail.h"
 #include "ccu/ccu_api/ccu_utils.h"
 
 namespace asc {
@@ -212,24 +213,6 @@ private:
 } // namespace ccu
 } // namespace asc
 
-template <>
-inline void asc::ccu::detail::ccu_arithmetic_operator<asc::ccu::variable, asc::ccu::variable>::check() const
-{}
-
-template <>
-inline void asc::ccu::detail::ccu_arithmetic_operator<asc::ccu::variable, uint16_t>::check() const
-{}
-
-template <>
-inline void asc::ccu::detail::ccu_logic_operator<asc::ccu::variable, asc::ccu::variable>::check() const
-{}
-
-template <>
-inline void asc::ccu::detail::ccu_logic_unary_operator<asc::ccu::variable>::check() const
-{}
-
-template <>
-inline void asc::ccu::detail::ccu_shift_operator<asc::ccu::variable, asc::ccu::variable>::check() const
-{}
+#include "ccu/ccu_api/ccu_variable_detail.h"
 
 #endif // CCU_VARIABLE_H

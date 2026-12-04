@@ -24,59 +24,12 @@
 #include <utility>
 #include <vector>
 
+#include "ccu/ccu_api/ccu_func_detail.h"
 #include "ccu/ccu_api/ccu_types.h"
 #include "ccu/ccu_api/ccu_variable.h"
 
 namespace asc {
 namespace ccu {
-
-namespace internal {
-
-template <typename t>
-struct functor_traits : functor_traits<decltype(&t::operator())> {};
-
-template <typename C, typename R, typename... A>
-struct functor_traits<R (C::*)(A...) const> {
-    static constexpr std::size_t arity = sizeof...(A);
-    using return_t = R;
-    template <std::size_t I>
-    struct Arg {
-        using type = typename std::tuple_element<I, std::tuple<A...>>::type;
-    };
-};
-
-template <typename C, typename R, typename... A>
-struct functor_traits<R (C::*)(A...)> {
-    static constexpr std::size_t arity = sizeof...(A);
-    using return_t = R;
-};
-
-// ---- 把 lambda 包装成 std::function<void(variable*)>，按 N 展开 ----
-template <typename Lambda, std::size_t... Is>
-inline std::function<void(variable*)> make_body_impl(Lambda body, std::index_sequence<Is...>)
-{
-    return [body](variable* formals) { body(formals[Is]...); };
-}
-
-template <typename Lambda, std::size_t N>
-inline std::function<void(variable*)> make_body(Lambda body)
-{
-    return make_body_impl(body, std::make_index_sequence<N>{});
-}
-
-} // namespace internal
-
-namespace detail {
-
-// func_block / func_call 的构建入口，实现在库内；头文件不暴露数据面内部声明。
-ccu_result asc_ccu_func_block_lookup(const void* key, uint64_t* handle);
-ccu_result asc_ccu_func_block_begin(const void* key, uint64_t* handle);
-ccu_result asc_ccu_func_block_end(uint64_t handle);
-ccu_result asc_ccu_func_define_in_arg(uint64_t handle, ccu_variable_handle var);
-ccu_result asc_ccu_variable_alloc_handle(ccu_variable_handle* handle);
-ccu_result asc_ccu_func_call(uint64_t handle, const ccu_variable_handle* actuals, uint32_t arg_num);
-
-} // namespace detail
 
 class func {
 public:

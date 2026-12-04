@@ -10,7 +10,7 @@
 
 /**
  * @file ccu_types.h
- * @brief CCU 对外基础类型、条件枚举与状态码 ccu_result 的定义。
+ * @brief CCU 对外基础类型、条件枚举、状态码 ccu_result 与版本化 loop 配置 POD 的定义。
  */
 
 #ifndef CCU_API_TYPES_H
@@ -50,21 +50,21 @@ typedef enum class ccu_result : int32_t {
     CCU_E_RESERVED = 9216
 } ccu_result;
 
-typedef uint64_t ccu_loop;
-typedef uint64_t ccu_loop_group;
-typedef uint64_t ccu_loop_executors;
-
 typedef struct {
     uint64_t addr_offset;
     uint64_t iter_num;
 } ccu_loop_config;
 
+typedef struct {
+    uint32_t clone_num;
+    uint32_t clone_loop_offset;
+    uint32_t addr_offset;
+    uint32_t ccu_buffer_offset;
+    uint32_t event_offset;
+} ccu_loop_group_config;
+
 // 带版本头的 loop 配置 POD：header 校验通过后，version + size 决定尾部哪些字段有效；
 // 新字段仅可在尾部追加（reserved 区）以保持 ABI 兼容。布局与 CANN 包的 CcuLoopCfg / CcuLoopGroupCfg 对齐。
-#define CCU_CFG_MAGIC_WORD 0xCC0CF000u
-#define CCU_LOOP_CFG_VERSION 1u
-#define CCU_LOOPGROUP_CFG_VERSION 1u
-
 typedef struct {
     uint32_t magic;
     uint32_t version;
@@ -78,14 +78,6 @@ typedef struct {
     uint64_t iter_num;
     uint64_t reserved[4];
 } ccu_loop_cfg;
-
-typedef struct {
-    uint32_t clone_num;
-    uint32_t clone_loop_offset;
-    uint32_t addr_offset;
-    uint32_t ccu_buffer_offset;
-    uint32_t event_offset;
-} ccu_loop_group_config;
 
 typedef struct {
     ccu_cfg_header header;
@@ -110,24 +102,7 @@ typedef void* ccu_kernel_arg;
 }
 #endif
 
-#ifdef __cplusplus
-// 由封装统一盖版本头，用户无需关心；所有产出/传递 ccu_loop_cfg 的路径必须经此填头，
-// 禁止手抄四元组内联构造。
-static inline void ccu_loop_cfg_init(ccu_loop_cfg* cfg)
-{
-    cfg->header.magic = CCU_CFG_MAGIC_WORD;
-    cfg->header.version = CCU_LOOP_CFG_VERSION;
-    cfg->header.size = static_cast<uint32_t>(sizeof(ccu_loop_cfg));
-    cfg->header.reserved = 0u;
-}
-
-static inline void ccu_loop_group_cfg_init(ccu_loop_group_cfg* cfg)
-{
-    cfg->header.magic = CCU_CFG_MAGIC_WORD;
-    cfg->header.version = CCU_LOOPGROUP_CFG_VERSION;
-    cfg->header.size = static_cast<uint32_t>(sizeof(ccu_loop_group_cfg));
-    cfg->header.reserved = 0u;
-}
-#endif
+// loop 句柄与版本化配置填充函数属于未文档化内部定义，下沉到 detail 头。
+#include "ccu/ccu_api/ccu_types_detail.h"
 
 #endif // CCU_API_TYPES_H
