@@ -130,41 +130,32 @@ Each invocation creates a new result directory; previous results need not be del
 
 ## Read Performance Results
 
-The terminal prints `Run directory:`, progress, and the performance table. Results default to `build_out/runs/run-UUID/`.
-
-CCU benchmarks also print stage progress as `Benchmark phase:` and exit details as `Benchmark exit:`. Check the `status` exit code and report results to determine success; `phase=finished` means only that the workflow reached its end.
+The terminal prints `Run directory:`, progress, and the performance table. Results default to `build_out/runs/run-UUID/`. After the benchmark finishes, open `report/report.csv` in the run directory with Excel or WPS to view performance data.
 
 | File | Purpose |
 | --- | --- |
-| `report/report.csv` | Performance table with Chinese headers, encoded as UTF-8 with BOM for Excel/WPS |
-| `report/summary.json` | Query source, measurement counts, and run failures |
-| `report/diagnostics.json` | Per-entry states and error details |
-| `report/ccu_probe_retries.json` | CCU probe recollection attempts and selected data sources, when needed |
-| `profile_analysis/profiling_audit.json` | Profiling association and analysis checks |
-| `collected/ranks/rank_*/stdout.log`, `stderr.log` | Original logs from each rank |
+| `report/report.csv` | Performance data table |
+| `report/summary.json` | Run results and measurement counts |
+| `report/diagnostics.json` | Runtime issues and error details |
+| `collected/ranks/rank_*/stdout.log`, `stderr.log` | Logs from each rank |
 
-`Cluster PASS` confirms process completion only. Also verify `measured > 0`, populated applicable metrics, and successful analysis with default collection enabled. `NO MEASUREMENTS` means no performance values are available. Unmeasured or unavailable metrics show `-`; inapplicable metrics show `NA`; metrics for analysis failures show `PARSE_FAIL`.
+`api算法` shows the public name of the algorithm actually executed, such as `sole[mesh]`. If execution falls back to another algorithm, that algorithm is shown. The cell is blank when the algorithm cannot be confirmed.
 
-`api算法` shows the public name of the algorithm actually executed, such as `sole[mesh]`. A request for A that falls back to B displays B's public name. Missing execution evidence, an unresolved name mapping, or conflicting rank records leaves the cell blank while preserving available performance values. Use a complete name returned by the query for `--alg`. Requested configurations, internal executor names, and mapping evidence remain in `report/diagnostics.json`.
-
-Algorithm context evidence follows each rank process within the current run. Later entries without creation logs inherit evidence only while the requested configuration stays unchanged and one compatible executor remains. When different executors are cached, explicit context-get or cache-hit logs must identify the reused resource. Context tags and source logs remain in `report/diagnostics.json`.
-
-Successfully executed CCU entries with zero complete probe samples or missing five-stage metrics are automatically rerun at the original size and requested algorithm, for up to three attempts. Verified build and installation artifacts are reused; execution and profiling collection run again. The first valid attempt supplies the entry's entire set of performance values. Entries that already have valid probe data retain their results. Original captures and attempts under `retries/` are preserved; `report/selected_profiling_audit.json` identifies the final report's sources. Unrecovered entries retain missing data and the run reports failure.
-
-Multi-algorithm runs print a comparison after the performance table, selecting the lowest valid `api通信耗时(us)` at each size, including ties. Its columns show data size, executed algorithm (`执行算法`), communication time, and valid/planned entries. Executed algorithms use their public names. Missing, failed, or unidentified results are excluded. A single valid executor or conflicting timings for duplicate executors prevents an automatic comparison. Requested configurations remain in JSON. No CSV columns are added.
-
-Time metrics use microseconds. The main metrics are:
+Time metrics use microseconds (us), and bandwidth uses GB/s. The main metrics are:
 
 | Metric | Meaning |
 | --- | --- |
-| AICPU head, communication, and tail time | Device profiling phase boundaries |
-| CCU communication time | Mean Wait duration across rank 0 measured iterations, as observed by the caller waiting for completion |
-| CCU framework time | Mean whole-operator Event minus Wait for the same iterations; a residual outside Wait, not strictly pure framework cost |
-| CCU LoopGroup time | Sum of device communication instruction event durations; a window with no complete events contributes zero, which does not prove zero communication |
-| Communication bandwidth | Computed from the actual test shape's bandwidth bytes and communication time, in GB/s |
-| Kernel start skew p95/max | For each iteration, take the worst node's spread of rank start times, then compute p95 and max across measured iterations; not absolute cross-host clock skew |
+| AICPU head, communication, and tail time | Time spent in preparation before communication, communication, and finalization |
+| CCU communication time | Time the caller spends waiting for communication to complete |
+| CCU framework time | Whole-operator time outside the communication wait interval |
+| CCU LoopGroup time | Accumulated duration of device communication instruction events |
+| CCU algorithm and KFC stage time | Time spent executing the algorithm and in initialization, parameter handling, completion notification, and finalization |
+| Communication bandwidth | Communication data transfer rate |
+| Kernel start skew p95/max | The 95th percentile and maximum spread of rank start times within a node |
 
-CSV reports have 13 columns for AICPU and 16 for CCU. Both CSV and terminal performance tables omit the status column. Per-entry states remain in `report/diagnostics.json`, and the terminal still prints the overall outcome and error reasons. Full terminal performance tables additionally include the engine, so their column counts differ from CSV. CCU reports include algorithm and KFC stage timings, with all stage means using the same complete samples. Whole-operator Event measurements remain in JSON diagnostics and are not displayed as a separate CCU performance column. Coverage is recorded in `profile_analysis/profiling_audit.json` and is not displayed as CSV columns. No complete samples leaves the stage timings as `-` and fails the run while preserving available base measurements.
+For multiple algorithms, the terminal compares results at the same data size under the same test conditions and lists the valid executed algorithms with the lowest `api通信耗时(us)`.
+
+A metric showing `-` is unavailable, `NA` means not applicable, and `PARSE_FAIL` means analysis failed. `NO MEASUREMENTS` means the run has no available performance data. Check the error details and rank logs for troubleshooting.
 
 ## Troubleshoot Common Problems
 
@@ -174,7 +165,7 @@ CSV reports have 13 columns for AICPU and 16 for CCU. Both CSV and terminal perf
 | makeself unavailable | Check that the selected CANN installation is complete and PATH is correct |
 | Operator package or backend build failure | Inspect the first error in the relevant `build.log`, then check the SDK, Host HCCL, and build dependencies |
 | No query candidates or unmatched algorithm | Use `--query-only` to check topology, engine, and candidates; skipped entries do not constitute a performance pass |
-| Empty metrics or analysis failure | Inspect the audit and each rank's captures for missing or incomplete data |
+| Empty metrics or analysis failure | Check `report/diagnostics.json` and the error messages in each rank's logs |
 | CCU export failure | Check that the SDK msprof and its dependencies match |
 
 Run `bash run_alg_bench.sh --help` to view command arguments.

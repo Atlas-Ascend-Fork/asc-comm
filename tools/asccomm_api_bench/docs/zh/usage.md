@@ -130,41 +130,32 @@ AllToAllVWrite支持CCU表中的数据类型，输入、输出及查询类型与
 
 ## 查看性能结果
 
-终端打印本轮`Run directory:`、执行进度和性能表，默认结果目录为`build_out/runs/run-UUID/`。
-
-CCU性能测试额外打印`Benchmark phase:`阶段进度和`Benchmark exit:`退出信息。是否成功以`status`退出码及报告结果为准，`phase=finished`只表示流程已收尾。
+终端打印本轮`Run directory:`、执行进度和性能表，默认结果目录为`build_out/runs/run-UUID/`。测试结束后，使用Excel或WPS打开本轮结果目录中的`report/report.csv`查看性能数据。
 
 | 文件 | 用途 |
 | --- | --- |
-| `report/report.csv` | 中文性能总表，UTF-8带BOM，支持Excel/WPS识别 |
-| `report/summary.json` | 查询来源、测量数量及整轮失败信息 |
-| `report/diagnostics.json` | 逐项状态和错误详情 |
-| `report/ccu_probe_retries.json` | 发生CCU插针补采时的尝试记录和采用的数据来源 |
-| `profile_analysis/profiling_audit.json` | 性能数据关联与解析检查结果 |
-| `collected/ranks/rank_*/stdout.log`、`stderr.log` | 各Rank的原始运行日志 |
+| `report/report.csv` | 性能数据总表 |
+| `report/summary.json` | 本轮测试结果和测量数量 |
+| `report/diagnostics.json` | 运行问题和错误详情 |
+| `collected/ranks/rank_*/stdout.log`、`stderr.log` | 各Rank的运行日志 |
 
-`Cluster PASS`仅表示进程完成；还需确认`measured > 0`、适用指标有数值且默认采集解析成功。`NO MEASUREMENTS`表示没有性能值。未实测或缺失指标显示`-`，不适用指标显示`NA`，解析失败项的指标显示`PARSE_FAIL`。
+`api算法`展示实际执行算法的对外名称，例如`sole[mesh]`。发生算法回退时展示实际执行的算法，无法确认时留空。
 
-`api算法`展示实际执行算法的对外名称，例如`sole[mesh]`：请求A、实际回退B时展示B的对外名称。缺少执行证据、无法确认名称映射或各Rank记录不一致时留空，已取得的性能值保留。指定算法使用查询返回的完整名称；请求配置、内部执行器名及映射依据保存在`report/diagnostics.json`。
-
-算法上下文证据按本轮各Rank进程的生命周期关联。没有新建日志的后续测试项，仅在请求未变且适用执行器唯一时沿用；缓存中存在不同执行器时，需要明确的获取或命中日志才能确认复用对象。上下文标识和日志来源保存在`report/diagnostics.json`。
-
-CCU已执行成功的测试项，若完整插针样本数为0或五段指标缺失，工具自动按原算法、原数据量单点补采，最多尝试3次。补采复用已校验的构建和安装产物，重新执行及采集；成功后采用首个有效尝试的整组性能数据。已有有效插针数据的测试项保持原结果。原始采集和`retries/`下的尝试记录均保留；最终报告的数据来源见`report/selected_profiling_audit.json`。仍无法补齐时保留缺失数据并报告失败。
-
-多算法测试在性能表后打印同数据量的算法对比，按有效`api通信耗时(us)`取最低项，耗时相同则并列。对比表展示数据量、执行算法、通信耗时和有效项/计划项，其中执行算法使用实际算法的对外名称。缺失、失败或实际算法名称未确认的项不参与；只有一种有效实际算法或重复实际算法的耗时不同，则提示无法自动比较。请求配置保留在JSON中，该对比不增加CSV列。
-
-主要指标均以微秒为时间单位，含义如下：
+耗时单位为微秒（us），带宽单位为GB/s。主要指标含义如下：
 
 | 指标 | 含义 |
 | --- | --- |
-| AICPU头、通信、尾耗时 | 根据设备采集的阶段边界统计 |
-| CCU通信耗时 | Rank 0正式轮的Wait均值，即调用方等待完成的时间 |
-| CCU框架耗时 | 同轮整算子Event减Wait的均值，是Wait外残差，不能严格解释为纯框架成本 |
-| CCU LoopGroup耗时 | 设备通信指令事件持续时间累计；窗口内没有完整事件时按0计入，不证明实际通信为0 |
-| 通信带宽 | 按实际测试形状的带宽字节数及通信耗时计算，单位GB/s |
-| kernel启动偏差p95/max | 先求每轮最差节点内各Rank开始时刻的极差，再求正式轮的p95和最大值；不表示绝对跨机时钟偏差 |
+| AICPU头、通信、尾耗时 | 通信前准备、通信执行和通信后收尾的耗时 |
+| CCU通信耗时 | 调用方等待通信完成所用的时间 |
+| CCU框架耗时 | 整算子耗时中位于通信等待区间之外的时间 |
+| CCU LoopGroup耗时 | 设备侧通信指令事件的累计耗时 |
+| CCU算法与KFC阶段耗时 | 算法执行及初始化、参数处理、完成通知和收尾各阶段的耗时 |
+| 通信带宽 | 通信数据的传输速率 |
+| kernel启动偏差p95/max | 节点内各Rank启动时间差的95分位值和最大值 |
 
-CSV中AICPU为13列，CCU为16列；CSV和终端性能表均不展示“状态”列。逐项状态保存在`report/diagnostics.json`，终端继续打印整轮结果和错误原因。完整终端性能表额外展示执行引擎，不应按终端表列数判断CSV列数。CCU包含算法与KFC阶段耗时，各阶段的均值使用同一批完整样本。整算子Event计时保存在JSON诊断中，不单独作为CCU性能列展示。采样完整性记录在`profile_analysis/profiling_audit.json`中，不作为CSV列展示。没有完整样本时相关计时显示`-`，本轮报告失败，已取得的常规性能值仍保留。
+多算法测试会在终端展示同一测试条件、同一数据量下的算法对比，列出`api通信耗时(us)`最低的有效执行算法。
+
+指标显示`-`表示未获得该项数据，`NA`表示不适用，`PARSE_FAIL`表示解析失败。若提示`NO MEASUREMENTS`，表示本轮没有可用性能数据，可查看错误详情和运行日志排查。
 
 ## 排查常见问题
 
@@ -174,7 +165,7 @@ CSV中AICPU为13列，CCU为16列；CSV和终端性能表均不展示“状态�
 | makeself未找到 | 核对所选CANN的安装是否完整，以及PATH是否正确 |
 | 算子包或测试程序构建失败 | 按首条错误检查对应`build.log`，核对SDK、Host HCCL和编译依赖 |
 | 查询无候选或算法未命中 | 先用`--query-only`核对拓扑、引擎和候选，不能把跳过作为性能通过 |
-| 性能列为空或解析失败 | 查看解析审计及各Rank采集文件，核对采集数据是否完整 |
+| 性能列为空或解析失败 | 查看`report/diagnostics.json`和各Rank运行日志中的错误信息 |
 | CCU导出失败 | 核对SDK的msprof及其依赖是否配套 |
 
 命令参数可执行`bash run_alg_bench.sh --help`查看。

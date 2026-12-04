@@ -12,7 +12,7 @@
 """Build, run and report AICPU/CCU benchmarks, or launch a prepared MPICH backend."""
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from datetime import datetime, timezone
 import getpass
 import hashlib
@@ -29,6 +29,7 @@ import time
 import uuid
 
 from cluster import Cluster, Host, is_local_host, parse_hostfile
+from phase_timings import PhaseTimings
 
 
 TOOL_ROOT = Path(__file__).resolve().parents[1]
@@ -54,6 +55,8 @@ ENVIRONMENT_KEYS = (
     "ASCEND_VISIBLE_DEVICES",
     "PROFILING_MODE",
     "PROFILING_OPTIONS",
+    "MC2_BENCH_CCU_PROBE_RETRY_DISABLE",
+    "MC2_BENCH_CCU_PARTITION_DISABLE",
 )
 REMOTE_PREPARE = """
 import json, pathlib, sys
@@ -87,7 +90,14 @@ def log_benchmark_phase(args, phase):
         and not args.dry_run
     ):
         args.benchmark_phase = phase
+        if getattr(args, "_phase_timings", None) is not None:
+            args._phase_timings.begin(phase)
         print("Benchmark phase: " + phase, flush=True)
+
+
+def timed_phase(args, phase):
+    timings = getattr(args, "_phase_timings", None)
+    return timings.measure(phase) if timings is not None else nullcontext()
 
 
 def log_benchmark_exit(args, status):
@@ -432,12 +442,27 @@ def parse_arguments(argv):
         environment[key] = value
     if args.native_backend:
         configure_native(args, environment, backend_args)
+        configure_collection_diagnosis(args, environment)
     if args.executable is not None:
         args.executable = args.executable.expanduser().resolve()
         if not args.executable.is_file() or not os.access(args.executable, os.X_OK):
             raise ValueError("--executable must be a prepared executable file")
     configure_migration(args, environment, backend_args)
     return args, hosts, environment, backend_args
+
+
+def configure_collection_diagnosis(args, environment):
+    retry_disable = environment.get("MC2_BENCH_CCU_PROBE_RETRY_DISABLE", "0")
+    if retry_disable not in {"0", "1"}:
+        raise ValueError("MC2_BENCH_CCU_PROBE_RETRY_DISABLE must be 0 or 1")
+    if environment.get("MC2_BENCH_CCU_PARTITION_DISABLE", "0") not in {"0", "1"}:
+        raise ValueError("MC2_BENCH_CCU_PARTITION_DISABLE must be 0 or 1")
+    if retry_disable == "1" and (
+        args.native_profile != "ccu" or not args.native_profiling or args.query_only
+    ):
+        raise ValueError(
+            "CCU collection diagnosis requires a CCU performance run with profiling enabled"
+        )
 
 
 def configure_native(args, environment, backend_args):
@@ -788,7 +813,8 @@ def prepare_ccu(args, hosts, run_id, stack):
     )
     if args.skip_build:
         print("Verifying installed CCU package on every node...", flush=True)
-        deployment.verify_existing()
+        with timed_phase(args, "package_verification"):
+            deployment.verify_existing()
     else:
         print(
             "Building CCU package; log=" + str(args.output_dir / "ccu_build/build.log"),
@@ -871,23 +897,25 @@ def prepare_native_backend(args):
         if build_dir.is_symlink() or build_dir.parent.resolve() != cache.resolve():
             raise ValueError("invalid native backend cache directory")
         print("Verifying native backend cache: " + str(build_dir), flush=True)
-        backend = verify_native_backend(
-            args.cann_root, args.vendor_root, args.mpi_root, build_dir, **keywords
-        )
+        with timed_phase(args, "backend_verification"):
+            backend = verify_native_backend(
+                args.cann_root, args.vendor_root, args.mpi_root, build_dir, **keywords
+            )
     else:
         build_dir = cache / ("build-" + uuid.uuid4().hex)
         print(
             "Building native backend; log=" + str(build_dir / "build.log"),
             flush=True,
         )
-        backend = build_native_backend(
-            args.cann_root,
-            args.vendor_root,
-            args.mpi_root,
-            build_dir,
-            timeout=args.backend_build_timeout,
-            **keywords,
-        )
+        with timed_phase(args, "backend_build"):
+            backend = build_native_backend(
+                args.cann_root,
+                args.vendor_root,
+                args.mpi_root,
+                build_dir,
+                timeout=args.backend_build_timeout,
+                **keywords,
+            )
     args.executable = Path(backend)
     if not args.executable.is_file() or not os.access(args.executable, os.X_OK):
         raise ValueError("native backend preparation did not produce an executable")
@@ -1009,6 +1037,10 @@ def complete_native_report(args, summary):
         from query_report import write_query_report
 
         return write_query_report(args.output_dir, summary)
+    if getattr(args, "ccu_plan_only", False):
+        from ccu_partitions import complete_plan
+
+        return complete_plan(args.output_dir, summary)
     from report import build_report, read_records
 
     records = args.output_dir / "collected/ranks/rank_000000/records.jsonl"
@@ -1034,6 +1066,15 @@ def complete_native_report(args, summary):
                 # explicitly failed and retains its original timing source.
                 return render_native_report(args, summary, profiling_error=error)
             summary["profiling_analysis"] = analysis
+            timings = analysis.get("timings", {})
+            if args.native_profile == "ccu" and timings:
+                print(
+                    "Profiling阶段耗时：导出={:.2f}s，导出后解析及关联={:.2f}s".format(
+                        timings.get("parallel_export_wall_seconds", 0),
+                        timings.get("post_export_analysis_seconds", 0),
+                    ),
+                    flush=True,
+                )
             summary["profiling_association_verified"] = analysis[
                 "profiling_association_verified"
             ]
@@ -1297,7 +1338,99 @@ def launch(
     cluster_factory=Cluster,
     mpi_runner=execute_mpi,
 ):
+    from ccu_partitions import should_partition, launch_partitioned
+
+    if should_partition(args, environment):
+        return launch_partitioned(
+            args,
+            environment,
+            backend_args,
+            lambda child, env, arguments: launch(
+                child,
+                hosts,
+                env,
+                arguments,
+                cluster_factory=cluster_factory,
+                mpi_runner=mpi_runner,
+            ),
+        )
+    # A retry uses a shallow args copy, but owns a fresh clock and output file.
+    args._phase_timings = None
+    status = "FAIL"
+    try:
+        result = _launch(
+            args, hosts, environment, backend_args, cluster_factory, mpi_runner
+        )
+        status = "PASS" if result == 0 else "FAIL"
+        return result
+    finally:
+        timings = args._phase_timings
+        if timings is not None:
+            data = timings.finish(status)
+            summary_path = args.output_dir / "cluster_summary.json"
+            if summary_path.is_file():
+                summary = json.loads(summary_path.read_text(encoding="utf-8"))
+                summary["phase_timings"] = data
+                atomic_json(summary_path, summary)
+            phases = ", ".join(
+                "{}={:.2f}s".format(item["phase"], item["elapsed_seconds"])
+                for item in data["phases"]
+                if "parent" not in item
+            )
+            print("阶段耗时：" + phases + "; details=" + str(timings.path), flush=True)
+
+
+def _launch(args, hosts, environment, backend_args, cluster_factory, mpi_runner):
     run_id = uuid.uuid4().hex
+    environment = dict(environment)
+    plan_only = getattr(args, "ccu_plan_only", False)
+    partition = getattr(args, "ccu_partition_child", False)
+    if (plan_only or partition) and (
+        not args.native_backend
+        or args.native_profile != "ccu"
+        or not args.native_profiling
+        or not args.ccu_probes
+        or args.query_only
+    ):
+        raise ValueError("CCU partition planning requires native CCU probe collection")
+    partition_context = getattr(args, "partition_context", None)
+    if partition and (
+        not isinstance(partition_context, dict)
+        or not isinstance(partition_context.get("parent_run_id"), str)
+        or not partition_context["parent_run_id"]
+        or type(partition_context.get("index")) is not int
+        or partition_context["index"] < 0
+    ):
+        raise ValueError("CCU partition child requires its parent and partition index")
+    retry_child = getattr(args, "ccu_probe_retry_child", False)
+    if retry_child:
+        context = getattr(args, "retry_context", None)
+        if (
+            not args.native_backend
+            or args.native_profile != "ccu"
+            or not args.native_profiling
+            or args.query_only
+            or not isinstance(context, dict)
+            or not isinstance(context.get("parent_run_id"), str)
+            or not context["parent_run_id"]
+            or context["parent_run_id"] == run_id
+            or type(context.get("entry_id")) is not int
+            or context["entry_id"] < 0
+            or type(context.get("attempt")) is not int
+            or context["attempt"] < 1
+        ):
+            raise ValueError("CCU retry child requires a parent run, entry and attempt")
+    if args.native_backend:
+        # Never inherit an exemption from the user's shell or a previous child.
+        environment["MC2_BENCH_CCU_RETRY_CHILD"] = "1" if retry_child else "0"
+        environment["MC2_BENCH_CCU_PLAN_ONLY"] = "1" if plan_only else "0"
+        environment["MC2_BENCH_CCU_PARTITION_EXEMPT"] = (
+            "1" if partition and partition_context["index"] >= 0 else "0"
+        )
+        if plan_only:
+            environment["MC2_BENCH_NATIVE_PROFILING"] = "0"
+            environment["PROFILING_MODE"] = "false"
+            environment["PROFILING_OPTIONS"] = ""
     mode = "topology" if args.check_topology else "backend"
     payload = args.output_dir / "payload"
     command = mpi_command(args, payload)
@@ -1340,9 +1473,20 @@ def launch(
             "default_gaps": PROBE_GAPS,
             "profiling_mode": environment["PROFILING_MODE"],
             "profiling_options": environment["PROFILING_OPTIONS"],
+            "startup_warmup_exempt": bool(
+                retry_child or partition and partition_context["index"] >= 0
+            ),
+            "retry_disabled_for_diagnosis": environment.get(
+                "MC2_BENCH_CCU_PROBE_RETRY_DISABLE", "0"
+            )
+            == "1",
         }
     if getattr(args, "retry_context", None):
         plan["retry_context"] = args.retry_context
+    if partition:
+        plan["partition_context"] = partition_context
+    if plan_only:
+        plan["ccu_plan_only"] = True
     if args.dry_run:
         print(json.dumps(plan, ensure_ascii=False, indent=2, sort_keys=True))
         return 0
@@ -1358,6 +1502,11 @@ def launch(
         else str(Path(mpirun).resolve())
     )
     args.output_dir.mkdir(parents=True, exist_ok=False)
+    if args.native_backend and args.native_profile == "ccu" and not args.query_only:
+        args._phase_timings = PhaseTimings(
+            args.output_dir / "phase_timings.json", run_id, atomic_json
+        )
+        args._phase_timings.begin("environment_setup")
     if args.native_backend:
         print("Run directory: " + str(args.output_dir), flush=True)
     atomic_json(args.output_dir / "run_owner.json", {"run_id": run_id})
@@ -1418,6 +1567,7 @@ def launch(
     errors, sources, node_identities = [], [], {}
     mpi_returncode, timed_out, mpi_started = None, False, False
     transport = None
+    plan_cache, cached_plan = None, False
     stack = ExitStack()
     preparation = {"status": "not_requested"}
     stage = "transport"
@@ -1446,6 +1596,7 @@ def launch(
             transport.run(
                 index, [args.python, "-c", REMOTE_PREPARE, str(args.output_dir), run_id]
             )
+        plan["node_identities"] = node_identities
         if args.prepare_aicpu or args.prepare_ccu:
             stage = "package_preparation"
             log_benchmark_phase(args, stage)
@@ -1459,46 +1610,89 @@ def launch(
         if args.query_only:
             stage = "query_backend_preparation"
             plan["query_backend"] = prepare_native_backend(args)
-        if args.native_backend:
-            # The generated ACLNN headers are available only after installing
-            # the package. Publish the native binary after its locked build.
-            shutil.copy2(str(args.executable), str(payload / "backend"))
-            config["executable"] = str(payload / "backend")
-            atomic_json(payload / "config.json", config)
-            fingerprints = {
-                path.name: digest(path)
-                for path in sorted(payload.iterdir())
-                if path.name != "payload.json"
-            }
-            atomic_json(
-                payload / "payload.json",
-                {"schema_version": 1, "run_id": run_id, "files": fingerprints},
+        if plan_only:
+            from plan_cache import PlanCache
+
+            stage = "plan_cache"
+            log_benchmark_phase(args, stage)
+            plan_cache = PlanCache.create(
+                args,
+                hosts,
+                environment,
+                backend_args,
+                preparation,
+                transport,
+                node_identities,
             )
-            plan["payload_files"] = fingerprints
-            plan["payload_sha256"] = digest(payload / "payload.json")
-        stage = "payload_deployment"
-        log_benchmark_phase(args, stage)
-        for index in range(len(hosts)):
-            transport.deploy(index, payload, payload)
-        plan["node_identities"] = node_identities
-        atomic_json(args.output_dir / "launch_manifest.json", plan)
-        mpi_started = True
-        stage = "mpi"
-        log_benchmark_phase(args, stage)
-        if args.native_backend:
-            print(
-                "Running MPI topology query..."
-                if args.query_only
-                else "Running MPI benchmark...",
-                flush=True,
-            )
-            mpi_returncode, timed_out = mpi_runner(
-                command, args.output_dir, args.timeout, environment=environment
-            )
-        else:
-            mpi_returncode, timed_out = mpi_runner(
-                command, args.output_dir, args.timeout
-            )
+            cached_records = plan_cache.load(run_id)
+            if cached_records is not None:
+                records_path = (
+                    args.output_dir / "collected/ranks/rank_000000/records.jsonl"
+                )
+                records_path.parent.mkdir(parents=True, exist_ok=True)
+                with records_path.open("x", encoding="utf-8") as stream:
+                    for record in cached_records:
+                        stream.write(
+                            json.dumps(record, ensure_ascii=False, allow_nan=False)
+                            + "\n"
+                        )
+                cached_plan = True
+                print(
+                    "CCU计划缓存命中：跳过plan-only MPI，按当前轮数重新分段。",
+                    flush=True,
+                )
+            else:
+                print(
+                    "CCU计划缓存未复用："
+                    + plan_cache.audit["reason"]
+                    + "; 执行plan-only MPI。",
+                    flush=True,
+                )
+            plan["plan_cache"] = plan_cache.audit
+            atomic_json(args.output_dir / "launch_manifest.json", plan)
+        if not cached_plan:
+            if args.native_backend:
+                # The generated ACLNN headers are available only after installing
+                # the package. Publish the native binary after its locked build.
+                shutil.copy2(str(args.executable), str(payload / "backend"))
+                config["executable"] = str(payload / "backend")
+                atomic_json(payload / "config.json", config)
+                fingerprints = {
+                    path.name: digest(path)
+                    for path in sorted(payload.iterdir())
+                    if path.name != "payload.json"
+                }
+                atomic_json(
+                    payload / "payload.json",
+                    {"schema_version": 1, "run_id": run_id, "files": fingerprints},
+                )
+                plan["payload_files"] = fingerprints
+                plan["payload_sha256"] = digest(payload / "payload.json")
+            stage = "payload_deployment"
+            log_benchmark_phase(args, stage)
+            for index in range(len(hosts)):
+                transport.deploy(index, payload, payload)
+            plan["node_identities"] = node_identities
+            atomic_json(args.output_dir / "launch_manifest.json", plan)
+            mpi_started = True
+            stage = "mpi"
+            log_benchmark_phase(args, stage)
+            if args.native_backend:
+                print(
+                    "Running MPI topology query..."
+                    if args.query_only
+                    else "Generating CCU measurement plan..."
+                    if plan_only
+                    else "Running MPI benchmark...",
+                    flush=True,
+                )
+                mpi_returncode, timed_out = mpi_runner(
+                    command, args.output_dir, args.timeout, environment=environment
+                )
+            else:
+                mpi_returncode, timed_out = mpi_runner(
+                    command, args.output_dir, args.timeout
+                )
     except Exception as exc:
         failure_info = (type(exc), exc, exc.__traceback__)
         errors.append(stage + ": " + str(exc))
@@ -1527,37 +1721,51 @@ def launch(
             except Exception as exc:
                 errors.append("collect node %d: %s" % (index, exc))
     try:
-        audit = audit_rank_artifacts(
-            args.output_dir,
-            sources,
-            run_id,
-            mode,
-            args.ranks,
-            args.devices_per_node,
-            node_identities,
-        )
+        if cached_plan:
+            # A historical query plan is not evidence of current MPI rank completion.
+            audit = dict(
+                successful_ranks=[],
+                failed_ranks=[],
+                missing_ranks=[],
+                identity_errors=[],
+                identical_shared_copies=[],
+            )
+        else:
+            audit = audit_rank_artifacts(
+                args.output_dir,
+                sources,
+                run_id,
+                mode,
+                args.ranks,
+                args.devices_per_node,
+                node_identities,
+            )
     finally:
         try:
             log_benchmark_phase(args, "package_release")
             stack.__exit__(*failure_info)
         except Exception as exc:
             errors.append("package_release: " + str(exc))
-    passed = (
-        mpi_started
-        and mpi_returncode == 0
-        and not timed_out
-        and not errors
-        and not audit["missing_ranks"]
-        and not audit["failed_ranks"]
-        and not audit["identity_errors"]
-        and len(audit["successful_ranks"]) == args.ranks
+    passed = not errors and (
+        cached_plan
+        or (
+            mpi_started
+            and mpi_returncode == 0
+            and not timed_out
+            and not audit["missing_ranks"]
+            and not audit["failed_ranks"]
+            and not audit["identity_errors"]
+            and len(audit["successful_ranks"]) == args.ranks
+        )
     )
     summary = {
         "schema_version": 1,
         "run_id": run_id,
         "mode": mode,
         "status": "PASS" if passed else "FAIL",
-        "audit_scope": "rank_process_completion",
+        "audit_scope": "cached_query_and_plan"
+        if cached_plan
+        else "rank_process_completion",
         "expected_ranks": args.ranks,
         "expected_nodes": len(hosts),
         "mpi_started": mpi_started,
@@ -1569,20 +1777,34 @@ def launch(
         "package_preparation": preparation,
         **audit,
     }
+    if plan_cache is not None:
+        summary["plan_cache"] = plan_cache.audit
     atomic_json(args.output_dir / "cluster_summary.json", summary)
     if args.native_backend:
         try:
             log_benchmark_phase(args, "report_generation")
             summary["report"] = complete_native_report(args, summary)
+            retry_disabled = (
+                environment.get("MC2_BENCH_CCU_PROBE_RETRY_DISABLE", "0") == "1"
+            )
+            if args.native_profile == "ccu" and retry_disabled:
+                summary["ccu_probe_retry_disabled_for_diagnosis"] = True
+                print(
+                    "CCU采集诊断：自动补采已关闭，本轮只评估原始采集覆盖率。",
+                    flush=True,
+                )
             if (
                 passed
                 and args.native_profile == "ccu"
                 and args.native_profiling
                 and args.ccu_probes
+                and not retry_disabled
                 and summary.get("profiling_analysis", {}).get("enriched_records")
                 and not getattr(args, "ccu_probe_retry_child", False)
             ):
                 from ccu_probe_retry import retry_missing_probes
+
+                log_benchmark_phase(args, "probe_retries")
 
                 def run_child(child_args, child_backend_args):
                     return launch(
@@ -1626,6 +1848,11 @@ def launch(
             }
             passed = False
         summary["status"] = "PASS" if passed else "FAIL"
+        if plan_cache is not None:
+            plan_cache.store(args.output_dir, summary)
+            plan["plan_cache"] = plan_cache.audit
+            atomic_json(args.output_dir / "plan_cache.json", plan_cache.audit)
+            atomic_json(args.output_dir / "launch_manifest.json", plan)
         atomic_json(args.output_dir / "cluster_summary.json", summary)
     if args.analyze and not args.native_backend:
         try:
@@ -1642,15 +1869,22 @@ def launch(
             passed = False
         summary["status"] = "PASS" if passed else "FAIL"
         atomic_json(args.output_dir / "cluster_summary.json", summary)
-    print(
-        "Cluster %s: %d/%d successful ranks; summary=%s"
-        % (
-            summary["status"],
-            len(audit["successful_ranks"]),
-            args.ranks,
-            args.output_dir / "cluster_summary.json",
+    if cached_plan:
+        print(
+            "Cached plan %s: MPI not run; summary=%s"
+            % (summary["status"], args.output_dir / "cluster_summary.json"),
+            flush=True,
         )
-    )
+    else:
+        print(
+            "Cluster %s: %d/%d successful ranks; summary=%s"
+            % (
+                summary["status"],
+                len(audit["successful_ranks"]),
+                args.ranks,
+                args.output_dir / "cluster_summary.json",
+            )
+        )
     if args.native_backend and not passed:
         for failure in audit["failed_ranks"]:
             print(

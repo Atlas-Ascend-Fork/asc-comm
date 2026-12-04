@@ -15,7 +15,8 @@ from __future__ import annotations
 import os
 import re
 import shutil
-from decimal import Decimal
+from bisect import bisect_right
+from decimal import Decimal, InvalidOperation
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -24,7 +25,8 @@ from . import api_core as common
 from . import ccu_probe_markers as markers
 
 
-# Probe pairing follows hccl_api_test PR43 (3c699a8); summaries retain PR42's rules.
+# Owner/window isolation follows hccl_api_test PR46 (c01cbef).
+# Pair probes within each mission, then merge complete missions per window.
 API_PROBE_COLUMNS = (
     ("api_algorithm_us", "api纯算法耗时(us)"),
     ("api_kfc_head_us", "api KFC head耗时(us)"),
@@ -279,12 +281,83 @@ def wall_clock_start(_profile: Any, start: Decimal) -> Decimal:
     return start
 
 
+def printed_result_rows(text):
+    """Read named bench columns; never mistake an inlier column for p50/framework."""
+    columns = None
+    for number, line in enumerate(text.splitlines()):
+        cells = [cell.strip() for cell in line.split("|")]
+        if cells[0] == "data_size(Bytes)":
+            required = (
+                "data_size(Bytes)",
+                "mean_time(us)",
+                "alg_bandwidth(GB/s)",
+                "check_result",
+            )
+            missing = [field for field in required if field not in cells]
+            if missing:
+                raise ValueError(
+                    f"bench result header at line {number + 1} is missing required columns: "
+                    + ", ".join(missing)
+                )
+            if len(set(cells)) != len(cells):
+                raise ValueError(
+                    f"bench result header at line {number + 1} contains duplicate columns"
+                )
+            columns = cells
+            continue
+        if columns is not None and cells[0].isdigit():
+            if len(cells) != len(columns):
+                raise ValueError(
+                    f"bench result column count differs from header at line {number + 1}"
+                )
+            values = dict(zip(columns, cells))
+            row = dict(
+                size=cells[0],
+                mean_time=values["mean_time(us)"],
+                bandwidth=values["alg_bandwidth(GB/s)"],
+                result=values["check_result"],
+            )
+            if "api_framework_time(us)" in values:
+                row["framework"] = values["api_framework_time(us)"]
+            inlier = next(
+                (
+                    field
+                    for field in ("内点均值(us)", "inlier_mean_time(us)")
+                    if field in values
+                ),
+                None,
+            )
+            if inlier is not None:
+                if not values[inlier]:
+                    raise ValueError("bench inlier mean is missing")
+                row["inlier_mean"] = values[inlier]
+            for field, value in row.items():
+                if field == "result":
+                    continue
+                try:
+                    finite = Decimal(value).is_finite()
+                except InvalidOperation as exc:
+                    raise ValueError(
+                        "bench result contains a nonnumeric value"
+                    ) from exc
+                if not finite:
+                    raise ValueError("bench result contains a non-finite value")
+            yield number, row
+        elif columns is None:
+            match = API_PRINT_FRAMEWORK_RESULT_RE.search(
+                line
+            ) or API_PRINT_RESULT_RE.search(line)
+            if match is not None:
+                yield number, match.groupdict()
+
+
 def parse_api_print_results(
     root: Path,
 ) -> dict[tuple[str, str, int], tuple[float, float, float | None]]:
     """Parse printed API benchmark results from ``prof_api.txt``.
     Returns a dict mapping ``(operator, dtype, data_size)`` to
     ``(mean_time_us, alg_bandwidth_gbps, api_framework_time_us)``.  When the
+    ``内点均值(us)`` takes precedence over the raw ``mean_time(us)``. When the
     printed row carries the ``api_framework_time(us)`` column, ``mean_time_us``
     is the kernel-measured ``hccl.Wait`` duration (the new API communication
     time) and ``api_framework_time_us`` is the original ACL-Event time minus
@@ -301,7 +374,8 @@ def parse_api_print_results(
         text = prof_api_path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return {}
-    for line in text.splitlines():
+    rows = dict(printed_result_rows(text))
+    for number, line in enumerate(text.splitlines()):
         header_match = API_PRINT_HEADER_RE.search(line)
         if header_match is None:
             header_match = API_PRINT_DIRECT_HEADER_RE.search(line)
@@ -318,16 +392,14 @@ def parse_api_print_results(
             op = common.canonical_operator(op_match.group("operator"))
             current_operator = op if op is not None else current_operator
             continue
-        framework: float | None = None
-        result_match = API_PRINT_FRAMEWORK_RESULT_RE.search(line)
-        if result_match is not None:
-            framework = float(result_match.group("framework"))
-        else:
-            result_match = API_PRINT_RESULT_RE.search(line)
-        if result_match is not None and current_dtype and current_operator:
-            size = int(result_match.group("size"))
-            mean_time = float(result_match.group("mean_time"))
-            bandwidth = float(result_match.group("bandwidth"))
+        row = rows.get(number)
+        if row is not None and current_dtype and current_operator:
+            size = int(row["size"])
+            mean_time = float(row.get("inlier_mean", row["mean_time"]))
+            bandwidth = float(row["bandwidth"])
+            framework = (
+                float(row["framework"]) if row.get("framework") is not None else None
+            )
             results[(current_operator, current_dtype, size)] = (
                 mean_time,
                 bandwidth,
@@ -349,12 +421,185 @@ def is_hccl_launcher(trace: Any, event: Any, operator: str) -> bool:
     return bool(CCU_LAUNCH_RE.fullmatch(event.name))
 
 
-def probe_times_by_launcher(
-    trace: Any, launchers: Sequence[Any]
-) -> dict[int, dict[str, Decimal]]:
-    ccu_launches = [
-        event for event in trace.events if CCU_LAUNCH_RE.fullmatch(event.name)
+class _ProbeWindowIndex:
+    """Find one containing execution, retaining ambiguity for overlapping windows."""
+
+    def __init__(self, windows: Sequence[Any]):
+        self.windows = sorted(
+            enumerate(windows), key=lambda item: (item[1].start, item[1].end)
+        )
+        self.starts = [window.start for _, window in self.windows]
+        self.max_ends: list[Decimal] = []
+        for _, window in self.windows:
+            self.max_ends.append(
+                max(self.max_ends[-1], window.end) if self.max_ends else window.end
+            )
+
+    def containing(self, start: Decimal, end: Decimal) -> tuple[int, Any] | None:
+        if end < start:
+            return None
+        index = bisect_right(self.starts, start) - 1
+        match = None
+        while index >= 0 and self.max_ends[index] >= end:
+            candidate = self.windows[index]
+            if candidate[1].end >= end:
+                if match is not None:
+                    return None
+                match = candidate
+            index -= 1
+        return match
+
+
+PROBE_AGGREGATION_RULE = "per_stage_interval_union_of_complete_missions"
+
+
+def _merge_probe_intervals(intervals):
+    """Count overlapping/adjacent intervals once; gaps contribute no time."""
+    merged = []
+    for start, end in sorted(intervals):
+        if end < start:
+            raise ValueError("probe interval ends before it starts")
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _probe_mission_audit(intervals, owner_lane, owners_by_identity):
+    identity, owner_index, lane = owner_lane
+    owner = owners_by_identity[identity][owner_index]
+    return dict(
+        zip(
+            ("pid", "tid", "stream_id", "task_id", "die_id", "mission_id"),
+            map(str, lane),
+        ),
+        owner_start_us=float(owner.start),
+        owner_end_us=float(owner.end),
+        stage_sum_us=float(sum(end - start for start, end in intervals.values())),
+        stages={
+            field: dict(
+                start_us=float(start), end_us=float(end), duration_us=float(end - start)
+            )
+            for field, (start, end) in intervals.items()
+        },
+        missing_stages=[
+            field for field, _ in API_PROBE_COLUMNS if field not in intervals
+        ],
+    )
+
+
+def _probe_window_audit(options, complete, merged_by_stage, owners_by_identity):
+    """Keep the old selection as a diagnostic comparison, never as the output."""
+    legacy = max(
+        complete,
+        key=lambda candidate: sum(end - start for start, end in candidate[0].values()),
+        default=None,
+    )
+    stages = {}
+    warnings = []
+    for field, merged in merged_by_stage.items():
+        union = sum(end - start for start, end in merged)
+        span = merged[-1][1] - merged[0][0]
+        maximum = max(
+            intervals[field][1] - intervals[field][0] for intervals, _ in complete
+        )
+        old_start, old_end = legacy[0][field]
+        old_duration = old_end - old_start
+        stages[field] = dict(
+            merged_intervals_us=[[float(start), float(end)] for start, end in merged],
+            union_us=float(union),
+            span_us=float(span),
+            gap_us=float(span - union),
+            max_mission_us=float(maximum),
+            legacy_selected_us=float(old_duration),
+            union_to_max_ratio=float(union / maximum) if maximum > 0 else None,
+            span_to_max_ratio=float(span / maximum) if maximum > 0 else None,
+            union_to_legacy_selected_ratio=float(union / old_duration)
+            if old_duration > 0
+            else None,
+        )
+        if field == "api_algorithm_us":
+            for kind, numerator, denominator in (
+                ("algorithm_union_exceeds_single_mission", union, maximum),
+                ("algorithm_span_exceeds_single_mission", span, maximum),
+                (
+                    "legacy_selection_underestimates_algorithm_union",
+                    union,
+                    old_duration,
+                ),
+            ):
+                if numerator > denominator * Decimal("1.05"):
+                    warnings.append(
+                        dict(
+                            kind=kind,
+                            numerator_us=float(numerator),
+                            denominator_us=float(denominator),
+                        )
+                    )
+    missions = [
+        _probe_mission_audit(intervals, lane, owners_by_identity)
+        for intervals, lane in options
     ]
+    missions.sort(
+        key=lambda value: tuple(
+            value[key]
+            for key in (
+                "pid",
+                "tid",
+                "stream_id",
+                "task_id",
+                "die_id",
+                "mission_id",
+                "owner_start_us",
+            )
+        )
+    )
+    incomplete = sum(bool(value["missing_stages"]) for value in missions)
+    if incomplete:
+        warnings.append(
+            dict(kind="incomplete_probe_missions_excluded", mission_count=incomplete)
+        )
+    return dict(
+        rule=PROBE_AGGREGATION_RULE,
+        complete_mission_count=len(complete),
+        excluded_incomplete_mission_count=incomplete,
+        missions=missions,
+        stages=stages,
+        warnings=warnings,
+        legacy_selected_mission=_probe_mission_audit(*legacy, owners_by_identity)
+        if legacy
+        else None,
+    )
+
+
+def probe_times_by_launcher(
+    trace: Any,
+    launchers: Sequence[Any],
+    *,
+    selected_missions: dict[int, dict[str, Any]] | None = None,
+    window_aggregations: dict[int, dict[str, Any]] | None = None,
+) -> dict[int, dict[str, Decimal]]:
+    """Union each stage after pairing one complete set on each contributing lane.
+
+    A complete mission is still required; complementary partial missions cannot
+    make a complete sample. The legacy selected_missions output identifies a
+    contributor only when exactly one complete mission supplies the window.
+    """
+    if selected_missions is not None:
+        selected_missions.clear()
+    if window_aggregations is not None:
+        window_aggregations.clear()
+    windows = _ProbeWindowIndex(launchers)
+    owners_by_identity: dict[tuple[str, str], list[Any]] = {}
+    for event in trace.events:
+        if CCU_LAUNCH_RE.fullmatch(event.name):
+            for identity in launch_task_ids([event]):
+                owners_by_identity.setdefault(identity, []).append(event)
+    owners = {
+        identity: _ProbeWindowIndex(events)
+        for identity, events in owners_by_identity.items()
+    }
     waits_by_lane: dict[tuple[Any, ...], list[tuple[int, Decimal, Decimal]]] = {}
     for event in trace.events:
         if event.name != "Wait":
@@ -370,6 +615,11 @@ def probe_times_by_launcher(
             or str(args.get("Mask", 2)) != "2"
         ):
             continue
+        identity = (str(stream), str(task))
+        owner_index = owners.get(identity)
+        owner = owner_index.containing(event.start, event.end) if owner_index else None
+        if owner is None:
+            continue
         lane = (
             event.pid,
             event.tid,
@@ -378,68 +628,91 @@ def probe_times_by_launcher(
             args.get("Die Id"),
             args.get("Mission Id"),
         )
-        waits_by_lane.setdefault(lane, []).append(
+        # First isolate physical CCU executions: a cached task can reuse all IDs.
+        waits_by_lane.setdefault((identity, owner[0], lane), []).append(
             (int(instruction), event.start, event.end)
         )
 
     matches: dict[int, dict[str, Decimal]] = {}
-    for lane, waits in waits_by_lane.items():
+    candidates: dict[
+        int, list[tuple[dict[str, tuple[Decimal, Decimal]], tuple[Any, ...]]]
+    ] = {}
+    for owner_lane, waits in waits_by_lane.items():
         groups: dict[int, list[tuple[Decimal, Decimal]]] = {}
+        scoped: dict[int, dict[int, list[tuple[Decimal, Decimal]]]] = {}
         for kind, start, end in markers.find_probes(waits):
             groups.setdefault(kind, []).append((start, end))
-        if len(groups.get(0, [])) != 1 or len(groups.get(1, [])) != 1:
-            continue
-        begin, finish = groups[0][0], groups[1][0]
-        identity = (str(lane[2]), str(lane[3]))
-        # Probe IDs belong to the CCU task, not the AIV client on another stream.
-        owners = [
-            event
-            for event in ccu_launches
-            if identity in launch_task_ids([event])
-            and event.start
-            <= begin[0]
-            <= begin[1]
-            <= finish[0]
-            <= finish[1]
-            <= event.end
+            execution = windows.containing(start, end)
+            if execution is not None:
+                scoped.setdefault(execution[0], {}).setdefault(kind, []).append(
+                    (start, end)
+                )
+        if len(groups.get(0, [])) == len(groups.get(1, [])) == 1:
+            begin, finish = groups[0][0], groups[1][0]
+            execution = windows.containing(begin[0], finish[1])
+            if execution is not None:
+                # A physical task with one algorithm turn owns its head/tail even
+                # if initialization/finalization extends beyond the client window.
+                scoped = {execution[0]: groups}
+        # A persistent CCU task may serve multiple API calls. Uniqueness then
+        # applies within each client execution, never across the whole trace.
+        for index, groups in scoped.items():
+            intervals = {}
+            if len(groups.get(0, [])) != 1 or len(groups.get(1, [])) != 1:
+                candidates.setdefault(index, []).append((intervals, owner_lane))
+                continue
+            begin, finish = groups[0][0], groups[1][0]
+            if not begin[0] <= begin[1] <= finish[0] <= finish[1]:
+                candidates.setdefault(index, []).append((intervals, owner_lane))
+                continue
+            intervals["api_algorithm_us"] = (begin[1], finish[0])
+            # Finalize also loads parameters. Use the preceding load from this turn.
+            load = [mark for mark in groups.get(4, []) if mark[1] <= begin[0]]
+            if load:
+                intervals["api_kfc_load_us"] = (load[-1][1], begin[0])
+            head_start, head_end = groups.get(2, []), groups.get(3, [])
+            if (
+                len(head_start) == len(head_end) == 1
+                and head_start[0][1] <= head_end[0][0] <= begin[0]
+            ):
+                intervals["api_kfc_head_us"] = (head_start[0][1], head_end[0][0])
+            signal, tail = groups.get(5, []), groups.get(6, [])
+            if len(signal) == 1 and finish[1] <= signal[0][0]:
+                intervals["api_kfc_signal_us"] = (finish[1], signal[0][0])
+                if len(tail) == 1 and signal[0][1] <= tail[0][0]:
+                    intervals["api_kfc_tail_us"] = (signal[0][1], tail[0][0])
+            # Keep all stages on their original mission, including incomplete
+            # candidates. Missing stages must never be supplied by another lane.
+            candidates.setdefault(index, []).append((intervals, owner_lane))
+    for index, options in candidates.items():
+        complete = [
+            candidate
+            for candidate in options
+            if all(field in candidate[0] for field, _ in API_PROBE_COLUMNS)
         ]
-        if len(owners) != 1:
-            continue
-        candidates = [
-            i
-            for i, launcher in enumerate(launchers)
-            if launcher.start
-            <= begin[0]
-            <= begin[1]
-            <= finish[0]
-            <= finish[1]
-            <= launcher.end
-        ]
-        if len(candidates) != 1:
-            continue
-        index = candidates[0]
-        values = {"api_algorithm_us": finish[0] - begin[1]}
-        # Finalize also loads parameters. Use the preceding load from this turn.
-        load = [mark for mark in groups.get(4, []) if mark[1] <= begin[0]]
-        if load:
-            values["api_kfc_load_us"] = begin[0] - load[-1][1]
-        head_start, head_end = groups.get(2, []), groups.get(3, [])
-        if (
-            len(head_start) == len(head_end) == 1
-            and head_start[0][1] <= head_end[0][0] <= begin[0]
-        ):
-            values["api_kfc_head_us"] = head_end[0][0] - head_start[0][1]
-        signal, tail = groups.get(5, []), groups.get(6, [])
-        if len(signal) == 1 and finish[1] <= signal[0][0]:
-            values["api_kfc_signal_us"] = signal[0][0] - finish[1]
-            if len(tail) == 1 and signal[0][1] <= tail[0][0]:
-                values["api_kfc_tail_us"] = tail[0][0] - signal[0][1]
-        # Missions can overlap. Take each stage's longest measured duration,
-        # without pairing marker endpoints from different lanes.
-        stages = matches.setdefault(index, {})
-        for field, duration in values.items():
-            if field not in stages or duration > stages[field]:
-                stages[field] = duration
+        merged = (
+            {
+                field: _merge_probe_intervals(
+                    intervals[field] for intervals, _ in complete
+                )
+                for field, _ in API_PROBE_COLUMNS
+            }
+            if complete
+            else {}
+        )
+        if window_aggregations is not None:
+            window_aggregations[index] = _probe_window_audit(
+                options, complete, merged, owners_by_identity
+            )
+        if complete:
+            matches[index] = {
+                field: sum(end - start for start, end in intervals)
+                for field, intervals in merged.items()
+            }
+        if selected_missions is not None and len(complete) == 1:
+            selected_missions[index] = _probe_mission_audit(
+                *complete[0], owners_by_identity
+            )
     return matches
 
 
@@ -565,7 +838,11 @@ def parse_ccu_profile(
     iters: int,
     ranks: int,
     hccl_has_check_call: bool = True,
+    *,
+    probe_analysis: dict[str, Any] | None = None,
 ) -> tuple[list[Any], dict[int, tuple[Decimal, Decimal]], Any]:
+    if probe_analysis is not None:
+        probe_analysis.clear()
     if profile.path_type == "api":
         calls_per_size = warmup_iters + iters
     else:
@@ -648,11 +925,27 @@ def parse_ccu_profile(
             "ranks are compared on the same device clock",
         )
     if len(launchers) == expected_kernel_count:
+        selected_missions = {} if probe_analysis is not None else None
+        window_aggregations = {} if probe_analysis is not None else None
         probe_times = (
-            probe_times_by_launcher(trace, launchers)
+            probe_times_by_launcher(
+                trace,
+                launchers,
+                selected_missions=selected_missions,
+                window_aggregations=window_aggregations,
+            )
             if profile.path_type == "api"
             else {}
         )
+        if profile.path_type == "api" and probe_analysis is not None:
+            # Keep raw completeness evidence before filtering metric samples.
+            probe_analysis.update(
+                trace=trace,
+                windows=tuple(launchers),
+                probe_times=probe_times,
+                selected_missions=selected_missions,
+                window_aggregations=window_aggregations,
+            )
         if profile.path_type == "api" and probe_times:
             complete = sum(
                 len(values) == len(API_PROBE_COLUMNS) for values in probe_times.values()

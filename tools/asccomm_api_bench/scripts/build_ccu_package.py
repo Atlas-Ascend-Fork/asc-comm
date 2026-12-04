@@ -61,7 +61,7 @@ def read_marker(path):
         if not separator or not key or key in fields:
             raise ValueError("invalid or duplicate CCU marker field")
         fields[key] = value
-    if fields != MARKER_FIELDS:
+    if any(fields.get(name) != value for name, value in MARKER_FIELDS.items()):
         raise ValueError("incompatible CCU package marker")
     return fields
 

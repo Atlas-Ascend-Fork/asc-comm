@@ -325,6 +325,16 @@ def print_native_report(report_dir, summary, *, stream=None):
         ]
         _print_table(columns, values, output)
     _print_algorithm_comparison(diagnostics, output)
+    probe_quality = summary.get("ccu_probe_quality", {})
+    if probe_quality.get("low_coverage") or probe_quality.get("unavailable"):
+        print(
+            "CCU探针质量：低覆盖{}项（保留五段），不可用{}项（五段显示-）；"
+            "有效常规性能保留，详见diagnostics.json。".format(
+                probe_quality.get("low_coverage", 0),
+                probe_quality.get("unavailable", 0),
+            ),
+            file=output,
+        )
     if measured:
         if options.get("engine") in {
             "ccu_sched",

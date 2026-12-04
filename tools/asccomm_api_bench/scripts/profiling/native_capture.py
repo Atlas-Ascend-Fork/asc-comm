@@ -15,6 +15,7 @@ from decimal import Decimal
 import math
 
 from . import api_core as api
+from . import inlier_statistics
 
 
 def require(condition, message):
@@ -50,7 +51,7 @@ def collector(profiling_root, manifest):
 
 
 def as_index(capture, profiling_root, manifest):
-    """Translate only raw facts; computed performance metrics never enter indexes."""
+    """Bind raw submissions and the bench column to one collector; validate before reporting."""
     require(
         capture.get("kind") == "native_profile_capture",
         "native capture kind is invalid",
@@ -149,25 +150,89 @@ def validate_submission(submission, engine, cycles_per_us=None):
             )
 
 
-def wait_and_framework(entry, cycles_per_us):
-    """Return rank-zero means of measured Wait and Event-minus-Wait intervals."""
+def wait_and_framework(entry, cycles_per_us, statistics=None):
+    """Use the bench's inlier mean; validate its paired Event/Wait against raw facts.
+
+    Older captures have no bench column. Reanalysis applies the identical rule
+    to their recorded samples, retaining raw facts and using one common mask.
+    """
     measured = [
         value["native_submission"]
         for value in entry["samples"]
         if value["phase"] == "measured"
     ]
     require(
-        len(measured) == entry["iterations"], "native CCU measured coverage missing"
+        measured and len(measured) == entry["iterations"],
+        "native CCU measured coverage missing",
     )
-    waits, frameworks = [], []
+    waits, events = [], []
     for submission in measured:
         validate_submission(submission, "ccu_sched", cycles_per_us)
-        wait = Decimal(wait_duration_ns(submission)) / Decimal(1000)
-        framework = Decimal(str(submission["acl_event_us"])) - wait
-        require(framework >= 0, "native CCU Event-minus-Wait interval is negative")
-        waits.append(wait)
-        frameworks.append(framework)
-    return (
-        float(sum(waits) / len(waits)),
-        float(sum(frameworks) / len(frameworks)),
+        waits.append(Decimal(wait_duration_ns(submission)) / Decimal(1000))
+        events.append(Decimal(str(submission["acl_event_us"])))
+    summary = inlier_statistics.summarize(waits)
+    indices = summary["retained_indices"]
+    event_mean = float(sum(events[index] for index in indices) / len(indices))
+    framework_mean = float(
+        sum(events[index] - waits[index] for index in indices) / len(indices)
     )
+    communication = summary["mean_us"]
+    bench = entry.get("bench_statistics")
+    source = "archived_raw_wait_inlier_mean"
+    if bench is not None:
+        require(
+            isinstance(bench, dict)
+            and bench.get("policy") == inlier_statistics.POLICY
+            and bench.get("wait_based") is True,
+            "invalid bench inlier statistics policy",
+        )
+        require(
+            type(bench.get("sample_count")) is int
+            and bench["sample_count"] == len(measured)
+            and isinstance(bench.get("retained_indices"), list)
+            and all(type(index) is int for index in bench["retained_indices"])
+            and bench["retained_indices"] == indices,
+            "bench inlier sample selection differs from raw Wait",
+        )
+        for field, expected in (
+            ("raw_mean_us", summary["raw_mean_us"]),
+            ("median_us", summary["median_us"]),
+            ("inlier_mean_us", communication),
+            ("event_mean_us", event_mean),
+            ("framework_mean_us", framework_mean),
+        ):
+            value = bench.get(field)
+            require(
+                type(value) in (int, float)
+                and math.isfinite(value)
+                and math.isclose(value, expected, rel_tol=1e-9, abs_tol=1e-9),
+                "bench inlier value differs from raw intervals: " + field,
+            )
+        # The structured value is the same double printed in the bench's
+        # 内点均值 column; avoid reintroducing its two-decimal display rounding.
+        communication = bench["inlier_mean_us"]
+        framework_mean = bench["framework_mean_us"]
+        source = "bench_inlier_mean"
+    if statistics is not None:
+        statistics.update(
+            api_comm_us=dict(summary, source=source, sample_scope="rank0_iteration"),
+            paired_event_mean_us=event_mean,
+            paired_framework_mean_us=framework_mean,
+            raw_event_mean_us=float(sum(events) / len(events)),
+            raw_framework_mean_us=float(
+                sum(event - wait for event, wait in zip(events, waits)) / len(events)
+            ),
+        )
+        statistics["api_framework_us"] = dict(
+            policy=inlier_statistics.POLICY,
+            sample_count=len(measured),
+            retained_count=len(indices),
+            excluded_count=len(measured) - len(indices),
+            retained_indices=indices,
+            raw_mean_us=statistics["raw_framework_mean_us"],
+            mean_us=framework_mean,
+            selection_metric="api_comm_us",
+            source="paired_event_minus_wait",
+            sample_scope="rank0_iteration",
+        )
+    return communication, framework_mean

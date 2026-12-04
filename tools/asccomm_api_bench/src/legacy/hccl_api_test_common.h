@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+#include "inlier_statistics.h"
 #include "acl/acl.h"
 #include "aclnn/acl_meta.h"
 #include "hccl/hccl.h"
@@ -33,6 +34,8 @@ struct Options {
     double step_factor = 1.0;
     int iters = 20;
     int warmup_iters = 10;
+    // Startup protection is configured by the native CCU profiling session.
+    uint32_t warmup_min_wall_ms = 0;
     int device_timeout_ms = 60000;
     int check = 1;
     int npus = -1;
@@ -84,9 +87,13 @@ struct RuntimeContext {
     std::function<int(bool, int)> submitted;
     std::function<int(int, const CaseResources&)> completed;
     std::function<void(int, double)> timed;
+    std::function<void(const BenchTimingStatistics&)> statistics;
     std::function<int(const CaseResources&, uint64_t&)> read_wait;
     std::function<int(const CaseShape&)> shape_ready;
     std::function<void(const char*, int)> fatal;
+    double warmup_elapsed_ms = 0;
+    double measurement_elapsed_ms = 0;
+    double validation_elapsed_ms = 0;
 };
 
 struct DeviceTensor {

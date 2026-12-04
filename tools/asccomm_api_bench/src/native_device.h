@@ -17,6 +17,7 @@
 #include <vector>
 #include <acl/acl.h>
 #include "bench_types.h"
+#include "legacy/inlier_statistics.h"
 
 namespace asccomm_api_bench {
 
@@ -32,11 +33,19 @@ struct NativeIterationSample {
 
 struct NativeDeviceResult {
     double event_us = 0;
+    bool bench_statistics_present = false;
+    hccl_api_test::BenchTimingStatistics bench_statistics;
     bool validated = false;
     bool write_report_present = false;
     uint64_t wait_duration_ns = 0;
     uint64_t window_capacity_bytes = 0;
     uint64_t window_verified_bytes = 0;
+    uint32_t warmup_min_wall_ms = 0;
+    bool startup_warmup_exempt = false;
+    double warmup_elapsed_ms = 0;
+    double execution_elapsed_ms = 0;
+    double measurement_elapsed_ms = 0;
+    double validation_elapsed_ms = 0;
     // Local PLOG wall-clock bounds for this entry, outside timed iterations.
     std::string algorithm_log_begin;
     std::string algorithm_log_end;

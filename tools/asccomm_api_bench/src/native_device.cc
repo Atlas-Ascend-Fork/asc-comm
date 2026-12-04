@@ -10,7 +10,11 @@
 
 #include "native_device.h"
 
+#include <chrono>
+
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <iomanip>
@@ -101,11 +105,23 @@ struct NativeDeviceSession::Impl {
     old::RuntimeContext context;
     bool collect_profile;
     bool failed = false;
+    bool ccu_profile_warmed = false;
+    bool ccu_warmup_exempt = false;
 
     Impl(const Options& selected, uint32_t rank, const std::string& name, void* comm, aclrtStream stream, bool profile)
         : options(selected), collect_profile(profile)
     {
         ValidateNativeDeviceOptions(options);
+        if (collect_profile && options.engine != Engine::AicpuTs) {
+            const char* retry = std::getenv("MC2_BENCH_CCU_RETRY_CHILD");
+            if (retry != nullptr && std::strcmp(retry, "0") != 0 && std::strcmp(retry, "1") != 0)
+                throw std::invalid_argument("MC2_BENCH_CCU_RETRY_CHILD must be 0 or 1");
+            const char* partition = std::getenv("MC2_BENCH_CCU_PARTITION_EXEMPT");
+            if (partition != nullptr && std::strcmp(partition, "0") != 0 && std::strcmp(partition, "1") != 0)
+                throw std::invalid_argument("MC2_BENCH_CCU_PARTITION_EXEMPT must be 0 or 1");
+            ccu_warmup_exempt = (retry != nullptr && std::strcmp(retry, "1") == 0) ||
+                                (partition != nullptr && std::strcmp(partition, "1") == 0);
+        }
 #ifndef MC2_BENCH_NATIVE_PROFILING
         if (profile)
             throw std::invalid_argument("native profiling was disabled at build time");
@@ -152,6 +168,7 @@ struct NativeDeviceSession::Impl {
         context.submitted = nullptr;
         context.completed = nullptr;
         context.timed = nullptr;
+        context.statistics = nullptr;
         context.read_wait = nullptr;
         context.shape_ready = nullptr;
         context.fatal = nullptr;
@@ -180,6 +197,17 @@ struct NativeDeviceSession::Impl {
         old_options.max_bytes = entry.requested_bytes;
         old_options.iters = static_cast<int>(iterations);
         old_options.warmup_iters = static_cast<int>(warmup);
+        result.startup_warmup_exempt = collect_profile && options.engine != Engine::AicpuTs && ccu_warmup_exempt;
+        // An explicit zero warmup also disables the startup wall-clock floor.
+        if (collect_profile && options.engine != Engine::AicpuTs && !ccu_profile_warmed && warmup > 0) {
+            if (!result.startup_warmup_exempt)
+                old_options.warmup_min_wall_ms = 10000;
+            else
+                std::fprintf(
+                    stdout,
+                    "CCU child startup warmup: rank=%d min_wall_ms=0 warmup_iters=%u (wall-clock floor exempt)\n",
+                    context.rank, warmup);
+        }
         old_options.npus = static_cast<int>(options.devices_per_node);
         old_options.datatype = options.dtype;
         old_options.reduce_op = options.reduce;
@@ -209,6 +237,7 @@ struct NativeDeviceSession::Impl {
             current = NativeIterationSample();
             current.measured = measured;
             current.iteration = static_cast<uint32_t>(iteration) + (measured ? 1U : 0U);
+
 #ifdef MC2_BENCH_NATIVE_PROFILING
             if (collect_profile) {
                 int32_t stream_id = -1;
@@ -260,7 +289,12 @@ struct NativeDeviceSession::Impl {
             if (collect_profile)
                 result.iteration_samples.push_back(current);
         };
+        context.statistics = [&](const old::BenchTimingStatistics& statistics) {
+            result.bench_statistics = statistics;
+            result.bench_statistics_present = true;
+        };
         int ret = 0;
+        const auto execution_started = std::chrono::steady_clock::now();
         try {
             // This is the imported runner, including resource setup, warmup,
             // per-iteration MPI/Notify alignment, Events, resets and final validation.
@@ -269,6 +303,8 @@ struct NativeDeviceSession::Impl {
             ClearObservers();
             throw;
         }
+        result.execution_elapsed_ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - execution_started).count();
         ClearObservers();
         result.algorithm_log_end = AlgorithmLogTimestamp();
         if (executor->validation_failed())
@@ -278,6 +314,12 @@ struct NativeDeviceSession::Impl {
         if (timed_count != iterations || !std::isfinite(total_us) || total_us <= 0)
             throw std::runtime_error("legacy executor did not produce all measured Event intervals");
         result.event_us = total_us / iterations;
+        result.warmup_min_wall_ms = old_options.warmup_min_wall_ms;
+        result.warmup_elapsed_ms = context.warmup_elapsed_ms;
+        result.measurement_elapsed_ms = context.measurement_elapsed_ms;
+        result.validation_elapsed_ms = context.validation_elapsed_ms;
+        if (collect_profile && options.engine != Engine::AicpuTs)
+            ccu_profile_warmed = true;
         result.validated = true;
         if (options.op == Op::AllToAllVWrite)
             result.window_verified_bytes = shape.output_bytes;
