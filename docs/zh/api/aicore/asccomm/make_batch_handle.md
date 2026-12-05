@@ -72,7 +72,7 @@ __aicore__ inline batch_handle<T> make_batch_handle(
 - 多通道模式下，通过`get_handle_ref`选择逻辑通道和远端注册内存。
 - `buff`起始地址必须按32字节对齐。
 - `buff_len`不能小于64字节。不能被64整除的剩余空间不可用。
-- 一个批次实际占用的64字节任务槽位数量不能超过`buff_len`折算的批量工作区槽位数，否则对应的批量任务添加接口（[write_nbi](./write_nbi.md)、[read_nbi](./read_nbi.md)、[write_with_notify_nbi](./write_with_notify_nbi.md)等）返回`-1`（`COMM_PROTOCOL_UB_CTP`协议下为接口校验行为，`COMM_PROTOCOL_ROCE`协议下该超限为调试期断言）；同时必须小于通道的任务提交容量，容量不足时`batch_commit`会先等待在途任务完成以腾出空间。任务提交容量即通道的SQ深度（sqDepth），在Host侧创建通道资源时确定。
+- 一个批次实际占用的任务槽位（WQEBB，64字节）数量不能超过`buff_len`折算的批量工作区槽位数，超出时调试模式下触发Trap；同时不能超过通道的任务提交容量（即通道SQ深度sqDepth，由Host侧创建通道资源时确定），SQ剩余空间不足（在途任务尚未完成）时`batch_commit`会先等待在途任务完成以腾出空间。
 - batch_handle、通道资源、`multi_channel_handle`和`buff`的生命周期由调用方负责。batch_handle使用完成前，不得释放或并发复用这些资源。
 - 使用batch_handle期间必须独占其关联的通道资源，不能交叉调用普通`ChannelHandle`接口，也不能并发使用其他batch_handle。
 - batch_handle应作为不透明句柄使用，调用方不应直接访问或修改其成员。

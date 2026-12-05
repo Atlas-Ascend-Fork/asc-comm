@@ -64,7 +64,7 @@ __aicore__ inline void signal(
 | `action` | 输入 | signal动作，支持`ain_signal_inc`和`ain_signal_add`。 |
 | `ubuf` | 输入 | 底层asccomm使用的UBuf（Unified Buffer，统一缓冲区）临时工作区描述。 |
 
-其中，`ubuf`的类型`ain_descriptor_ubuf`包含三个字段：`addr`（`__ubuf__ uint8_t*`，UBuf工作区起始地址）、`bytes`（`uint32_t`，工作区大小，单位为字节）和`eventId`（`uint32_t`，预留用于与底层通信引擎同步的事件ID，当前固定填`0`）。
+其中，`ubuf`的类型`ain_descriptor_ubuf`包含三个字段：`addr`（`__ubuf__ uint8_t*`，UBuf工作区起始地址）、`bytes`（`uint32_t`，工作区大小，单位为字节）和`event_id`（`uint32_t`，预留用于与底层通信引擎同步的事件ID，当前固定填`0`）。
 
 **表3** Signal动作说明
 

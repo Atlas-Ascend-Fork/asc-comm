@@ -91,6 +91,7 @@ RoCE 网卡通过模板参数选择：`asc::asccomm<asc::COMM_PROTOCOL_ROCE>` �
 
 - 调用通信接口前，通信通道资源需要由调用方完成初始化。
 - 使用batch_handle期间必须独占其关联的通道资源，不能混用普通接口或并发使用多个batch_handle，详细约束见[make_batch_handle](./make_batch_handle.md)和[drain](./drain.md)。
+- 本类不可与SIMT的`asc::simt::asccomm`混用。
 
 各接口的工作区要求、任务提交容量、完成记录配置等细节约束见对应API文档，如[init](./init.md)、[write_nbi](./write_nbi.md)、[commit](./commit.md)。
 

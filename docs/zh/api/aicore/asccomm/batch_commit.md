@@ -74,7 +74,7 @@ __aicore__ inline int32_t batch_commit(T& batch_handle);
 
 ## 调用示例
 
-Batchcommit接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，完整样例参见[02_asccomm_urma_batch_write](../../../../../examples/aicore/asccomm/02_asccomm_urma_batch_write/README.md)。
+batch_commit接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，完整样例参见[02_asccomm_urma_batch_write](../../../../../examples/aicore/asccomm/02_asccomm_urma_batch_write/README.md)。
 
 ```cpp
 // 单次通信数据传输大小
