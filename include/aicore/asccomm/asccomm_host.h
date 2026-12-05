@@ -20,12 +20,16 @@ namespace asc {
 /** Device address of the shared-Jetty multi-channel entity. */
 typedef uint64_t multi_channel_handle;
 
+} // namespace asc
+
 #if !defined(ASCCOMM_INCLUDE_INTERNAL_HEADERS)
 #define ASCCOMM_INCLUDE_INTERNAL_HEADERS
 #define ASCCOMM_UNDEF_INCLUDE_INTERNAL_HEADERS_ASCCOMM_HOST_H
 #endif
 
 #include "../../../../impl/comm_api/aicore/asccomm/host/asccomm_host_impl.h"
+
+namespace asc {
 
 /*!
  * @brief Create a group of communicator-owned shared-Jetty channels and the multi-channel handle used on the Device.
@@ -37,7 +41,7 @@ typedef uint64_t multi_channel_handle;
  * @return HCCL_SUCCESS indicates success. Other values indicate an HCCL error.
  * @note The returned handle is managed by comm. The communicator must remain valid while a Kernel uses the handle.
  */
-static inline HcclResult make_multi_channel_handle(
+inline HcclResult make_multi_channel_handle(
     HcclComm comm, const char* shared_queue_tag, const HcclChannelDesc* channel_descs, uint32_t channel_num,
     multi_channel_handle* multi_channel);
 
@@ -51,7 +55,7 @@ static inline HcclResult make_multi_channel_handle(
  * @return HCCL_SUCCESS indicates success. Other values indicate an Hcomm error.
  * @note Destroy the returned handle before destroying endpoint_handle.
  */
-static inline HcommResult make_multi_channel_handle(
+inline HcommResult make_multi_channel_handle(
     EndpointHandle endpoint_handle, HcommChannelDesc* channel_descs, uint32_t channel_num,
     multi_channel_handle* multi_channel);
 
@@ -62,7 +66,7 @@ static inline HcommResult make_multi_channel_handle(
  * @note This is the destroy API corresponding to the make_multi_channel_handle overload without an HCCL communicator (the
  * EndpointHandle overload). Do not use it for a handle created by the HcclComm overload.
  */
-static inline HcommResult destroy_multi_channel_handle(multi_channel_handle multi_channel);
+inline HcommResult destroy_multi_channel_handle(multi_channel_handle multi_channel);
 
 #if defined(ASCCOMM_UNDEF_INCLUDE_INTERNAL_HEADERS_ASCCOMM_HOST_H)
 #undef ASCCOMM_INCLUDE_INTERNAL_HEADERS

@@ -25,7 +25,7 @@
 
 头文件路径：`"asccomm/asccomm_host.h"`。
 
-释放通过[make_multi_channel_handle](./make_multi_channel_handle.md)的Endpoint重载创建的多通道资源。
+释放通过[make_multi_channel_handle](./make_multi_channel_handle.md)的Endpoint重载创建的多通道资源。接口位于命名空间`asc`内，调用时需带`asc::`前缀。
 
 ## 函数原型
 
@@ -68,10 +68,10 @@ destroy_multi_channel_handle接口的调用示例如下。
 ```cpp
 // 前置条件：endpointHandle为已初始化的Hcomm Endpoint，multi_channel为其make_multi_channel_handle重载创建的多通道句柄；
 // HcommEndpointDestroy为Hcomm Endpoint的配套销毁接口，返回HcommResult
-HcommResult destroy_channels(EndpointHandle endpoint_handle, multi_channel_handle multi_channel)
+HcommResult destroy_channels(EndpointHandle endpoint_handle, asc::multi_channel_handle multi_channel)
 {
     // 使用multi_channel的Kernel执行完成并同步后，销毁多通道资源
-    HcommResult ret = destroy_multi_channel_handle(multi_channel);
+    HcommResult ret = asc::destroy_multi_channel_handle(multi_channel);
     if (ret != HCCL_SUCCESS) {
         return ret;
     }

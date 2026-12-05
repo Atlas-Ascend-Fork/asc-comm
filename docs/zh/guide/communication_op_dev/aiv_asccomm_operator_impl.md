@@ -415,8 +415,8 @@ AllGather：遍历全部对端通道，将本端分片（位于`rank_id * SHARD_
 
   // channel_descs/channel_num：按本地endpoint对通道描述分组后的数组及其数量，由调用方准备
   // shared_queue_tag：多通道共享提交队列的tag，由调用方构造
-  multi_channel_handle multi_channel = 0U;
-  HcclResult ret = make_multi_channel_handle(
+  asc::multi_channel_handle multi_channel = 0U;
+  HcclResult ret = asc::make_multi_channel_handle(
       hccl_comm, shared_queue_tag, channel_descs, channel_num, &multi_channel);
   ```
 
@@ -424,12 +424,12 @@ AllGather：遍历全部对端通道，将本端分片（位于`rank_id * SHARD_
 
   ```cpp
   // endpointHandle：Hcomm Endpoint句柄，由Endpoint创建接口获得
-  HcommResult ret = make_multi_channel_handle(
+  HcommResult ret = asc::make_multi_channel_handle(
       endpointHandle, channel_descs, channel_num, &multi_channel);
 
   // Kernel执行并同步完成后，再销毁句柄和Endpoint
-  ret = destroy_multi_channel_handle(multi_channel);
-  // HcommEndpointDestroy：销毁Hcomm Endpoint的外部接口，由asccomm外部组件提供（与make_multi_channel_handle的Endpoint重载配套）
+  ret = asc::destroy_multi_channel_handle(multi_channel);
+  // HcommEndpointDestroy：销毁Hcomm Endpoint的外部接口，由asccomm外部组件提供（与asc::make_multi_channel_handle的Endpoint重载配套）
   ret = HcommEndpointDestroy(endpointHandle);
   ```
 

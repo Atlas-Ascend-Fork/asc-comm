@@ -58,6 +58,8 @@ typedef HcommResult (*HcommChannelGetStatusFunc)(
     const ChannelHandle* channel_list, uint32_t list_num, int32_t* status_list);
 typedef HcommResult (*HcommChannelDestroyFunc)(const ChannelHandle* channels, uint32_t channel_num);
 
+namespace asc {
+
 class dl_hcomm_api {
 public:
     static HcclResult load_hccl_api() { return load_hccl_library(); }
@@ -296,6 +298,8 @@ private:
         library.handle = nullptr;
     }
 };
+
+} // namespace asc
 
 #endif // IMPL_COMM_API_AICORE_ASCCOMM_COMMON_ASCCOMM_HOST_UTILS_H
 

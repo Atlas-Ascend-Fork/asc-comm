@@ -46,7 +46,7 @@ static inline HcclResult MakeMultiChannelHandle(
 {
     ASC_CPU_LOG_INFO("Hcomm legacy interface MakeMultiChannelHandle is deprecated. "
                      "Please use make_multi_channel_handle instead.");
-    return make_multi_channel_handle(comm, sharedQueueTag, channelDescs, channelNum, multiChannel);
+    return asc::make_multi_channel_handle(comm, sharedQueueTag, channelDescs, channelNum, multiChannel);
 }
 
 ASC_DEPRECATED(9.3.0, "2027/12/31", make_multi_channel_handle)
@@ -56,7 +56,7 @@ static inline HcommResult MakeMultiChannelHandle(
 {
     ASC_CPU_LOG_INFO("Hcomm legacy interface MakeMultiChannelHandle is deprecated. "
                      "Please use make_multi_channel_handle instead.");
-    return make_multi_channel_handle(endpointHandle, channelDescs, channelNum, multiChannel);
+    return asc::make_multi_channel_handle(endpointHandle, channelDescs, channelNum, multiChannel);
 }
 
 ASC_DEPRECATED(9.3.0, "2027/12/31", destroy_multi_channel_handle)
@@ -64,7 +64,7 @@ static inline HcommResult DestroyMultiChannelHandle(MultiChannelHandle multiChan
 {
     ASC_CPU_LOG_INFO("Hcomm legacy interface DestroyMultiChannelHandle is deprecated. "
                      "Please use destroy_multi_channel_handle instead.");
-    return destroy_multi_channel_handle(multiChannel);
+    return asc::destroy_multi_channel_handle(multiChannel);
 }
 
 #if defined(ASCCOMM_UNDEF_INCLUDE_INTERNAL_HEADERS_HCOMM_HOST_H)

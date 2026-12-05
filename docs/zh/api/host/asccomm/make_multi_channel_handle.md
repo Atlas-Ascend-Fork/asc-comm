@@ -25,7 +25,7 @@
 
 头文件路径：`"asccomm/asccomm_host.h"`。
 
-创建批量接口多通道模式所需的通信资源，并返回Device侧使用的`multi_channel_handle`。接口提供HCCL（Huawei Collective Communication Library，华为集合通信库）通信域和Hcomm Endpoint（Hcomm通信端点，不依赖HCCL通信域的独立通信端点组件，由外部asccomm组件提供）两种重载。
+创建批量接口多通道模式所需的通信资源，并返回Device侧使用的`multi_channel_handle`。接口提供HCCL（Huawei Collective Communication Library，华为集合通信库）通信域和Hcomm Endpoint（Hcomm通信端点，不依赖HCCL通信域的独立通信端点组件，由外部asccomm组件提供）两种重载。接口与`multi_channel_handle`均位于命名空间`asc`内，调用时需带`asc::`前缀。
 
 ## 函数原型
 
@@ -99,14 +99,14 @@ HCCL通信域重载：
 // comm为已初始化的HCCL通信域，channel_descs为已填充的通道描述数组
 HcclResult make_channels_by_comm(
     HcclComm comm, const HcclChannelDesc* channel_descs, uint32_t channel_num,
-    multi_channel_handle* multi_channel)
+    asc::multi_channel_handle* multi_channel)
 {
     // shared_queue_tag在本组多通道资源所属通信域内必须唯一
     const char* shared_queue_tag = "hcomm_shared_queue_0";
 
     // 创建多通道资源并返回Device侧使用的多通道句柄
-    // 该重载创建的资源由comm管理，随通信域销毁自动释放，不能调用destroy_multi_channel_handle
-    return make_multi_channel_handle(
+    // 该重载创建的资源由comm管理，随通信域销毁自动释放，不能调用asc::destroy_multi_channel_handle
+    return asc::make_multi_channel_handle(
         comm, shared_queue_tag, channel_descs, channel_num, multi_channel);
 }
 ```
@@ -117,11 +117,11 @@ Endpoint重载：
 // endpointHandle为已初始化且支持AIV引擎COMM_PROTOCOL_UB_CTP协议的Endpoint，channel_descs为已填充的通道描述数组
 HcommResult make_channels_by_endpoint(
     EndpointHandle endpoint_handle, HcommChannelDesc* channel_descs, uint32_t channel_num,
-    multi_channel_handle* multi_channel)
+    asc::multi_channel_handle* multi_channel)
 {
     // 创建多通道资源并返回Device侧使用的多通道句柄
-    // 该重载创建的资源由调用方管理，Kernel执行并同步完成后需调用destroy_multi_channel_handle释放
-    return make_multi_channel_handle(
+    // 该重载创建的资源由调用方管理，Kernel执行并同步完成后需调用asc::destroy_multi_channel_handle释放
+    return asc::make_multi_channel_handle(
         endpoint_handle, channel_descs, channel_num, multi_channel);
 }
 ```
