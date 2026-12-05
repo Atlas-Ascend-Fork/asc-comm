@@ -56,7 +56,7 @@ static const uint32_t ASCCOMM_CHANNEL_READY_RETRY_COUNT = 120000U;
 static const uint32_t ASCCOMM_CHANNEL_READY_RETRY_INTERVAL_US = 1000U;
 
 template <typename config_type, typename result_type>
-static inline result_type destroy_channel_config(
+inline result_type destroy_channel_config(
     config_type config, result_type (*destroy_func)(config_type), const char* config_name)
 {
     result_type destroy_ret = destroy_func(config);
@@ -66,7 +66,7 @@ static inline result_type destroy_channel_config(
     return destroy_ret;
 }
 
-static inline HcclResult hccl_acquire_shared_channels_with_comm(
+inline HcclResult hccl_acquire_shared_channels_with_comm(
     HcclComm comm, const char* shared_queue_tag, const HcclChannelDesc* channel_descs, uint32_t channel_num,
     ChannelHandle* channels)
 {
@@ -103,7 +103,7 @@ static inline HcclResult hccl_acquire_shared_channels_with_comm(
     return destroy_channel_config(config, dl_hcomm_api::hccl_channel_config_destroy, "HcclChannelConfigDestroy");
 }
 
-static inline HcommResult create_shared_channels(
+inline HcommResult create_shared_channels(
     EndpointHandle endpoint_handle, HcommChannelDesc* channel_descs, uint32_t channel_num, ChannelHandle* channels)
 {
     HcommChannelConfig config = NULL;
@@ -144,7 +144,7 @@ static inline HcommResult create_shared_channels(
     return HCCL_SUCCESS;
 }
 
-static inline HcommResult wait_channels_ready(const ChannelHandle* channels, uint32_t channel_num)
+inline HcommResult wait_channels_ready(const ChannelHandle* channels, uint32_t channel_num)
 {
     int32_t* statuses = NULL;
     aclError acl_ret = aclrtMallocHost((void**)&statuses, (size_t)channel_num * sizeof(int32_t));
@@ -193,8 +193,7 @@ static inline HcommResult wait_channels_ready(const ChannelHandle* channels, uin
     return HCCL_E_TIMEOUT;
 }
 
-static inline int32_t copy_from_device(
-    void* dst, size_t size, const void* src, uint32_t channel_index, const char* data_name)
+inline int32_t copy_from_device(void* dst, size_t size, const void* src, uint32_t channel_index, const char* data_name)
 {
     aclError acl_ret = aclrtMemcpy(dst, size, src, size, ACL_MEMCPY_DEVICE_TO_HOST);
     if (acl_ret != ACL_SUCCESS) {
@@ -206,8 +205,7 @@ static inline int32_t copy_from_device(
     return HCCL_SUCCESS;
 }
 
-static inline int32_t extract_channel_metadata(
-    ChannelHandle channel, uint32_t channel_index, channel_metadata* metadata)
+inline int32_t extract_channel_metadata(ChannelHandle channel, uint32_t channel_index, channel_metadata* metadata)
 {
     ChannelEntity channel_entity;
     int32_t ret;
@@ -247,7 +245,7 @@ static inline int32_t extract_channel_metadata(
     return HCCL_SUCCESS;
 }
 
-static inline int32_t prepare_multi_channel_entity(
+inline int32_t prepare_multi_channel_entity(
     const ChannelHandle* channels, uint32_t channel_num, int owns_channels, void** host_memory, size_t* total_size)
 {
     channel_metadata current_metadata;
@@ -310,7 +308,7 @@ static inline int32_t prepare_multi_channel_entity(
     return HCCL_SUCCESS;
 }
 
-static inline HcclResult hccl_build_multi_channel_entity_with_comm(
+inline HcclResult hccl_build_multi_channel_entity_with_comm(
     HcclComm comm, const ChannelHandle* channels, const char* shared_queue_tag, uint32_t channel_num,
     void** device_memory)
 {
@@ -340,8 +338,7 @@ static inline HcclResult hccl_build_multi_channel_entity_with_comm(
     return HCCL_SUCCESS;
 }
 
-static inline HcommResult build_multi_channel_entity(
-    const ChannelHandle* channels, uint32_t channel_num, void** device_memory)
+inline HcommResult build_multi_channel_entity(const ChannelHandle* channels, uint32_t channel_num, void** device_memory)
 {
     void* host_memory = NULL;
     size_t total_size = 0U;
