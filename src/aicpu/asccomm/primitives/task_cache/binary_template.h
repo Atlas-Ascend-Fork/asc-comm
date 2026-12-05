@@ -481,7 +481,7 @@ bool CompileTransport(Entry&);
 bool CompileRtsq(Entry&);
 void BeginTransportReplay(Entry&);
 void EndTransportReplay();
-void BeginTransportPublication();
+int32_t BeginTransportPublication();
 void CompleteTransportPublication();
 bool PrepareTransport(const Event&, const Entry&, std::vector<uint8_t>&);
 bool ApplyTransport(const Event&, const uint8_t*, uint32_t resourceIndex);

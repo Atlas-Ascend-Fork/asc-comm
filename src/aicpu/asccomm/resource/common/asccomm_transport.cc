@@ -59,6 +59,60 @@ struct UbDomain {
 thread_local uint64_t ubDomainId = 0;
 thread_local UbFlow* currentUbFlow = nullptr;
 thread_local std::unordered_map<uint64_t, UbDomain> ubDomains;
+// A Prepare comes from the running operator. For a single communication
+// context its predecessor has completed under the same-domain ordering contract.
+// Remember the first PI across all messages/writers of that kernel invocation.
+struct EntryQueue {
+    const HcommJfsContext* entity;
+    uint64_t base;
+    uint32_t jetty;
+    uint32_t depth;
+    uint16_t pi;
+    bool spent;
+};
+struct OperatorQueues {
+    // Bound the device-side footprint; overflow disables inference for the invocation.
+    std::array<EntryQueue, 64> queues;
+    size_t count = 0;
+    unsigned nesting = 0;
+    bool enabled = false;
+
+    EntryQueue* Touch(const HcommJfsContext& q, uint16_t pi)
+    {
+        if (!enabled) {
+            return nullptr;
+        }
+        for (size_t i = 0; i < count; ++i) {
+            auto& e = queues[i];
+            if (e.entity == &q || e.base == q.sqVa || e.jetty == q.jfsID) {
+                if (e.entity != &q || e.base != q.sqVa || e.jetty != q.jfsID || e.depth != q.sqDepth) {
+                    enabled = false;
+                    return nullptr;
+                }
+                if (e.pi != pi) {
+                    e.spent = true;
+                }
+                return &e;
+            }
+        }
+        if (!q.sqVa || count == queues.size()) {
+            enabled = false;
+            return nullptr;
+        }
+        queues[count] = {&q, q.sqVa, q.jfsID, q.sqDepth, pi, false};
+        return &queues[count++];
+    }
+    void MarkPublished(const HcommJfsContext& q)
+    {
+        if (enabled) {
+            if (auto* e = Touch(q, LoadUbPi(q))) {
+                e->spent = true;
+            }
+        }
+    }
+};
+thread_local OperatorQueues operatorQueues;
+
 void FlowError(UbFlow& flow, const char* reason)
 {
     flow.budget.failed = true;
@@ -488,6 +542,7 @@ asccomm_result check_ub_sq_available(const HcommJfsContext& jfs, uint32_t wqeCou
 asccomm_result preflight_ub_submission(
     ThreadEntity& thread, ChannelEntity& channel, const HcommJfsContext& jfs, uint32_t wqeCount)
 {
+    operatorQueues.MarkPublished(jfs);
     const Asc::RtsqTakeoverMode mode = asccomm_rtsq_takeover_ensure(thread, channel);
     if (mode == Asc::RtsqTakeoverMode::ACTIVE) {
         return asccomm_rtsq_takeover_wait_space(thread, channel, wqeCount);
@@ -1858,22 +1913,90 @@ void BeginTransportReplay(Entry& entry)
 namespace {
 using AdmissionClock = std::chrono::steady_clock;
 
-// Only the latest matching, retired publication from every writer proves that
-// the entire PI window is reusable. Foreign PI advances require shared CI.
-asccomm_result WaitForReplaySpace(UbFlow& flow, uint32_t count, AdmissionClock::time_point deadline)
-{
-    CHK_RET(asccomm_launch_registered_threads());
-    for (const auto& writer : flow.writers) {
-        CHK_RET(asccomm_rtsq_launch(*writer->thread));
+struct AdmissionWait {
+    AdmissionClock::time_point start{};
+    AdmissionClock::time_point deadline{};
+    bool reported = false;
+    uint16_t firstExpected = 0;
+    uint32_t firstJetty = 0;
+
+    asccomm_result Check(const UbFlow& flow, uint32_t count)
+    {
+        const auto now = AdmissionClock::now();
+        if (start == AdmissionClock::time_point{}) {
+            start = now;
+            deadline = now + std::chrono::seconds(asccomm_get_bounded_sq_full_timeout());
+            ASCCOMM_INFO(
+                "[MC2_REPLAY_SPACE] wait domain[%llu] jetty[%u] need[%u]", static_cast<unsigned long long>(ubDomainId),
+                flow.jetty, count);
+        }
+        const bool expired = now >= deadline;
+        if (expired || (!reported && now - start >= std::chrono::seconds(30))) {
+            reported = true;
+            const int module = expired ? static_cast<int>(HCCL) : (static_cast<int>(HCCL) | RUN_LOG_MASK);
+            const auto level = expired ? DLOG_ERROR : DLOG_INFO;
+            if (DlogRecord == nullptr || !HcclCheckLogLevel(level, module)) {
+                return expired ? ASCCOMM_E_TIMEOUT : ASCCOMM_SUCCESS;
+            }
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count();
+            ASCCOMM_LOG_PRINT(
+                module, expired ? DLOG_ERROR : DLOG_INFO,
+                "[MC2_REPLAY_SPACE] %s domain[%llu] jetty[%u] pi[%u] ci[%u] expected[%u] lastDb[%u] "
+                "depth[%u] used[%u] need[%u] writers[%zu] elapsedMs[%lld]",
+                expired ? "wait_timeout" : "wait_30s", static_cast<unsigned long long>(ubDomainId), flow.jetty,
+                LoadUbPi(*flow.queue), LoadUbCi(*flow.queue), flow.budget.expectedPi, flow.doorbellPi,
+                flow.budget.depth, flow.budget.used, count, flow.writers.size(), static_cast<long long>(elapsed));
+            constexpr size_t MAX_DIAG_WRITERS = 4;
+            for (size_t i = 0; i < std::min(flow.writers.size(), MAX_DIAG_WRITERS); ++i) {
+                const auto& writer = *flow.writers[i];
+                const auto& rtsq = writer.thread->sqContextAddr->contextInfo.rtsqContext;
+                uint32_t head = 0, tail = 0;
+                const bool sampled = asccomm_rtsq_sample_cursors(*writer.thread, head, tail);
+                ASCCOMM_LOG_PRINT(
+                    module, level,
+                    "[MC2_REPLAY_SPACE] firstJetty[%u] firstExpected[%u] sq[%u] pending[%u] hwValid[%u] "
+                    "head[%u] tail[%u] generation[%llu] submitted[%u] done[%u] failed[%u]",
+                    firstJetty, firstExpected, rtsq.sqId, rtsq.pendingSqeCnt, sampled, head, tail,
+                    static_cast<unsigned long long>(writer.completion.generation), writer.completion.submitted,
+                    writer.completion.done, writer.completion.failed);
+            }
+        }
+        return expired ? ASCCOMM_E_TIMEOUT : ASCCOMM_SUCCESS;
     }
+};
+asccomm_result WaitForReplaySpace(UbFlow& flow, uint32_t count, AdmissionWait& wait)
+{
     bool checkpointSubmitted = false;
-    do {
+    for (;;) {
+        const auto status = wait.Check(flow, count);
+        if (status != ASCCOMM_SUCCESS) {
+            return status;
+        }
         const auto pi = LoadUbPi(*flow.queue);
         if (!flow.budget.Refresh(pi, LoadUbCi(*flow.queue))) {
             return ASCCOMM_E_INTERNAL;
         }
         if (flow.budget.HasSpace(count)) {
+            ASCCOMM_INFO("[MC2_REPLAY_SPACE] recovered via shared CI jetty[%u]", flow.jetty);
             return ASCCOMM_SUCCESS;
+        }
+        for (const auto& writer : flow.writers) {
+            if (writer->completion.failed) {
+                return ASCCOMM_E_INTERNAL;
+            }
+        }
+        auto* entry = operatorQueues.Touch(*flow.queue, pi);
+        if (entry && !entry->spent && entry->pi == pi) {
+            entry->spent = true;
+            flow.budget.Completed(pi);
+            ASCCOMM_INFO(
+                "[MC2_REPLAY_SPACE] recovered via operator entry jetty[%u] pi[%u] ci[%u] need[%u]", flow.jetty, pi,
+                LoadUbCi(*flow.queue), count);
+            return ASCCOMM_SUCCESS;
+        }
+        CHK_RET(asccomm_try_launch_registered_threads());
+        for (const auto& writer : flow.writers) {
+            CHK_RET(asccomm_rtsq_try_launch(*writer->thread));
         }
         bool retired = !flow.writers.empty();
         for (const auto& writer : flow.writers) {
@@ -1896,6 +2019,17 @@ asccomm_result WaitForReplaySpace(UbFlow& flow, uint32_t count, AdmissionClock::
         // After an ambiguous import, an old doorbell at the same 16-bit PI is not proof.
         // Drain previous writers first, then track a fresh checkpoint on this Jetty.
         if (flow.budget.needsCompletion && (!checkpointSubmitted || flow.doorbellPi != pi)) {
+            auto& sq = flow.writer->thread->sqContextAddr->contextInfo.rtsqContext;
+            // A checkpoint uses one native RTSQ slot. Leave the outer deadline in
+            // control if a previous launch or a full ring still prevents submission.
+            if (sq.pendingSqeCnt || sq.sqDepth < 2 || sq.sqHead >= sq.sqDepth || sq.sqTail >= sq.sqDepth) {
+                continue;
+            }
+            const auto distance = sq.sqHead > sq.sqTail ? sq.sqHead - sq.sqTail : sq.sqDepth - (sq.sqTail - sq.sqHead);
+            if (distance <= 1) {
+                CHK_RET(asccomm_rtsq_poll_ub(*flow.writer->thread));
+                continue;
+            }
             const auto& dev = flow.channel->devInfo;
             const Asc::UbJettyLiteId jetty(dev.dieId, dev.funcId, flow.jetty);
             CHK_RET(asccomm_rtsq_ub_checkpoint(*flow.writer->thread, jetty, pi, NoteUbDoorbell(flow, pi)));
@@ -1905,27 +2039,29 @@ asccomm_result WaitForReplaySpace(UbFlow& flow, uint32_t count, AdmissionClock::
         if (flow.doorbellSeen && flow.doorbellPi == pi) {
             flow.budget.Completed(pi);
             StoreUbCi(*flow.queue, pi);
+            ASCCOMM_INFO("[MC2_REPLAY_SPACE] recovered via writer completion jetty[%u] pi[%u]", flow.jetty, pi);
             return ASCCOMM_SUCCESS;
         }
-    } while (AdmissionClock::now() < deadline);
-    ASCCOMM_ERROR(
-        "Replay admission timed out: jetty[%u] depth[%u] used[%u] need[%u]", flow.jetty, flow.budget.depth,
-        flow.budget.used, count);
-    return ASCCOMM_E_TIMEOUT;
+    }
 }
 } // namespace
 
-void BeginTransportPublication()
+int32_t BeginTransportPublication()
 {
     if (!liveWorkspace) {
-        return;
+        return ASCCOMM_SUCCESS;
     }
-    AdmissionClock::time_point deadline{};
+    AdmissionWait wait;
     auto& leases = liveWorkspace->leases;
     for (size_t i = 0; i < leases.size();) {
         auto& lease = leases[i];
         auto& flow = *lease.flow;
+        if (i == 0 && wait.start != AdmissionClock::time_point{} && wait.Check(flow, lease.count) != ASCCOMM_SUCCESS) {
+            return ASCCOMM_E_TIMEOUT;
+        }
         const auto pi = LoadUbPi(*flow.queue);
+        (void)operatorQueues.Touch(*flow.queue, pi);
+        const auto previousExpected = flow.budget.expectedPi;
         const bool valid = flow.budget.Refresh(pi, LoadUbCi(*flow.queue));
         lease.reserved = valid && flow.budget.Reserve(pi, lease.count);
         if (valid && (lease.reserved || !liveWorkspace->fitsJettyDepth)) {
@@ -1945,16 +2081,24 @@ void BeginTransportPublication()
         if (!valid) {
             FlowError(flow, "invalid shared replay PI/CI");
         }
-        if (deadline == AdmissionClock::time_point{}) {
-            deadline = AdmissionClock::now() + std::chrono::seconds(asccomm_get_bounded_sq_full_timeout());
+        if (wait.start == AdmissionClock::time_point{}) {
+            wait.firstExpected = previousExpected;
+            wait.firstJetty = flow.jetty;
         }
-        const auto ret =
-            AdmissionClock::now() >= deadline ? ASCCOMM_E_TIMEOUT : WaitForReplaySpace(flow, lease.count, deadline);
-        if (!Succeeded(ret)) {
-            Asc::throw_exception<Asc::InternalException>("UB replay admission failed before publication");
+        const auto ret = WaitForReplaySpace(flow, lease.count, wait);
+        if (ret != ASCCOMM_SUCCESS) {
+            return ret;
         }
         i = 0;
     }
+    if (operatorQueues.enabled) {
+        for (const auto& state : liveWorkspace->ub) {
+            if (state.queue) {
+                operatorQueues.MarkPublished(*state.queue);
+            }
+        }
+    }
+    ASCCOMM_INFO("[MC2_REPLAY_SPACE] admitted leases[%zu]", leases.size());
     liveWorkspace->publishing = true;
     if (liveEntry && liveEntry->direct) {
         for (auto& state : liveWorkspace->ub) {
@@ -1965,6 +2109,7 @@ void BeginTransportPublication()
             state.connection->set_space_guard((reserved || !state.flow) ? nullptr : ReserveUb, state.flow.get());
         }
     }
+    return ASCCOMM_SUCCESS;
 }
 void CompleteTransportPublication()
 {
@@ -1983,6 +2128,7 @@ void CompleteTransportPublication()
             FlowError(*lease.flow, "replay WQEBB count differs from compiled plan");
         }
     }
+    ASCCOMM_INFO("[MC2_REPLAY_SPACE] publication complete leases[%zu]", liveWorkspace->leases.size());
     liveWorkspace->publishing = false;
 }
 void EndTransportReplay()
@@ -2838,6 +2984,19 @@ bool ApplyTransport(const Event& e, const uint8_t* data, uint32_t resourceIndex)
 
 // Called only after all resource-holder and cache-scope owners have retired.
 void asccomm_release_retired_ub_ledgers(uint64_t domain);
+extern "C" __attribute__((visibility("default"))) void asccomm_mc2_ub_operator_scope(bool enter, bool singleContext)
+{
+    if (enter) {
+        operatorQueues.enabled = ++operatorQueues.nesting == 1 && singleContext;
+        operatorQueues.count = 0;
+    } else {
+        operatorQueues.enabled = false;
+        if (operatorQueues.nesting != 0) {
+            --operatorQueues.nesting;
+        }
+    }
+}
+
 extern "C" __attribute__((visibility("default"))) uint64_t
 asccomm_ub_domain_exchange_v2(uint64_t domain, const void* lifetime)
 {

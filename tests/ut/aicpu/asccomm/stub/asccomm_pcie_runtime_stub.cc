@@ -104,5 +104,7 @@ asccomm_result asccomm_rtsq_wait_ub(ThreadEntity&, AsccommUbCompletion&) { retur
 asccomm_result asccomm_rtsq_rdma_db_send(ThreadEntity&, uint64_t, uint64_t) { return ASCCOMM_SUCCESS; }
 
 asccomm_result asccomm_rtsq_launch(ThreadEntity&) { return ASCCOMM_SUCCESS; }
+asccomm_result asccomm_rtsq_try_launch(ThreadEntity&) { return ASCCOMM_SUCCESS; }
+bool asccomm_rtsq_sample_cursors(const ThreadEntity&, uint32_t&, uint32_t&) { return false; }
 
 void asccomm_release_retired_ub_ledgers(uint64_t) {}
