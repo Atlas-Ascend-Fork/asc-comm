@@ -25,9 +25,11 @@ namespace asc::simt {
 
 struct asccomm_sge;
 
-// Geometry of the SIMT SQ layout: one WQEBB is 64B, a warp-cooperative WRITE
-// reserves a fixed four-WQEBB slot for up to twelve SGEs.
+// Geometry of the SIMT SQ layout: one WQEBB is 64B. Four WQEBBs are the
+// maximum for twelve SGEs; each WRITE reserves only its encoded WQE size.
 constexpr uint32_t ASCCOMM_SIMT_WQEBB_LANES = ASCCOMM_URMA_WQE_BB_SIZE / sizeof(uint64_t);
+// Every uint32_t SQ position is valid, including UINT32_MAX before wraparound.
+constexpr uint64_t ASCCOMM_SIMT_INVALID_RESERVATION = ~uint64_t{0};
 constexpr uint32_t ASCCOMM_SIMT_WARP_SIZE = 32U;
 constexpr uint32_t ASCCOMM_SIMT_MAX_SGES = 12U;
 constexpr uint32_t ASCCOMM_SIMT_SLOT_WQEBBS = 4U;
@@ -142,9 +144,9 @@ private:
     __simt_callee__ __forceinline__ __ubuf__ batch_state* batch() const;
 
     template <uint64_t timeout_cycles>
-    __simt_callee__ __forceinline__ uint32_t reserve_implicit_sq(const uint32_t reserve_wqebbs) const;
+    __simt_callee__ __forceinline__ uint64_t reserve_implicit_sq(const uint32_t reserve_wqebbs) const;
 
-    __simt_callee__ __forceinline__ uint32_t reserve_batch_sq(const uint32_t reserve_wqebbs) const;
+    __simt_callee__ __forceinline__ uint64_t reserve_batch_sq(const uint32_t reserve_wqebbs) const;
 
     __simt_callee__ __forceinline__ void advance_sq() const;
 

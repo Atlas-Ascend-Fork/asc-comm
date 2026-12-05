@@ -15,6 +15,16 @@
 #define private public
 #include "kernel_operator.h"
 #include "asccomm_work_queue/asccomm_work_queue.h"
+// Bind SIMT compiler qualifiers and intrinsics to the existing CPU simulation APIs.
+#define __forceinline__ inline
+#define __uni
+#define __CCE__ 1
+#include "simt_api/device_functions.h"
+using namespace __asc_simt_vf;
+#include "asccomm_work_queue/asccomm_work_queue_simt.h"
+#undef __CCE__
+#undef __uni
+#undef __forceinline__
 
 using namespace asc;
 
@@ -202,6 +212,92 @@ TEST_F(asccomm_jetty_test_suite, AIV_JETTY_DRAIN_NO_PENDING_COMPLETIONS)
 
     int32_t ret = workQueue.template drain<1000>();
     EXPECT_EQ(ret, ASCCOMM_SUCCESS);
+}
+
+TEST_F(asccomm_jetty_test_suite, SIMT_JETTY_INLINE_COMMIT_PRESERVES_HEADER)
+{
+    // Exercise finalization on a prebuilt inline WQE, independently of transport.
+    make_work_queue();
+    jetty_info.sq_depth = 8U;
+    asc::simt::asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP> queue;
+    queue.info_addr = reinterpret_cast<uint64_t>(&jetty_info);
+    auto* words = reinterpret_cast<uint64_t*>(channel.sq_buffer.data());
+    for (uint32_t bytes : {1U, 2U, 4U, 8U, 16U}) {
+        SCOPED_TRACE(bytes);
+        const uint64_t header = (3ULL << 40U) | (1ULL << 22U) | (uint64_t(bytes) << 54U);
+        words[0] = header;
+        words[6] = 0x8877665544332211ULL;
+        jetty_info.packed_head = 1U;
+        queue.implicit_begin_head = 0U;
+        queue.implicit_wqebbs = 1U;
+        queue.implicit_payload_wqebbs = 1U;
+        queue.implicit_active = true;
+        queue.advance_implicit_sq();
+        EXPECT_EQ(words[0], header | 1U | asc::simt::ASCCOMM_SIMT_FINAL_FLAGS);
+        EXPECT_EQ(words[6], 0x8877665544332211ULL);
+    }
+}
+
+TEST_F(asccomm_jetty_test_suite, SIMT_JETTY_NOTIFY_OPCODE_AND_COMMIT)
+{
+    make_work_queue();
+    jetty_info.sq_depth = 8U;
+    asc::simt::asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP> queue;
+    queue.info_addr = reinterpret_cast<uint64_t>(&jetty_info);
+    asc::simt::asccomm_peer<COMM_PROTOCOL_UB_CTP> peer(&peer_info, channel.get_jetty_table(), 0U);
+    asc::simt::asccomm_sge sge{0x2000U, 8U};
+    asc::simt::detail::post_send_args<true> args{
+        reinterpret_cast<GM_ADDR>(0x3000U), &sge, reinterpret_cast<GM_ADDR>(0x4000U), 0x12345678U};
+    auto* words = reinterpret_cast<uint64_t*>(channel.sq_buffer.data());
+    for (uint32_t word = 0U; word < 12U; ++word) {
+        words[word] = queue.build_notify_word(peer, args, word, 0U);
+    }
+    // Check the wire value directly: an incorrect shared expectation must not hide a bad opcode.
+    EXPECT_EQ((words[0] >> 40U) & 0xFFU, 0x05U);
+    EXPECT_EQ(words[7], 0x4000U);
+    EXPECT_EQ(words[8], 0x12345678U);
+    EXPECT_EQ(words[10], 8U);
+    EXPECT_EQ(words[11], 0x2000U);
+    const uint64_t header = words[0];
+    jetty_info.packed_head = 2U;
+    queue.implicit_begin_head = 0U;
+    queue.implicit_wqebbs = 2U;
+    queue.implicit_payload_wqebbs = 2U;
+    queue.implicit_active = true;
+    queue.advance_implicit_sq();
+    EXPECT_EQ(words[0], header | 2U | asc::simt::ASCCOMM_SIMT_FINAL_FLAGS);
+    EXPECT_EQ(words[8], 0x12345678U);
+}
+
+TEST_F(asccomm_jetty_test_suite, SIMT_JETTY_RESERVE_CROSSES_UINT32_MAX)
+{
+    make_work_queue();
+    using queue_type = asc::simt::asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>;
+    queue_type queue;
+    queue.info_addr = reinterpret_cast<uint64_t>(&jetty_info);
+    jetty_info.sq_depth = 8U;
+    queue_type::batch_state state{};
+    queue.stage_addr = reinterpret_cast<uint64_t>(&state);
+    jetty_info.packed_head = 0xFFFFFFFFU;
+    channel.set_completion_tail(0xFFFFFFFFU);
+    // The last 32-bit cursor is a successful reservation, not the failure marker.
+    EXPECT_EQ(queue.reserve_batch_sq(1U), 0xFFFFFFFFULL);
+    EXPECT_EQ(queue.reserve_batch_sq(1U), 0ULL);
+    EXPECT_EQ(queue.reserve_batch_sq(1U), 1ULL);
+    EXPECT_EQ(state.failed, 0U);
+    EXPECT_EQ(queue.reserve_batch_sq(8U), asc::simt::ASCCOMM_SIMT_INVALID_RESERVATION);
+    EXPECT_EQ(state.failed, 1U);
+    queue.stage_addr = 0U;
+    EXPECT_EQ(queue.reserve_batch_sq(1U), asc::simt::ASCCOMM_SIMT_INVALID_RESERVATION);
+
+    EXPECT_EQ(queue.reserve_implicit_sq<1000U>(1U), 0xFFFFFFFFULL);
+    EXPECT_EQ(static_cast<uint32_t>(jetty_info.packed_head), 0U);
+    auto* words = reinterpret_cast<uint64_t*>(channel.sq_buffer.data());
+    words[7U * 8U] = (3ULL << 40U) | (1ULL << 22U) | (8ULL << 54U);
+    queue.advance_implicit_sq();
+    EXPECT_EQ((words[7U * 8U] >> 54U) & 0x3FFU, 8U);
+    EXPECT_EQ(words[7U * 8U] & 0xFFFFU, 0U);
+    EXPECT_EQ(queue.reserve_implicit_sq<1000U>(1U), 0ULL);
 }
 
 } // namespace
