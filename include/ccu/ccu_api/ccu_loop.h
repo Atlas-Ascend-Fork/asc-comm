@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "ccu/ccu_api/ccu_types_detail.h"
 #include "ccu/ccu_api/ccu_types.h"
 
 namespace asc {

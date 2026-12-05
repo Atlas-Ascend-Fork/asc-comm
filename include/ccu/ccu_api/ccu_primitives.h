@@ -32,10 +32,6 @@
 namespace asc {
 namespace ccu {
 
-// ==================== 类型别名 ====================
-using loop_config = ::ccu_loop_config;
-using loop_group_config = ::ccu_loop_group_config;
-
 // ==================== 资源创建 ====================
 
 template <typename t>

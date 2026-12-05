@@ -10,7 +10,7 @@
 
 /**
  * @file ccu_utils.h
- * @brief CCU 对外接口共用的工具与内部 helper 声明。
+ * @brief CCU 跨 SO 异常类型与失败即抛宏。
  */
 
 #ifndef CCU_UTILS_H
@@ -21,13 +21,10 @@
 #include <cstdio>
 
 #include "ccu/ccu_api/ccu_types.h"
-#include "hcomm/ccu/hcomm_res_ccu_entity_defs.h"
 
 namespace asc {
 namespace ccu {
 namespace detail {
-
-struct no_alloc_tag {};
 
 // 该异常对象会跨越"样例二进制(用户 gcc 编译) -> libasccomm_ccu.so(出包 gcc 编译)"边界：
 // dataplane 侧 catch 后读取 what()/code()。因此对象布局与生成代码不得依赖编译器世代
@@ -59,6 +56,9 @@ static_assert(
         sizeof(ccu_exception) - (sizeof(std::exception) + sizeof(ccu_result) + ccu_exception::what_buf_len) <
             alignof(ccu_exception),
     "ccu_exception layout is part of the cross-SO boundary and must stay frozen");
+
+struct no_alloc_tag {};
+
 // CcuV1 数据面仅支持加法；subtraction/multiplication 及位逻辑/移位算子随 CcuV2 数据面删除。
 enum class ccu_arithmetic_operator_type { addition, invalid };
 

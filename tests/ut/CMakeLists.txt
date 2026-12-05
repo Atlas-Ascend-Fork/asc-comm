@@ -25,7 +25,8 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # 下沉头（ccu_primitives_impl.h）位于 src/ccu，公共头经 ccu_api/ 相对引用
-include_directories(${ASCCOMM_ROOT}/src/ccu)
+# ccu_types.h 以 ccu/ccu_api/ 前缀引用 src 下沉头，需补充 src 根
+include_directories(${ASCCOMM_ROOT}/src ${ASCCOMM_ROOT}/src/ccu)
 
 set(PRODUCT_TYPE_LIST "ascend950pr_9599_AIV;ascend910B1_AIC" CACHE STRING "Hcomm UT product types")
 set(TEST_MOD "all" CACHE STRING "Comma-separated UT targets to build and run, or all")

@@ -42,12 +42,12 @@ ccu_result CcuLoopAddDemoKernel(ccu_kernel_arg arg)
     func body1([&]() { r2 = numA + numB; });
     func body2([&]() { r3 = numA + numB; });
 
-    loop_config cfg1 = {.addr_offset = 0, .iter_num = 2};
-    loop_config cfg2 = {.addr_offset = 0, .iter_num = 2};
+    ccu_loop_config cfg1 = {.addr_offset = 0, .iter_num = 2};
+    ccu_loop_config cfg2 = {.addr_offset = 0, .iter_num = 2};
     loop loop1(cfg1, body1);
     loop loop2(cfg2, body2);
 
-    loop_group_config grpCfg1 = {
+    ccu_loop_group_config grpCfg1 = {
         .clone_num = 0, .clone_loop_offset = 0, .addr_offset = 0, .ccu_buffer_offset = 0, .event_offset = 0};
     loop_group group1(grpCfg1, /* max_loop_num= */ 2, {loop1, loop2});
 
@@ -55,10 +55,10 @@ ccu_result CcuLoopAddDemoKernel(ccu_kernel_arg arg)
 
     // ========== loop_group 2: reuse loop2 + offset loop3 ==========
     func body3([&]() { r5 = numA + numB; });
-    loop_config cfg3 = {.addr_offset = 4096, .iter_num = 4};
+    ccu_loop_config cfg3 = {.addr_offset = 4096, .iter_num = 4};
     loop loop3(cfg3, body3);
 
-    loop_group_config grpCfg2 = {
+    ccu_loop_group_config grpCfg2 = {
         .clone_num = 3, .clone_loop_offset = 1, .addr_offset = 4096, .ccu_buffer_offset = 1, .event_offset = 1};
     loop_group group2(grpCfg2, /* max_loop_num= */ 2, {loop2, loop3});
 
@@ -129,12 +129,12 @@ ccu_result CcuV2ConfigLoopGroupDemoKernel(ccu_kernel_arg arg)
     func body1([&]() { r1 = numA + numB; });
     func body2([&]() { r2 = numA + numB; });
 
-    loop_config cfg1 = {.addr_offset = 0, .iter_num = 2};
-    loop_config cfg2 = {.addr_offset = 4096, .iter_num = 4};
+    ccu_loop_config cfg1 = {.addr_offset = 0, .iter_num = 2};
+    ccu_loop_config cfg2 = {.addr_offset = 4096, .iter_num = 4};
     loop loop1(cfg1, body1);
     loop loop2(cfg2, body2);
 
-    loop_group_config grpCfg = {
+    ccu_loop_group_config grpCfg = {
         .clone_num = 3, .clone_loop_offset = 1, .addr_offset = 4096, .ccu_buffer_offset = 1, .event_offset = 1};
     loop_group group(grpCfg, /* max_loop_num= */ 2, {loop1, loop2});
 
@@ -154,7 +154,7 @@ inline ccu_result CcuIfInLoopInvalidDemoKernel(ccu_kernel_arg arg)
             t = v + v;
         }
     });
-    loop_config dummyCfg{};
+    ccu_loop_config dummyCfg{};
     loop loop(dummyCfg, body);
     return ccu_result::CCU_SUCCESS;
 }
@@ -165,7 +165,7 @@ inline ccu_result CcuNotifyRecordInLoopInvalidDemoKernel(ccu_kernel_arg arg)
     (void)arg;
     ChannelHandle ch = 0;
     func body([&]() { (void)notify_record(ch, 0); });
-    loop_config dummyCfg{};
+    ccu_loop_config dummyCfg{};
     loop loop(dummyCfg, body);
     return ccu_result::CCU_SUCCESS;
 }
@@ -178,7 +178,7 @@ inline ccu_result CcuWriteVarWithNotifyInLoopInvalidDemoKernel(ccu_kernel_arg ar
     variable v{};
     v = 1;
     func body([&]() { (void)write_variable_with_notify(ch, v, 0, 0); });
-    loop_config dummyCfg{};
+    ccu_loop_config dummyCfg{};
     loop loop(dummyCfg, body);
     return ccu_result::CCU_SUCCESS;
 }
@@ -188,7 +188,7 @@ inline ccu_result CcuEventRecordTagInLoopInvalidDemoKernel(ccu_kernel_arg arg)
     using namespace ccu;
     (void)arg;
     func body([&]() { (void)event_record("evt_tag", 1); });
-    loop_config dummyCfg{};
+    ccu_loop_config dummyCfg{};
     loop loop(dummyCfg, body);
     return ccu_result::CCU_SUCCESS;
 }
@@ -199,7 +199,7 @@ inline ccu_result CcuEventRecordInLoopInvalidDemoKernel(ccu_kernel_arg arg)
     (void)arg;
     event evt{};
     func body([&]() { (void)event_record(evt, 1); });
-    loop_config dummyCfg{};
+    ccu_loop_config dummyCfg{};
     loop loop(dummyCfg, body);
     return ccu_result::CCU_SUCCESS;
 }
@@ -233,7 +233,7 @@ ccu_result CcuLoopCfgDemoKernel(ccu_kernel_arg arg)
     func body6([&]() { s6 = a + b; });
 
     // config 型 loop
-    loop_config cfg = {.addr_offset = 0, .iter_num = 2};
+    ccu_loop_config cfg = {.addr_offset = 0, .iter_num = 2};
     loop lc1(cfg, body1);
     loop lc2(cfg, body2);
     loop lc3(cfg, body3);
@@ -249,7 +249,7 @@ ccu_result CcuLoopCfgDemoKernel(ccu_kernel_arg arg)
     loop lv2(lp2, body5);
     loop lv3(lp3, body6);
 
-    loop_group_config cfgGrp = {
+    ccu_loop_group_config cfgGrp = {
         .clone_num = 0, .clone_loop_offset = 0, .addr_offset = 0, .ccu_buffer_offset = 0, .event_offset = 0};
 
     // ===== config 型 group（total_loop_num 以立即数编码，必须等于 loop 总数）=====

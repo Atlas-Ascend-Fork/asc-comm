@@ -19,8 +19,9 @@
 #include <cstdint>
 #include <type_traits>
 
-#include "ccu/ccu_api/ccu_types.h"
+#include "ccu/ccu_api/ccu_types_detail.h"
 #include "ccu/ccu_api/ccu_utils.h"
+#include "ccu/ccu_api/ccu_types.h"
 
 namespace asc {
 namespace ccu {
@@ -98,8 +99,6 @@ private:
 } // namespace ccu
 } // namespace asc
 
-template <>
-inline void asc::ccu::detail::ccu_arithmetic_operator<asc::ccu::variable, asc::ccu::variable>::check() const
-{}
+#include "ccu/ccu_api/ccu_variable_detail.h"
 
 #endif // CCU_VARIABLE_H
