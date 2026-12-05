@@ -671,6 +671,29 @@ asccomm_result asccomm_rtsq_try_launch(ThreadEntity& thread)
     return launch_thread_sqes(thread, __func__, &localDevId);
 }
 
+// Diagnostic reads must not retire completion tags or mutate the shared head mirror.
+bool asccomm_rtsq_sample_cursors(const ThreadEntity& thread, uint32_t& head, uint32_t& tail)
+{
+    uint32_t device = 0;
+    if (drvGetLocalDevIDByHostDevID(thread.devInfo.devPhyId, &device) != 0) {
+        return false;
+    }
+    halSqCqQueryInfo query{};
+    query.type = DRV_NORMAL_TYPE;
+    query.sqId = thread.sqContextAddr->contextInfo.rtsqContext.sqId;
+    query.prop = DRV_SQCQ_PROP_SQ_HEAD;
+    if (halSqCqQuery(device, &query) != DRV_ERROR_NONE) {
+        return false;
+    }
+    head = query.value[0];
+    query.prop = DRV_SQCQ_PROP_SQ_TAIL;
+    if (halSqCqQuery(device, &query) != DRV_ERROR_NONE) {
+        return false;
+    }
+    tail = query.value[0];
+    return true;
+}
+
 asccomm_result asccomm_rtsq_poll_ub(ThreadEntity& thread)
 {
     auto* ledger = find_ub_ledger(thread);
@@ -1379,7 +1402,9 @@ Result ReplayRtsq(Entry& entry)
         {
             if (!started) {
                 started = true;
-                BeginTransportPublication();
+                if (!Succeeded(BeginTransportPublication())) {
+                    return false;
+                }
             }
             if (e.kind == Kind::Submit || e.kind == Kind::BatchFlush) {
                 return true; // native fallback retains native launches
@@ -1416,6 +1441,9 @@ Result ReplayRtsq(Entry& entry)
             return Succeeded(refresh_rtsq(*thread));
         }
     };
+    ASCCOMM_INFO(
+        "[MC2_REPLAY_SPACE] replay generation[%llu] direct[%u]", static_cast<unsigned long long>(entry.generation),
+        entry.direct);
     RejectReason() = 0;
     if (entry.state != State::Ready || entry.version != VERSION || !entry.compiled ||
         entry.workspace.size() != entry.bytes.size() ||
@@ -1509,7 +1537,10 @@ Result ReplayRtsq(Entry& entry)
         try {
             AscProf::PublicationScope deferredProfiling(static_cast<uint32_t>(entry.replay.instructions.size()));
             adapter.started = true;
-            BeginTransportPublication();
+            if (!Succeeded(BeginTransportPublication())) {
+                entry.state = State::Invalid;
+                return Result::Failed;
+            }
             directEntry = &entry;
             for (const auto& segment : entry.segments) {
                 if (segment.kind == Kind::UbBegin && segment.count > 1) {

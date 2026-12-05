@@ -58,6 +58,7 @@ thread_local std::vector<uint32_t> g_injectedTails;
 thread_local std::atomic<uint32_t> g_injectedSharedHead{0};
 thread_local bool g_useSharedHead = false;
 thread_local size_t g_headQueryCount = 0;
+thread_local uint64_t g_notifyOnSecondHeadQuery = 0;
 thread_local size_t g_tailQueryCount = 0;
 // 可选：head 查询前 N 次注入失败（场景3a 查询失败；ensure 门禁与 poll 共用）
 thread_local uint32_t g_injectedHeadFailures = 0;
@@ -121,6 +122,9 @@ drvError_t halSqCqQuery(uint32_t, struct halSqCqQueryInfo* info)
     }
     const size_t idx = g_headQueryCount++;
     info->value[0] = (idx < g_injectedHeads.size()) ? g_injectedHeads[idx] : g_injectedHeads.back();
+    if (idx == 1 && g_notifyOnSecondHeadQuery != 0) {
+        g_stubCapturedCallback(g_notifyOnSecondHeadQuery, info->value[0]);
+    }
     return DRV_ERROR_NONE;
 }
 
@@ -563,6 +567,7 @@ void InjectTakeoverSymbols()
     g_useSharedHead = false;
     g_headQueryCount = 0;
     g_tailQueryCount = 0;
+    g_notifyOnSecondHeadQuery = 0;
     g_injectedHeadFailures = 0;
 }
 
@@ -1263,22 +1268,17 @@ TEST_F(AsccommTakeoverTest, WaitSpaceBlocksUntilRtsqHeadAdvances)
     rtsq.sqHead = 1;
     rtsq.sqTail = 0;
     rtsq.pendingSqeCnt = 1;
-    // 硬件刷新仍返回旧槽 1，确保本用例只由 hcomm 回调推进到 2。
-    g_injectedHeads.clear();
+    // The first refresh leaves the queue full. On the next refresh HCOMM reports
+    // the same head as the hardware, before the submitter processes the sample.
+    SqFullTimeoutGuard timeout(1);
+    ASSERT_NE(g_stubCapturedCallback, nullptr);
+    g_injectedHeads = {1, 2};
     g_headQueryCount = 0;
-    g_injectedHeads.push_back(1);
+    g_notifyOnSecondHeadQuery = ThreadHandleOf(thread_);
 
-    const auto callback = g_stubCapturedCallback;
-    const uint64_t handle = ThreadHandleOf(thread_);
-    std::thread advancer([callback, handle]() {
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        callback(handle, 2); // 空账本游标跳到 2，镜像 RTSQ head=2 → available=2>pending
-    });
-    const auto start = std::chrono::steady_clock::now();
     EXPECT_EQ(asccomm_rtsq_takeover_wait_space(thread_, channel_, 1), ASCCOMM_SUCCESS);
-    const auto elapsed = std::chrono::steady_clock::now() - start;
-    advancer.join();
-    EXPECT_GE(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count(), 50);
+    EXPECT_EQ(g_headQueryCount, 2U);
+    EXPECT_EQ(ledger->ascHeadCursor.load(), 2U);
     EXPECT_EQ(rtsq.sqHead, 2U);
 }
 

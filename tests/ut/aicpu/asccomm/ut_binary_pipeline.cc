@@ -284,6 +284,56 @@ TEST_F(BinaryPipeline, NativeFlowControlRejectsOversizedBinaryCapture)
     EXPECT_EQ(headQueries, 0U);
     EXPECT_EQ(cq.contextInfo.ubJfs.sqHead, 0U);
 }
+extern "C" void asccomm_mc2_ub_operator_scope(bool enter, bool singleContext);
+struct ScopedOperatorEntry {
+    explicit ScopedOperatorEntry(bool single = true) { asccomm_mc2_ub_operator_scope(true, single); }
+    ~ScopedOperatorEntry() { asccomm_mc2_ub_operator_scope(false, false); }
+};
+
+TEST_F(BinaryPipeline, ForeignPiCanBeReclaimedOnlyBeforeFirstPublicationOfOperator)
+{
+    asccomm_ub_domain_exchange_v1(++testDomain);
+    asccomm_set_sq_full_timeout(1);
+    auto& jfs = cq.contextInfo.ubJfs;
+    jfs.sqDepth = 2;
+    Capture();
+    const auto ci = jfs.sqTail;
+    const auto entryPi = ++jfs.sqHead;
+    hardwareHead = tail;
+    ScopedOperatorEntry scope;
+    AsccommReplayInfoV1 info{};
+    cq.fence = 0;
+    ASSERT_EQ(asccomm_batch_mode_start(nullptr), 0);
+    ASSERT_EQ(asccomm_binary_replay_v1(ASCCOMM_REPLAY_EXECUTE, &handle, &info, nullptr), 0);
+    ASSERT_EQ(info.reserved, ASCCOMM_BINARY_READY);
+    EXPECT_EQ(jfs.sqTail, ci);
+    EXPECT_EQ(jfs.sqHead, entryPi + 2);
+
+    // The previous replay in this invocation is still in flight.
+    cq.fence = 0;
+    ASSERT_EQ(asccomm_batch_mode_start(nullptr), 0);
+    EXPECT_EQ(asccomm_binary_replay_v1(ASCCOMM_REPLAY_EXECUTE, &handle, &info, nullptr), ASCCOMM_E_TIMEOUT);
+    EXPECT_EQ(jfs.sqHead, entryPi + 2);
+    EXPECT_EQ(jfs.sqTail, ci);
+}
+
+TEST_F(BinaryPipeline, CaptureAndHitInOneInvocationKeepNativeOccupancy)
+{
+    asccomm_ub_domain_exchange_v1(++testDomain);
+    asccomm_set_sq_full_timeout(1);
+    auto& jfs = cq.contextInfo.ubJfs;
+    jfs.sqDepth = 2;
+    ScopedOperatorEntry scope;
+    Capture();
+    cq.fence = 0;
+    const auto pi = jfs.sqHead;
+    ASSERT_EQ(asccomm_batch_mode_start(nullptr), 0);
+    AsccommReplayInfoV1 info{};
+    EXPECT_EQ(asccomm_binary_replay_v1(ASCCOMM_REPLAY_EXECUTE, &handle, &info, nullptr), ASCCOMM_E_TIMEOUT);
+    EXPECT_EQ(info.reserved, ASCCOMM_BINARY_FAILED);
+    EXPECT_EQ(jfs.sqHead, pi);
+}
+
 TEST_F(BinaryPipeline, FullJettyAdmitsReplayAfterPreviousDoorbellRetires)
 {
     asccomm_ub_domain_exchange_v1(++testDomain);
