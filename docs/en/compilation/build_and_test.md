@@ -25,7 +25,7 @@ The default build reuses the existing `build/` directory and does not remove bui
 
 ## Build Unit Tests
 
-Use `-t` or `--test` to build Hcomm UTs.
+Use `-t` or `--test` to build UTs.
 
 ```bash
 bash build.sh -t
@@ -34,12 +34,16 @@ bash build.sh -t
 Default build directory:
 
 ```text
-build/ut-hcomm
+build/ut-asccomm
 ```
+
+## Delivery and Build Method
+
+The asc-comm data plane artifacts are jointly compiled and delivered through the asc-devkit run package: this repository becomes a build subproject of asc-devkit through build hooking (the source repositories are independent and placed at the same level), and compilation does not depend on the hcomm source tree or installed hcomm headers. Cross-SO ABI HCCL/HCOMM compatibility headers reside in the repository's `pkg_inc/` directory. This repository also provides a development run package (`build.sh --pkg`). See the next section for details.
 
 ## Build a Development Run Package
 
-After modifying asc-comm headers locally, build a lightweight development package to install the relevant headers from the current worktree into an existing CANN environment without rebuilding the complete toolkit package:
+After modifying asc-comm code locally, build a lightweight development package to install the relevant headers and libraries from the current worktree into an existing CANN environment without rebuilding the complete toolkit package:
 
 ```bash
 bash build.sh --pkg
@@ -48,7 +52,7 @@ bash build.sh --pkg
 The generated file is placed in `build_out/` by default:
 
 ```text
-cann-asc-comm_9.2.0_linux-<arch>.run
+cann-asc-comm_9.3.0_linux-<arch>.run
 ```
 
 `<arch>` is `aarch64` or `x86_64`. At packaging time, every `.h` file under the following directories is collected recursively:
@@ -60,7 +64,7 @@ cann-asc-comm_9.2.0_linux-<arch>.run
 | Other directories under `include/` | `asc/include/comm_api/`, preserving relative paths |
 | Other directories under `src/` | `asc/impl/comm_api/`, preserving relative paths |
 
-The installation paths follow the asc-devkit subpackage layout. Relative subdirectories within each source directory are preserved. Installation also creates this Hcomm symbolic link:
+The installation paths follow the asc-devkit subpackage layout. Relative subdirectories within each source directory are preserved. Installation also creates this hcomm symbolic link:
 
 ```text
 asc/include/comm_api/aicore/hcomm -> ../../adv_api/hcomm
@@ -74,7 +78,7 @@ Common options are listed below:
 
 | Option | Description |
 | --- | --- |
-| `--full` | Install or update all packaged asc-comm headers and Hcomm links in full mode. |
+| `--full` | Install or update all packaged asc-comm headers and hcomm links in full mode. |
 | `--uninstall` | Restore original files from the baseline and remove files that were previously absent. |
 | `--check` | Verify the run archive, payload, and dependency compatibility without modifying CANN. |
 | `--install-path=<PATH>` | Select the Ascend installation root; defaults to `/usr/local/Ascend` for root or `$HOME/Ascend` for non-root users. |
@@ -91,13 +95,13 @@ Common options are listed below:
 Before installation, verify the archive and payload checksums and print the package version, source commit, architecture, required asc-devkit, hcomm, and runtime versions, and file count. This does not modify CANN:
 
 ```bash
-./build_out/cann-asc-comm_9.2.0_linux-<arch>.run --check
+./build_out/cann-asc-comm_9.3.0_linux-<arch>.run --check
 ```
 
 List the files embedded in the run package:
 
 ```bash
-./build_out/cann-asc-comm_9.2.0_linux-<arch>.run --list
+./build_out/cann-asc-comm_9.3.0_linux-<arch>.run --list
 ```
 
 ### Install
@@ -105,13 +109,13 @@ List the files embedded in the run package:
 Install into the default Ascend root:
 
 ```bash
-./build_out/cann-asc-comm_9.2.0_linux-<arch>.run --full
+./build_out/cann-asc-comm_9.3.0_linux-<arch>.run --full
 ```
 
 Alternatively, select an installation location with an absolute path:
 
 ```bash
-./build_out/cann-asc-comm_9.2.0_linux-<arch>.run \
+./build_out/cann-asc-comm_9.3.0_linux-<arch>.run \
     --full --install-path=/path/to/cann
 ```
 
@@ -120,13 +124,13 @@ The installer tries the `--install-path` value itself, `<install-path>/cann`, an
 For a non-root installation that needs to be available to other users, run:
 
 ```bash
-./build_out/cann-asc-comm_9.2.0_linux-<arch>.run \
+./build_out/cann-asc-comm_9.3.0_linux-<arch>.run \
     --full --install-for-all --install-path=/path/to/cann
 ```
 
-- Permission behavior follows the asc-devkit subpackage. A root installation sets header files to mode `555`, Hcomm directories to mode `755`, and managed directories under `comm_api` to mode `555`.
+- Permission behavior follows the asc-devkit subpackage. A root installation sets header files to mode `555`, hcomm directories to mode `755`, and managed directories under `comm_api` to mode `555`.
 - A non-root installation uses modes `550`, `750`, and `550` by default. With `--install-for-all`, it uses `555`, `755`, and `555`. The target CANN root and its parent directories must allow other users to read and traverse them; otherwise, the installer refuses to proceed.
-- The installer saves existing managed files and valid Hcomm links. It does not overwrite an incorrect link target or a regular file or directory occupying a link path.
+- The installer saves existing managed files and valid hcomm links. It does not overwrite an incorrect link target or a regular file or directory occupying a link path.
 - The package records the major and minor versions of asc-devkit, hcomm, and runtime, as well as the system architecture. The architecture must match. An incompatible dependency version produces a warning and installation continues.
 
 ### Reinstall
@@ -136,7 +140,7 @@ Install a new run package into the same CANN directory with `--full` to update i
 If a package-managed file or link has been modified manually, reinstallation refuses to overwrite it. To discard those modifications, run:
 
 ```bash
-./build_out/cann-asc-comm_9.2.0_linux-<arch>.run \
+./build_out/cann-asc-comm_9.3.0_linux-<arch>.run \
     --full --force --install-path=/path/to/cann
 ```
 
@@ -147,9 +151,9 @@ If a package-managed file or link has been modified manually, reinstallation ref
 Restore the files to their pre-installation state. If `--install-path` was used for installation, pass the same path when uninstalling:
 
 ```bash
-./build_out/cann-asc-comm_9.2.0_linux-<arch>.run --uninstall
+./build_out/cann-asc-comm_9.3.0_linux-<arch>.run --uninstall
 # Corresponding command for an installation with an explicit path
-./build_out/cann-asc-comm_9.2.0_linux-<arch>.run \
+./build_out/cann-asc-comm_9.3.0_linux-<arch>.run \
     --uninstall --install-path=/path/to/cann
 ```
 
@@ -191,17 +195,17 @@ UTs will search for system-installed GTest first. If GTest is unavailable locall
 ```bash
 # 1. Load CANN environment variables first (test binaries load libruntime_common.so at runtime; skipping this causes RC=127 failures); replace ${install_path} with your CANN installation path (default /usr/local/Ascend, ${HOME}/Ascend for non-root users)
 source ${install_path}/cann/set_env.sh
-# 2. Use a dedicated build directory; do not reuse the build/ut-hcomm cache produced by build.sh -t
-cmake -S tests/ut -B build/ut-hcomm-cmake -DCANN_3RD_LIB_PATH=<path-to-third-party>
-cmake --build build/ut-hcomm-cmake
+# 2. Use a dedicated build directory; do not reuse the build/ut-asccomm cache produced by build.sh -t
+cmake -S tests/ut -B build/ut-asccomm-cmake -DCANN_3RD_LIB_PATH=<path-to-third-party>
+cmake --build build/ut-asccomm-cmake
 # 3. CCU and AICPU tests are registered in subdirectories; run CTest in each of them (same as build.sh -t)
-(cd build/ut-hcomm-cmake/ccu_hcomm && ctest --output-on-failure)
-(cd build/ut-hcomm-cmake/aicpu_asccomm && ctest --output-on-failure)
+(cd build/ut-asccomm-cmake/ccu_api && ctest --output-on-failure)
+(cd build/ut-asccomm-cmake/aicpu_asccomm && ctest --output-on-failure)
 ```
 
-> Note: CCU and AICPU tests are registered in the `ccu_hcomm` and `aicpu_asccomm` subdirectories of the build directory, so `ctest` must be run inside each of them. Running `ctest` from the build root prints `No tests were found!!!` and exits with 0, which can be mistaken for a UT pass; use `ctest -N` first to confirm test registration.
+> Note: CCU and AICPU tests are registered in the `ccu_api` and `aicpu_asccomm` subdirectories of the build directory, so `ctest` must be run inside each of them. Running `ctest` from the build root prints `No tests were found!!!` and exits with 0, which can be mistaken for a UT pass; use `ctest -N` first to confirm test registration.
 > 
-> Direct `cmake` invocation bypasses the `set_env()` check performed by `build.sh`, so `source set_env.sh` first. Also, `build.sh -t` builds to `build/ut-hcomm` by default; reconfiguring that existing cache fails because the cached third-party (e.g. mockcpp) source directory no longer matches (`The source ".../mockcpp/CMakeLists.txt" does not match the source "... used to generate cache"`). Use a dedicated build directory (e.g. `build/ut-hcomm-cmake`) or clean the stale cache first.
+> Direct `cmake` invocation bypasses the `set_env()` check performed by `build.sh`, so `source set_env.sh` first. Also, `build.sh -t` builds to `build/ut-asccomm` by default; reconfiguring that existing cache fails because the cached third-party (e.g. mockcpp) source directory no longer matches (`The source ".../mockcpp/CMakeLists.txt" does not match the source "... used to generate cache"`). Use a dedicated build directory (e.g. `build/ut-asccomm-cmake`) or clean the stale cache first.
 
 You may also pass the CANN third-party directory via the build script:
 
@@ -211,7 +215,7 @@ bash build.sh -t --cann_3rd_lib_path=<path-to-third-party>
 
 ## Build and Run Samples
 
-`examples/aicore/asccomm/01_asccomm_urma_write_read_nbi` provides a point-to-point communication sample using AIV direct-driven URMA `WriteNbi` and `ReadNbi`. This sample adopts an independent CMake project for building:
+`examples/aicore/asccomm/01_asccomm_urma_write_read_nbi` provides a point-to-point communication sample using AIV direct-driven URMA `write_nbi` and `read_nbi`. This sample adopts an independent CMake project for building:
 
 ```bash
 source /usr/local/Ascend/cann/set_env.sh
@@ -225,7 +229,7 @@ make -j
 The sample executable forks all rank processes internally and can be launched as follows:
 
 ```bash
-./hcomm_write_read_nbi tcp://127.0.0.1:29623 <nranks>
+./asccomm_write_read_nbi tcp://127.0.0.1:29623 <nranks>
 ```
 
-The sample supports Ascend 950PR&950DT products and requires CANN 9.1.0 or later. At least two NPUs are required to run the sample; single-NPU environments only support compilation verification.
+The sample supports Ascend 950PR&950DT products and requires CANN 9.3.0 or later. At least two NPUs are required to run the sample; single-NPU environments only support compilation verification.

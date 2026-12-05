@@ -1,0 +1,26 @@
+# AI Core CommRW API
+
+Point-to-point communication interfaces on the AI Core side: tasks for read, write, write-with-notify, atomic operations and write-with-reduce can be submitted through `ChannelHandle`, and batch submission is supported via `batch_handle` (the `COMM_PROTOCOL_UB_CTP` protocol supports single-channel or multi-channel batches; the `COMM_PROTOCOL_ROCE` protocol supports single-channel batches only).
+
+- [CommRW](../../../../zh/api/aicore/asccomm/_dump_node_asccomm.md)
+  - [asccomm](../../../../zh/api/aicore/asccomm/asccomm.md)
+  - [init](../../../../zh/api/aicore/asccomm/init.md)
+  - [make_batch_handle](../../../../zh/api/aicore/asccomm/make_batch_handle.md)
+  - [get_handle_ref](../../../../zh/api/aicore/asccomm/get_handle_ref.md)
+  - [lock](../../../../zh/api/aicore/asccomm/lock.md)
+  - [unlock](../../../../zh/api/aicore/asccomm/unlock.md)
+  - [read_nbi](../../../../zh/api/aicore/asccomm/read_nbi.md)
+  - [write_nbi](../../../../zh/api/aicore/asccomm/write_nbi.md)
+  - [write_value_nbi](../../../../zh/api/aicore/asccomm/write_value_nbi.md)
+  - [write_with_notify_nbi](../../../../zh/api/aicore/asccomm/write_with_notify_nbi.md)
+  - [atomic_faa_nbi](../../../../zh/api/aicore/asccomm/atomic_faa_nbi.md)
+  - [atomic_cas_nbi](../../../../zh/api/aicore/asccomm/atomic_cas_nbi.md)
+  - [write_reduce_nbi](../../../../zh/api/aicore/asccomm/write_reduce_nbi.md)
+  - [commit](../../../../zh/api/aicore/asccomm/commit.md)
+  - [batch_commit](../../../../zh/api/aicore/asccomm/batch_commit.md)
+  - [drain](../../../../zh/api/aicore/asccomm/drain.md)
+- [Data Structures](../../../../zh/api/aicore/asccomm/_dump_node_data_structures.md)
+  - [CommProtocol](../../../../zh/api/aicore/asccomm/CommProtocol.md)
+  - [wqe_entry](../../../../zh/api/aicore/asccomm/wqe_entry.md)
+  - [buf_desc](../../../../zh/api/aicore/asccomm/buf_desc.md)
+  - [asccomm_reduce_op](../../../../zh/api/aicore/asccomm/asccomm_reduce_op.md)

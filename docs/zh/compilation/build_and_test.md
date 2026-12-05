@@ -25,7 +25,7 @@ bash build.sh
 
 ## 构建UT
 
-使用`-t`或`--test`构建Hcomm UT。
+使用`-t`或`--test`构建UT。
 
 ```bash
 bash build.sh -t
@@ -34,12 +34,16 @@ bash build.sh -t
 构建目录默认为：
 
 ```text
-build/ut-hcomm
+build/ut-asccomm
 ```
+
+## 交付与构建方式
+
+asc-comm数据面产物通过asc-devkit run包联合编译交付：本仓通过构建挂接成为asc-devkit的构建子工程（源码仓相互独立、同级放置），编译不依赖hcomm源码树或已安装的hcomm头文件；跨SO ABI的HCCL/HCOMM兼容头文件位于本仓`pkg_inc/`目录。本仓另外提供开发验证run包（`build.sh --pkg`），详见下节。
 
 ## 构建开发验证run包
 
-本地修改asc-comm头文件后，可生成轻量开发验证包，将当前工作树中的相关头文件安装到已有CANN环境，无需重新生成完整toolkit包：
+本地修改asc-comm代码后，可生成轻量开发验证包，将当前工作树中的相关头文件与库安装到已有CANN环境，无需重新生成完整toolkit包：
 
 ```bash
 bash build.sh --pkg
@@ -48,7 +52,7 @@ bash build.sh --pkg
 生成文件默认位于`build_out/`：
 
 ```text
-cann-asc-comm_9.2.0_linux-<arch>.run
+cann-asc-comm_9.3.0_linux-<arch>.run
 ```
 
 其中`<arch>`为`aarch64`或`x86_64`。制包时会递归扫描以下目录中的全部`.h`文件：
@@ -60,7 +64,7 @@ cann-asc-comm_9.2.0_linux-<arch>.run
 | `include/`中的其他目录 | `asc/include/comm_api/`，保留相对路径 |
 | `src/`中的其他目录 | `asc/impl/comm_api/`，保留相对路径 |
 
-安装目录沿用asc-devkit子包布局，各扫描目录内部的相对目录结构会保留。安装时还会创建以下Hcomm软链：
+安装目录沿用asc-devkit子包布局，各扫描目录内部的相对目录结构会保留。安装时还会创建以下hcomm软链：
 
 ```text
 asc/include/comm_api/aicore/hcomm -> ../../adv_api/hcomm
@@ -74,7 +78,7 @@ asc/include/comm_api/aicore/hcomm -> ../../adv_api/hcomm
 
 | 参数 | 说明 |
 | --- | --- |
-| `--full` | 以full模式安装或更新包内全部asc-comm头文件及Hcomm软链。 |
+| `--full` | 以full模式安装或更新包内全部asc-comm头文件及hcomm软链。 |
 | `--uninstall` | 恢复基线中的原文件，并删除安装前不存在的文件。 |
 | `--check` | 校验run包归档、payload和依赖兼容性，不修改CANN。 |
 | `--install-path=<PATH>` | 指定Ascend安装根目录；root默认使用`/usr/local/Ascend`，非root默认使用`$HOME/Ascend`。 |
@@ -91,13 +95,13 @@ asc/include/comm_api/aicore/hcomm -> ../../adv_api/hcomm
 安装前可以检查归档和payload校验和，并查看包版本、源码提交、架构、要求的asc-devkit、hcomm、runtime版本及文件数量。该操作不会修改CANN：
 
 ```bash
-./build_out/cann-asc-comm_9.2.0_linux-<arch>.run --check
+./build_out/cann-asc-comm_9.3.0_linux-<arch>.run --check
 ```
 
 列出run包内的文件：
 
 ```bash
-./build_out/cann-asc-comm_9.2.0_linux-<arch>.run --list
+./build_out/cann-asc-comm_9.3.0_linux-<arch>.run --list
 ```
 
 ### 安装
@@ -105,13 +109,13 @@ asc/include/comm_api/aicore/hcomm -> ../../adv_api/hcomm
 安装到默认Ascend根目录：
 
 ```bash
-./build_out/cann-asc-comm_9.2.0_linux-<arch>.run --full
+./build_out/cann-asc-comm_9.3.0_linux-<arch>.run --full
 ```
 
 也可以通过绝对路径明确指定安装位置：
 
 ```bash
-./build_out/cann-asc-comm_9.2.0_linux-<arch>.run \
+./build_out/cann-asc-comm_9.3.0_linux-<arch>.run \
     --full --install-path=/path/to/cann
 ```
 
@@ -120,13 +124,13 @@ asc/include/comm_api/aicore/hcomm -> ../../adv_api/hcomm
 非root用户需要允许其他用户使用安装内容时，执行：
 
 ```bash
-./build_out/cann-asc-comm_9.2.0_linux-<arch>.run \
+./build_out/cann-asc-comm_9.3.0_linux-<arch>.run \
     --full --install-for-all --install-path=/path/to/cann
 ```
 
-- 权限行为与asc-devkit子包一致。root安装时，头文件权限为`555`，Hcomm目录权限为`755`，`comm_api`下的受管目录权限为`555`。
+- 权限行为与asc-devkit子包一致。root安装时，头文件权限为`555`，hcomm目录权限为`755`，`comm_api`下的受管目录权限为`555`。
 - 非root安装默认将上述权限分别设置为`550`、`750`和`550`；使用`--install-for-all`后设置为`555`、`755`和`555`。目标CANN根目录及其父目录需要允许其他用户读取和进入，否则安装器会拒绝操作。
-- 安装器会保存安装前已存在的受管文件和正确的Hcomm软链。目标错误的软链，或者占用软链路径的普通文件、目录，不会被覆盖。
+- 安装器会保存安装前已存在的受管文件和正确的hcomm软链。目标错误的软链，或者占用软链路径的普通文件、目录，不会被覆盖。
 - 制包时会记录asc-devkit、hcomm、runtime的主次版本和系统架构。系统架构必须匹配；依赖版本不兼容时会输出告警并继续安装。
 
 ### 重复安装
@@ -136,7 +140,7 @@ asc/include/comm_api/aicore/hcomm -> ../../adv_api/hcomm
 如果包管理的文件或软链被手工修改，重复安装会拒绝覆盖。确认可以丢弃这些修改后，使用：
 
 ```bash
-./build_out/cann-asc-comm_9.2.0_linux-<arch>.run \
+./build_out/cann-asc-comm_9.3.0_linux-<arch>.run \
     --full --force --install-path=/path/to/cann
 ```
 
@@ -147,9 +151,9 @@ asc/include/comm_api/aicore/hcomm -> ../../adv_api/hcomm
 恢复安装前的文件。使用过`--install-path`安装时，卸载也应传入相同路径：
 
 ```bash
-./build_out/cann-asc-comm_9.2.0_linux-<arch>.run --uninstall
+./build_out/cann-asc-comm_9.3.0_linux-<arch>.run --uninstall
 # 指定路径安装对应的卸载方式
-./build_out/cann-asc-comm_9.2.0_linux-<arch>.run \
+./build_out/cann-asc-comm_9.3.0_linux-<arch>.run \
     --uninstall --install-path=/path/to/cann
 ```
 
@@ -189,19 +193,19 @@ tests/ut/CMakeLists.txt
 UT会优先查找系统GTest。若系统中没有GTest，可以通过`CANN_3RD_LIB_PATH`指向CANN third_party目录。
 
 ```bash
-# 1. 先配置CANN环境变量（测试目标运行时会加载 libruntime_common.so 等运行库，跳过会导致RC=127运行失败）；将${install_path}替换为CANN安装路径（默认/usr/local/Ascend，非root用户为$HOME/Ascend）
+# 1. 先配置CANN环境变量（测试目标运行时会加载libruntime_common.so等运行库，跳过会导致RC=127运行失败）；将${install_path}替换为CANN安装路径（默认/usr/local/Ascend，非root用户为$HOME/Ascend）
 source ${install_path}/cann/set_env.sh
-# 2. 使用独立构建目录，请勿复用 build.sh -t 默认生成的 build/ut-hcomm 缓存
-cmake -S tests/ut -B build/ut-hcomm-cmake -DCANN_3RD_LIB_PATH=<path-to-third-party>
-cmake --build build/ut-hcomm-cmake
-# 3. CCU和AICPU用例分别注册在子目录，需分别进入执行CTest（与 build.sh -t 行为一致）
-(cd build/ut-hcomm-cmake/ccu_hcomm && ctest --output-on-failure)
-(cd build/ut-hcomm-cmake/aicpu_asccomm && ctest --output-on-failure)
+# 2. 使用独立构建目录，请勿复用build.sh -t默认生成的build/ut-asccomm缓存
+cmake -S tests/ut -B build/ut-asccomm-cmake -DCANN_3RD_LIB_PATH=<path-to-third-party>
+cmake --build build/ut-asccomm-cmake
+# 3. CCU和AICPU用例分别注册在子目录，需分别进入执行CTest（与build.sh -t行为一致）
+(cd build/ut-asccomm-cmake/ccu_api && ctest --output-on-failure)
+(cd build/ut-asccomm-cmake/aicpu_asccomm && ctest --output-on-failure)
 ```
 
-> 注意：CCU和AICPU的用例分别注册在构建目录的`ccu_hcomm`和`aicpu_asccomm`子目录，需分别进入对应目录执行`ctest`。在构建根目录直接执行`ctest`会提示`No tests were found!!!`且退出码为0，易误判为UT通过，可先用`ctest -N`确认用例注册情况。
+> 注意：CCU和AICPU的用例分别注册在构建目录的`ccu_api`和`aicpu_asccomm`子目录，需分别进入对应目录执行`ctest`。在构建根目录直接执行`ctest`会提示`No tests were found!!!`且退出码为0，易误判为UT通过，可先用`ctest -N`确认用例注册情况。
 >
-> 直接执行`cmake`时，`build.sh`中的`set_env()`环境检查不再生效，需先`source set_env.sh`。同时，`build.sh -t`默认在`build/ut-hcomm`构建，复用该缓存再次配置会因mockcpp等第三方缓存源目录与缓存不一致而报错（`The source ".../mockcpp/CMakeLists.txt" does not match the source "... used to generate cache"`），请使用独立构建目录（如`build/ut-hcomm-cmake`）或先清理旧缓存。
+> 直接执行`cmake`时，`build.sh`中的`set_env()`环境检查不再生效，需先`source set_env.sh`。同时，`build.sh -t`默认在`build/ut-asccomm`构建，复用该缓存再次配置会因mockcpp等第三方缓存源目录与缓存不一致而报错（`The source ".../mockcpp/CMakeLists.txt" does not match the source "... used to generate cache"`），请使用独立构建目录（如`build/ut-asccomm-cmake`）或先清理旧缓存。
 
 也可以通过构建脚本传入CANN third_party目录：
 
@@ -211,7 +215,7 @@ bash build.sh -t --cann_3rd_lib_path=<path-to-third-party>
 
 ## 样例构建与运行
 
-`examples/aicore/asccomm/01_asccomm_urma_write_read_nbi`提供AIV直驱URMA `WriteNbi`和`ReadNbi`点对点通信样例。该样例使用独立CMake工程构建：
+`examples/aicore/asccomm/01_asccomm_urma_write_read_nbi`提供AIV直驱URMA `write_nbi`和`read_nbi`点对点通信样例。该样例使用独立CMake工程构建：
 
 ```bash
 source /usr/local/Ascend/cann/set_env.sh
@@ -225,7 +229,7 @@ make -j
 样例可执行文件内部fork出全部rank进程，按以下方式启动：
 
 ```bash
-./hcomm_write_read_nbi tcp://127.0.0.1:29623 <nranks>
+./asccomm_write_read_nbi tcp://127.0.0.1:29623 <nranks>
 ```
 
-样例支持Ascend 950PR&950DT系列产品，要求CANN 9.1.0或以上版本。运行样例需要至少2张NPU；单卡环境仅支持编译验证。
+样例支持Ascend 950PR&950DT系列产品，要求CANN 9.3.0或以上版本。运行样例需要至少2张NPU；单卡环境仅支持编译验证。

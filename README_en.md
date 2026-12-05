@@ -4,7 +4,7 @@
 
 English | [简体中文](./README.md)
 
-<h4>Provides Hcomm and Ain communication APIs, AIV direct drive implementation, samples and verification cases for communication scenarios on Huawei Ascend AI Processors</h4>
+<h4>Targets cluster scenarios, providing efficient, flexible and reliable programming capabilities for custom communication and communication-computation fusion operators</h4>
 
 [![docs](https://img.shields.io/badge/docs-repo-blue.svg?style=flat)](./docs)
 [![examples](https://img.shields.io/badge/examples-repo-orange.svg?style=flat)](./examples)
@@ -15,212 +15,117 @@ English | [简体中文](./README.md)
 
 ## 🔥 Latest News
 
-- [2026/07] Initial release of the asc-comm project
+- [2026/12] Key features of v9.3.0
 
-### 🚀 Current Capabilities
+### 🚀 Key Features
 
-- Exposes AICore-side Hcomm point-to-point communication interfaces, covering ordinary `Init`, `ReadNbi`, `WriteNbi`, `WriteWithNotifyNbi`, `AtomicFAA`, `AtomicCAS`, `Commit`, and `Drain`, as well as `MakeBatchHandle`, batch read/write, `BatchCommit`, and batch `Drain` on the Ascend 950 UB_CTP path.
-- Provides AIV direct-drive implementations for Hcomm RoCE and UB_CTP/URMA. Core implementations are located under `src/aicore/hcomm/`.
-- Exposes AICore-side Ain one-sided communication interfaces, covering `Put`, `PutValue`, `Get`, `Signal`, `ReadSignal`, `WaitSignal`, `Flush`, `FlushAsync`, `Wait`, and the `AinBarrierSession` collective synchronization primitive. Core implementations are located under `src/aicore/ain/`.
-- Delivers Hcomm UT projects covering ordinary RoCE/URMA interfaces and UB_CTP batch interfaces for `ascend950pr_9599_AIV`, as well as basic interface test cases for `ascend910B1_AIC`.
-- Delivers Ain UT project covering `Put`/`Get`/`Signal`/`ReadSignal`/`WaitSignal`/`BarrierSession` test cases on the `ascend950pr_9599_AIV` URMA path.
-- Supplies the `hcomm_write_read_nbi` sample, demonstrating the point-to-point communication workflow of `WriteNbi` and `ReadNbi` under the AIV direct-driven URMA scenario, including Host-side resource preparation required to run the sample.
-- Provides SIMT URMA `WriteNbi`, `WriteValueNbi`, `ReadNbi`, `WriteWithNotifyNbi`, `AtomicFAA`, `AtomicCAS`, and `Drain`, together with the `simt_urma` functional sample (`examples/aicore/hcomm/04_simt_hcomm_urma`) and the `simt_urma_perftest` performance sample (`examples/aicore/hcomm/05_simt_hcomm_urma_perftest`).
+- Exposes the AI Core-side [urma_jetty](./docs/en/api/aicore/asccomm_work_queue/README.md) low-level communication interface: directly constructs and submits WQE communication tasks to work queues, handing the control of queues, submission and completion timing to users, designed for deep customization of high-performance communication operators; currently supports remote write, inline-value write and write-with-notify tasks.
+- Exposes [CCU](./docs/en/api/ccu/index.md) communication interfaces, covering resource management, parameter load/store, data movement, reduction, synchronization and flow control.
+- Exposes unified-semantics CommRW communication interfaces, currently covering the AI Core and AI CPU+TS communication engines:
+  - AI Core side: exposes [CommRW](./docs/en/api/aicore/asccomm/README.md) point-to-point communication primitives, covering remote read/write, multi-SGE scattered read/write, remote write-with-reduce, atomic operations, notification synchronization and batch submission.
+  - AI CPU+TS side: exposes [CommRW](./docs/en/api/aicpu_ts/asccomm/index.md) point-to-point communication primitives, covering local/remote read/write and reduce, notification synchronization, barriers and batch transfer.
+
+### 🎯 Sample Updates
+
+- Provides communication samples for urma_jetty, CCU, CommRW, AIN and MC², covering one-sided communication, collective communication and communication-computation fusion scenarios. See the [Samples Directory](./examples/README_en.md).
 
 ### 📖 Documentation
 
-- Added [Quick Start](./docs/quick_start_en.md), [Build & Test](./docs/en/compilation/build_and_test.md), [Third-party Dependencies & Compatibility](./docs/en/compilation/dependencies.md).
-- Added [API Reference](./docs/en/api/index.md), covering all currently published Hcomm interfaces.
-- Added [Samples Directory](./examples/README_en.md), serving as the entry for AIV direct-drive Hcomm invocations and end-to-end communication samples.
+- Added the [Communication Programming Guide](./docs/en/guide/index.md), covering quick start, programming model, CCU programming and per-engine communication operator development guides.
+- Updated the [API Reference](./docs/en/api/index.md), covering currently published interfaces: AI Core-side urma_jetty, CommRW and AIN interfaces, AI CPU+TS-side CommRW interfaces, and CCU communication interfaces.
 
-For detailed information on all historical releases and updates, please refer to [CHANGELOG.md](./CHANGELOG_en.md).
+For historical versions and updates, see [CHANGELOG_en.md](./CHANGELOG_en.md).
 
 ## 🚀 Overview
 
-asc-comm is an open-source repository targeting communication scenarios on Huawei Ascend AI Processors. It hosts publicly exposed AICore APIs, AIV direct-drive device-side implementations, API documentation, samples and verification suites.
+asc-comm is an Ascend C open-source repository for device-to-device communication scenarios on Ascend AI processors. Together with [HCOMM](https://gitcode.com/cann/hcomm/blob/master/README.md), it adopts a control-plane/data-plane decoupled architecture: HCOMM hosts the control plane, responsible for Host-side topology query, communication relationship setup, communication memory registration and synchronization resource preparation; asc-comm hosts the Device-side data plane, completing communication operations within kernels based on the resources prepared by the control plane, and provides API documentation, samples and UT verification.
 
-The public capabilities include `AscendC::Hcomm` point-to-point communication and `AscendC::Ain` one-sided communication, targeting communication data paths on the operator Kernel side. For Hcomm, users select a communication protocol through the `AscendC::Hcomm` template. Ordinary interfaces submit tasks individually through a `ChannelHandle`; the Ascend 950 UB_CTP path can also use a BatchHandle to add multiple communication tasks and submit them together through `BatchCommit`. The corresponding `Drain` overload manages completion for each workflow. For Ain, users issue one-sided `Put`/`Get`/`Signal` operations on symmetric windows via the `AscendC::Ain` template, and manage completion through `Flush` or `FlushAsync` + `Wait`.
+### Design Goals
+
+- **Open data plane**: Exposes data-plane programming interfaces for the AIV, AI CPU+TS and CCU communication engines.
+- **Customizable**: Provides multi-layer programming entries, allowing developers to customize communication algorithms and data-plane behaviors within kernels.
+- **Ultimate performance**: Continuously optimized for low-latency, high-bandwidth and communication-computation fusion scenarios, fully unleashing the hardware communication potential.
 
 ### Layered Architecture
 
-asc-comm follows the communication programming paradigm of "control-plane and data-plane division of labor" and builds a three-layer API system with Ranks, Channels, and underlying resources as the core communication objects. Developers can flexibly choose development interfaces based on service scenarios, networking conditions, and performance targets.
+asc-comm builds a layered API system with Rank and Channel as the core communication objects. Developers can flexibly choose development interfaces based on service scenarios, networking conditions and performance targets. The figure below shows the two programming levels of asc-comm with their communication engines and underlying hardware:
 
-asc-comm has three programming layers from top to bottom: Rank-oriented programming, Channel-oriented programming, and low-level resource-oriented programming:
+![asc-comm layered architecture diagram](./figures/asc-comm-architecture-en.svg)
 
-- **Rank-oriented programming (AIN, collective communication APIs)**: Takes communication entities (Ranks) as the core communication objects and provides two programming entries, one-sided communication and collective communication:
-  - **AIN one-sided communication**: Built on symmetric windows and communication teams, automatically resolves communication channels and communication memory addresses based on the peer Rank ID, and provides remote read/write, local synchronization, point-to-point synchronization, and barrier synchronization capabilities. Currently, only the AIV engine with direct-drive URMA is supported.
-  - **Collective communication APIs**: Provides collective communication APIs such as AllGather, AllReduce, ReduceScatter, AlltoAll, and AlltoAllV, covering general collective communication scenarios.
-- **Channel-oriented programming (CommRW)**: Takes communication channels (Channels) as the core communication objects and provides programming interfaces with unified semantics: CommRW communication primitives with unified semantics, covering remote read/write, notification synchronization, atomic operations, batch submission, completion waiting, and asynchronous execution. Currently covers the AIV and AI CPU+TS engines: the AIV engine provides C++ interfaces supporting both SIMD and SIMT programming models, and the AI CPU+TS engine provides C interfaces.
-- **Low-level resource-oriented programming (Jetty)**: Opens up lower-level hardware capabilities for more flexible control than the unified-semantics interfaces: the low-level interfaces open up control over queues, resources, and execution flows, allowing scenario-specific customization of communication behaviors to fully unleash the hardware communication potential.
+asc-comm is divided top-down into two programming levels — Rank-oriented programming and Channel-oriented programming:
 
-The dataplane interface positioning of each communication engine is as follows:
+- **Rank-oriented programming (AIN, MC²)**: Takes communication entities (Ranks) as the core communication objects and provides two programming entries — one-sided communication and collective communication:
+  - **AIN API**: A one-sided communication API built on symmetric windows (Symmetric Window) and communication groups (Team). It automatically resolves communication channels and memory addresses based on the peer Rank ID, and provides remote read/write, local synchronization, point-to-point synchronization and barrier synchronization. Currently only the AIV engine with direct-drive URMA is supported.
+  - **MC² API** (Matrix Computation & Communication): The collective communication implementation of the proxy mode, where the AI Core kernel acts as the Client to submit communication tasks through the MC² high-level API and AI CPU+TS or CCU acts as the Server to drive the communication; provides collective communication APIs such as AllGather, AllReduce, ReduceScatter, AlltoAll and AlltoAllV, covering general collective communication scenarios.
+- **Channel-oriented programming (CommRW, urma_jetty, CCU)**: Takes communication channels (Channels) as the core communication objects and is divided top-down into two layers:
+  - **Unified-semantics programming interfaces (CommRW)**: Provides CommRW communication primitives with unified semantics, covering remote read/write, notification synchronization, atomic operations, batch submission and completion waiting. Currently covers the AIV and AI CPU+TS engines: the AIV engine provides C++ interfaces, and the AI CPU+TS engine provides C interfaces.
+  - **Low-level open interfaces (urma_jetty, CCU)**: Opens lower-level hardware capabilities for more flexible control than the unified-semantics interfaces: the low-level interfaces open up the control of queues, resources and execution flows, supporting scenario-specific customization of communication behaviors to fully unleash the hardware communication potential. Two categories are included:
+    - **urma_jetty low-level programming interface**: Directly constructs and submits WQE communication tasks to work queues, handing the control of queues, submission and completion timing to users — the most flexible programming level, closest to hardware queues, designed for deep customization of high-performance communication operators.
+    - **CCU low-level programming interface**: Provides resource abstractions such as variables, events and Buffers, together with data movement, reduction, synchronization and flow control primitives; communication logic is compiled and executed by the CCU hardware.
 
-| Engine | Language | Key Features | Key Value |
-|---------|----------|----------|----------|
-| **AIV engine** | C++ | Provides CommRW point-to-point communication primitives, covering remote read/write, multi-SGE scattered read/write, remote write-with-reduce, atomic operations, notification synchronization, and batch submission, with both SIMD and SIMT programming models; provides AIN one-sided communication interfaces built on symmetric windows and communication teams, covering remote read/write and signal synchronization. | Short initiation path and low latency; autonomous control over task submission and completion waiting; supports fine-grained parallel orchestration of communication and computation. |
-| **AI CPU+TS engine** | C | Provides CommRW point-to-point communication primitives, covering local/remote read/write and reduce, notification synchronization, barriers, and batch transfer. | Communication does not occupy compute cores, suitable for high-bandwidth large-data scenarios; complements AIV direct drive and the CCU path. |
-| **CCU engine** | C++ | Provides resource abstractions such as variables, events, addresses, and buffers, together with data movement, reduction, synchronization, and flow control primitives, which are compiled and translated for execution by CCU hardware. | Communication and computation are fused on the CCU, reducing memory-access bandwidth and compute core usage; supports high-bandwidth, low-latency communication scenarios. |
+### How to Use Communication APIs for Operator Development
 
-### Delivery and Build Method
-
-The asc-comm data plane artifacts are jointly compiled and delivered through the asc-devkit run package. This repository becomes a build subproject of asc-devkit through build hooking (the source repositories are independent and placed at the same level). Compilation does not depend on the hcomm source tree or installed hcomm headers. Cross-SO ABI headers are preserved as-is under `include/hcomm`. This repository also provides a development header hotfix package (`build.sh --pkg`, aicore headers only, without SO).
-
-### Data Plane Capabilities
-
-| Capability | Status |
-| --- | --- |
-| Public AICore Hcomm Interfaces | Ordinary Kernel-side `Init`, read/write, write-with-notify, atomic, `Commit`, and `Drain` interfaces are available. The Ascend 950 UB_CTP path also provides `MakeBatchHandle`, batch `ReadNbi`/`WriteNbi`/`WriteWithNotifyNbi`, `BatchCommit`, and batch `Drain`. |
-| Public AICore Ain Interfaces | Kernel-side `Put`, `PutValue`, `Get`, `Signal`, `ReadSignal`, `WaitSignal`, `Flush`, `FlushAsync`, `Wait`, and `AinBarrierSession` synchronization primitive available. |
-| AIV Direct Drive Implementation | Implementations for Hcomm RoCE and UB_CTP/URMA are provided; core code resides in `src/aicore/hcomm/`. Ain implementation resides in `src/aicore/ain/`. |
-| AIV Direct-drive Sample Supporting Workflow | `hcomm_write_read_nbi` includes communication domain creation, communication memory registration, P2P channel creation and remote memory acquisition required for AIV direct-driven URMA communication. |
-| Protocol Features | `COMM_PROTOCOL_ROCE`: ordinary read/write, commit and wait; `COMM_PROTOCOL_UB_CTP`: ordinary read/write, write-with-notify, atomic operations, commit and wait, with batch read/write, write-with-notify, commit and wait additionally supported on Ascend 950. |
-| UT Verification | UTs cover ordinary Hcomm RoCE/URMA interfaces, UB_CTP batch interfaces, and the Ain URMA path on `ascend950pr_9599_AIV`, plus basic interface cases for `ascend910B1_AIC`. |
-| AIV Direct-drive Samples | `hcomm_write_read_nbi` demonstrates symmetric two-card AIV direct-driven URMA `WriteNbi`/`ReadNbi` communication and result validation. |
-| SIMT URMA Interfaces | Provides `WriteNbi`, `WriteValueNbi`, `ReadNbi`, `WriteWithNotifyNbi`, `AtomicFAA`, `AtomicCAS`, and `Drain`; deferred tasks are published by a subsequent `commit=true` task. |
-| SIMT URMA Samples | `simt_urma` (`examples/aicore/hcomm/04_simt_hcomm_urma`) covers isolated operations, serialized submission, and batch-last submission across all five interfaces; `simt_urma_perftest` (`examples/aicore/hcomm/05_simt_hcomm_urma_perftest`) reports issue latency and completion bandwidth. |
-
-### How to Use Hcomm Interfaces
-
-Include the following header when invoking Hcomm on the Kernel side:
-
-```cpp
-#include "hcomm/hcomm.h"
-```
-
-Ordinary interface workflow:
-
-1. Instantiate an `AscendC::Hcomm` object and select the communication protocol.
-2. Call `Init` to initialize temporary workspace.
-3. Submit communication tasks via `ReadNbi`, `WriteNbi`, `WriteWithNotifyNbi`, `AtomicFAA` or `AtomicCAS`.
-4. If `commit = false` is set during task submission, invoke `Commit` to explicitly submit pending communication tasks.
-5. Call `Drain` to wait for all communication tasks on the channel to complete.
-
-Ascend 950 UB_CTP batch interface workflow:
-
-1. Prepare a UB workspace and create a batch handle through `MakeBatchHandle`. This workflow does not depend on `Init`.
-2. Use the BatchHandle overloads of `ReadNbi`, `WriteNbi`, or `WriteWithNotifyNbi` to add tasks to the current batch. The three task types can be mixed in one batch.
-3. Call `BatchCommit` to submit the current batch.
-4. Reuse the handle to add and submit more tasks as needed, then call the BatchHandle overload of `Drain` to wait for completion.
-
-While using a BatchHandle, the caller must exclusively own its associated channel resources and must not mix ordinary interfaces or use another BatchHandle concurrently. Remote addresses used by batch operations must belong to the remote registered memory selected when the batch handle is created or configured.
-
-Protocol capability matrix:
-
-| Protocol | Capability Description |
-| --- | --- |
-| `COMM_PROTOCOL_ROCE` | RoCE point-to-point path. Supports ordinary `ReadNbi`, `WriteNbi`, `Commit`, and `Drain`. `WriteWithNotifyNbi` and BatchHandle interfaces are not supported. |
-| `COMM_PROTOCOL_UB_CTP` | UBC CTP/URMA point-to-point path. Supports ordinary `ReadNbi`, `WriteNbi`, `WriteWithNotifyNbi`, `AtomicFAA`, `AtomicCAS`, `Commit`, and `Drain`; BatchHandle interfaces are additionally supported on Ascend 950. |
-
-Refer to [API Reference](./docs/en/api/index.md) for detailed parameter constraints and return value descriptions.
-
-### How to Use Ain Interfaces
-
-Include the following header when invoking Ain on the Kernel side:
-
-```cpp
-#include "ain/ain.h"
-```
-
-Basic invocation workflow:
-
-1. Instantiate an `AscendC::Ain` object, binding it to a communication context index.
-2. Issue one-sided read/write via `Put`/`PutValue`/`Get`, or a remote atomic signal operation via `Signal`.
-3. If `AIN_COMMIT_DELAYED` is set at submission, submission is deferred until a subsequent `AIN_COMMIT_IMMED` task rings the doorbell; otherwise the task is submitted immediately.
-4. Completion can be awaited via `Flush` or `FlushAsync` + `Wait`.
-5. Read or wait on local signals via `ReadSignal`/`WaitSignal`.
-6. For collective synchronization, use `AinBarrierSession::Sync` to perform a team-level barrier.
-
-Commit mode matrix:
-
-| Mode | Behavior |
-| --- | --- |
-| `AIN_COMMIT_IMMED` | Assembles the communication task and rings the doorbell immediately, submitting it to the underlying engine. |
-| `AIN_COMMIT_DELAYED` | Only assembles the communication task without ringing the doorbell; submission is deferred until a subsequent `AIN_COMMIT_IMMED` task. |
-
-Refer to [API Reference](./docs/en/api/index.md) for detailed parameter constraints and return value descriptions.
+For development guides based on each API, see the [Communication Programming Guide](./docs/en/guide/index.md); for interface parameter constraints, see the [API Reference](./docs/en/api/index.md). The communication protocol is determined by the networking topology; use the protocol type returned by the control plane to match the data-plane interfaces.
 
 ## 🔍 Directory Layout
 
-This repository contains AICore communication data plane APIs, device-side implementations, samples, documentation and UT cases for asc-comm. The structure is as follows:
+This repository mainly contains asc-comm communication APIs, device-side implementations, samples, documentation and UT cases. The structure is as follows (major directories only):
 
 ```text
-├── cmake                         # CMake helper modules for asc-comm
-├── docs                          # Project documentation
-├── examples                      # asc-comm API samples
-│   ├── aicore/hcomm              # AICore Hcomm point-to-point communication samples
-│   ├── aicore/ain                # AICore Ain one-sided communication samples
-│   ├── aicore/asccomm_work_queue      # AICore WorkQueue communication samples
-│   ├── cc                        # AICore-initiated AICPU_TS/CCU collective builtin samples
-│   ├── aicore/utils              # Host-side utilities shared by AICore samples
-│   ├── aicpu_ts                  # AICPU_TS communication samples
-│   ├── ccu                       # CCU communication and dataplane samples
-│   └── common                    # Common sample code
-├── include                       # asc-comm API declarations
-│   ├── aicore/hcomm              # Public AICore Hcomm interfaces
-│   └── aicore/ain                # Public AICore Ain one-sided communication interfaces
-├── scripts                       # Utility scripts
-├── src                           # asc-comm API implementations
-│   ├── aicore/hcomm              # Internal implementation of AICore Hcomm
-│   │   ├── common                # Common definitions and utilities for Hcomm
-│   │   └── impl                  # Protocol implementations and platform-specific logic
-│   └── aicore/ain                # Internal implementation of AICore Ain
-│       └── impl                  # One-sided communication primitive implementations
-└── tests                         # asc-comm API unit tests
-    └── ut/aicore
-        ├── hcomm                 # AICore Hcomm UT project
-        └── ain                   # AICore Ain UT project
+├── cmake                              # CMake helper modules for asc-comm
+├── docs                               # Project documentation
+├── examples                           # asc-comm API sample projects
+│   ├── aicore/asccomm                 # AI Core CommRW point-to-point communication samples
+│   ├── aicore/ain                     # AI Core AIN one-sided communication samples
+│   ├── aicore/asccomm_work_queue      # AI Core urma_jetty communication samples
+│   ├── aicore/utils                   # Host-side utilities shared by AI Core samples
+│   ├── aicpu_ts                       # AI CPU CommRW custom-operator communication samples (with UDMA/SDMA performance tests)
+│   ├── cc                             # MC² builtin collective samples (AI CPU+TS/CCU) initiated by AI Core
+│   ├── ccu                            # CCU communication and data plane development samples
+│   └── common                         # Common sample code
+├── include                            # asc-comm API declarations
+│   ├── aicore/asccomm                 # Public AI Core CommRW communication interfaces (incl. Host side)
+│   ├── aicore/ain                     # Public AI Core AIN one-sided communication interfaces
+│   ├── aicore/asccomm_work_queue      # Public AI Core urma_jetty communication interfaces
+│   ├── aicpu_ts/asccomm               # Public AI CPU CommRW communication interfaces
+│   ├── cpu_ts                         # Public CPU-side CommRW communication interfaces
+│   └── ccu                            # Public CCU communication interfaces
+├── pkg_inc                            # External HCCL/HCOMM compatibility headers
+├── scripts                            # Build, test, and packaging scripts
+├── src                                # asc-comm API implementation
+│   ├── aicore/asccomm                 # AI Core CommRW primitive implementation
+│   ├── aicore/ain                     # AI Core AIN one-sided communication implementation
+│   ├── aicore/asccomm_work_queue      # AI Core urma_jetty implementation
+│   ├── aicpu/asccomm                  # AI CPU CommRW primitive implementation
+│   ├── cpu                            # CPU-side communication primitive implementation
+│   └── ccu                            # CCU communication interface implementation
+├── tests                              # asc-comm API UT cases
+│   ├── package                        # Package installation tests
+│   ├── standalone                     # Standalone tests
+│   └── ut
+│       ├── aicore/asccomm             # AI Core CommRW UT project
+│       ├── aicore/ain                 # AI Core AIN UT project
+│       ├── aicore/asccomm_work_queue  # AI Core urma_jetty UT project
+│       ├── aicpu/asccomm              # AI CPU CommRW UT project
+│       ├── cpu                        # CPU-side UT project
+│       └── ccu                        # CCU UT project
+└── tools                              # Companion tools (API performance testing)
 ```
 
 ## ⚡️ Quick Start
 
-To quickly build the project and run UTs, configure the CANN environment first:
+To quickly experience project build, UT verification and communication sample execution, refer to the following documents for a simple tutorial:
 
-```bash
-source /usr/local/Ascend/cann/set_env.sh
-```
-
-Default build for basic environment validation. AICore Hcomm and Ain are header-only; no standalone library will be generated for non-UT builds:
-
-```bash
-bash build.sh
-```
-
-The default build reuses the existing `build/` directory and does not remove build artifacts. To clean it, run:
-
-```bash
-bash build.sh --make_clean
-```
-
-Build and execute Hcomm and Ain unit tests:
-
-```bash
-bash build.sh -t
-```
-
-Build the asc-comm headers into a development run package and install it into an existing CANN environment:
-
-```bash
-bash build.sh --pkg
-./build_out/cann-asc-comm_9.2.0_linux-<arch>.run --full
-```
-
-The packaging script recursively collects headers under `include/` and `src/`. Hcomm is installed under `adv_api`; other headers preserve their relative paths under `comm_api`. See [Build & Test](./docs/en/compilation/build_and_test.md) for installation paths, command options, permissions, and uninstallation instructions.
-
-To build UTs directly via CMake, specify the CANN third-party library path:
-
-```bash
-cmake -S tests/ut -B build/ut-hcomm -DCANN_3RD_LIB_PATH=<third_party_path>
-cmake --build build/ut-hcomm
-```
-
-See [Quick Start](./docs/quick_start_en.md) and [Build & Test](./docs/en/compilation/build_and_test.md) for more details about environment setup, Docker, CANN package installation and UT dependencies.
+- [Quick Start](./docs/quick_start_en.md): environment preparation, Docker configuration, source compilation and UT verification.
+- [Build & Test](./docs/en/compilation/build_and_test.md): CANN environment configuration, UT build, and development-verification run package creation and installation.
+- [Samples Directory](./examples/README_en.md): directory descriptions and running constraints for each engine's communication samples.
 
 ## 🧰 Clangd / IDE Support
 
-- Install clangd (version 15 or newer recommended).
-- When configuring local IDEs, add the CANN header directory and the repository `include/` directory to the index paths.
-- Before modifying Hcomm Kernel-side code, run `source /usr/local/Ascend/cann/set_env.sh` to ensure CANN environment variables are loaded.
-- For VS Code, combine C/C++ and clangd extensions to enable code navigation, static checking and header indexing.
+- Install clangd; version 15 or later is recommended.
+- When configuring a local IDE, add the CANN header directory and the repository `include/` directory to the index paths.
+- Before modifying asc-comm Kernel-side code, run `source /path/to/cann/set_env.sh` to ensure CANN environment variables are configured.
+- If you use VS Code, combine C/C++ and clangd extensions for code navigation, syntax checking and header indexing.
 
 ## 📖 Related Resources
 
@@ -256,9 +161,9 @@ See [Quick Start](./docs/quick_start_en.md) and [Build & Test](./docs/en/compila
 
 ## 📌 Roadmap
 
-- Continuously add end-to-end AIV direct-drive Hcomm samples covering more protocol paths and communication interfaces.
-- Improve build verification and UT coverage across different products and protocol paths.
-- Supplement API constraints, usage guidance and FAQs.
+- Continuously enrich samples, documentation and UT coverage for each communication engine's APIs.
+- Continuously improve build verification and UT coverage across products and protocol paths.
+- Continuously supplement API constraints, usage instructions and FAQs.
 
 ## 📝 Related Links
 

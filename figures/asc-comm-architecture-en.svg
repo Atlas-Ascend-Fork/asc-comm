@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="722" viewBox="0 0 1000 722" role="img" aria-labelledby="title desc">
+<title id="title">asc-comm Communication Programming Architecture</title>
+<desc id="desc">Shows the asc-comm communication data plane modules: the Rank-oriented programming layer provides the AIN one-sided communication API and the MC2 collective communication API; the Channel-oriented programming layer provides unified-semantics programming APIs through CommRW, the urma_jetty API, and the CCU API; the right side shows development support such as API documentation and the programming model. Control-plane collaboration, protocols, and hardware are shown below.</desc>
+<g font-family="HarmonyOS Sans, HarmonyOS Sans SC, PingFang SC, Microsoft YaHei, Arial, sans-serif">
+<rect width="1000" height="722" fill="white"/>
+<text x="500" y="28" text-anchor="middle" dominant-baseline="central" font-size="16" font-weight="600" fill="#202329">asc-comm Communication Programming Architecture</text>
+<text x="500" y="52" text-anchor="middle" dominant-baseline="central" font-size="14" fill="#686D75">Two programming levels (Rank-oriented and Channel-oriented) with their communication engines and underlying hardware</text>
+<rect x="20" y="70" width="960" height="436" rx="4" fill="none" stroke="#686D75" stroke-width="1"/>
+<text x="500" y="94" text-anchor="middle" dominant-baseline="central" font-size="16" font-weight="600" fill="#202329">asc-comm · Communication Data Plane</text>
+<rect x="32" y="126" width="104" height="72" rx="4" fill="#E0E2E6"/>
+<text x="84" y="144" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">Rank-</text>
+<text x="84" y="164" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">oriented</text>
+<text x="84" y="184" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">Programming</text>
+<rect x="144" y="126" width="300" height="72" rx="4" fill="#C2D5FE"/>
+<text x="294" y="148" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">AIN API · One-sided Communication</text>
+<text x="294" y="170" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#686D75">Read / Write / Local Sync</text>
+<text x="294" y="188" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#686D75">Point-to-Point Sync / Barrier Sync</text>
+<rect x="452" y="126" width="324" height="72" rx="4" fill="#C2D5FE"/>
+<text x="614" y="148" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">MC<tspan dy="-4" font-size="10">2</tspan><tspan dy="4"> API · Collective Communication</tspan></text>
+<text x="614" y="170" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#686D75">AllGather / AllReduce / ReduceScatter</text>
+<text x="614" y="188" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#686D75">AlltoAll / AlltoAllV</text>
+<rect x="32" y="210" width="104" height="268" rx="4" fill="#E0E2E6"/>
+<text x="84" y="326" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">Channel-</text>
+<text x="84" y="344" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">oriented</text>
+<text x="84" y="362" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">Programming</text>
+<rect x="144" y="210" width="632" height="120" rx="4" fill="#C2D5FE"/>
+<text x="460" y="232" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">CommRW · Unified-Semantics Programming API</text>
+<text x="460" y="252" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#686D75">Communication Channels · Remote Memory · Async Tasks · Completion Sync</text>
+<rect x="317" y="264" width="88" height="24" rx="4" fill="#EDEFF2"/>
+<text x="361" y="276" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#202329">Read / Write</text>
+<rect x="415" y="264" width="94" height="24" rx="4" fill="#EDEFF2"/>
+<text x="462" y="276" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#202329">Notify / Sync</text>
+<rect x="519" y="264" width="84" height="24" rx="4" fill="#EDEFF2"/>
+<text x="561" y="276" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#202329">Atomic Ops</text>
+<rect x="347" y="296" width="98" height="24" rx="4" fill="#EDEFF2"/>
+<text x="396" y="308" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#202329">Batch Submit</text>
+<rect x="455" y="296" width="118" height="24" rx="4" fill="#EDEFF2"/>
+<text x="514" y="308" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#202329">Completion Wait</text>
+<rect x="144" y="342" width="400" height="136" rx="4" fill="#C2D5FE"/>
+<text x="344" y="366" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">urma_jetty API</text>
+<text x="344" y="386" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#686D75">More flexible capability control</text>
+<rect x="201" y="398" width="116" height="24" rx="4" fill="#EDEFF2"/>
+<text x="259" y="410" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#202329">R/W / Atomic Ops</text>
+<rect x="327" y="398" width="156" height="24" rx="4" fill="#EDEFF2"/>
+<text x="405" y="410" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#202329">Queue / Submit Control</text>
+<rect x="262" y="428" width="164" height="24" rx="4" fill="#EDEFF2"/>
+<text x="344" y="440" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#202329">Notify / Completion Sync</text>
+<text x="344" y="464" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#686D75">SIMD / SIMT · WQE / Doorbell</text>
+<rect x="556" y="342" width="220" height="136" rx="4" fill="#C2D5FE"/>
+<text x="666" y="366" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">CCU API</text>
+<text x="666" y="386" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#686D75">Movement / Sync</text>
+<text x="666" y="402" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#686D75">Reduction / Control Flow</text>
+<rect x="586" y="414" width="160" height="24" rx="4" fill="#EDEFF2"/>
+<text x="666" y="426" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#202329">Var / Buffer / Event / Loop</text>
+<text x="666" y="464" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#686D75">Microcode Gen · Optimize · Execute</text>
+<text x="460" y="492" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#686D75">Unified communication semantics, with open low-level capability control</text>
+<rect x="788" y="126" width="180" height="352" rx="4" fill="none" stroke="#686D75" stroke-width="1"/>
+<text x="878" y="150" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">Development Support</text>
+<rect x="796" y="178" width="164" height="32" rx="4" fill="#E0E2E6"/>
+<text x="878" y="194" text-anchor="middle" dominant-baseline="central" font-size="14" fill="#202329">API Docs</text>
+<rect x="796" y="252" width="164" height="32" rx="4" fill="#E0E2E6"/>
+<text x="878" y="268" text-anchor="middle" dominant-baseline="central" font-size="14" fill="#202329">Programming Model</text>
+<rect x="796" y="326" width="164" height="32" rx="4" fill="#E0E2E6"/>
+<text x="878" y="342" text-anchor="middle" dominant-baseline="central" font-size="14" fill="#202329">Comm Samples</text>
+<rect x="796" y="400" width="164" height="32" rx="4" fill="#E0E2E6"/>
+<text x="878" y="416" text-anchor="middle" dominant-baseline="central" font-size="14" fill="#202329">API Perf Tools</text>
+<rect x="20" y="518" width="960" height="64" rx="4" fill="none" stroke="#686D75" stroke-width="1" stroke-dasharray="4 3"/>
+<text x="92" y="540" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">Control-Plane</text>
+<text x="92" y="558" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">Collaboration</text>
+<text x="92" y="574" text-anchor="middle" dominant-baseline="central" font-size="11" fill="#686D75">Host Resource Mgmt</text>
+<text x="470" y="540" text-anchor="middle" dominant-baseline="central" font-size="14" fill="#202329">Topology Query · Comm Domain / Channel Creation</text>
+<text x="470" y="558" text-anchor="middle" dominant-baseline="central" font-size="14" fill="#202329">Memory Registration · Resource &amp; Handle Preparation</text>
+<text x="470" y="574" text-anchor="middle" dominant-baseline="central" font-size="11" fill="#686D75">Host prepares communication resources; the Device data plane reuses them to execute communication</text>
+<text x="878" y="540" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="600" fill="#202329">Control / Data Separation</text>
+<text x="878" y="556" text-anchor="middle" dominant-baseline="central" font-size="11" fill="#686D75">Resource Contract</text>
+<text x="878" y="572" text-anchor="middle" dominant-baseline="central" font-size="11" fill="#686D75">Collaboration</text>
+<rect x="20" y="594" width="960" height="108" rx="4" fill="none" stroke="#686D75" stroke-width="1"/>
+<text x="84" y="624" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">Protocol &amp;</text>
+<text x="84" y="642" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">Hardware</text>
+<text x="84" y="660" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">Layer</text>
+<text x="84" y="680" text-anchor="middle" dominant-baseline="central" font-size="10" fill="#686D75">Comm Paths</text>
+<rect x="144" y="606" width="197" height="84" rx="4" fill="#E0E2E6"/>
+<text x="242.5" y="634" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">DPU</text>
+<rect x="210.5" y="648" width="64" height="24" rx="4" fill="#EDEFF2"/>
+<text x="242.5" y="660" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#202329">RoCE</text>
+<rect x="353" y="606" width="197" height="84" rx="4" fill="#E0E2E6"/>
+<text x="451.5" y="634" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">AI CPU + TS</text>
+<rect x="405.5" y="648" width="92" height="24" rx="4" fill="#EDEFF2"/>
+<text x="451.5" y="660" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#202329">RoCE / URMA</text>
+<rect x="562" y="606" width="197" height="84" rx="4" fill="#E0E2E6"/>
+<text x="660.5" y="634" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">AI Core (AIV)</text>
+<rect x="592.5" y="648" width="136" height="24" rx="4" fill="#EDEFF2"/>
+<text x="660.5" y="660" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#202329">RoCE / URMA / UBMEM</text>
+<rect x="771" y="606" width="197" height="84" rx="4" fill="#E0E2E6"/>
+<text x="869.5" y="634" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">CCU</text>
+<rect x="835.5" y="648" width="68" height="24" rx="4" fill="#EDEFF2"/>
+<text x="869.5" y="660" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#202329">URMA</text>
+</g></svg>

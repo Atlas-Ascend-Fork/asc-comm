@@ -5,12 +5,16 @@
 面向大规模NPU集群上大模型训练与推理场景，跨卡通信是集群吞吐的核心瓶颈。预置通用通信算子难以适配各类模型与并行策略的差异化需求，需要定制化通信实现充分释放硬件能力。
 Ascend C提供了面向Device的数据面通信底座，对外提供配套API以支撑自定义通信算子开发，帮助开发者专注于通信的数据传输逻辑，屏蔽芯片底层的复杂实现细节。架构上与[HCOMM](https://gitcode.com/cann/hcomm/blob/9.3.0/README.md)分工协作：HCOMM承担控制面职责，提供拓扑信息查询与通信资源管理功能。
 
-Ascend C提供覆盖AIV、AI CPU+TS、CCU三类通信引擎的数据面通信能力，包含四组核心接口：
+Ascend C提供覆盖AIV、AI CPU+TS、CCU三类通信引擎的数据面通信能力，按编程层次分为面向Rank编程与面向Channel编程：
 
-- **[AI Core CommRW](../../api/aicore/asccomm/README.md)**：AIV直驱的点对点通信原语，覆盖远端读写、远端归约写、原子操作、通知同步与批量提交。
-- **[AI Core AIN](../../api/aicore/ain/README.md)**：AIV直驱的单边通信接口，基于对称window和通信组team，提供远端读写和信号同步能力。
-- **[AI CPU CommRW](../../api/aicpu_ts/asccomm/index.md)**：AI CPU侧点对点通信原语，覆盖本地/远端读写与归约、通知同步、屏障和批量传输。
-- **[CCU](../../api/ccu/index.md)**：CCU引擎的数据面API，提供变量、事件、Buffer等资源抽象与数据搬运、归约、同步原语，支撑通信与计算融合执行。
+- **面向Rank编程（AIN、MC²）**：以通信实体（Rank）为核心通信对象，提供单边通信与集合通信两类编程入口：
+  - **AIN API**：基于对称窗口（Symmetric Window）与通信组（Team）的单边通信API，根据对端的Rank ID自动解析通信通道与通信内存地址，提供远端读/写、本端同步、点对点同步与屏障同步能力，当前仅支持AIV引擎直驱URMA。
+  - **MC² API**（Matrix Computation & Communication）：代理模式的集合通信实现，AI Core Kernel作为Client通过MC²高阶API提交通信任务，由AI CPU+TS或CCU作为Server推进通信；提供AllGather、AllReduce、ReduceScatter、AlltoAll、AlltoAllV等集合通信API，覆盖通用集合通信场景。
+- **面向Channel编程（CommRW、urma_jetty、CCU）**：以通信通道（Channel）为核心通信对象，自顶向下分为两层：
+  - **统一语义的编程接口（CommRW）**：提供远端读写、通知同步、原子操作、批量提交、完成等待等统一语义的CommRW通信原语，当前覆盖AIV与AI CPU+TS引擎，AIV提供C++接口，AI CPU+TS提供C语言接口。
+  - **底层开放接口（urma_jetty、CCU）**：开放更底层的硬件能力，比统一语义接口更灵活：底层接口开放队列、资源与执行流程的控制权，支持按场景定制通信行为、充分释放硬件通信潜能，包含以下两类：
+    - **urma_jetty底层编程接口**：直接向工作队列构造并提交WQE通信任务，将队列、提交与完成时机的控制权开放给用户，是灵活性最高、最贴近硬件队列的编程层次，面向自定义高性能通信算子的深度定制场景。
+    - **CCU底层编程接口**：提供变量、事件、Buffer等资源抽象与数据搬运、归约、同步、流程控制原语，通信逻辑经编译后由CCU硬件执行。
 
 下面以 **AIN** 接口为例，带您完成从环境搭建到运行第一个NPU间点对点通信算子的完整流程。
 
