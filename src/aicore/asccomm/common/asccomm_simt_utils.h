@@ -57,6 +57,14 @@ __simt_callee__ inline uint32_t asccomm_simt_wqe_cnt(uint64_t head_val)
     return static_cast<uint32_t>((head_val >> 32U) & ASCCOMM_SIMT_WQE_CNT_MASK);
 }
 
+__simt_callee__ inline uint64_t asccomm_simt_advance_head(uint64_t head_val, uint32_t bb_cnt, uint32_t cqe_cnt)
+{
+    // Advance each 32-bit counter independently so SQ wraparound cannot carry into the CQ count.
+    const uint32_t next_head = asccomm_simt_head_idx(head_val) + bb_cnt;
+    const uint32_t next_wqe_cnt = asccomm_simt_wqe_cnt(head_val) + cqe_cnt;
+    return static_cast<uint64_t>(next_head) | (static_cast<uint64_t>(next_wqe_cnt) << 32U);
+}
+
 // Reserves SQ space for one submission without overwriting basic blocks the NIC has not consumed
 // yet, and reports the pre-reservation head_addr value through head_val.
 //
@@ -90,11 +98,7 @@ __simt_callee__ inline bool asccomm_simt_try_reserve(
         return false;
     }
 
-    // The two halves of head_addr wrap independently. In particular, a 64-bit add would carry
-    // from a wrapping cur_head into wqe_cnt and make poll_cq expect a completion that never occurs.
-    uint32_t next_head = cur_head + bb_cnt;
-    uint32_t next_wqe_cnt = asccomm_simt_wqe_cnt(head_val) + cqe_cnt;
-    *head_addr = static_cast<uint64_t>(next_head) | (static_cast<uint64_t>(next_wqe_cnt) << 32U);
+    *head_addr = asccomm_simt_advance_head(head_val, bb_cnt, cqe_cnt);
     return true;
 }
 

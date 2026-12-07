@@ -823,11 +823,9 @@ __simt_callee__ inline void asccomm_simt_plan_group_batch_append(__ubuf__ asccom
     context->round_start = asccomm_simt_head_idx(context->reserved_head);
     context->item_bb = post_desc::bb_cnt;
     // Reserve the final lane's DWQE in the SQ on every round so it can end the batch if the next round fails.
-    const uint32_t next_head =
-        context->round_start + asccomm_simt_batch_total_bb(context->group_size, context->item_bb);
-    // The SQ and CQ counters wrap independently despite sharing a packed head.
-    const uint32_t next_cq = asccomm_simt_wqe_cnt(context->reserved_head) + context->group_size;
-    context->reserved_head = (static_cast<uint64_t>(next_cq) << 32U) | next_head;
+    context->reserved_head = asccomm_simt_advance_head(
+        context->reserved_head, asccomm_simt_batch_total_bb(context->group_size, context->item_bb),
+        context->group_size);
     context->reservation_status = ASCCOMM_SUCCESS;
 }
 
@@ -1287,18 +1285,19 @@ __simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::batch_commit(
 {
     __ubuf__ asccomm_simt_batch_static_context* context =
         reinterpret_cast<__ubuf__ asccomm_simt_batch_static_context*>(batch_handle.context);
-    if (context->reservation_status != ASCCOMM_SUCCESS) {
+    if (context->item_bb == 0U || context->reservation_status != ASCCOMM_SUCCESS) {
         return ASCCOMM_FAILED;
     }
     asccomm_simt_resolved_post post;
     asccomm_simt_load_batch_static_post(context, post);
     const uint64_t published_head =
-        context->reserved_head + ((1ULL << 32U) | asccomm_simt_batch_total_bb(1U, context->item_bb));
+        asccomm_simt_advance_head(context->reserved_head, asccomm_simt_batch_total_bb(1U, context->item_bb), 1U);
     *post.head_addr = published_head;
     asc_dcci_single(post.head_addr);
     asc_threadfence();
     asccomm_simt_ring_batch_dwqe(post.dwqe_addr, asccomm_simt_batch_publisher_words(context));
     asccomm_simt_plan_batch_from_head(context, published_head);
+    context->item_bb = 0U;
     return ASCCOMM_SUCCESS;
 }
 

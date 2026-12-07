@@ -92,5 +92,28 @@ foreach(product_type ${PRODUCT_TYPE_LIST})
             SOURCES test_asccomm_urma_950.cpp
             FILTERS ${ASCCOMM_URMA_950_TEST_FILTERS}
         )
+        add_asccomm_ut(
+            asccomm_ut_asccomm_ascend950pr_9599_AIV_simt_urma
+            ascend950pr_9599_AIV
+            Ascend950PR_9599
+            SOURCES test_asccomm_simt_urma_950.cpp
+            FILTERS asccomm_simt_urma_test_suite.*
+        )
+        target_include_directories(asccomm_ut_asccomm_ascend950pr_9599_AIV_simt_urma
+            BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/simt_stub"
+        )
+        add_asccomm_ut(
+            asccomm_ut_asccomm_ascend950pr_9599_AIV_simt_urma_debug
+            ascend950pr_9599_AIV
+            Ascend950PR_9599
+            SOURCES test_asccomm_simt_urma_950.cpp
+            FILTERS asccomm_simt_urma_debug_test_suite.*
+        )
+        target_include_directories(asccomm_ut_asccomm_ascend950pr_9599_AIV_simt_urma_debug
+            BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/simt_stub"
+        )
+        target_compile_definitions(asccomm_ut_asccomm_ascend950pr_9599_AIV_simt_urma_debug
+            PRIVATE ASCCOMM_SIMT_UT_DEBUG
+        )
     endif()
 endforeach()
