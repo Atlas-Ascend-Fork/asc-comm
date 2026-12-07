@@ -58,7 +58,7 @@ DTYPE_BYTES = {
     **dict.fromkeys(("int32", "uint32", "fp32"), 4),
     **dict.fromkeys(("int64", "uint64", "fp64"), 8),
 }
-CCU_EXPORT_WORKERS = 2
+CCU_EXPORT_WORKERS = 8
 
 
 class AssociationError(ValueError):
@@ -218,6 +218,53 @@ def package_provenance(run_dir, owner, job, audit):
 
     deployment = read_json(manifest_path)
     require(isinstance(deployment, dict), "deployment manifest must be an object")
+    verification_run_id = audit["run_id"]
+    batch_reference = None
+    parent_reference = owner.get("batch_preparation")
+    batch_owner = (
+        isinstance(parent_reference, dict)
+        and parent_reference.get("run_id") == audit["run_id"]
+    )
+    if deployment.get("mode") == "reuse_batch" or batch_owner:
+        from batch_preparation import load_reference
+
+        require(
+            deployment.get("run_id") == audit["run_id"]
+            and deployment.get("status") == "verified"
+            and deployment.get("mpi_allowed") is True,
+            "batch deployment reference belongs to another or failed run",
+        )
+        batch_reference = (
+            parent_reference if batch_owner else deployment.get("batch_preparation")
+        )
+        require(
+            batch_reference == preparation.get("batch_preparation")
+            and batch_reference == owner.get("batch_preparation"),
+            "launcher/deployment batch references conflict",
+        )
+        receipt, directory = load_reference(
+            batch_reference, run_dir, audit["run_id"], archived=True
+        )
+        require(
+            preparation.get("vendor_root") == receipt["vendor_root"]
+            and preparation.get("cann_root") == receipt["cann_root"]
+            and owner.get("ranks") == receipt["ranks"]
+            and owner.get("devices_per_node") == receipt["devices_per_node"]
+            and owner.get("node_identities") == receipt["node_identities"],
+            "batch deployment roots or node layout differ from the launcher",
+        )
+        for path in (
+            directory / "receipt.json",
+            directory / "deployment.json",
+            directory / "backend.json",
+        ):
+            audit["inputs"][str(path)] = sha256(path)
+        deployment = read_json(directory / "deployment.json")
+        verification_run_id = receipt["run_id"]
+        if batch_owner:
+            # The live deployment manifest gains release fields at batch exit.
+            # Bind analysis to its immutable verified snapshot instead.
+            manifest_path = directory / "deployment.json"
     claimed_marker = deployment.get("marker")
     require(isinstance(claimed_marker, dict), "deployment has no package marker fields")
     package = claimed_marker.get("package")
@@ -246,7 +293,7 @@ def package_provenance(run_dir, owner, job, audit):
         "libasccomm_api_bench_ccu_opapi.so" if profile == "ccu" else "libcust_opapi.so"
     )
     require(
-        deployment.get("run_id") == audit["run_id"]
+        deployment.get("run_id") == verification_run_id
         and deployment.get("source_commit") == SOURCE_COMMIT,
         "deployment manifest belongs to another run/source",
     )
@@ -341,7 +388,12 @@ def package_provenance(run_dir, owner, job, audit):
     mode_kind = deployment.get("mode")
     require(mode_kind in {"install", "verify_existing"}, "unknown deployment mode")
     installer_hash = deployment.get("installer_sha256")
-    if mode_kind == "install":
+    if mode_kind == "install" and batch_reference is not None:
+        require(
+            receipt.get("verified_installer_sha256") == installer_hash,
+            "batch installer verification differs from deployment",
+        )
+    if mode_kind == "install" and batch_reference is None:
         installer = run_dir / "deploy" / "payload" / "api" / "custom.run"
         require(
             installer.is_file() and sha256(installer) == installer_hash,
@@ -358,7 +410,7 @@ def package_provenance(run_dir, owner, job, audit):
         audit["inputs"][str(installer)] = installer_hash
     build_dir = run_dir / ("ccu_build" if profile == "ccu" else "build")
     build_path = build_dir / "build_manifest.json"
-    if build_path.is_file():
+    if build_path.is_file() and batch_reference is None:
         build = read_json(build_path)
         if profile == "ccu":
             require(
@@ -389,8 +441,12 @@ def package_provenance(run_dir, owner, job, audit):
     audit["package"] = {
         "profile": profile,
         "manifest_sha256": manifest_hash,
-        "run_id": deployment["run_id"],
-        "mode": mode_kind,
+        "run_id": audit["run_id"],
+        "mode": "batch_owner"
+        if batch_owner
+        else "reuse_batch"
+        if batch_reference is not None
+        else mode_kind,
         "measurement_mode": mode,
         "marker": marker,
         "marker_sha256": marker_hash,
@@ -398,6 +454,12 @@ def package_provenance(run_dir, owner, job, audit):
         "vendor_files": snapshot,
         "node_markers": node_markers,
     }
+    if batch_reference is not None:
+        audit["package"].update(
+            batch_preparation=batch_reference,
+            verification_run_id=verification_run_id,
+            verification_mode=mode_kind,
+        )
     metadata.update(
         package_profile=profile,
         measurement_mode=mode,
@@ -1088,7 +1150,9 @@ def analyze_run(run_dir, records_path, output_dir, *, msprof=None):
                     audit.setdefault("native_collectors", {})[str(rank)] = {
                         "logical_device": index["logical_device"],
                         "collector_device_id": index["collector_device_id"],
-                        "profile": index["collector_profile"],
+                        "profile": index.get("collector_profile"),
+                        "profiles": index["collector_profiles"],
+                        "collection_scope": index.get("collection_scope", "run"),
                     }
                     audit.setdefault("rank_host_timings", {})[str(rank)] = {
                         "runtime": index.get("host_phase_timings", {}),
@@ -1108,7 +1172,7 @@ def analyze_run(run_dir, records_path, output_dir, *, msprof=None):
                         ],
                     }
                 require(
-                    index.get("schema_version") == 1
+                    index.get("schema_version") in ((1, 2) if native else (1,))
                     and index.get("run_id") == run_id
                     and index.get("job_id") == job_id
                     and index.get("global_rank") == rank
@@ -1144,6 +1208,9 @@ def analyze_run(run_dir, records_path, output_dir, *, msprof=None):
                         continue
                     seen.add(key)
                     record = selected[key[0]]
+                    if native and entry.get("collector_error"):
+                        issue(key, entry["collector_error"], rank, "collection_failed")
+                        continue
                     try:
                         require(
                             entry.get("requested_bytes")
@@ -1253,9 +1320,10 @@ def analyze_run(run_dir, records_path, output_dir, *, msprof=None):
                     [
                         contained(
                             rank_root / ("rank_%06d" % rank) / "profiling",
-                            index["collector_profile"],
+                            profile,
                         )
                         for rank, index in sorted(rank_indices.items())
+                        for profile in index["collector_profiles"]
                     ]
                 )
             post_export_started = time.monotonic()

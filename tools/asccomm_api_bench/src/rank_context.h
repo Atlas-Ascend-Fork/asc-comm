@@ -15,7 +15,7 @@
 
 namespace asccomm_api_bench {
 
-// local_rank/local_size must come from the actual node-local MPI communicator.
+// Local slots follow the legacy global-rank modulo mapping and launcher layout.
 // The logical device is an ACL-visible index, not a physical PROF device_N ID.
 struct RankContext {
     uint32_t global_rank = 0;

@@ -6,7 +6,7 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 
-"""Bound CCU capture volume, reusing the native planner, launcher and analyzers."""
+"""Isolate each CCU entry's capture using the native planner, launcher and analyzers."""
 
 import copy
 import hashlib
@@ -21,8 +21,7 @@ SMALL_MAX_BYTES = 8 * 1024 * 1024
 RECORD_BUDGET = 10000
 SMALL_RECORD_BOUND = 5000
 REFERENCE_LAUNCHES = 30
-MAX_LAUNCHES = 60
-POLICY = "empirical_record_budget_10k_small8MiB_pair_large_single_v1"
+POLICY = "single_entry_per_rank_capture_v2"
 
 
 def read(path):
@@ -49,6 +48,7 @@ def should_partition(args, environment):
         and args.native_profile == "ccu"
         and args.native_profiling
         and args.ccu_probes
+        and environment.get("MC2_BENCH_CCU_CAPTURE_MODE", "entry") == "run"
         and not args.query_only
         and not args.dry_run
         and environment.get("MC2_BENCH_CCU_PARTITION_DISABLE", "0") != "1"
@@ -64,11 +64,10 @@ def should_partition(args, environment):
 
 
 def make_partitions(records):
-    """Use empirical upper bounds, never observed counts from a lossy capture.
+    """Give each size/algorithm entry an independent collector on every rank.
 
-    The <=8 MiB bound is 5000 records per 30 API launches per rank. Larger
-    entries have no reliable bound and must stand alone, even above budget.
-    Two entries are a maximum, not an instruction to divide the plan equally.
+    Keep empirical record estimates for diagnostics, never use observed counts
+    from a lossy capture. All entries stand alone, including small sizes.
     """
     metadata = records[0]["metadata"]
     launches = int(metadata["warmup"]) + int(metadata["iterations"])
@@ -91,46 +90,24 @@ def make_partitions(records):
             if small
             else None
         )
-        previous = groups[-1] if groups else None
-        if (
-            small
-            and previous
-            and previous["estimated_records"] is not None
-            and len(previous["entries"]) < 2
-            and previous["entries"][0]["algorithm"] == entry["algorithm"]
-            and previous["estimated_records"] + bound <= RECORD_BUDGET
-            and previous["expected_api_launches_per_rank"] + launches <= MAX_LAUNCHES
-        ):
-            previous["entries"].append(entry)
-            previous["estimated_records"] += bound
-            previous["expected_api_launches_per_rank"] += launches
-        else:
-            groups.append(
-                {
-                    "entries": [entry],
-                    "estimated_records": bound,
-                    "expected_api_launches_per_rank": launches,
-                    "reason": "small_empirical_upper_bound"
-                    if small
-                    else "large_unknown_volume_singleton",
-                }
-            )
+        groups.append(
+            {
+                "entries": [entry],
+                "estimated_records": bound,
+                "expected_api_launches_per_rank": launches,
+                "reason": "single_entry_capture",
+            }
+        )
     return groups
 
 
 def partition_arguments(arguments, group):
     entries = group["entries"]
-    result = single_entry_arguments(arguments, entries[0])
-    if len(entries) == 2:
-        # The planner only pairs one algorithm and two lengths. An explicit
-        # increment reproduces exactly those two points without a cross-product.
-        index = result.index("-e", len(result) - 6)
-        result[index + 1] = str(entries[1]["requested_bytes"])
-        result += [
-            "-i",
-            str(entries[1]["requested_bytes"] - entries[0]["requested_bytes"]),
-        ]
-    return result
+    if len(entries) != 1:
+        raise ValueError(
+            "CCU capture partition must contain exactly one size/algorithm entry"
+        )
+    return single_entry_arguments(arguments, entries[0])
 
 
 def complete_plan(run_dir, cluster):
@@ -264,6 +241,7 @@ def launch_partitioned(args, environment, backend_args, run):
     history = {
         "schema_version": 1,
         "policy": POLICY,
+        "capture_scope": "one_size_and_algorithm_per_rank_run",
         "status": "running",
         "run_id": parent_id,
         "preparation_seconds": preparation_seconds,
@@ -279,7 +257,9 @@ def launch_partitioned(args, environment, backend_args, run):
     }
     save(path, history)
     print(
-        "CCU采集分段：{}个测量run；后续run复用构建。记录={}".format(len(groups), path),
+        "CCU采集分段：{}个测量run（每run一个数据点和算法）；后续run复用构建。记录={}".format(
+            len(groups), path
+        ),
         flush=True,
     )
     combined = copy.deepcopy(original)

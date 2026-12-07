@@ -16,9 +16,10 @@
 
 namespace asccomm_api_bench {
 
-// Every rank calls this before binding a device. MPI-3 shared-memory groups
-// establish actual node membership/local rank; global-rank modulo is only a
-// placement check, never the source of local rank. The communicator is borrowed.
+// Every rank calls this before binding a device. Match the legacy runner's
+// global-rank modulo mapping for equally sized nodes with contiguous ranks.
+// The launcher checks physical node identity before backend startup.
+// The communicator is borrowed; no shared-memory communicator is required.
 // Parameter/placement failures are coordinated. Transport failures propagate;
 // callers must MPI_Abort rather than attempting another collective.
 RankContext DiscoverMpiContext(MPI_Comm comm, const Options& options);

@@ -205,7 +205,7 @@ struct NativeDeviceSession::Impl {
             else
                 std::fprintf(
                     stdout,
-                    "CCU child startup warmup: rank=%d min_wall_ms=0 warmup_iters=%u (wall-clock floor exempt)\n",
+                    "CCU collector startup warmup: rank=%d min_wall_ms=0 warmup_iters=%u (wall-clock floor exempt)\n",
                     context.rank, warmup);
         }
         old_options.npus = static_cast<int>(options.devices_per_node);

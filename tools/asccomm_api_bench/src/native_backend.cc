@@ -406,6 +406,10 @@ int RunBackend(const BackendOptions& backend, Coordinator& coordinator)
     bool active_entry = false;
 #ifdef MC2_BENCH_NATIVE_PROFILING
     std::unique_ptr<NativeProfilingSession> profiling;
+    const std::string capture_mode = Environment("MC2_BENCH_CCU_CAPTURE_MODE");
+    if (!capture_mode.empty() && capture_mode != "entry" && capture_mode != "run")
+        throw std::invalid_argument("CCU capture mode must be entry or run");
+    const bool per_entry_capture = options.engine != Engine::AicpuTs && capture_mode != "run";
     const auto finish_profiling = [&] {
         if (profiling) {
             stage = "profiling_finalization";
@@ -467,9 +471,9 @@ int RunBackend(const BackendOptions& backend, Coordinator& coordinator)
                 const std::string run_id = Environment("MC2_BENCH_RUN_ID");
                 profiling.reset(new NativeProfilingSession(
                     directory, device, options, context.global_rank, run_id.empty() ? job_id : run_id, job_id,
-                    backend.measurement_mode));
-                std::cout << "Native profiling started: rank=" << context.global_rank << " directory=" << directory
-                          << '\n';
+                    backend.measurement_mode, per_entry_capture));
+                std::cout << "Native profiling " << (per_entry_capture ? "per-entry collectors ready" : "started")
+                          << ": rank=" << context.global_rank << " directory=" << directory << '\n';
                 stage = "communicator_initialization";
             }
 #endif
@@ -619,6 +623,13 @@ int RunBackend(const BackendOptions& backend, Coordinator& coordinator)
                           << " algorithm=" << entry.algorithm << " warmup=" << backend.warmup
                           << " iterations=" << backend.iterations << '\n';
             CheckMpi(MPI_Barrier(MPI_COMM_WORLD), "MPI_Barrier(entry)");
+#ifdef MC2_BENCH_NATIVE_PROFILING
+            if (profiling) {
+                stage = "profiling_entry_start";
+                profiling->BeginEntry(entry.id, active.batch);
+                stage = "execution";
+            }
+#endif
             NativeDeviceResult measured;
             bool valid = true;
             std::string validation_error;

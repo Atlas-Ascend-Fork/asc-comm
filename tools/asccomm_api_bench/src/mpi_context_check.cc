@@ -35,7 +35,7 @@ int main(int argc, char** argv)
                     throw std::runtime_error("MPI_Comm_rank failed");
                 if (rank == 0)
                     std::cout << "asccomm_api_bench_mpi_check -n total_ranks -p ranks_per_node\n"
-                                 "Checks actual MPI node membership; does not test NPU communication.\n";
+                                 "Checks MPI rank layout and control communication; does not test NPU communication.\n";
                 return MPI_Finalize() == MPI_SUCCESS ? 0 : 1;
             }
             args.push_back(argument);

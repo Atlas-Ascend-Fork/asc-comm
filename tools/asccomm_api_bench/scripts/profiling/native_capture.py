@@ -13,6 +13,7 @@
 import copy
 from decimal import Decimal
 import math
+from pathlib import Path
 
 from . import api_core as api
 from . import inlier_statistics
@@ -78,19 +79,62 @@ def as_index(capture, profiling_root, manifest):
             and capture["cycles_per_us"] == 1000,
             "native CCU Wait clock requires Ascend950 and cycles_per_us=1000",
         )
-    profile, device = collector(profiling_root, manifest)
     index = copy.deepcopy(capture)
-    index["collector_device_id"] = device
-    index["collector_profile"] = str(profile.relative_to(profiling_root))
+    per_entry = capture.get("schema_version") == 2
+    require(
+        capture.get("schema_version") in {1, 2}
+        and (
+            not per_entry
+            or capture.get("collection_scope") == "entry"
+            and engine != "aicpu_ts"
+        ),
+        "native capture has an unsupported collection schema/scope",
+    )
     require(isinstance(index.get("entries"), list), "capture.entries must be an array")
+    profiles, devices, identities = [], set(), set()
+    shared_collector = None if per_entry else collector(profiling_root, manifest)
     for entry in index["entries"]:
+        if per_entry:
+            relative = entry.get("collector_root")
+            require(
+                isinstance(relative, str)
+                and relative
+                and not Path(relative).is_absolute()
+                and ".." not in Path(relative).parts,
+                "entry has an unsafe collector root",
+            )
+            scope = profiling_root / relative
+            require(
+                profiling_root.resolve() in scope.resolve().parents,
+                "entry collector root escapes profiling directory",
+            )
+            try:
+                profile, device = collector(scope, manifest)
+            except (OSError, ValueError, api.AnalysisError) as error:
+                # One missing session must not invalidate other points from
+                # the same long-lived rank process.
+                entry["collector_error"] = str(error)
+                entry["samples"] = []
+                continue
+            require(
+                profile.resolve() not in identities,
+                "multiple entries reuse one collector",
+            )
+            identities.add(profile.resolve())
+        else:
+            profile, device = shared_collector
+        profile_name = str(profile.relative_to(profiling_root))
+        if profile_name not in profiles:
+            profiles.append(profile_name)
+        devices.add(device)
+        entry["collector_profile"] = profile_name
         submissions = entry.pop("submissions", None)
         require(isinstance(submissions, list), "entry.submissions must be an array")
         entry["samples"] = [
             {
                 "phase": submission.get("phase"),
                 "iteration": submission.get("iteration"),
-                "profile": str(profile.relative_to(profiling_root)),
+                "profile": profile_name,
                 "selector": {
                     "stream_id": submission.get("stream_id"),
                     "task_id": submission.get("task_id"),
@@ -99,6 +143,14 @@ def as_index(capture, profiling_root, manifest):
             }
             for submission in submissions
         ]
+    require(
+        len(devices) == 1,
+        "native collectors must identify one consistent physical device",
+    )
+    index["collector_device_id"] = next(iter(devices))
+    index["collector_profiles"] = profiles
+    if len(profiles) == 1:
+        index["collector_profile"] = profiles[0]
     return index
 
 
