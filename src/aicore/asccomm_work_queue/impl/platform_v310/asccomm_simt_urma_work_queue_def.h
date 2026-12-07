@@ -22,17 +22,19 @@
 #include "../../../utils/simt_utils.h"
 
 namespace asc::simt {
+constexpr uint64_t ASCCOMM_SIMT_WRITE_HEADER = 0x0000030030010000ULL;
 
 struct asccomm_sge;
 
-// Geometry of the SIMT SQ layout: one WQEBB is 64B. Four WQEBBs are the
-// maximum for twelve SGEs; each WRITE reserves only its encoded WQE size.
 constexpr uint32_t ASCCOMM_SIMT_WQEBB_LANES = ASCCOMM_URMA_WQE_BB_SIZE / sizeof(uint64_t);
+constexpr int ASCCOMM_SIMT_DWQE_WORDS = ASCCOMM_URMA_DWQE_SIZE / sizeof(uint64_t);
 // Every uint32_t SQ position is valid, including UINT32_MAX before wraparound.
 constexpr uint64_t ASCCOMM_SIMT_INVALID_RESERVATION = ~uint64_t{0};
 constexpr uint32_t ASCCOMM_SIMT_WARP_SIZE = 32U;
-constexpr uint32_t ASCCOMM_SIMT_MAX_SGES = 12U;
 constexpr uint32_t ASCCOMM_SIMT_SLOT_WQEBBS = 4U;
+constexpr uint32_t ASCCOMM_SIMT_MAX_WQE_BYTES = ASCCOMM_SIMT_SLOT_WQEBBS * ASCCOMM_URMA_WQE_BB_SIZE;
+constexpr uint32_t ASCCOMM_SIMT_MAX_SGES =
+    (ASCCOMM_SIMT_MAX_WQE_BYTES - sizeof(asccomm_urma_sqe_ctx)) / sizeof(asccomm_urma_sge_ctx);
 
 enum class asccomm_post_opcode : uint8_t {
     WRITE,
@@ -76,6 +78,8 @@ public:
 
     static constexpr uint32_t num_wqebb_lanes = ASCCOMM_SIMT_WQEBB_LANES;
 
+    // Compatibility constants below describe upper bounds for ordinary WRITE.
+    // Use num_slots(valid_sge_count) for the actual per-request SQ occupancy.
     static constexpr uint32_t num_wqebbs_per_sqe_slot = ASCCOMM_SIMT_SLOT_WQEBBS;
 
     static constexpr uint32_t num_max_sges_per_write = ASCCOMM_SIMT_MAX_SGES;
@@ -95,10 +99,15 @@ public:
     __simt_callee__ __forceinline__ asccomm_work_queue_impl(
         __ubuf__ work_queue* wq_buff, __ubuf__ uint8_t* wqe_buff, GM_ADDR channels, uint32_t channel_idx);
 
+    // Bind caller-initialized UB buffers without reading the channel table or clearing batch state.
+    __simt_callee__ __forceinline__ asccomm_work_queue_impl(__ubuf__ work_queue* wq_buff, __ubuf__ uint8_t* wqe_buff);
+
     __simt_callee__ __forceinline__
     asccomm_work_queue_impl(__ubuf__ work_queue* wq_buff, __ubuf__ uint8_t* wqe_buff, uint64_t channel_addr);
 
     __simt_callee__ __forceinline__ __ubuf__ work_queue* wq_buff() const;
+
+    __simt_callee__ __forceinline__ int32_t enforce_tail_ack() const;
 
     template <bool do_commit = true, typename coop_group = asccomm_coop_thread>
     __simt_callee__ __forceinline__ int32_t write_nbi(
@@ -117,7 +126,50 @@ public:
         const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes,
         GM_ADDR notify_addr, uint64_t notify_value) const;
 
-    __simt_callee__ __forceinline__ void ring_doorbell() const;
+    template <
+        asccomm_urma_op_code op = asccomm_urma_op_code::WRITE,
+        std::enable_if_t<asc::detail::is_work_queue_sge_op<op>, int> = 0>
+    __simt_callee__ static constexpr uint32_t num_slots(uint32_t num_sges)
+    {
+        constexpr uint32_t fixed_bytes =
+            sizeof(asccomm_urma_sqe_ctx) +
+            (op == asccomm_urma_op_code::WRITE_WITH_NOTIFY ? sizeof(asccomm_urma_notify_ctx) : 0U);
+        constexpr uint32_t max_sges = (ASCCOMM_SIMT_MAX_WQE_BYTES - fixed_bytes) / sizeof(asccomm_urma_sge_ctx);
+        return num_sges >= 1U && num_sges <= max_sges ?
+                   (fixed_bytes + num_sges * sizeof(asccomm_urma_sge_ctx) + 63U) / 64U :
+                   0U;
+    }
+
+    template <asccomm_urma_op_code op, std::enable_if_t<asc::detail::is_work_queue_fixed_op<op>, int> = 0>
+    __simt_callee__ static constexpr uint32_t num_slots()
+    {
+        return op == asccomm_urma_op_code::NOP ? 1U : 2U;
+    }
+
+    template <
+        asccomm_urma_op_code op, typename T,
+        std::enable_if_t<
+            op == asccomm_urma_op_code::WRITE && std::is_trivially_copyable_v<T> && (sizeof(T) <= 16U), int> = 0>
+    __simt_callee__ static constexpr uint32_t num_slots()
+    {
+        return (sizeof(asccomm_urma_sqe_ctx) + sizeof(T) + 63U) / 64U;
+    }
+    __simt_callee__ __forceinline__ uint32_t get_sq_pi() const;
+    __simt_callee__ __forceinline__ uint32_t get_sq_ci() const;
+    __simt_callee__ __forceinline__ uint32_t get_sq_depth() const;
+    __simt_callee__ __forceinline__ uint32_t get_cq_pi() const;
+    __simt_callee__ __forceinline__ uint32_t get_cq_ci() const;
+    __simt_callee__ __forceinline__ uint32_t get_cq_depth() const;
+    template <auto const& config, typename coop_group>
+    __simt_callee__ __forceinline__ int32_t write_nbi(
+        const coop_group& group, uint32_t sq_pi, const peer_info& peer, GM_ADDR dst_addr, uint32_t num_valid_sges,
+        const asccomm_sge& sge) const;
+    template <typename coop_group>
+    __simt_callee__ __forceinline__ void ring_doorbell(
+        const coop_group& group, uint32_t end_sq_pi, uint32_t num_cqe) const;
+    template <uint64_t timeout_cycles, typename coop_group>
+    __simt_callee__ __forceinline__ int32_t
+    drain_until(const coop_group& group, uint32_t free_sqes, uint32_t free_cqes) const;
 
     template <typename coop_group>
     __simt_callee__ __forceinline__ void ring_doorbell(const coop_group& group) const;
@@ -131,13 +183,16 @@ public:
     __simt_callee__ __forceinline__ void attach(
         __ubuf__ work_queue* wq_buff, __ubuf__ uint8_t* wqe_buff, uint64_t channel_addr);
 
-private:
+    // Shared SIMT reservation state. Zero-initialize once before attaching producers.
     struct batch_state {
-        uint32_t wqebb_count;
-        uint32_t last_offset;
-        uint32_t failed;
+        uint32_t wqebb_count; // Total reservation in WQEBBs relative to the unpublished SQ head.
+        uint32_t last_offset; // Largest WQE start offset; variable sizes preclude deriving it from the total.
+        uint32_t failed;      // A reservation failed; finalization must discard the batch before publication.
     };
 
+private:
+    __simt_callee__ __forceinline__ void commit_doorbell_nops() const;
+    __simt_callee__ __forceinline__ void write_dwqe_word(uint32_t rank) const;
     __simt_callee__ __forceinline__ void init(
         __ubuf__ work_queue* wq_buff, __ubuf__ uint8_t* wqe_buff, GM_ADDR channels, uint32_t channel_idx);
 
@@ -148,7 +203,7 @@ private:
 
     __simt_callee__ __forceinline__ uint64_t reserve_batch_sq(const uint32_t reserve_wqebbs) const;
 
-    __simt_callee__ __forceinline__ void advance_sq() const;
+    __simt_callee__ __forceinline__ int32_t advance_sq() const;
 
     __simt_callee__ __forceinline__ void advance_implicit_sq() const;
 
@@ -158,7 +213,7 @@ private:
     __simt_callee__ __forceinline__ int32_t
     post_send(const coop_group& group, const peer_info& peer, const post_args& args) const;
 
-    __simt_callee__ __forceinline__ void advance_batch() const;
+    __simt_callee__ __forceinline__ int32_t advance_batch() const;
 
     uint64_t info_addr = 0U;
 
@@ -169,8 +224,6 @@ private:
     mutable uint32_t implicit_begin_head = 0U;
 
     mutable uint32_t implicit_wqebbs = 0U;
-
-    mutable uint32_t implicit_payload_wqebbs = 0U;
 
     mutable bool implicit_active = false;
 
@@ -194,11 +247,10 @@ private:
     __simt_callee__ __forceinline__ static uint32_t count_scalar_sges(const asccomm_sge* sges);
 
     template <
-        uint32_t sge_num, asccomm_post_opcode opcode, uint32_t inline_bytes, uint32_t wqebb_count, typename coop_group,
-        typename post_args>
+        uint32_t sge_num, asccomm_post_opcode opcode, uint32_t inline_bytes, typename coop_group, typename post_args>
     __simt_callee__ __forceinline__ void fill_sq_warp_lane(
         const coop_group& group, const peer_info& peer, const post_args& args, const uint32_t head,
-        const uint32_t runtime_wqebb_count, const uint32_t scalar_sge_num) const;
+        const uint32_t runtime_wqebb_count, const uint32_t active_sges, const uint32_t valid_sge_mask) const;
 
     template <uint32_t payload_words, uint32_t inline_bytes>
     __simt_callee__ __forceinline__ static uint64_t build_value_word(

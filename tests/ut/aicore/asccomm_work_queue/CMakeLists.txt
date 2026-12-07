@@ -16,12 +16,17 @@ add_asccomm_ut(
     Ascend950PR_9599
     SOURCES test_asccomm_work_queue_950.cpp
     FILTERS
+        asccomm_jetty_test_suite.SIMT_JETTY_COMPLETE_DWQE
+        asccomm_jetty_test_suite.INDEXED_WRITE_PUBLISH_AND_RECLAIM_ACROSS_WRAP
+        asccomm_jetty_test_suite.INDEXED_NOP_AND_UNREACHABLE_CAPACITY
         asccomm_jetty_test_suite.AIV_JETTY_PEER_RESOLVES_REMOTE_METADATA
         asccomm_jetty_test_suite.AIV_JETTY_INFO_SPLITS_PACKED_HEAD
         asccomm_jetty_test_suite.AIV_JETTY_ADVANCE_SQ_AND_RING_DOORBELL
         asccomm_jetty_test_suite.AIV_JETTY_ADVANCE_SQ_WRAPS_HEAD
         asccomm_jetty_test_suite.AIV_JETTY_WRITE_WITH_NOTIFY_DELAYED_COMMIT
         asccomm_jetty_test_suite.AIV_JETTY_DRAIN_NO_PENDING_COMPLETIONS
+        asccomm_jetty_test_suite.AIV_JETTY_SQE_OWNER_STAYS_ZERO_ACROSS_WRAP
+        asccomm_jetty_test_suite.SIMT_JETTY_SPARSE_WRITE_AND_TAIL_ACK_ACROSS_WRAP
         asccomm_jetty_test_suite.SIMT_JETTY_INLINE_COMMIT_PRESERVES_HEADER
         asccomm_jetty_test_suite.SIMT_JETTY_NOTIFY_OPCODE_AND_COMMIT
         asccomm_jetty_test_suite.SIMT_JETTY_RESERVE_CROSSES_UINT32_MAX

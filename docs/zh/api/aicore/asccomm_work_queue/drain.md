@@ -25,7 +25,7 @@
 
 头文件路径：`"asccomm_work_queue/asccomm_work_queue.h"`。
 
-阻塞等待当前工作队列中所有已提交WQE（Work Queue Element，工作队列元素）完成：轮询CQ（Completion Queue，完成队列）直到完成记录数量达到期望值。写接口`write_nbi`、`write_value_nbi`、`write_with_notify_nbi`均为异步接口，数据落地需以本接口返回为准。
+轮询已发布请求的 CQE，直到已消费位置达到软件记录的预期 CQ 位置。要确认一批写入全部完成，发布者须在覆盖批尾的有序 WQE 上请求 CQE。
 
 ## 函数原型
 
@@ -40,7 +40,7 @@ __aicore__ inline int32_t drain();
 
 | 参数名 | 描述 |
 | --- | --- |
-| `timeout_cycles` | 轮询CQE等待完成的超时周期数。超过该周期数仍未等到CQE时触发调试期断言（Trap），并输出KERNEL_ERROR日志。 |
+| `timeout_cycles` | 轮询CQE等待完成的超时周期数。超过该周期数仍未等到CQE时输出 KERNEL_ERROR 日志并触发 Trap。 |
 
 ## 返回值说明
 
@@ -48,14 +48,13 @@ __aicore__ inline int32_t drain();
 
 | 返回值 | 说明 |
 | --- | --- |
-| `0` | 所有已提交任务完成。 |
+| `0` | 已消费截至预期 CQ 位置的全部 CQE。 |
 | `-1` | 完成记录错误（CQE状态或子状态非0）。 |
 
 ## 约束说明
 
 - 当前仅支持`COMM_PROTOCOL_UB_CTP`协议。
 - 调用前需通过[asccomm_work_queue](./asccomm_work_queue.md)构造函数绑定工作队列；工作队列未就绪时调试模式下触发Trap。
-- 工作队列的`drain`占用一个notify，建链时配置的notify数量需不小于实际用量。
 
 ## 调用示例
 
@@ -75,7 +74,7 @@ using peer_entity = peer_info::peer_entity;
 using work_queue_info = work_queue::work_queue;
 
 extern "C" __vector__ __global__ __aicore__ void work_queue_drain_kernel(
-    GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR local_buffer, GM_ADDR remote_buffer)
+    GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR local_buffer, GM_ADDR remote_buffer, uint32_t wqe_event_id)
 {
     // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符80字节、WQE暂存缓冲128字节
     __ubuf__ uint8_t peer_buf[sizeof(peer_entity)];
@@ -84,10 +83,12 @@ extern "C" __vector__ __global__ __aicore__ void work_queue_drain_kernel(
 
     // 解析对端元数据并绑定工作队列，二者使用同一通道列表与同一channel_idx
     const peer_info peer(reinterpret_cast<__ubuf__ peer_entity*>(peer_buf), channel_list, channel_idx);
-    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), wqe_buf, channel_list, channel_idx);
+    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), channel_list, channel_idx);
+    // 调用方为本队列预留有效事件号，供PIPE_S与PIPE_MTE3双向同步；不得与未完成的事件复用。
+    queue.set_wqe_buff(wqe_buf, static_cast<event_t>(wqe_event_id));
 
     // 提交写任务后阻塞等待其完成
-    queue.write_nbi<TIMEOUT_CYCLES>(peer, remote_buffer, local_buffer, BYTES);
+    queue.write_nbi(peer, remote_buffer, local_buffer, BYTES);
     queue.drain<TIMEOUT_CYCLES>();
 }
 ```

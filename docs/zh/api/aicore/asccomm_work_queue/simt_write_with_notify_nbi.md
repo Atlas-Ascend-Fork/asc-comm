@@ -30,7 +30,7 @@
 ## 函数原型
 
 ```cpp
-template <int64_t timeout_cycles, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+template <bool do_commit = true, typename coop_group = asccomm_coop_thread>
 __simt_callee__ __forceinline__ int32_t write_with_notify_nbi(
     const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes,
     GM_ADDR notify_addr, uint64_t notify_value) const;
@@ -42,8 +42,7 @@ __simt_callee__ __forceinline__ int32_t write_with_notify_nbi(
 
 | 参数名 | 描述 |
 | --- | --- |
-| `timeout_cycles` | 轮询CQE等待完成的超时周期数，超过该周期数仍未等到CQE时返回`-1`。 |
-| `do_commit` | 是否随本次调用发布表项。`false`表示延迟发布，后续由`do_commit`为`true`的写接口或[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。默认`true`。 |
+| `do_commit` | 是否随本次调用发布表项。`false`表示延迟发布，后续由[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。默认`true`。 |
 | `coop_group` | SIMT协同线程组类型，默认值为`asccomm_coop_thread`。 |
 
 **表2** 接口参数说明
@@ -75,16 +74,16 @@ __simt_callee__ __forceinline__ int32_t write_with_notify_nbi(
 - `dst_addr`和`notify_addr`需落在对端注册内存范围内，`src_addr`为本端源地址。
 - `num_bytes`为传输长度，单位为字节，必须大于0且不超过256MB（256 * 1024 * 1024字节）。
 - 调用前需通过[asccomm_peer](./simt_asccomm_peer.md)完成对端元数据解析，并通过[asccomm_work_queue](./simt_asccomm_work_queue.md)构造函数绑定工作队列。
-- `do_commit`模板参数设为`false`时任务延迟发布，后续需要由`do_commit`为`true`的写接口或[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。
-- 单个写通知任务无论提交方式均占用2个WQEBB（WQE Basic Block，WQE基本块）；延迟发布时，积攒的任务需在SQ耗尽前通过`do_commit`为`true`的写接口或[ring_doorbell](./simt_ring_doorbell.md)发布，否则后续任务提交将因SQ溢出而失败。
+- `do_commit`模板参数设为`false`时任务延迟发布，后续需要由[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。
+- 单个写通知任务无论提交方式均占用2个WQEBB（WQE Basic Block，WQE基本块）；延迟发布时，积攒的任务需在SQ耗尽前通过[ring_doorbell](./simt_ring_doorbell.md)发布，否则后续任务提交将因SQ溢出而失败。
 - `do_commit`为`true`时协同线程组规模不超过32线程，超过时接口返回`-1`。
 
 ## 调用示例
 
-write_with_notify_nbi接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，完整样例参见[02_simt_asccomm_work_queue_urma](../../../../../examples/aicore/asccomm_work_queue/02_simt_asccomm_work_queue_urma/README.md)。
+write_with_notify_nbi接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，通道初始化和数据校验流程参见[02_simt_asccomm_work_queue_urma](../../../../../examples/aicore/asccomm_work_queue/02_simt_asccomm_work_queue_urma/README.md)。
 
 ```cpp
-// CQE轮询超时周期数
+// 每个CQE的最大轮询重试次数
 constexpr int64_t TIMEOUT_CYCLES = 1000000;
 // 单次通信数据传输大小
 constexpr uint64_t BYTES = 256;
@@ -101,18 +100,18 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_write_notify_vf(
 {
     // warp级协同线程组
     const asc::simt::asccomm_coop_warp warp{};
-    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符80字节、WQE暂存缓冲128字节
+    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符按类型大小分配、独立的SIMT批次状态
     __ubuf__ uint8_t peer_buf[sizeof(peer_entity)];
     __ubuf__ uint8_t wq_buf[sizeof(work_queue_info)];
-    __ubuf__ uint8_t wqe_buf[128];
+    alignas(work_queue::batch_state) __ubuf__ uint8_t batch_buf[sizeof(work_queue::batch_state)]{};
 
     // 解析对端元数据并绑定工作队列，二者使用同一通道列表与同一channel_idx
     const peer_info peer(reinterpret_cast<__ubuf__ peer_entity*>(peer_buf), channel_list, channel_idx);
-    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), wqe_buf, channel_list, channel_idx);
+    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), batch_buf, channel_list, channel_idx);
     warp.sync();
 
     // 本端local_buffer数据写入远端remote_buffer，任务完成后向远端notify_addr写入通知值
-    queue.write_with_notify_nbi<TIMEOUT_CYCLES>(
+    queue.write_with_notify_nbi(
         warp, peer, remote_buffer, local_buffer, BYTES, remote_notify_addr, NOTIFY_VAL);
 
     // 阻塞等待写任务完成

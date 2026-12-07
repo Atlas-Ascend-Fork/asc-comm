@@ -32,7 +32,7 @@
 普通接口：
 
 ```cpp
-template <int64_t timeout_cycles, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+template <bool do_commit = true, typename coop_group = asccomm_coop_thread>
 __simt_callee__ __forceinline__ int32_t write_nbi(
     const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes) const;
 ```
@@ -40,9 +40,18 @@ __simt_callee__ __forceinline__ int32_t write_nbi(
 多SGE接口：
 
 ```cpp
-template <int64_t timeout_cycles, uint32_t sge_num, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+template <uint32_t sge_num, bool do_commit = true, typename coop_group = asccomm_coop_thread>
 __simt_callee__ __forceinline__ int32_t
 write_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, const asccomm_sge* sges) const;
+```
+
+指定位置写接口：
+
+```cpp
+template <auto const& config = ASCCOMM_DEFAULT_WQE_CFG, typename coop_group = asccomm_coop_warp>
+__simt_callee__ __forceinline__ int32_t write_nbi(
+    const coop_group& group, uint32_t sq_pi, const peer_info& peer, GM_ADDR dst_addr, uint32_t num_valid_sges,
+    const asccomm_sge& sge) const;
 ```
 
 ## 参数说明
@@ -51,10 +60,13 @@ write_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, cons
 
 | 参数名 | 描述 |
 | --- | --- |
-| `timeout_cycles` | 轮询CQE等待完成的超时周期数，超过该周期数仍未等到CQE时返回`-1`。 |
-| `sge_num` | 多SGE接口的源段（SGE，Scatter-Gather Element，离散内存段描述）个数，取值范围[1, 12]。 |
-| `do_commit` | 是否随本次调用发布表项。`false`表示延迟发布，后续由`do_commit`为`true`的写接口或[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。默认`true`。 |
+| `sge_num` | 多SGE接口的源段（SGE，Scatter-Gather Element，离散内存段描述）个数，取值范围[1, 13]。 |
+| `do_commit` | 是否随本次调用发布表项。`false`表示延迟发布，后续由[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。默认`true`。 |
 | `coop_group` | SIMT协同线程组类型，默认值为`asccomm_coop_thread`；多SGE接口要求warp级线程组（如`asccomm_coop_warp`）。 |
+
+指定位置写使用`config`设置WQE标志，默认值为`ASCCOMM_DEFAULT_WQE_CFG`。该重载要求`inline_en = 0`和`auto_poll_cq = 0`，默认协作组为`asccomm_coop_warp`。
+
+在`write_nbi`的各个重载中，仅指定SQ位置的重载（带`sq_pi`参数）允许调用方设置`config.cqe`。默认值0表示该WQE不请求完成项，1表示请求一个CQE。发布时，`ring_doorbell(end_sq_pi, num_cqe)`的第二个参数填写本次发布区间内请求的CQE总数。普通自动预留的`write_nbi`重载由队列管理完成请求，不接受这个配置参数。
 
 **表2** 接口参数说明
 
@@ -66,6 +78,9 @@ write_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, cons
 | `src_addr` | 输入 | 本端源GM地址。 |
 | `num_bytes` | 输入 | 写入长度，单位为字节。必须不超过256MB（256 * 1024 * 1024字节）。 |
 | `sges` | 输入 | 本端离散内存段描述[asccomm_sge](./asccomm_sge.md)数组（多SGE接口），每个元素包含`addr`（段起始GM地址）与`len`（段长度，单位为字节），元素个数为`sge_num`，写入远端的数据为各源段依次拼接的结果。 |
+| `sq_pi` | 输入 | 调用方预留的SQ起点，以64字节WQEBB计。每条WRITE需要`num_slots(num_valid_sges)`个连续逻辑槽。 |
+| `num_valid_sges` | 输入 | 有效SGE数，范围为1至13。同一warp的所有lane传入相同值。 |
+| `sge` | 输入 | 当前lane的源段。编号从0到`num_valid_sges - 1`的lane按传输顺序各提供一个有效SGE。 |
 
 ## 返回值说明
 
@@ -75,6 +90,8 @@ write_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, cons
 | --- | --- |
 | `0` | 写任务提交成功。 |
 | `-1` | 操作失败。`num_bytes`为0或大于256MB、SQ空间预留失败、`do_commit`为`true`且协同线程组规模超过32线程时返回。 |
+
+指定位置写在有效数量越界时返回`-1`，此时SQ尚未写入。成功时返回`0`。调用方在生产者完成后发布该区间，并将其中请求的CQE数传给 [ring_doorbell](./simt_ring_doorbell.md)。
 
 描述符或通道上下文无效时，调试模式下触发Trap。
 
@@ -87,13 +104,25 @@ write_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, cons
 **普通接口**
 
 - 调用前需通过[asccomm_peer](./simt_asccomm_peer.md)完成对端元数据解析，并通过[asccomm_work_queue](./simt_asccomm_work_queue.md)构造函数绑定工作队列。
-- `do_commit`模板参数设为`false`时任务延迟发布，后续需要由`do_commit`为`true`的写接口或[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。
-- 单个普通写任务占用1个WQEBB（WQE Basic Block，WQE基本块）；延迟发布时，积攒的任务需在SQ耗尽前通过`do_commit`为`true`的写接口或[ring_doorbell](./simt_ring_doorbell.md)发布，否则后续任务提交将因SQ溢出而失败。
+- `do_commit`模板参数设为`false`时任务延迟发布，后续需要由[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。
+- 单个普通写任务占用1个WQEBB（WQE Basic Block，WQE基本块）；延迟发布时，积攒的任务需在SQ耗尽前通过[ring_doorbell](./simt_ring_doorbell.md)发布，否则后续任务提交将因SQ溢出而失败。
 - `do_commit`为`true`时协同线程组规模不超过32线程，超过时接口返回`-1`。
 
 **多SGE接口**
 
-- 多SGE接口要求warp级协同线程组，`sge_num`取值范围为[1, 12]；各源段需有效（`addr`非0且`len`大于0）；单次写载荷不超过4个WQEBB。
+- 多SGE接口要求warp级协同线程组，`sge_num`取值范围为[1, 13]；数组重载按输入顺序压紧有效项（`addr`和`len`均非零），全空时返回`-1`；单次写载荷不超过4个WQEBB。
+
+### 指定SQ位置写的游标与容量
+
+带`sq_pi`的`write_nbi`由调用方分配SQ区间。两组游标配合该重载使用，分别核算SQ空间与CQ空间。普通`write_nbi`由队列内部预留SQ，调用方无需执行这一步。
+
+相关接口：[num_slots](./simt_num_slots.md)、[get_sq_pi](./simt_get_sq_pi.md)、[get_sq_ci](./simt_get_sq_ci.md)、[get_sq_depth](./simt_get_sq_depth.md)、[get_cq_pi](./simt_get_cq_pi.md)、[get_cq_ci](./simt_get_cq_ci.md)、[get_cq_depth](./simt_get_cq_depth.md)。
+
+1. **预留**。在没有其他批次待发布时，以32位无符号差值计算占用量。SQ可用量为`get_sq_depth() - (get_sq_pi() - get_sq_ci())`，CQ可用量为`get_cq_depth() - (get_cq_pi() - get_cq_ci())`。SIMT发布需要额外预留两个WQEBB。也可调用`drain_until(group, payload_wqebbs, num_cqe)`获取所需空间；载荷非零时该接口在内部计入这两个WQEBB。
+2. **填入**。每条WQE由一个完整的32-lane warp共同构造。所有lane参与同一次调用，使用相同的队列、配置、`sq_pi`、`peer`、`dst_addr`和`num_valid_sges`。lane `i < num_valid_sges`传入第`i`个有效SGE，其源地址和字节数描述已注册缓冲区中的有效范围；前缀中不得有空洞。其余lane同样调用接口，可传入值初始化的`asccomm_sge{}`。各SGE按lane顺序连续写入从`dst_addr`开始的目标区间，源和目标缓冲区在传输完成前保持有效。
+
+   不同warp可以按任意执行顺序填入各自的WQE。调用方按逻辑SQ顺序为相邻WQE分配起点：`next_sq_pi = sq_pi + num_slots(num_valid_sges)`，以WQEBB为单位按32位无符号数回绕。各WQE区间互不重叠，发布前缀内不得留空槽；写入失败的区间须重新填好后才能发布。指定位置写只填WQE，四个游标均不随这次调用推进。调用方累计本批占用的WQEBB数以及成功写入且设置了`cqe=1`的WQE数。
+3. **发布**。所有生产者完成后，由一个协作组调用`ring_doorbell(group, end_sq_pi, num_cqe)`。其中`end_sq_pi`是连续就绪区间的右开边界，`num_cqe`只统计这个区间。SIMT发布追加两个不请求CQE的NOP；下一批从发布后的`get_sq_pi()`开始。仍有未发布区间时，调用方须自行记录该区间的占用。
 
 ## 调用示例
 
@@ -102,7 +131,7 @@ write_nbi接口的调用示例如下。为聚焦调用流程，示例省略返�
 普通接口：
 
 ```cpp
-// CQE轮询超时周期数
+// 每个CQE的最大轮询重试次数
 constexpr int64_t TIMEOUT_CYCLES = 1000000;
 // 单次通信数据传输大小
 constexpr uint64_t BYTES = 256;
@@ -117,18 +146,18 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_write_vf(
 {
     // warp级协同线程组
     const asc::simt::asccomm_coop_warp warp{};
-    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符80字节、WQE暂存缓冲128字节
+    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符按类型大小分配、独立的SIMT批次状态
     __ubuf__ uint8_t peer_buf[sizeof(peer_entity)];
     __ubuf__ uint8_t wq_buf[sizeof(work_queue_info)];
-    __ubuf__ uint8_t wqe_buf[128];
+    alignas(work_queue::batch_state) __ubuf__ uint8_t batch_buf[sizeof(work_queue::batch_state)]{};
 
     // 解析对端元数据并绑定工作队列，二者使用同一通道列表与同一channel_idx
     const peer_info peer(reinterpret_cast<__ubuf__ peer_entity*>(peer_buf), channel_list, channel_idx);
-    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), wqe_buf, channel_list, channel_idx);
+    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), batch_buf, channel_list, channel_idx);
     warp.sync();
 
     // 本端local_buffer数据写入远端remote_buffer
-    queue.write_nbi<TIMEOUT_CYCLES>(warp, peer, remote_buffer, local_buffer, BYTES);
+    queue.write_nbi(warp, peer, remote_buffer, local_buffer, BYTES);
 
     // 阻塞等待写任务完成
     queue.drain<TIMEOUT_CYCLES>(warp);
@@ -138,7 +167,7 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_write_vf(
 多SGE接口：
 
 ```cpp
-// CQE轮询超时周期数
+// 每个CQE的最大轮询重试次数
 constexpr int64_t TIMEOUT_CYCLES = 1000000;
 // 单次通信数据传输大小
 constexpr uint64_t BYTES = 256;
@@ -153,14 +182,14 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_write_sge_vf(
 {
     // warp级协同线程组
     const asc::simt::asccomm_coop_warp warp{};
-    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符80字节、WQE暂存缓冲128字节
+    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符按类型大小分配、独立的SIMT批次状态
     __ubuf__ uint8_t peer_buf[sizeof(peer_entity)];
     __ubuf__ uint8_t wq_buf[sizeof(work_queue_info)];
-    __ubuf__ uint8_t wqe_buf[128];
+    alignas(work_queue::batch_state) __ubuf__ uint8_t batch_buf[sizeof(work_queue::batch_state)]{};
 
     // 解析对端元数据并绑定工作队列，二者使用同一通道列表与同一channel_idx
     const peer_info peer(reinterpret_cast<__ubuf__ peer_entity*>(peer_buf), channel_list, channel_idx);
-    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), wqe_buf, channel_list, channel_idx);
+    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), batch_buf, channel_list, channel_idx);
     warp.sync();
 
     // 2个离散源段，写入远端的数据为两段依次拼接的结果
@@ -168,9 +197,24 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_write_sge_vf(
         {reinterpret_cast<uint64_t>(local_buffer), BYTES / 2},
         {reinterpret_cast<uint64_t>(local_buffer) + BYTES / 2, BYTES / 2},
     };
-    queue.write_nbi<TIMEOUT_CYCLES, 2>(warp, peer, remote_buffer, sges);
+    queue.write_nbi<2>(warp, peer, remote_buffer, sges);
 
     // 阻塞等待写任务完成
     queue.drain<TIMEOUT_CYCLES>(warp);
+}
+```
+
+指定位置写示例。一个warp在空闲的发布区间写入一条双SGE请求。lane 0、1的`lane_sge`分别描述第一、第二段数据。
+
+```cpp
+// 命名空间作用域，字段依次为 odr、fence、se、cqe、inline_en、auto_poll_cq。
+inline constexpr asc::wqe_config request_completion{1U, 0U, 0U, 1U, 0U, 0U};
+
+// VF 内，全部 lane 参与，由同一 warp 独占本次预留、写入和发布。
+const uint32_t slots = queue.num_slots(2U);
+if (queue.drain_until<TIMEOUT_CYCLES>(warp, slots, 1U) == 0) {
+    const uint32_t sq_pi = queue.get_sq_pi();
+    if (queue.write_nbi<request_completion>(warp, sq_pi, peer, dst, 2U, lane_sge) == 0)
+        queue.ring_doorbell(warp, sq_pi + slots, 1U);
 }
 ```

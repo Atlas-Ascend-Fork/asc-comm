@@ -21,10 +21,32 @@
 #define __CCE__ 1
 #include "simt_api/device_functions.h"
 using namespace __asc_simt_vf;
+// The host warp simulator reuses shuffle scratch between calls. Synchronize the
+// simulated threads around the scratch read, including the two halves of a 64-bit word.
+namespace asc::simt {
+template <typename T>
+T test_warp_shuffle(T value, int source, int width = 32)
+{
+    static T lanes[32];
+    lanes[threadIdx.x] = value;
+    asc_syncthreads();
+    const T result = lanes[(threadIdx.x / width) * width + source];
+    asc_syncthreads();
+    return result;
+}
+} // namespace asc::simt
+// Bind popcount only for the queue under test: CPU SDKs may declare or define the intrinsic.
+#define __popc(value) __builtin_popcount(value)
+#define asc_shfl test_warp_shuffle
 #include "asccomm_work_queue/asccomm_work_queue_simt.h"
+#undef asc_shfl
+#undef __popc
 #undef __CCE__
 #undef __uni
 #undef __forceinline__
+
+// Derive the lane ID from the simulated thread index.
+inline int32_t laneid() { return threadIdx.x % 32U; }
 
 using namespace asc;
 
@@ -112,7 +134,11 @@ protected:
 
     asccomm_work_queue<COMM_PROTOCOL_UB_CTP> make_work_queue()
     {
-        return asccomm_work_queue<COMM_PROTOCOL_UB_CTP>(&jetty_info, ubuf_sqe.data(), channel.get_jetty_table(), 0U);
+        asccomm_work_queue<COMM_PROTOCOL_UB_CTP> queue(&jetty_info, channel.get_jetty_table(), 0U);
+        // Metadata initialization and SIMD staging are separate bindings. The
+        // staging event belongs to this test and is not SIMT batch bookkeeping.
+        queue.set_wqe_buff(ubuf_sqe.data(), EVENT_ID0);
+        return queue;
     }
 };
 
@@ -214,6 +240,220 @@ TEST_F(asccomm_jetty_test_suite, AIV_JETTY_DRAIN_NO_PENDING_COMPLETIONS)
     EXPECT_EQ(ret, ASCCOMM_SUCCESS);
 }
 
+TEST_F(asccomm_jetty_test_suite, AIV_JETTY_SQE_OWNER_STAYS_ZERO_ACROSS_WRAP)
+{
+    channel.set_packed_head(7U, 0U);
+    auto queue = make_work_queue();
+    jetty_info.sq_depth = 8U;
+    jetty_info.cq_depth = 16U;
+    asccomm_peer<COMM_PROTOCOL_UB_CTP> peer(&peer_info, channel.get_jetty_table(), 0U);
+    for (uint32_t pi : {7U, 8U}) {
+        auto* staging = reinterpret_cast<uint64_t*>(ubuf_sqe.data());
+        staging[0] = ~0ULL;
+        ASSERT_EQ(
+            queue.write_nbi<false>(peer, reinterpret_cast<GM_ADDR>(0x1000U), reinterpret_cast<GM_ADDR>(0x2000U), 8U),
+            ASCCOMM_SUCCESS);
+        EXPECT_EQ(jetty_info.sq_head, pi + 1U);
+        EXPECT_EQ((staging[0] >> 31U) & 1U, 0U);
+    }
+}
+
+using simt_queue = asc::simt::asccomm_work_queue<>;
+using simt_peer = simt_queue::peer_info;
+
+constexpr wqe_config request_cqe{1U, 0U, 0U, 1U, 0U, 0U};
+
+void issue_indexed_write(simt_queue* queue, simt_peer* peer, uint32_t pi, uint32_t n, int32_t* status)
+{
+    asc::simt::asccomm_coop_warp group;
+    const uint32_t lane = group.thread_rank();
+    // Non-prefix lanes deliberately carry nonzero descriptors; only [0, n) contributes.
+    asc::simt::asccomm_sge sge{0x2000ULL + 64U * lane, 32U + lane};
+    const auto rc = queue->write_nbi<request_cqe>(group, pi, *peer, reinterpret_cast<GM_ADDR>(0x1000U), n, sge);
+    if (lane == 0U)
+        *status = rc;
+}
+
+void drain_indexed(simt_queue* queue, uint32_t sq, uint32_t cq, int32_t* status)
+{
+    asc::simt::asccomm_coop_warp group;
+    const auto rc = queue->drain_until<0U>(group, sq, cq);
+    if (group.thread_rank() == 0U)
+        *status = rc;
+}
+
+TEST_F(asccomm_jetty_test_suite, INDEXED_WRITE_PUBLISH_AND_RECLAIM_ACROSS_WRAP)
+{
+    static_assert(simt_queue::num_slots(0) == 0 && simt_queue::num_slots(14) == 0);
+    static_assert(simt_queue::num_slots<asccomm_urma_op_code::WRITE_WITH_NOTIFY>(11) == 4);
+    static_assert(simt_queue::num_slots<asccomm_urma_op_code::WRITE_WITH_NOTIFY>(12) == 0);
+    constexpr uint32_t pi = UINT32_MAX;
+    for (uint32_t n : {1U, 2U, 6U, 12U, 13U}) {
+        SCOPED_TRACE(n);
+        channel.set_packed_head(pi, 0U);
+        channel.set_completion_tail(pi);
+        channel.set_cq_tail(0U);
+        auto publisher = make_work_queue();
+        jetty_info.sq_depth = jetty_info.cq_depth = 8U;
+        simt_queue::batch_state state{};
+        simt_queue queue(&jetty_info, reinterpret_cast<uint8_t*>(&state));
+        simt_peer peer(&peer_info, channel.get_jetty_table(), 0U);
+        const uint32_t slots = (48U + 16U * n + 63U) / 64U;
+        ASSERT_EQ(simt_queue::num_slots(n), slots);
+        int32_t rc = -2;
+        AscendC::Simt::VF_CALL<issue_indexed_write>(AscendC::Simt::Dim3(32), &queue, &peer, pi, n, &rc);
+        ASSERT_EQ(rc, 0);
+        auto* words = reinterpret_cast<uint64_t*>(channel.sq_buffer.data());
+        const auto word = [&](uint32_t offset) { return words[(56U + offset) % 64U]; };
+        EXPECT_EQ(word(0) & 0xffffU, (pi + slots - 1U) & 0xffffU);
+        EXPECT_EQ((word(0) >> 21U) & 1U, 1U);
+        EXPECT_EQ((word(1) >> 24U) & 0xffU, n);
+        for (uint32_t i = 0; i < n; ++i) {
+            EXPECT_EQ(word(6U + 2U * i), 32U + i);
+            EXPECT_EQ(word(7U + 2U * i), 0x2000U + 64U * i);
+        }
+        ASSERT_EQ(jetty_info.sq_head, pi);
+        ASSERT_EQ(jetty_info.expected_cq_head, 0U);
+        publisher.ring_doorbell(pi + slots, 1U);
+        EXPECT_EQ(channel.get_sq_doorbell(), pi + slots);
+        EXPECT_EQ(jetty_info.expected_cq_head, 1U);
+        // Supply the inclusive completed index explicitly: this exercises software reclamation.
+        auto* cqe = reinterpret_cast<uint32_t*>(channel.cq_buffer.data());
+        cqe[0] = 1U << 2U;
+        cqe[1] = (pi + slots - 1U) & 7U;
+        AscendC::Simt::VF_CALL<drain_indexed>(AscendC::Simt::Dim3(32), &queue, 6U, 8U, &rc);
+        EXPECT_EQ(rc, 0);
+        EXPECT_EQ(queue.get_sq_ci(), pi + slots);
+        EXPECT_EQ(queue.get_cq_ci(), 1U);
+    }
+}
+
+TEST_F(asccomm_jetty_test_suite, INDEXED_NOP_AND_UNREACHABLE_CAPACITY)
+{
+    auto publisher = make_work_queue();
+    jetty_info.sq_depth = jetty_info.cq_depth = 8U;
+    simt_queue::batch_state state{};
+    simt_queue queue(&jetty_info, reinterpret_cast<uint8_t*>(&state));
+    publisher.write_nop_nbi<request_cqe>(0U);
+    const auto header = *reinterpret_cast<uint64_t*>(channel.sq_buffer.data());
+    EXPECT_EQ((header >> 40U) & 0xffU, static_cast<uint64_t>(asccomm_urma_op_code::NOP));
+    EXPECT_EQ((header >> 21U) & 1U, 1U);
+    EXPECT_EQ(jetty_info.packed_head, 0U);
+    publisher.ring_doorbell(1U, 1U);
+    publisher.ring_doorbell(1U, 1U);
+    EXPECT_EQ(channel.get_packed_head(), (1ULL << 32U) | 1U);
+    int32_t rc = 0;
+    AscendC::Simt::VF_CALL<drain_indexed>(AscendC::Simt::Dim3(32), &queue, 7U, 0U, &rc);
+    EXPECT_EQ(rc, -1);
+    AscendC::Simt::VF_CALL<drain_indexed>(AscendC::Simt::Dim3(32), &queue, 0U, 9U, &rc);
+    EXPECT_EQ(rc, -1);
+    // A zero polling budget leaves the unready CQE and both consumer cursors untouched.
+    AscendC::Simt::VF_CALL<drain_indexed>(AscendC::Simt::Dim3(32), &queue, 6U, 8U, &rc);
+    EXPECT_EQ(rc, -1);
+    EXPECT_EQ(queue.get_sq_ci(), 0U);
+    EXPECT_EQ(queue.get_cq_ci(), 0U);
+}
+
+void issue_sparse_write(simt_queue* queue, simt_peer* peer, asc::simt::asccomm_sge* sges, int32_t* status)
+{
+    asc::simt::asccomm_coop_warp group;
+    const int32_t rc = queue->write_nbi<13U, false>(group, *peer, reinterpret_cast<GM_ADDR>(0x1000U), sges);
+    if (group.thread_rank() == 0U)
+        *status = rc;
+}
+
+void publish_indexed(simt_queue* queue, uint32_t end_pi)
+{
+    auto tile = cooperative_groups::tiled_partition<16>(cooperative_groups::this_thread_block());
+    if (threadIdx.x < 16U)
+        queue->ring_doorbell(tile, end_pi, 2U);
+}
+
+void publish_automatic(simt_queue* queue) { queue->ring_doorbell(asc::simt::asccomm_coop_warp{}); }
+
+TEST_F(asccomm_jetty_test_suite, SIMT_JETTY_COMPLETE_DWQE)
+{
+    // The MMIO window is exactly the aligned 128 bytes preceding dbVa.
+    alignas(128) std::array<uint64_t, 32> mmio;
+    channel.set_packed_head(5U, 3U);
+    make_work_queue();
+    jetty_info.sq_depth = 8U;
+    jetty_info.sq_doorbell_addr = reinterpret_cast<uint64_t>(&mmio[16]);
+    simt_queue::batch_state state{};
+    simt_queue queue(&jetty_info, reinterpret_cast<uint8_t*>(&state));
+    auto* sq = reinterpret_cast<uint64_t*>(channel.sq_buffer.data());
+    for (bool indexed : {false, true}) {
+        SCOPED_TRACE(indexed);
+        mmio.fill(UINT64_MAX);
+        jetty_info.sq_head = 5U;
+        jetty_info.expected_cq_head = 3U;
+        if (indexed) {
+            AscendC::Simt::VF_CALL<publish_indexed>(AscendC::Simt::Dim3(32), &queue, 7U);
+        } else {
+            state.wqebb_count = 2U;
+            state.last_offset = 0U;
+            AscendC::Simt::VF_CALL<publish_automatic>(AscendC::Simt::Dim3(32), &queue);
+        }
+        // Two publication NOPs straddle the SQ boundary; DWQE is contiguous.
+        ASSERT_EQ(jetty_info.sq_head, 9U);
+        ASSERT_EQ(jetty_info.expected_cq_head, indexed ? 5U : 4U);
+        EXPECT_EQ(channel.get_packed_head(), jetty_info.packed_head);
+        EXPECT_EQ(mmio[0], asc::simt::ASCCOMM_SIMT_NOP_HEADER | 9U);
+        EXPECT_EQ(mmio[8], asc::simt::ASCCOMM_SIMT_NOP_HEADER | asc::simt::ASCCOMM_SIMT_NOP_PUBLISH_FLAGS | 10U);
+        EXPECT_EQ(sq[7U * 8U], mmio[0]);
+        EXPECT_EQ(sq[0], mmio[8]);
+        for (unsigned i = 0; i < 16; ++i)
+            if (i != 0 && i != 8)
+                EXPECT_EQ(mmio[i], 0U);
+        EXPECT_EQ(mmio[16], UINT64_MAX);
+    }
+    mmio.fill(UINT64_MAX);
+    const uint64_t before = jetty_info.packed_head;
+    // A short group cannot fill the line. Both overloads must leave the pending
+    // batch, software cursors and the entire MMIO window untouched.
+    state.wqebb_count = 1U;
+    asc::simt::asccomm_coop_thread scalar;
+    queue.ring_doorbell(scalar, 11U, 1U);
+    queue.ring_doorbell(scalar);
+    EXPECT_EQ(state.wqebb_count, 1U);
+    EXPECT_EQ(jetty_info.packed_head, before);
+    EXPECT_EQ(channel.get_packed_head(), before);
+    for (auto word : mmio)
+        EXPECT_EQ(word, UINT64_MAX);
+}
+
+TEST_F(asccomm_jetty_test_suite, SIMT_JETTY_SPARSE_WRITE_AND_TAIL_ACK_ACROSS_WRAP)
+{
+    channel.set_packed_head(0xFFFFFFFFU, 3U);
+    channel.set_completion_tail(0xFFFFFFFFU);
+    make_work_queue();
+    jetty_info.sq_depth = 8U;
+    simt_queue::batch_state state{};
+    simt_queue queue(&jetty_info, reinterpret_cast<uint8_t*>(&state));
+    simt_peer peer(&peer_info, channel.get_jetty_table(), 0U);
+    asc::simt::asccomm_sge sges[13]{};
+    sges[0] = {0U, 4U};
+    sges[2] = {0x2000U, 8U};
+    sges[5] = {0x3000U, 0U};
+    sges[12] = {0x4000U, 16U};
+    int32_t status = -2;
+    AscendC::Simt::VF_CALL<issue_sparse_write>(AscendC::Simt::Dim3(32), &queue, &peer, sges, &status);
+    ASSERT_EQ(status, 0);
+    ASSERT_EQ(state.wqebb_count, 2U);
+    auto* words = reinterpret_cast<uint64_t*>(channel.sq_buffer.data());
+    const uint32_t begin = 7U * 8U;
+    EXPECT_EQ((words[begin + 1U] >> 24U) & 0xFFU, 2U);
+    EXPECT_EQ(words[begin + 6U], 8U);
+    EXPECT_EQ(words[begin + 7U], 0x2000U);
+    EXPECT_EQ(words[0], 16U);
+    EXPECT_EQ(words[1], 0x4000U);
+    ASSERT_EQ(queue.enforce_tail_ack(), 0);
+    EXPECT_EQ(words[begin] & asc::simt::ASCCOMM_SIMT_FINAL_FLAGS, asc::simt::ASCCOMM_SIMT_FINAL_FLAGS);
+    EXPECT_EQ(jetty_info.sq_head, 1U);
+    EXPECT_EQ(jetty_info.expected_cq_head, 4U);
+    EXPECT_EQ(channel.get_sq_doorbell(), 0U);
+}
+
 TEST_F(asccomm_jetty_test_suite, SIMT_JETTY_INLINE_COMMIT_PRESERVES_HEADER)
 {
     // Exercise finalization on a prebuilt inline WQE, independently of transport.
@@ -229,8 +469,9 @@ TEST_F(asccomm_jetty_test_suite, SIMT_JETTY_INLINE_COMMIT_PRESERVES_HEADER)
         words[6] = 0x8877665544332211ULL;
         jetty_info.packed_head = 1U;
         queue.implicit_begin_head = 0U;
+        // Implicit reservation takes exactly the one WQEBB occupied by the inline WQE.
+        // The former implicit_payload_wqebbs duplicated this count.
         queue.implicit_wqebbs = 1U;
-        queue.implicit_payload_wqebbs = 1U;
         queue.implicit_active = true;
         queue.advance_implicit_sq();
         EXPECT_EQ(words[0], header | 1U | asc::simt::ASCCOMM_SIMT_FINAL_FLAGS);
@@ -261,8 +502,8 @@ TEST_F(asccomm_jetty_test_suite, SIMT_JETTY_NOTIFY_OPCODE_AND_COMMIT)
     const uint64_t header = words[0];
     jetty_info.packed_head = 2U;
     queue.implicit_begin_head = 0U;
+    // The notify WQE occupies both reserved WQEBBs, so implicit_wqebbs also gives its actual size.
     queue.implicit_wqebbs = 2U;
-    queue.implicit_payload_wqebbs = 2U;
     queue.implicit_active = true;
     queue.advance_implicit_sq();
     EXPECT_EQ(words[0], header | 2U | asc::simt::ASCCOMM_SIMT_FINAL_FLAGS);

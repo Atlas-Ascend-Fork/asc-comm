@@ -22,6 +22,24 @@
 
 namespace asc {
 
+/*!
+ * @brief Compile-time flags for caller-positioned WQEs.
+ * @note The caller owns SQ and CQ capacity. Default writes neither poll nor request a CQE.
+ */
+struct wqe_config {
+    uint32_t odr : 3;          ///< Execution ordering in bits 0:1, completion ordering in bit 2.
+    uint32_t fence : 1;        ///< Wait for prior WQEs to complete before executing this request.
+    uint32_t se : 1;           ///< Request remote event notification.
+    uint32_t cqe : 1;          ///< Local completion request bit: 0 skips the CQE, 1 requests one CQE.
+    uint32_t inline_en : 1;    ///< Channel WQE inline-data bit. SGE WRITE and NOP require zero.
+    uint32_t auto_poll_cq : 1; ///< Must be zero for caller-positioned write_nbi; CQ polling is caller-managed.
+} __attribute__((packed));
+inline constexpr wqe_config ASCCOMM_DEFAULT_WQE_CFG{1U, 0U, 0U, 0U, 0U, 0U};
+
+// Source compatibility for existing SQ-indexed WRITE callers.
+using write_config = wqe_config;
+inline constexpr auto const& ASCCOMM_DEFAULT_WRITE_CFG = ASCCOMM_DEFAULT_WQE_CFG;
+
 // Protocol-specific peer metadata. The primary template is intentionally undefined so an
 // unsupported protocol fails at compile time. The protocol-specific layout is defined by the
 // implementation definition included below.
@@ -66,6 +84,20 @@ struct asccomm_peer<COMM_PROTOCOL_UB_CTP> {
 
 namespace asc {
 
+/*!
+ * @brief SIMD work queue owned by one AIV at a time.
+ * @tparam comm_protocol: Communication protocol; UB_CTP is supported.
+ * @note Queue metadata and staging must remain alive throughout all queue operations.
+ *       The staging buffer contains only WQE bytes; the event ID belongs to this object.
+ *       SIMD and SIMT may share the initialized metadata but must not produce or consume
+ *       CQEs concurrently. Complete the VF-to-scalar event before reading SIMT updates.
+ *       Join deferred SIMT producers and call enforce_tail_ack before SIMD publication.
+ *       Allocate SIMT batch_state separately; SIMD staging is not batch bookkeeping.
+ *       Keep registered payload buffers valid until completion and publish deferred work
+ *       before polling it. Software cursors are AIV-owned; CQEs are hardware-written.
+ *       Cursor getters neither poll nor reserve capacity. Cursor arithmetic is unsigned
+ *       and valid only while outstanding work is bounded by the queue depth.
+ */
 template <CommProtocol comm_protocol = COMM_PROTOCOL_UB_CTP>
 class asccomm_work_queue {
 public:
@@ -74,24 +106,48 @@ public:
     using work_queue = asccomm_work_queue_info<comm_protocol>;
 
     /*!
-     * @brief Bind a work queue to user-allocated UB bookkeeping and WQE staging buffers.
+     * @brief Initialize a work queue from channel metadata into caller-owned UB bookkeeping.
      * @param [out] wq_buff: The user-allocated 80-byte work-queue descriptor in UB.
-     * @param [out] wqe_buff: The user-allocated WQE staging buffer in UB, at least 128 bytes.
      * @param [in] channels: The device-side work queue table published by the host.
      * @param [in] channel_idx: The index of the channel in the table.
-     * @note Must be called after the work queue is initialized; violations trap in debug builds.
+     * @note The channel must be initialized. Bind staging with set_wqe_buff before posting WQEs.
      */
-    __aicore__ inline asccomm_work_queue(
-        __ubuf__ work_queue* wq_buff, __ubuf__ uint8_t* wqe_buff, GM_ADDR channels, uint32_t channel_idx);
+    __aicore__ inline asccomm_work_queue(__ubuf__ work_queue* wq_buff, GM_ADDR channels, uint32_t channel_idx);
+
+    /*!
+     * @brief Get the initialized UB queue descriptor.
+     * @return Descriptor shared with SIMT attach; lifetime is owned by the caller.
+     */
+    __aicore__ inline __ubuf__ work_queue* get_wq_buff() const;
+    /*!
+     * @brief Bind an initialized UB queue descriptor while producers are idle.
+     * @param [in] wq_buff: Initialized queue metadata; contents are preserved.
+     */
+    __aicore__ inline void set_wq_buff(__ubuf__ work_queue* wq_buff);
+    /*!
+     * @brief Get the SIMD WQE staging buffer.
+     * @return Caller-owned UB staging buffer; it is not SIMT batch state.
+     */
+    __aicore__ inline __ubuf__ uint8_t* get_wqe_buff() const;
+    /*!
+     * @brief Bind SIMD WQE staging while producers are idle.
+     * @param [in] wqe_buff: Caller-owned UB staging buffer, at least 128 bytes.
+     * @param [in] event_id: Caller-reserved event for PIPE_S/PIPE_MTE3 synchronization.
+     * @note Both directions use this event. Do not share it with outstanding caller events;
+     *       bind before posting WQEs and rebind only after pending copies complete.
+     */
+    __aicore__ inline void set_wqe_buff(__ubuf__ uint8_t* wqe_buff, event_t event_id);
 
     /*!
      * @brief Enqueue a write WQE on the work-queue SQ without waiting for completion.
      * @tparam do_commit: Set false to enqueue the WQE without ringing the SQ doorbell; a later
-     *                    write<..., true> or ring_doorbell publishes the accumulated SQ entries.
+     *                    write_nbi<true> or ring_doorbell publishes the accumulated SQ entries.
      * @param [in] peer: The remote peer resolved by asccomm_peer.
      * @param [out] dst_addr: The externally supplied remote device address.
      * @param [in] src_addr: The local source device address.
-     * @param [in] num_bytes: The length of the data to write in bytes.
+     * @param [in] num_bytes: The length of the data to write, from 1 through 256 MiB.
+     * @note Source and destination must be registered and valid through completion.
+     *       Publish deferred requests before capacity reclamation needs their CQEs.
      * @return 0 indicates success and -1 indicates failure.
      */
     template <bool do_commit = true>
@@ -100,7 +156,7 @@ public:
     /*!
      * @brief Enqueue a URMA write WQE that carries the value inline in a single WQEBB.
      * @tparam do_commit: Set false to enqueue the WQE without ringing the SQ doorbell; a later
-     *                    write<..., true> or ring_doorbell publishes the accumulated SQ entries.
+     *                    write_nbi<true> or ring_doorbell publishes the accumulated SQ entries.
      * @param [in] peer: The remote peer resolved by asccomm_peer.
      * @param [out] dst_addr: The externally supplied remote device address.
      * @param [in] value: The value to write; T must fit after the SQE header of one WQEBB.
@@ -112,12 +168,14 @@ public:
     /*!
      * @brief Enqueue a URMA write WQE and notify the remote side once it completes.
      * @tparam do_commit: Set false to enqueue the WQE without ringing the SQ doorbell; a later
-     *                    write<..., true>, write_with_notify_nbi<..., true> or ring_doorbell
+     *                    write_nbi<true>, write_with_notify_nbi<true> or ring_doorbell
      *                    publishes the accumulated SQ entries.
      * @param [in] peer: The remote peer resolved by asccomm_peer.
      * @param [out] dst_addr: The externally supplied remote device address.
      * @param [in] src_addr: The local source device address.
-     * @param [in] num_bytes: The length of the data to write in bytes.
+     * @param [in] num_bytes: The length of the data to write, from 1 through 256 MiB.
+     * @note Source and destination must be registered and valid through completion.
+     *       Publish deferred requests before capacity reclamation needs their CQEs.
      * @param [out] notify_addr: The externally supplied remote notify address.
      * @param [in] notify_value: The 64-bit value written to notify_addr on completion.
      * @return 0 indicates success and -1 indicates failure.
@@ -128,7 +186,11 @@ public:
         uint64_t notify_value);
 
     /*!
-     * @brief Poll the CQ until all submitted WQEs complete.
+     * @brief Poll the CQ until the initialized UB descriptor's expected CQ head is reached.
+     * @note Publish deferred work first. Only one consumer may poll this queue; join
+     *       SIMT producers before using their updated shared descriptor. For positioned WRITEs,
+     *       drain waits for CQEs counted at publication. A prefix without a CQE needs a later
+     *       ordered completion covering it before its SQ slots can be reclaimed.
      * @tparam timeout_cycles: Cycles to wait before trapping while polling CQEs.
      * @return 0 indicates success and -1 indicates failure.
      */
@@ -140,8 +202,54 @@ public:
      * @note Supports the scenario where SIMT composes WQEs while SIMD rings the doorbell: the SIMT
      *       side must complete its WQE writes before the SIMD side rings the doorbell, since the
      *       doorbell write from this core cannot order writes issued by another core.
+     *       Deferred SIMT writes must first be joined and finalized with enforce_tail_ack(),
+     *       followed by the VF-to-scalar handoff. This call publishes the finalized sq_head;
+     *       it neither finalizes SIMT batch_state nor publishes its uncommitted reservations.
      */
     __aicore__ inline void ring_doorbell();
+
+    /*!
+     * @brief Write one NOP into a caller-reserved SQ slot.
+     * @tparam config: WQE ordering, fence and local completion flags. se, inline_en and auto_poll_cq must be clear. The default requests no CQE.
+     * @param [in] sq_pi: Logical WQEBB index of the unpublished slot (modulo 2^32).
+     * @note The caller owns the slot and accounts for its CQE, if requested, when
+     *       publishing with ring_doorbell(end_sq_pi, num_cqe). This call does not advance PI.
+     * @note A producer can use a signaled NOP to align the next batch to a two-WQEBB boundary.
+     */
+    template <auto const& config = ASCCOMM_DEFAULT_WQE_CFG>
+    __aicore__ inline void write_nop_nbi(uint32_t sq_pi);
+
+    /*!
+     * @brief Publish a ready positioned-WRITE prefix while producers may prepare later WQEs.
+     * @param [in] end_sq_pi: Exclusive SQ end in WQEBBs, modulo 2^32.
+     * @param [in] num_cqe: Number of CQE-requesting WQEs in the newly published interval.
+     * @note SIMT may already be writing the next batch into disjoint SQ slots when SIMD rings for
+     *       the current batch. The caller records each batch's end_sq_pi and counts the WQEs that
+     *       request a CQE in that batch (including a signaled NOP). For example, if only the last
+     *       WQE requests a CQE, pass num_cqe = 1 regardless of the number of WRITEs in the batch.
+     *       A single SIMD publisher waits for the current batch's WQEs and payload stores to be
+     *       ready before ringing. Repeating the same end_sq_pi leaves the expected CQ head unchanged.
+     *       An undercount can let drain return early; an overcount can make it wait indefinitely.
+     */
+    __aicore__ inline void ring_doorbell(uint32_t end_sq_pi, uint32_t num_cqe);
+
+    /*! @brief Return the software SQ publication position in WQEBBs. */
+    __aicore__ inline uint32_t get_sq_pi() const;
+
+    /*! @brief Return the reclaimed SQ position in WQEBBs without polling. */
+    __aicore__ inline uint32_t get_sq_ci() const;
+
+    /*! @brief Return the SQ capacity in WQEBBs. */
+    __aicore__ inline uint32_t get_sq_depth() const;
+
+    /*! @brief Return the software expected CQ position, not hardware readiness. */
+    __aicore__ inline uint32_t get_cq_pi() const;
+
+    /*! @brief Return the consumed CQ position without polling. */
+    __aicore__ inline uint32_t get_cq_ci() const;
+
+    /*! @brief Return the CQ capacity in entries. */
+    __aicore__ inline uint32_t get_cq_depth() const;
 
 private:
     asccomm_work_queue_impl<comm_protocol> impl;

@@ -121,3 +121,9 @@
 - rank数量不能超过本机可用NPU数量，且运行用户需具备设备访问权限。
 - 样例仅支持单机多卡运行，不支持跨节点多机运行。
 - 编译依赖CANN ASC CMake能力，并在链接阶段依赖CANN `hcomm`库。
+
+## 队列调用流程
+
+内核按 peer 从通道表构造 SIMD 队列，再调用 set_wqe_buff(wqe_buf, EVENT_ID0) 绑定 128 字节的 WQE 暂存区。提交数据 WRITE 和一个内联的 64 位标记后，调用 drain，再处理下一个 peer。
+
+[write_nbi](../../../../docs/zh/api/aicore/asccomm_work_queue/write_nbi.md)

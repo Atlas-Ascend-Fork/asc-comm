@@ -150,8 +150,14 @@ Perform the following steps in the root directory of this sample to compile and 
 - At least two NPUs are required to run the sample; a single-card environment only supports build verification.
 - The sample only actually uses rank 0 and rank 1; the remaining ranks print `SKIP` and exit without joining the communicator.
 - This sample only supports single-node multi-card execution and does not support multi-node execution.
-- When the Kernel side resolves a buffer base address through `AscendC::simt::LocalBufferAddr`, the argument is an
+- When the Kernel side resolves a buffer base address through `asc::simt::get_local_buffer_addr` / `asc::simt::get_remote_buffer_addr`, the argument is an
   index into the channel buffer table, not the `memHandles` array index: local table index 0 is reserved for the
   CCL buffer and the first explicitly registered buffer uses index 1; the remote buffer index is looked up by tag
   through `HcclChannelGetRemoteMems`.
 - The build relies on the CANN ASC CMake utilities and links against the CANN `hcomm` library.
+
+## Queue operations
+
+The VF initializes its queue from the channel table. One 32-lane warp submits an ordinary WRITE or the SGE-array overload and drains the queue. The second UB buffer in the SIMT constructor holds batch state. This example exercises automatic reservation.
+
+[write_nbi](../../../../docs/zh/api/aicore/asccomm_work_queue/simt_write_nbi.md)

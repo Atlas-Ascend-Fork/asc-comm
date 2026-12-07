@@ -37,6 +37,79 @@ __simt_callee__ __forceinline__ asccomm_work_queue<comm_protocol>::asccomm_work_
 {}
 
 template <CommProtocol comm_protocol>
+__simt_callee__ __forceinline__
+asccomm_work_queue<comm_protocol>::asccomm_work_queue(__ubuf__ work_queue* wq_buff, __ubuf__ uint8_t* wqe_buff)
+    : impl(wq_buff, wqe_buff)
+{}
+
+template <CommProtocol comm_protocol>
+__simt_callee__ __forceinline__ uint32_t asccomm_work_queue<comm_protocol>::get_sq_pi() const
+{
+    return impl.get_sq_pi();
+}
+
+template <CommProtocol comm_protocol>
+__simt_callee__ __forceinline__ uint32_t asccomm_work_queue<comm_protocol>::get_sq_ci() const
+{
+    return impl.get_sq_ci();
+}
+
+template <CommProtocol comm_protocol>
+__simt_callee__ __forceinline__ uint32_t asccomm_work_queue<comm_protocol>::get_sq_depth() const
+{
+    return impl.get_sq_depth();
+}
+
+template <CommProtocol comm_protocol>
+__simt_callee__ __forceinline__ uint32_t asccomm_work_queue<comm_protocol>::get_cq_pi() const
+{
+    return impl.get_cq_pi();
+}
+
+template <CommProtocol comm_protocol>
+__simt_callee__ __forceinline__ uint32_t asccomm_work_queue<comm_protocol>::get_cq_ci() const
+{
+    return impl.get_cq_ci();
+}
+
+template <CommProtocol comm_protocol>
+__simt_callee__ __forceinline__ uint32_t asccomm_work_queue<comm_protocol>::get_cq_depth() const
+{
+    return impl.get_cq_depth();
+}
+
+template <CommProtocol comm_protocol>
+template <auto const& config, typename coop_group>
+__simt_callee__ __forceinline__ int32_t asccomm_work_queue<comm_protocol>::write_nbi(
+    const coop_group& group, uint32_t sq_pi, const peer_info& peer, GM_ADDR dst_addr, uint32_t num_valid_sges,
+    const asccomm_sge& sge) const
+{
+    return impl.template write_nbi<config>(group, sq_pi, peer, dst_addr, num_valid_sges, sge);
+}
+
+template <CommProtocol comm_protocol>
+template <typename coop_group>
+__simt_callee__ __forceinline__ void asccomm_work_queue<comm_protocol>::ring_doorbell(
+    const coop_group& group, uint32_t end_sq_pi, uint32_t num_cqe) const
+{
+    impl.ring_doorbell(group, end_sq_pi, num_cqe);
+}
+
+template <CommProtocol comm_protocol>
+template <uint64_t timeout_cycles, typename coop_group>
+__simt_callee__ __forceinline__ int32_t
+asccomm_work_queue<comm_protocol>::drain_until(const coop_group& group, uint32_t free_sqes, uint32_t free_cqes) const
+{
+    return impl.template drain_until<timeout_cycles>(group, free_sqes, free_cqes);
+}
+
+template <CommProtocol comm_protocol>
+__simt_callee__ __forceinline__ int32_t asccomm_work_queue<comm_protocol>::enforce_tail_ack() const
+{
+    return impl.enforce_tail_ack();
+}
+
+template <CommProtocol comm_protocol>
 template <uint32_t sge_num, bool do_commit, typename coop_group>
 __simt_callee__ __forceinline__ int32_t asccomm_work_queue<comm_protocol>::write_nbi(
     const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, const asccomm_sge* sges) const

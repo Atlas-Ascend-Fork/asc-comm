@@ -61,8 +61,8 @@ __simt_callee__ __forceinline__ asccomm_work_queue(
 
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
-| `wq_buff` | 输出 | 工作队列描述符`asccomm_work_queue_info`在UB中的地址，大小80字节，各成员由构造函数填充，用户无需初始化字段内容。 |
-| `wqe_buff` | 输出 | WQE暂存缓冲在UB中的地址，大小不小于128字节。 |
+| `wq_buff` | 输出 | 工作队列描述符`asccomm_work_queue_info`在UB中的地址，大小为sizeof(work_queue_info)，各成员由构造函数填充，用户无需初始化字段内容。 |
+| `wqe_buff` | 输出 | SIMT批次状态在UB中的地址，按batch_state的类型大小和对齐要求分配。 |
 | `channels` | 输入 | Host下发的设备侧通道列表（channel_list）基址，表项为uint64通道句柄数组，需在通道建立完成后使用。 |
 | `channel_idx` | 输入 | 通道在通道列表中的下标，需与[asccomm_peer](./simt_asccomm_peer.md)构造时使用的下标一致。 |
 
@@ -80,10 +80,12 @@ __simt_callee__ __forceinline__ asccomm_work_queue(
 
 - 调用前通道资源需已完成初始化（通道建立完成、通道列表下发完成），违反时调试模式下触发Trap。
 - `asccomm_peer`与`asccomm_work_queue`需使用同一通道列表`channels`与同一`channel_idx`构造配对。
-- 用户缓冲区大小：对端描述符48字节、工作队列描述符80字节、WQE暂存缓冲不小于128字节，均在UB中由用户分配。
+- 用户缓冲区大小：对端描述符48字节、工作队列描述符按类型大小分配、批次状态按sizeof(batch_state)分配并按alignof(batch_state)对齐，均在UB中由用户分配。
 - `do_commit`为`true`时协同线程组规模不超过32线程（一个warp），超过时接口返回`-1`；`do_commit`为`false`的批量提交由[ring_doorbell](./simt_ring_doorbell.md)统一发布。
 
 各接口的任务占用、协同要求等细节约束见对应API文档，如[simt_write_nbi](./simt_write_nbi.md)、[simt_drain](./simt_drain.md)。
+
+SIMD初始化队列后，SIMT可用双参数构造函数`asccomm_work_queue(wq_buff, batch_buf)`绑定已有描述符。`wq_buff`取自SIMD的`get_wq_buff()`。`batch_buf`在首次绑定前清零，与SIMD的WQE暂存区分别分配。所有使用者须在SIMD初始化完成后访问描述符。
 
 ## 调用示例
 
@@ -108,7 +110,7 @@ aclrtMemcpy(dev_channel_list, channels.size() * sizeof(uint64_t),
 Kernel侧通过入参拿到channel_list基址与对端channel_idx，解析对端元数据并提交写任务：
 
 ```cpp
-// CQE轮询超时周期数
+// 每个CQE的最大轮询重试次数
 constexpr int64_t TIMEOUT_CYCLES = 1000000;
 // 单次写入的数据长度，单位：字节
 constexpr uint64_t BYTES = 256;
@@ -123,18 +125,18 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_write_vf(
 {
     // warp级协同线程组
     const asc::simt::asccomm_coop_warp warp{};
-    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符80字节、WQE暂存缓冲128字节
+    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符按类型大小分配、独立的SIMT批次状态
     __ubuf__ uint8_t peer_buf[sizeof(peer_entity)];
     __ubuf__ uint8_t wq_buf[sizeof(work_queue_info)];
-    __ubuf__ uint8_t wqe_buf[128];
+    alignas(work_queue::batch_state) __ubuf__ uint8_t batch_buf[sizeof(work_queue::batch_state)]{};
 
     // 解析对端元数据并绑定工作队列，二者使用同一通道列表与同一channel_idx
     const peer_info peer(reinterpret_cast<__ubuf__ peer_entity*>(peer_buf), channel_list, channel_idx);
-    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), wqe_buf, channel_list, channel_idx);
+    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), batch_buf, channel_list, channel_idx);
     warp.sync();
 
     // 本端local_buffer数据写入远端remote_buffer
-    queue.write_nbi<TIMEOUT_CYCLES>(warp, peer, remote_buffer, local_buffer, BYTES);
+    queue.write_nbi(warp, peer, remote_buffer, local_buffer, BYTES);
 
     // 阻塞等待写任务完成，结果广播给warp内全部线程
     queue.drain<TIMEOUT_CYCLES>(warp);

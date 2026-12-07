@@ -121,3 +121,9 @@ Follow the steps below in the root directory of this sample to compile and run i
 - The rank count must not exceed the number of available NPUs, and the running user must have device access permission.
 - The sample only supports single-node multi-card execution; cross-node multi-machine execution is not supported.
 - Compilation depends on the CANN ASC CMake capability and links against the CANN `hcomm` library.
+
+## Queue operations
+
+For each peer, the kernel constructs the SIMD queue from the channel table, then binds its 128-byte WQE staging buffer with set_wqe_buff(wqe_buf, EVENT_ID0). It posts a payload WRITE and an inline 64-bit marker, then drains before advancing to the next peer.
+
+[write_nbi](../../../../docs/zh/api/aicore/asccomm_work_queue/write_nbi.md)

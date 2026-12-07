@@ -27,10 +27,71 @@ constexpr uint32_t num_write_with_notify_wqebbs = 2U;
 } // namespace detail
 
 template <CommProtocol comm_protocol>
+__aicore__ inline uint32_t asccomm_work_queue<comm_protocol>::get_sq_pi() const
+{
+    return impl.get_sq_pi();
+}
+
+template <CommProtocol comm_protocol>
+__aicore__ inline uint32_t asccomm_work_queue<comm_protocol>::get_sq_ci() const
+{
+    return impl.get_sq_ci();
+}
+
+template <CommProtocol comm_protocol>
+__aicore__ inline uint32_t asccomm_work_queue<comm_protocol>::get_sq_depth() const
+{
+    return impl.get_sq_depth();
+}
+
+template <CommProtocol comm_protocol>
+__aicore__ inline uint32_t asccomm_work_queue<comm_protocol>::get_cq_pi() const
+{
+    return impl.get_cq_pi();
+}
+
+template <CommProtocol comm_protocol>
+__aicore__ inline uint32_t asccomm_work_queue<comm_protocol>::get_cq_ci() const
+{
+    return impl.get_cq_ci();
+}
+
+template <CommProtocol comm_protocol>
+__aicore__ inline uint32_t asccomm_work_queue<comm_protocol>::get_cq_depth() const
+{
+    return impl.get_cq_depth();
+}
+
+template <CommProtocol comm_protocol>
 __aicore__ inline asccomm_work_queue<comm_protocol>::asccomm_work_queue(
-    __ubuf__ work_queue* wq_buff, __ubuf__ uint8_t* wqe_buff, GM_ADDR channels, uint32_t channel_idx)
-    : impl(wq_buff, wqe_buff, channels, channel_idx)
+    __ubuf__ work_queue* wq_buff, GM_ADDR channels, uint32_t channel_idx)
+    : impl(wq_buff, channels, channel_idx)
 {}
+
+template <CommProtocol comm_protocol>
+__aicore__ inline __ubuf__ typename asccomm_work_queue<comm_protocol>::work_queue*
+asccomm_work_queue<comm_protocol>::get_wq_buff() const
+{
+    return impl.get_wq_buff();
+}
+
+template <CommProtocol comm_protocol>
+__aicore__ inline void asccomm_work_queue<comm_protocol>::set_wq_buff(__ubuf__ work_queue* buffer)
+{
+    impl.set_wq_buff(buffer);
+}
+
+template <CommProtocol comm_protocol>
+__aicore__ inline __ubuf__ uint8_t* asccomm_work_queue<comm_protocol>::get_wqe_buff() const
+{
+    return impl.get_wqe_buff();
+}
+
+template <CommProtocol comm_protocol>
+__aicore__ inline void asccomm_work_queue<comm_protocol>::set_wqe_buff(__ubuf__ uint8_t* buffer, event_t event_id)
+{
+    impl.set_wqe_buff(buffer, event_id);
+}
 
 template <CommProtocol comm_protocol>
 template <bool do_commit>
@@ -73,6 +134,19 @@ template <CommProtocol comm_protocol>
 __aicore__ inline void asccomm_work_queue<comm_protocol>::ring_doorbell()
 {
     impl.ring_doorbell();
+}
+
+template <CommProtocol comm_protocol>
+template <auto const& config>
+__aicore__ inline void asccomm_work_queue<comm_protocol>::write_nop_nbi(uint32_t sq_pi)
+{
+    impl.template write_nop_nbi<config>(sq_pi);
+}
+
+template <CommProtocol comm_protocol>
+__aicore__ inline void asccomm_work_queue<comm_protocol>::ring_doorbell(uint32_t end_sq_pi, uint32_t num_cqe)
+{
+    impl.ring_doorbell(end_sq_pi, num_cqe);
 }
 
 } // namespace asc

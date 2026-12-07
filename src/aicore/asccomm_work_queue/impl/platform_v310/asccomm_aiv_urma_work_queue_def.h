@@ -21,8 +21,21 @@ class asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP> {
 public:
     using work_queue = asccomm_work_queue_info<COMM_PROTOCOL_UB_CTP>;
 
-    __aicore__ inline asccomm_work_queue_impl(
-        __ubuf__ work_queue* wq_buff, __ubuf__ uint8_t* wqe_buff, GM_ADDR channels, uint32_t channel_idx);
+    __aicore__ inline asccomm_work_queue_impl(__ubuf__ work_queue* wq_buff, GM_ADDR channels, uint32_t channel_idx);
+
+    __aicore__ inline __ubuf__ work_queue* get_wq_buff() const { return jetty_info; }
+    __aicore__ inline void set_wq_buff(__ubuf__ work_queue* buffer)
+    {
+        jetty_info = buffer;
+        valid = buffer != nullptr;
+    }
+
+    __aicore__ inline __ubuf__ uint8_t* get_wqe_buff() const { return ubuf_wqe; }
+    __aicore__ inline void set_wqe_buff(__ubuf__ uint8_t* buffer, event_t event_id)
+    {
+        ubuf_wqe = buffer;
+        sync_event_id = event_id;
+    }
 
     template <bool with_notify, bool do_commit>
     __aicore__ inline int32_t post_write(
@@ -39,6 +52,18 @@ public:
     __aicore__ inline void advance_sq(uint32_t num_wqebbs);
 
     __aicore__ inline void ring_doorbell();
+
+    template <auto const& config>
+    __aicore__ inline void write_nop_nbi(uint32_t sq_pi);
+
+    __aicore__ inline void ring_doorbell(uint32_t end_sq_pi, uint32_t num_cqe);
+
+    __aicore__ inline uint32_t get_sq_pi() const;
+    __aicore__ inline uint32_t get_sq_ci() const;
+    __aicore__ inline uint32_t get_sq_depth() const;
+    __aicore__ inline uint32_t get_cq_pi() const;
+    __aicore__ inline uint32_t get_cq_ci() const;
+    __aicore__ inline uint32_t get_cq_depth() const;
 
 private:
     __aicore__ inline bool ready();
@@ -70,6 +95,7 @@ private:
 
     __ubuf__ work_queue* jetty_info = nullptr;
     __ubuf__ uint8_t* ubuf_wqe = nullptr;
+    event_t sync_event_id = EVENT_ID0;
     bool valid = false;
 };
 

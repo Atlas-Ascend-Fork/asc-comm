@@ -13,7 +13,7 @@
  * \brief SIMT Jetty implementation.
  *
  * A WRITE occupies the WQEBBs required by its 48-byte header and active SGEs,
- * up to four WQEBBs for twelve SGEs. SIMT fills the SQ; publication can be
+ * up to four WQEBBs for thirteen SGEs. SIMT fills the SQ; publication can be
  * finalized by ring_doorbell().
  */
 #ifndef IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_PLATFORM_V310_ASCCOMM_SIMT_URMA_WORK_QUEUE_H
@@ -25,6 +25,7 @@
 #include <simt_api/device_atomic_functions.h>
 #include <simt_api/device_warp_functions.h>
 #include <simt_api/cooperative_groups.h>
+#include <utils/debug/asc_assert.h>
 
 #include "asccomm_simt_urma_work_queue_def.h"
 #include "../../../asccomm/common/asccomm_inner_def.h"
@@ -33,7 +34,6 @@
 
 namespace asc::simt {
 constexpr uint32_t ASCCOMM_SIMT_SQE_HEADER_WORDS = 6U;
-constexpr uint64_t ASCCOMM_SIMT_WRITE_HEADER = 0x0000030030010000ULL;
 constexpr uint64_t ASCCOMM_SIMT_NOP_HEADER = 0x0000110000000000ULL;
 constexpr uint64_t ASCCOMM_SIMT_FINAL_FLAGS = (1ULL << 18U) | (1ULL << 19U) | (1ULL << 21U);
 constexpr uint64_t ASCCOMM_SIMT_NOP_CONTROL_FLAGS = (1ULL << 28U) | (1ULL << 29U);
@@ -103,24 +103,42 @@ asccomm_peer<COMM_PROTOCOL_UB_CTP>::asccomm_peer(__ubuf__ peer_entity* entity, G
     entity->tp_id_num_sges_remote_token_id =
         static_cast<uint64_t>(sq->contextInfo.ubJfs.tpID) |
         (static_cast<uint64_t>(rb->bufferInfo.rma.protectionInfo.memInfo.ub.tokenId) << 32U);
-    uint64_t remote_eid_l = 0U;
-    uint64_t remote_eid_h = 0U;
-    for (uint32_t i = 0U; i < 8U; ++i) {
-        remote_eid_l |= static_cast<uint64_t>(sq->contextInfo.ubJfs.remoteEID[i]) << (i * 8U);
-        remote_eid_h |= static_cast<uint64_t>(sq->contextInfo.ubJfs.remoteEID[i + 8U]) << (i * 8U);
-    }
-    entity->remote_eid[0] = remote_eid_l;
-    entity->remote_eid[1] = remote_eid_h;
+    // Historical 12-SGE benchmark: two 64-bit loads reduced peer init from 808 to 470-472 ns.
+    // This replaces 16 byte loads; these timings are not measurements of this revision.
+    static_assert(
+        alignof(SqContext) >= alignof(uint64_t) &&
+            offsetof(SqContext, contextInfo.ubJfs.remoteEID) % alignof(uint64_t) == 0U,
+        "UB JFS remote EID must be word-aligned");
+    const auto* remote_eid = reinterpret_cast<__gm__ const uint64_t*>(sq->contextInfo.ubJfs.remoteEID);
+    entity->remote_eid[0] = remote_eid[0];
+    entity->remote_eid[1] = remote_eid[1];
     entity->remote_token_value_udf = rb->bufferInfo.rma.protectionInfo.memInfo.ub.tokenValue;
     entity->remote_base_addr = rb->bufferInfo.rma.addr;
     entity->remote_buffer_size = rb->bufferInfo.rma.size;
     valid = true;
 }
 
+// Reuse the initialized descriptor across producer warps. In a 950PR device sample,
+// performing the full lookup on 512 threads instead of one increased the median
+// barrier-inclusive VF window from 1197 to 1604 ticks.
+__simt_callee__ __forceinline__ asccomm_peer<COMM_PROTOCOL_UB_CTP>::asccomm_peer(__ubuf__ peer_entity* entity)
+    : entity(entity), valid(entity != nullptr)
+{}
+
 __simt_callee__ __forceinline__ asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::asccomm_work_queue_impl(
     __ubuf__ work_queue* wq_buff, __ubuf__ uint8_t* wqe_buff, GM_ADDR channels, uint32_t channel_idx)
 {
     init(wq_buff, wqe_buff, channels, channel_idx);
+}
+
+__simt_callee__ __forceinline__ asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::asccomm_work_queue_impl(
+    __ubuf__ work_queue* wq_buff, __ubuf__ uint8_t* wqe_buff)
+{
+    // On two 950PR devices, initializing once and attaching on 16 warps saved 398
+    // clock64 ticks at P50 on each device versus initializing on all 512 threads.
+    // Both VF windows included the same three block barriers.
+    info_addr = reinterpret_cast<uint64_t>(wq_buff);
+    stage_addr = reinterpret_cast<uint64_t>(wqe_buff);
 }
 
 __simt_callee__ __forceinline__ asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::asccomm_work_queue_impl(
@@ -192,100 +210,244 @@ __simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB
         group, peer, detail::post_send_args<true>{dst_addr, sges, notify_addr, notify_value});
 }
 
-__simt_callee__ __forceinline__ void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::advance_sq() const
+__simt_callee__ __forceinline__ uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_sq_pi() const
 {
-    if (implicit_active && implicit_wqebbs != 0U) {
-        advance_implicit_sq();
-    } else if (stage_addr != 0U && batch()->wqebb_count != 0U) {
-        advance_batch();
+    return wq_buff()->sq_head;
+}
+
+__simt_callee__ __forceinline__ uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_sq_ci() const
+{
+    return *reinterpret_cast<__gm__ uint32_t*>(wq_buff()->sq_tail_addr);
+}
+
+__simt_callee__ __forceinline__ uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_sq_depth() const
+{
+    return wq_buff()->sq_depth;
+}
+
+__simt_callee__ __forceinline__ uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_cq_pi() const
+{
+    return wq_buff()->expected_cq_head;
+}
+
+__simt_callee__ __forceinline__ uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_cq_ci() const
+{
+    return *reinterpret_cast<__gm__ uint32_t*>(wq_buff()->cq_tail_addr);
+}
+
+__simt_callee__ __forceinline__ uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_cq_depth() const
+{
+    return wq_buff()->cq_depth;
+}
+
+template <auto const& config, typename coop_group>
+__simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::write_nbi(
+    const coop_group& group, uint32_t sq_pi, const peer_info& peer, GM_ADDR dst_addr, uint32_t num_valid_sges,
+    const asccomm_sge& sge) const
+{
+    static_assert(asccomm_coop_traits<coop_group>::warp_capable, "SQ-indexed WRITE requires a warp-capable group");
+    static_assert(!config.inline_en, "SGE WRITE requires inline_en = 0");
+    static_assert(!config.auto_poll_cq, "SQ-indexed WRITE requires caller-managed CQ polling");
+    // sq_pi identifies space the caller already reserved. Producers can fill disjoint
+    // WQEs concurrently without an atomic reservation or a CQ poll on each WRITE.
+    // The caller supplies a dense prefix and its warp-uniform count. This avoids a
+    // ballot and per-lane compaction and sizes the reservation for the actual payload.
+    if (num_valid_sges == 0U || num_valid_sges > ASCCOMM_SIMT_MAX_SGES)
+        return -1;
+    constexpr uint64_t flags = (ASCCOMM_SIMT_WRITE_HEADER & ~(0x7FULL << 16U)) |
+                               (static_cast<uint64_t>(config.odr) << 16U) |
+                               (static_cast<uint64_t>(config.fence) << 19U) |
+                               (static_cast<uint64_t>(config.se) << 20U) | (static_cast<uint64_t>(config.cqe) << 21U);
+    const uint32_t lane = group.thread_rank() % ASCCOMM_SIMT_WARP_SIZE;
+    const uint32_t count = num_valid_sges;
+    const uint32_t words = ASCCOMM_SIMT_SQE_HEADER_WORDS + 2U * count;
+    const uint32_t slots = (words + 7U) / 8U;
+    // Each input lane supplies one SGE directly. Output lanes 6+2*i and 7+2*i
+    // get its length and address via shuffle, avoiding a shared SGE array and its handoff.
+    // In the 2-SGE PC16 microbenchmark (SDK 4d5c8520, request 028), array input took
+    // 32.387 ns/WRITE versus 23.471 for a per-lane reference (amortized VF time).
+    const uint32_t source = lane >= 6U ? (lane - 6U) / 2U : 0U;
+    const uint64_t addr = asc_shfl(sge.addr, source, ASCCOMM_SIMT_WARP_SIZE);
+    const uint32_t len = asc_shfl(sge.len, source, ASCCOMM_SIMT_WARP_SIZE);
+    auto* info = wq_buff();
+    const uint32_t bb = (sq_pi + lane / 8U) & (info->sq_depth - 1U);
+    // Reuse peer routing, EID and token words cached in UB. Only the SGE count
+    // and remote destination patch these peer-derived header words per request.
+    const auto* fields = reinterpret_cast<__ubuf__ const uint64_t*>(peer.entity);
+    const uint64_t cached = fields[(lane - 1U) & 3U];
+    uint64_t header = lane == 1U ? (cached & 0x000FFFFF00FFFFFFULL) | (uint64_t(count) << 24U) : cached;
+    header = lane == 5U ? reinterpret_cast<uint64_t>(dst_addr) : header;
+    // A signaled WRITE reports its last WQEBB so one CQE can reclaim the ready
+    // prefix. The publisher accounts for that CQE and orders stores once per prefix.
+    const uint32_t completed = config.cqe ? ((sq_pi + slots - 1U) & 0xffffU) : bb;
+    header = lane == 0U ? flags | completed : header;
+    const uint64_t payload = (lane & 1U) == 0U ? uint64_t(len) : addr;
+    if (lane < slots * 8U) { // Publish initialized padding within the reserved WQEBBs.
+        auto* sq = reinterpret_cast<__gm__ uint64_t*>(info->sq_base_addr);
+        sq[uint64_t(bb) * 8U + lane % 8U] = lane < 6U ? header : (lane < words ? payload : 0ULL);
     }
+    return 0;
+}
+
+template <typename coop_group>
+__simt_callee__ __forceinline__ void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::ring_doorbell(
+    const coop_group& group, uint32_t end_sq_pi, uint32_t num_cqe) const
+{
+    // A void doorbell must report an unpublishable DWQE even in release builds.
+    if (group.size() < ASCCOMM_SIMT_DWQE_WORDS) {
+        __asc_simt_vf::__trap();
+        return;
+    }
+    // Order each producer's SQ stores before publishing the caller's ready prefix.
+    asc_threadfence();
+    group.sync();
+    const uint32_t rank = group.thread_rank();
+    if (rank == 0U) {
+        auto* info = wq_buff();
+        ASCCOMM_SIMT_DEBUG_TRAP_IF(info == nullptr, "invalid SIMT asccomm_work_queue publish state\n");
+        // Indexed writes leave the ready prefix and its CQE count to the caller.
+        info->sq_head = end_sq_pi;
+        info->expected_cq_head += num_cqe;
+        commit_doorbell_nops();
+    }
+    group.sync();
+    if (rank < ASCCOMM_SIMT_DWQE_WORDS)
+        write_dwqe_word(rank);
+    group.sync();
+}
+
+template <uint64_t timeout_cycles, typename coop_group>
+__simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::drain_until(
+    const coop_group& group, uint32_t free_sqes, uint32_t free_cqes) const
+{
+    // free_sqes counts payload WQEBBs. Keep the publication DWQE reservation separate.
+    // Check before adding/subtracting so invalid requests cannot wrap unsigned arithmetic.
+    const uint32_t reserved = free_sqes != 0U ? ASCCOMM_URMA_DWQE_BB_CNT : 0U;
+    if (reserved > get_sq_depth() || free_sqes > get_sq_depth() - reserved || free_cqes > get_cq_depth())
+        return -1;
+    const uint32_t required_sq_slots = free_sqes + reserved;
+    if (group.size() > static_cast<int>(ASCCOMM_SIMT_WARP_SIZE))
+        return -1;
+    group.sync();
+    int32_t status = 0;
+    if (group.thread_rank() == 0U) {
+        // Unsigned cursor subtraction is wrap-safe while outstanding work is bounded by depth.
+        while (static_cast<uint32_t>(get_sq_pi() - get_sq_ci()) > get_sq_depth() - required_sq_slots ||
+               static_cast<uint32_t>(get_cq_pi() - get_cq_ci()) > get_cq_depth() - free_cqes) {
+            if (get_cq_ci() == get_cq_pi() || !pull_cq_one<timeout_cycles>()) {
+                status = -1;
+                break;
+            }
+        }
+    }
+    // Status is broadcast from physical lane 0 of this warp. A single-thread
+    // caller must therefore execute on that lane; thread_rank() == 0 alone is
+    // insufficient because asccomm_coop_thread reports rank 0 on every lane.
+    status = asc_shfl(status, 0, ASCCOMM_SIMT_WARP_SIZE);
+    group.sync();
+    return status;
+}
+
+__simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::enforce_tail_ack() const
+{
+    // Reuse SQ finalization; the public ACK entry does not publish the queue.
+    return advance_sq();
 }
 
 __simt_callee__ __forceinline__ void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::advance_implicit_sq() const
 {
     auto* info = this->wq_buff();
-    const uint32_t end = static_cast<uint32_t>(*reinterpret_cast<__ubuf__ uint32_t*>(&info->packed_head));
-    const uint32_t begin = implicit_begin_head;
+    auto* sq_head = &info->sq_head;
+    const uint32_t end = *sq_head;
     const uint32_t submitted_wqebbs = implicit_wqebbs;
     // SQ cursors wrap at 32 bits; unsigned distance remains valid across zero.
     ASCCOMM_SIMT_DEBUG_TRAP_IF(
-        end == begin || submitted_wqebbs > ASCCOMM_SIMT_SLOT_WQEBBS || submitted_wqebbs > end - begin,
+        end - implicit_begin_head != submitted_wqebbs || submitted_wqebbs > ASCCOMM_SIMT_SLOT_WQEBBS,
         "invalid SIMT asccomm_work_queue advance range\n");
-    const uint32_t last = end - submitted_wqebbs;
-    const uint32_t payload_wqebbs = implicit_payload_wqebbs == 0U ? submitted_wqebbs : implicit_payload_wqebbs;
-    ASCCOMM_SIMT_DEBUG_TRAP_IF(payload_wqebbs > submitted_wqebbs, "invalid SIMT asccomm_work_queue payload range\n");
-    auto* sq = reinterpret_cast<__gm__ uint64_t*>(info->sq_base_addr);
-    const uint32_t idx = last & (info->sq_depth - 1U);
-    auto* header_addr = sq + static_cast<uint64_t>(idx) * ASCCOMM_SIMT_WQEBB_LANES;
-    // Keep the opcode and inline enable/length built by the producer. Rebuilding a
-    // plain WRITE header here clears the inline flag/length in write_value_nbi and
-    // changes write_with_notify_nbi into WRITE during immediate submission.
-    // On v310 SIMT, ordinary GM stores reach GM instead of only leaving dirty DCache
-    // entries. SQ/header/head stores therefore need no stcg/stwt cache hint for the
-    // communication engine to read them. This applies to ordinary GM memory only;
-    // the cache-locked DWQE doorbell window below still uses dedicated stwt stores.
-    uint64_t header = *header_addr;
-    if (payload_wqebbs == submitted_wqebbs) {
-        header = (header & ~0xFFFFULL) | (end & 0xFFFFU) | ASCCOMM_SIMT_FINAL_FLAGS;
-    } else {
-        const uint32_t nop_head = begin + payload_wqebbs;
-        const uint32_t nop_idx = nop_head & (info->sq_depth - 1U);
-        const uint64_t nop = ASCCOMM_SIMT_NOP_HEADER | (end & 0xFFFFU) | ASCCOMM_SIMT_NOP_FINAL_FLAGS;
-        *(sq + static_cast<uint64_t>(nop_idx) * ASCCOMM_SIMT_WQEBB_LANES) = nop;
-    }
+    const uint32_t idx = implicit_begin_head & (info->sq_depth - 1U);
+    auto* header =
+        reinterpret_cast<__gm__ uint64_t*>(info->sq_base_addr) + static_cast<uint64_t>(idx) * ASCCOMM_SIMT_WQEBB_LANES;
+    // Preserve opcode and inline enable/length. Rebuilding ordinary WRITE here
+    // corrupts write_value_nbi and write_with_notify_nbi during finalization.
+    // v310 SIMT ordinary GM stores reach GM; the dedicated DWQE stwt sequence is separate.
+    *header = (*header & ~0xFFFFULL) | (end & 0xFFFFU) | ASCCOMM_SIMT_FINAL_FLAGS;
     asc_threadfence();
-    *(sq + static_cast<uint64_t>(idx) * ASCCOMM_SIMT_WQEBB_LANES) = header;
-    asc_atomic_add(reinterpret_cast<__ubuf__ uint32_t*>(&info->packed_head) + 1, 1U);
+    asc_atomic_add(&info->expected_cq_head, 1U);
     *reinterpret_cast<__gm__ uint64_t*>(info->sq_head_addr) = info->packed_head;
     implicit_active = false;
     implicit_wqebbs = 0U;
-    implicit_payload_wqebbs = 0U;
 }
 
-__simt_callee__ __forceinline__ void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::ring_doorbell() const
+__simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::advance_sq() const
 {
-    advance_sq();
-    auto* info = this->wq_buff();
+    // Share finalization between enforce_tail_ack and the existing doorbell path.
+    // Return reservation failure to the ACK caller without adding a debug-only trap.
+    if (implicit_active && implicit_wqebbs != 0U) {
+        advance_implicit_sq();
+        return 0;
+    }
+    if (stage_addr != 0U && batch()->wqebb_count != 0U)
+        return advance_batch();
+    return 0;
+}
+
+namespace detail {
+__simt_callee__ __forceinline__ uint64_t dwqe_nop_word(uint32_t next_head, bool second)
+{
+    return ASCCOMM_SIMT_NOP_HEADER | ((next_head + static_cast<uint32_t>(second)) & 0xFFFFU) |
+           (second ? ASCCOMM_SIMT_NOP_PUBLISH_FLAGS : 0ULL);
+}
+} // namespace detail
+
+__simt_callee__ __forceinline__ void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::commit_doorbell_nops() const
+{
+    auto* info = wq_buff();
     ASCCOMM_SIMT_DEBUG_TRAP_IF(
         info == nullptr || info->sq_head_addr == 0U || info->sq_doorbell_addr == 0U || info->sq_depth == 0U,
         "invalid SIMT asccomm_work_queue publish state\n");
-    const uint64_t packed_head = *reinterpret_cast<__gm__ uint64_t*>(info->sq_head_addr);
-    const uint32_t head = static_cast<uint32_t>(packed_head);
-    // A publication DWQE consumes two BBs. Its NOP headers therefore encode
-    // the post-DWQE PI and the following BB index, respectively.
-    const uint32_t next_head = head + ASCCOMM_URMA_DWQE_BB_CNT;
-    const uint64_t nop0 = ASCCOMM_SIMT_NOP_HEADER | (next_head & 0xFFFFU);
-    const uint64_t nop1 = ASCCOMM_SIMT_NOP_HEADER | ((next_head + 1U) & 0xFFFFU) | ASCCOMM_SIMT_NOP_PUBLISH_FLAGS;
+    // The NIC may fetch the two DWQE NOPs from the SQ.
+    const uint32_t end_sq_pi = info->sq_head;
+    const uint32_t next_head = end_sq_pi + ASCCOMM_URMA_DWQE_BB_CNT;
     auto* sq = reinterpret_cast<__gm__ uint64_t*>(info->sq_base_addr);
-    store_sqe_pair(sq, info->sq_depth, head, 0U, nop0, 0U);
-    store_sqe_pair(sq, info->sq_depth, head, ASCCOMM_SIMT_WQEBB_LANES, nop1, 0U);
-    info->packed_head = (packed_head & 0xFFFFFFFF00000000ULL) | next_head;
+    store_sqe_pair(sq, info->sq_depth, end_sq_pi, 0U, detail::dwqe_nop_word(next_head, false), 0U);
+    store_sqe_pair(sq, info->sq_depth, end_sq_pi, ASCCOMM_SIMT_WQEBB_LANES, detail::dwqe_nop_word(next_head, true), 0U);
+    info->sq_head = next_head;
     *reinterpret_cast<__gm__ uint64_t*>(info->sq_head_addr) = info->packed_head;
-
-    // Cache-locked Jetty doorbells consume a complete 128B DWQE. Both NOPs
-    // follow the SQ payload instead of aliasing it. The second NOP publishes
-    // their final PI but intentionally omits bit 21 (CQE).
-    auto* dwqe = reinterpret_cast<__gm__ ulonglong2*>(info->sq_doorbell_addr - ASCCOMM_URMA_DWQE_DB_OFFSET);
-    // Order SQ/header and cursor stores before the device publication window.
-    // DWQE writes target the cache-locked doorbell, not ordinary SQ memory.
-    // This window requires the dedicated complete-DWQE publication sequence, so its
-    // stwt stores must not be replaced like ordinary SQ stores. GM visibility does
-    // not replace ordering: keep this fence and the producer-side group.sync.
     asc_threadfence();
-    asc_stwt(&dwqe[0], make_ulonglong2(nop0, 0U));
-    asc_stwt(&dwqe[1], make_ulonglong2(0U, 0U));
-    asc_stwt(&dwqe[2], make_ulonglong2(0U, 0U));
-    asc_stwt(&dwqe[3], make_ulonglong2(0U, 0U));
-    asc_stwt(&dwqe[4], make_ulonglong2(nop1, 0U));
+}
+
+__simt_callee__ __forceinline__ void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::write_dwqe_word(uint32_t rank) const
+{
+    auto* info = wq_buff();
+    auto* dwqe_words = reinterpret_cast<__gm__ uint64_t*>(info->sq_doorbell_addr - ASCCOMM_URMA_DWQE_DB_OFFSET);
+    // Lanes 0 and 8 write the NOP headers at offsets 0 and 64. The other 14 lanes write zero.
+    const bool second = rank == ASCCOMM_SIMT_WQEBB_LANES;
+    const uint64_t lane_word = (rank == 0U || second) ? detail::dwqe_nop_word(info->sq_head, second) : 0U;
+    // All 16 lanes issue this same store so the aligned 128-byte DWQE coalesces.
+    asc_stwt(&dwqe_words[rank], lane_word);
+    asc_threadfence();
 }
 
 template <typename coop_group>
 __simt_callee__ __forceinline__ void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::ring_doorbell(
     const coop_group& group) const
 {
+    // Reject a short group before advance_sq mutates the pending batch.
+    if (group.size() < ASCCOMM_SIMT_DWQE_WORDS) {
+        __asc_simt_vf::__trap();
+        return;
+    }
+    asc_threadfence();
     group.sync();
-    if (group.thread_rank() == 0U)
-        ring_doorbell();
+    // The caller has checked all producers. Finalize the successful batch once.
+    const uint32_t rank = group.thread_rank();
+    if (rank == 0U) {
+        (void)advance_sq();
+        commit_doorbell_nops();
+    }
+    group.sync();
+    if (rank < ASCCOMM_SIMT_DWQE_WORDS)
+        write_dwqe_word(rank);
     group.sync();
 }
 
@@ -295,11 +457,11 @@ __simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB
     auto* info = this->wq_buff();
     ASCCOMM_SIMT_DEBUG_TRAP_IF(
         info == nullptr || info->cq_tail_addr == 0U || info->cq_base_addr == 0U || info->cq_depth == 0U ||
-            info->num_cqe_bytes == 0U || info->completion_tail_addr == 0U || info->cq_doorbell_addr == 0U,
+            info->num_cqe_bytes == 0U || info->sq_tail_addr == 0U || info->cq_doorbell_addr == 0U,
         "invalid SIMT asccomm_work_queue CQ state\n");
-    const uint32_t expected = static_cast<uint32_t>(info->packed_head >> 32U);
+    const uint32_t expected = info->expected_cq_head;
     auto* tail = reinterpret_cast<__gm__ uint32_t*>(info->cq_tail_addr);
-    auto* sq_tail = reinterpret_cast<__gm__ uint32_t*>(info->completion_tail_addr);
+    auto* sq_tail = reinterpret_cast<__gm__ uint32_t*>(info->sq_tail_addr);
     uint32_t current = *tail;
     uint32_t released = *sq_tail;
     while (current != expected) {
@@ -321,6 +483,9 @@ asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::drain(const coop_group& group) co
     int32_t result = 0;
     if (group.thread_rank() == 0U)
         result = drain<timeout_cycles>();
+    // Preserve the lane-0 result broadcast. With asccomm_coop_thread, only
+    // physical lane 0 may call this API; another lane would read a result from
+    // a nonparticipating source even though its group-local rank is also 0.
     result = asc_shfl(result, 0, ASCCOMM_SIMT_WARP_SIZE);
     group.sync();
     return result;
@@ -357,7 +522,7 @@ __simt_callee__ __forceinline__ void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CT
     auto* cq = reinterpret_cast<__gm__ CqContext*>(cq_ctx_addr) + ASCCOMM_URMA_DEFAULT_QP_IDX;
     wq_buff->sq_base_addr = sq->contextInfo.ubJfs.sqVa;
     wq_buff->sq_head_addr = sq->contextInfo.ubJfs.headAddr;
-    wq_buff->completion_tail_addr = sq->contextInfo.ubJfs.tailAddr;
+    wq_buff->sq_tail_addr = sq->contextInfo.ubJfs.tailAddr;
     wq_buff->sq_doorbell_addr = sq->contextInfo.ubJfs.dbVa;
     wq_buff->cq_base_addr = cq->contextInfo.ubJfc.scqVa;
     wq_buff->cq_tail_addr = cq->contextInfo.ubJfc.tailAddr;
@@ -376,13 +541,20 @@ asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::batch() const
     return reinterpret_cast<__ubuf__ batch_state*>(stage_addr);
 }
 
+// A 32-bit SQ position may legitimately equal UINT32_MAX after wraparound.
+// Return its zero-extended value on success and UINT64_MAX on failure; keep SQ state 32-bit.
 template <uint64_t timeout_cycles>
 __simt_callee__ __forceinline__ uint64_t
 asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::reserve_implicit_sq(const uint32_t reserve_wqebbs) const
 {
+    // Batch reservations leave sq_head at their base. An implicit reservation
+    // would reuse that base and overwrite accepted WQEs. Reject without changing
+    // either cursor; the caller must finalize/publish the deferred batch first.
+    if (stage_addr != 0U && batch()->wqebb_count != 0U)
+        return ASCCOMM_SIMT_INVALID_RESERVATION;
     auto* info = this->wq_buff();
-    auto* sq_head = reinterpret_cast<__ubuf__ uint32_t*>(&info->packed_head);
-    auto* sq_tail = reinterpret_cast<__gm__ uint32_t*>(info->completion_tail_addr);
+    auto* sq_head = &info->sq_head;
+    auto* sq_tail = reinterpret_cast<__gm__ uint32_t*>(info->sq_tail_addr);
     const uint32_t depth = info->sq_depth;
     const uint32_t old_head = *sq_head;
     // Leave room for the two-BB publication DWQE.
@@ -402,7 +574,6 @@ asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::reserve_implicit_sq(const uint32_
         *sq_head = old_head + reserve_wqebbs;
         implicit_begin_head = old_head;
         implicit_wqebbs = reserve_wqebbs;
-        implicit_payload_wqebbs = reserve_wqebbs;
         implicit_active = true;
     }
     return head;
@@ -411,24 +582,21 @@ asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::reserve_implicit_sq(const uint32_
 __simt_callee__ __forceinline__ uint64_t
 asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::reserve_batch_sq(const uint32_t reserve_wqebbs) const
 {
-    if (stage_addr == 0U)
+    // The reverse transition also needs explicit finalization: advance_sq must
+    // not choose an implicit tail while leaving batch reservations uncommitted.
+    if (stage_addr == 0U || implicit_active)
         return ASCCOMM_SIMT_INVALID_RESERVATION;
     auto* info = this->wq_buff();
     auto* batch = this->batch();
     // Keep packed_head at the published base while warps claim batch offsets.
     const uint32_t offset = asc_atomic_add(&batch->wqebb_count, reserve_wqebbs);
-    const uint32_t base = static_cast<uint32_t>(info->packed_head);
-    // Unsigned uint32_t subtraction correctly measures occupancy across wraparound.
-    // Tail must not overtake base logically; outstanding WQEBBs stay within SQ depth
-    // (< 2^32). A numerically smaller wrapped base is valid, not a reversed queue.
-    // Do not widen the operands to uint64_t before subtracting.
-    const uint32_t consumed = base - *reinterpret_cast<__gm__ uint32_t*>(info->completion_tail_addr);
+    const uint32_t base = info->sq_head;
+    const uint32_t consumed = base - *reinterpret_cast<__gm__ uint32_t*>(info->sq_tail_addr);
     const uint32_t required_free_wqebbs = reserve_wqebbs + ASCCOMM_URMA_DWQE_BB_CNT;
     if (consumed <= info->sq_depth && offset <= info->sq_depth - consumed &&
         required_free_wqebbs <= info->sq_depth - consumed - offset) {
         asc_atomic_max(&batch->last_offset, offset);
-        // Preserve modulo-2^32 SQ arithmetic before widening the successful result.
-        return static_cast<uint32_t>(base + offset);
+        return static_cast<uint64_t>(static_cast<uint32_t>(base + offset));
     }
     asc_atomic_exch(&batch->failed, 1U);
     return ASCCOMM_SIMT_INVALID_RESERVATION;
@@ -454,91 +622,107 @@ __simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB
     const uint32_t rank = static_cast<uint32_t>(group.thread_rank());
     const uint32_t lane_rank = rank % ASCCOMM_SIMT_WARP_SIZE;
     if constexpr (do_commit) {
-        if (group.size() > static_cast<int>(ASCCOMM_SIMT_WARP_SIZE)) {
+        // size() counts members of the supplied group: one for a thread, 32 for a warp,
+        // or blockDim.x * blockDim.y * blockDim.z for a block. All members must participate.
+        // The DWQE store needs 16 lanes. Immediate reservation also requires a single warp:
+        // each warp leader would otherwise update the same SQ head with a non-atomic load/store.
+        if (group.size() < ASCCOMM_SIMT_DWQE_WORDS || group.size() > static_cast<int>(ASCCOMM_SIMT_WARP_SIZE)) {
             group.sync();
             return -1;
         }
     }
-    if (group.size() != 1) {
-        group.sync();
+    constexpr bool warp_write = asccomm_coop_traits<coop_group>::warp_capable && opcode == asccomm_post_opcode::WRITE;
+    // Deferred warp WRITEs may overlap across caller iterations: atomic reservation gives each
+    // producer a disjoint SQ range. Join all producers once before finalization/publication,
+    // not at each WRITE. Warp sync would otherwise emit a per-WRITE threadfence_block.
+    if constexpr (do_commit || !warp_write) {
+        if (group.size() != 1)
+            group.sync();
     }
 
-    // Reserve the encoded WQE size for both immediate and deferred warp WRITE.
-    // Forcing four WQEBBs adds three padding NOPs for one SGE and two for two SGEs.
-    // The previous DeepEP workload measured about 60% bandwidth loss with fixed
-    // padding; this is workload-specific, not a guaranteed gain for every request.
-    constexpr uint32_t reserved_wqebbs = post_send_payload_wqebbs<sge_num, opcode, inline_bytes>();
     constexpr bool scalar_write =
         !asccomm_coop_traits<coop_group>::warp_capable && opcode == asccomm_post_opcode::WRITE;
-    uint32_t reserve_wqebbs = reserved_wqebbs;
+    uint32_t reserve_wqebbs = post_send_payload_wqebbs<sge_num, opcode, inline_bytes>();
     uint32_t actual_sge_num = sge_num;
-    if constexpr (scalar_write) {
+    uint32_t valid_sge_mask = 0U;
+    if constexpr (warp_write) {
+        // Ballot filters holes before reservation so the SQ header and payload use the same SGE count.
+        valid_sge_mask = asc_ballot(lane_rank < sge_num && is_valid_sge(args.sges[0]));
+        actual_sge_num = static_cast<uint32_t>(__popc(valid_sge_mask));
+    } else if constexpr (scalar_write) {
         actual_sge_num = count_scalar_sges<sge_num>(args.sges);
+    }
+    if constexpr (opcode == asccomm_post_opcode::WRITE) {
+        // A fixed four-block reservation padded each two-block DeepEP WRITE with two NOPs.
+        // That layout cost about 60% of bandwidth in the historical DeepEP workload.
         reserve_wqebbs = (ASCCOMM_SIMT_SQE_HEADER_WORDS + actual_sge_num * 2U + ASCCOMM_SIMT_WQEBB_LANES - 1U) /
                          ASCCOMM_SIMT_WQEBB_LANES;
     }
 
     // Reserve once per warp; only single-producer posts may reclaim CQ entries.
-    // Keep the 64-bit failure sentinel through the shuffle; truncate only after checking it.
     uint64_t head = ASCCOMM_SIMT_INVALID_RESERVATION;
-    if (lane_rank == 0U) {
+    if (lane_rank == 0U && (!warp_write || actual_sge_num != 0U)) {
         if constexpr (do_commit || scalar_write) {
             head = reserve_implicit_sq<timeout_cycles>(reserve_wqebbs);
         } else {
             head = reserve_batch_sq(reserve_wqebbs);
         }
     }
+    // Broadcast the failure discriminator together with the position before narrowing.
+    // The 64-bit shuffle may cost more than the old 32-bit shuffle; no measured latency
+    // delta is claimed here. This cost prevents a reserved WQE from being skipped at wraparound.
     if (group.size() > 1)
         head = asc_shfl(head, 0, ASCCOMM_SIMT_WARP_SIZE);
-    if (head == ASCCOMM_SIMT_INVALID_RESERVATION) {
-        if (group.size() > 1)
-            group.sync();
-        return group.size() > ASCCOMM_SIMT_WARP_SIZE ? 0 : -1;
+    if (head != ASCCOMM_SIMT_INVALID_RESERVATION) {
+        fill_sq_warp_lane<sge_num, opcode, inline_bytes>(
+            group, peer, args, static_cast<uint32_t>(head), reserve_wqebbs, actual_sge_num, valid_sge_mask);
+        // Deferred warp producers join at the caller; finalization fences the tail-header update.
+        if constexpr (do_commit || !warp_write) {
+            asc_threadfence();
+        }
     }
-
-    fill_sq_warp_lane<sge_num, opcode, inline_bytes, reserved_wqebbs>(
-        group, peer, args, static_cast<uint32_t>(head), reserve_wqebbs, actual_sge_num);
-    // All producer lanes finish their SQ stores before the publishing lane reads
-    // the last header. A fence alone does not rendezvous cooperating lanes.
-    asc_threadfence();
-    group.sync();
+    if constexpr (do_commit || !warp_write) {
+        group.sync();
+    }
+    if (head == ASCCOMM_SIMT_INVALID_RESERVATION) {
+        // A failed reservation must be reported even when other warps in the group succeed.
+        return -1;
+    }
     if constexpr (do_commit) {
         ring_doorbell(group);
     }
     return 0;
 }
 
-__simt_callee__ __forceinline__ void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::advance_batch() const
+__simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::advance_batch() const
 {
     auto* info = this->wq_buff();
     auto* batch = this->batch();
     const uint32_t count = batch->wqebb_count;
-    if (count == 0U)
-        return;
     if (batch->failed != 0U) {
         batch->wqebb_count = 0U;
         batch->last_offset = 0U;
         batch->failed = 0U;
-        return;
+        return -1;
     }
-    const uint32_t begin = static_cast<uint32_t>(info->packed_head);
+    const uint32_t begin = info->sq_head;
     const uint32_t end = begin + count;
     const uint32_t last = begin + batch->last_offset;
-    const uint32_t depth = info->sq_depth;
-    auto* sq = reinterpret_cast<__gm__ uint64_t*>(info->sq_base_addr);
-    const uint32_t idx = last & (depth - 1U);
-    const uint64_t first_word =
-        *reinterpret_cast<__gm__ uint64_t*>(sq + static_cast<uint64_t>(idx) * ASCCOMM_SIMT_WQEBB_LANES);
-    const uint64_t header = (first_word & ~0xFFFFULL) | (end & 0xFFFFU) | ASCCOMM_SIMT_FINAL_FLAGS;
-    *(sq + static_cast<uint64_t>(idx) * ASCCOMM_SIMT_WQEBB_LANES) = header;
+    const uint32_t idx = last & (info->sq_depth - 1U);
+    auto* header =
+        reinterpret_cast<__gm__ uint64_t*>(info->sq_base_addr) + static_cast<uint64_t>(idx) * ASCCOMM_SIMT_WQEBB_LANES;
+    // Preserve opcode and inline enable/length. Rebuilding ordinary WRITE here
+    // corrupts write_value_nbi and write_with_notify_nbi during finalization.
+    // v310 SIMT ordinary GM stores reach GM; the dedicated DWQE stwt sequence is separate.
+    *header = (*header & ~0xFFFFULL) | (end & 0xFFFFU) | ASCCOMM_SIMT_FINAL_FLAGS;
     asc_threadfence();
-    const uint64_t packed = static_cast<uint64_t>(end) |
-                            ((static_cast<uint64_t>(static_cast<uint32_t>(info->packed_head >> 32U) + 1U)) << 32U);
+    const uint64_t packed = static_cast<uint64_t>(end) | ((static_cast<uint64_t>(info->expected_cq_head + 1U)) << 32U);
     info->packed_head = packed;
     *reinterpret_cast<__gm__ uint64_t*>(info->sq_head_addr) = packed;
     batch->wqebb_count = 0U;
     batch->last_offset = 0U;
     batch->failed = 0U;
+    return 0;
 }
 
 // Poll one CQE and advance the local SQ completion tail. The caller owns CQ tail and
@@ -559,7 +743,9 @@ asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::poll_cq_entry(const uint32_t curr
         header = *cqe;
         ++retry;
     }
-    if (retry >= timeout_cycles)
+    // A zero polling budget still consumes an already-ready CQE. Readiness,
+    // rather than the retry count, also handles completion on the final retry.
+    if (((header >> 2U) & 1U) == phase)
         return poll_cq_unavailable;
     if (((header >> 16U) & 0xFFU) != 0U || ((header >> 24U) & 0xFFU) != 0U)
         return -1;
@@ -575,9 +761,9 @@ template <uint64_t timeout_cycles>
 __simt_callee__ __forceinline__ bool asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::pull_cq_one() const
 {
     auto* info = this->wq_buff();
-    const uint32_t expected = static_cast<uint32_t>(info->packed_head >> 32U);
+    const uint32_t expected = info->expected_cq_head;
     auto* cq_tail = reinterpret_cast<__gm__ uint32_t*>(info->cq_tail_addr);
-    auto* sq_tail = reinterpret_cast<__gm__ uint32_t*>(info->completion_tail_addr);
+    auto* sq_tail = reinterpret_cast<__gm__ uint32_t*>(info->sq_tail_addr);
     uint32_t current = *cq_tail;
     if (current == expected)
         return false;
@@ -609,42 +795,45 @@ asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::count_scalar_sges(const asccomm_s
     return count;
 }
 
-template <
-    uint32_t sge_num, asccomm_post_opcode opcode, uint32_t inline_bytes, uint32_t wqebb_count, typename coop_group,
-    typename post_args>
+template <uint32_t sge_num, asccomm_post_opcode opcode, uint32_t inline_bytes, typename coop_group, typename post_args>
 __simt_callee__ __forceinline__ void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::fill_sq_warp_lane(
     const coop_group& group, const peer_info& peer, const post_args& args, const uint32_t head,
-    const uint32_t runtime_wqebb_count, const uint32_t scalar_sge_num) const
+    const uint32_t runtime_wqebb_count, const uint32_t active_sges, const uint32_t valid_sge_mask) const
 {
     constexpr uint32_t payload_words = post_send_payload_words<sge_num, opcode, inline_bytes>();
-    constexpr uint32_t wqebb_total_words = wqebb_count * ASCCOMM_SIMT_WQEBB_LANES;
     constexpr bool warp_lane = asccomm_coop_traits<coop_group>::warp_capable;
     const uint32_t lane = warp_lane ? static_cast<uint32_t>(group.thread_rank()) % ASCCOMM_SIMT_WARP_SIZE : 0U;
     auto* info = this->wq_buff();
     const uint32_t depth = info->sq_depth;
     auto* sq = reinterpret_cast<__gm__ uint64_t*>(info->sq_base_addr);
-    uint32_t active_sges = scalar_sge_num;
-    if constexpr (warp_lane) {
-        active_sges = sge_num;
-    }
+    const uint32_t active_payload_words = ASCCOMM_SIMT_SQE_HEADER_WORDS + active_sges * 2U;
+    const uint32_t source_lane = lane / 2U;
     asccomm_sge lane_sge{};
-    if constexpr (opcode == asccomm_post_opcode::WRITE) {
-        if constexpr (warp_lane) {
-            lane_sge = args.sges[0];
-        }
+    uint32_t warp_word = lane;
+    if constexpr (warp_lane && opcode == asccomm_post_opcode::WRITE) {
+        static_assert(payload_words <= ASCCOMM_SIMT_WARP_SIZE, "warp WRITE requires one lane per word");
+        lane_sge = args.sges[0];
+        const uint32_t source_bit = 1U << source_lane;
+        const uint32_t index = static_cast<uint32_t>(__popc(valid_sge_mask & (source_bit - 1U)));
+        // source_lane selects the original descriptor for the shuffle. index counts preceding valid
+        // descriptors and selects its packed position: with lanes 0 and 3 valid, lane 3 supplies SGE 1.
+        // Pairs without a descriptor fill the header first, then the padding after the packed SGEs.
+        const uint32_t unused = lane - index * 2U;
+        warp_word = (valid_sge_mask & source_bit) != 0U ?
+                        ASCCOMM_SIMT_SQE_HEADER_WORDS + index * 2U + (lane & 1U) :
+                        (unused < ASCCOMM_SIMT_SQE_HEADER_WORDS ? unused : unused + active_sges * 2U);
     }
-    constexpr uint32_t warp_payload_words = ASCCOMM_SIMT_SQE_HEADER_WORDS + sge_num * 2U;
-    const uint32_t active_payload_words =
-        warp_lane ? warp_payload_words : ASCCOMM_SIMT_SQE_HEADER_WORDS + active_sges * 2U;
 
-    // A warp maps one lane to one SQE word. Scalar producers walk the same layout
-    // serially because they have no cooperating lanes.
-    const uint32_t total_words = warp_lane ? wqebb_total_words : runtime_wqebb_count * ASCCOMM_SIMT_WQEBB_LANES;
+    const uint32_t total_words = runtime_wqebb_count * ASCCOMM_SIMT_WQEBB_LANES;
     const uint32_t round_count = warp_lane ? 1U : total_words;
     for (uint32_t round = 0U; round < round_count; ++round) {
-        const uint32_t word = warp_lane ? lane : round;
+        const uint32_t word = warp_lane ? warp_word : round;
         const bool active = word < total_words;
-        const uint32_t logical_word = active ? word : 0U;
+        // Historical direct-index experiment: 12-SGE WRITE P50 741 -> 723-725 ns,
+        // but 1-SGE 578 -> 599-603 ns. PR #696 reports the separate base/head comparison
+        // for ordinary deferred WRITE at 32 AIVs and 16 warps per AIV.
+        // Inactive lanes calculate an index but never issue the store.
+        const uint32_t logical_word = word;
         const uint32_t bb_head = head + logical_word / ASCCOMM_SIMT_WQEBB_LANES;
         const uint32_t sq_idx = bb_head & (depth - 1U);
         uint64_t value = 0U;
@@ -658,22 +847,36 @@ __simt_callee__ __forceinline__ void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CT
             if constexpr (warp_lane) {
                 // Every lane executes the shuffle, including header and padding
                 // lanes, so the warp follows one uniform data path.
-                sge_addr = asc_shfl(lane_sge.addr, static_cast<int>(sge), ASCCOMM_SIMT_WARP_SIZE);
-                sge_len = asc_shfl(lane_sge.len, static_cast<int>(sge), ASCCOMM_SIMT_WARP_SIZE);
+                sge_addr = asc_shfl(lane_sge.addr, static_cast<int>(source_lane), ASCCOMM_SIMT_WARP_SIZE);
+                sge_len = asc_shfl(lane_sge.len, static_cast<int>(source_lane), ASCCOMM_SIMT_WARP_SIZE);
             } else if (logical_word >= ASCCOMM_SIMT_SQE_HEADER_WORDS && logical_word < active_payload_words) {
                 sge_addr = args.sges[sge].addr;
                 sge_len = args.sges[sge].len;
             }
-            if (logical_word == 0U) {
-                value = ASCCOMM_SIMT_WRITE_HEADER | sq_idx;
-            } else if (logical_word < ASCCOMM_SIMT_SQE_HEADER_WORDS) {
-                value = detail::peer_word(peer.entity, logical_word, active_sges, args.dst_addr);
-            } else if (logical_word < active_payload_words) {
-                value = (logical_word & 1U) == 0U ? static_cast<uint64_t>(sge_len) : sge_addr;
-            } else if constexpr (warp_lane) {
-                if (logical_word < total_words && logical_word % ASCCOMM_SIMT_WQEBB_LANES == 0U &&
-                    wqebb_count > (warp_payload_words + ASCCOMM_SIMT_WQEBB_LANES - 1U) / ASCCOMM_SIMT_WQEBB_LANES) {
-                    value = ASCCOMM_SIMT_NOP_HEADER | sq_idx;
+            if constexpr (warp_lane) {
+                if (logical_word < ASCCOMM_SIMT_SQE_HEADER_WORDS) {
+                    const auto* fields = reinterpret_cast<__ubuf__ const uint64_t*>(peer.entity);
+                    // Header lanes 1 to 4 use cached peer words. Lanes 0 and 5 replace the loaded word.
+                    const uint64_t cached = fields[(logical_word - 1U) & 3U];
+                    const uint64_t routing =
+                        (cached & 0x000FFFFF00FFFFFFULL) | (static_cast<uint64_t>(active_sges) << 24U);
+                    // Warp lanes share an instruction stream. Conditional moves select per-lane header fields
+                    // instead of per-lane control flow. Historical 12-SGE WRITE P50: 893 -> 723-725 ns;
+                    // this is a prior benchmark, not a measurement of this revision.
+                    value = logical_word == 1U ? routing : cached;
+                    value = logical_word == 5U ? reinterpret_cast<uint64_t>(args.dst_addr) : value;
+                    value = logical_word == 0U ? ASCCOMM_SIMT_WRITE_HEADER | sq_idx : value;
+                } else if (logical_word < active_payload_words) {
+                    value = (logical_word & 1U) == 0U ? static_cast<uint64_t>(sge_len) : sge_addr;
+                }
+            } else {
+                // The explicit scalar block emits the same device instructions as the chained form.
+                if (logical_word == 0U) {
+                    value = ASCCOMM_SIMT_WRITE_HEADER | sq_idx;
+                } else if (logical_word < ASCCOMM_SIMT_SQE_HEADER_WORDS) {
+                    value = detail::peer_word(peer.entity, logical_word, active_sges, args.dst_addr);
+                } else if (logical_word < active_payload_words) {
+                    value = (logical_word & 1U) == 0U ? static_cast<uint64_t>(sge_len) : sge_addr;
                 }
             }
         } else if constexpr (opcode == asccomm_post_opcode::WRITE_VALUE) {
@@ -682,12 +885,11 @@ __simt_callee__ __forceinline__ void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CT
             value = build_notify_word(peer, args, logical_word, sq_idx);
         }
         if (active) {
-            // On v310 SIMT, ordinary stores also reach GM for the communication
-            // engine; stcg is not needed to bypass DCache. Finalization reads the
-            // original header to preserve its inline/opcode fields. post_send uses
-            // fence + group.sync before the publishing lane patches that header.
-            *(sq + static_cast<uint64_t>(sq_idx) * ASCCOMM_SIMT_WQEBB_LANES + logical_word % ASCCOMM_SIMT_WQEBB_LANES) =
-                value;
+            // Historical 12-SGE ring_doorbell P50: ordinary GM stores changed 1085 to 833-837 ns.
+            // This is a prior end-of-batch measurement, not a per-store or current-revision timing.
+            auto* word_addr =
+                sq + static_cast<uint64_t>(sq_idx) * ASCCOMM_SIMT_WQEBB_LANES + logical_word % ASCCOMM_SIMT_WQEBB_LANES;
+            *word_addr = value;
         }
     }
 }
@@ -717,8 +919,8 @@ __simt_callee__ __forceinline__ uint64_t asccomm_work_queue_impl<COMM_PROTOCOL_U
     const peer_info& peer, const detail::post_send_args<true>& args, const uint32_t word, const uint32_t sq_idx)
 {
     if (word == 0U) {
-        // The previous literal 0x0C encoded the wrong operation even before commit.
-        // Use the shared WRITE_WITH_NOTIFY opcode (0x05), matching the SIMD encoder.
+        // WRITE_WITH_NOTIFY is opcode 0x05; 0x0c denotes a different operation
+        // and does not implement this payload-plus-notification layout.
         return (ASCCOMM_SIMT_WRITE_HEADER & ~(0xFFULL << 40U)) |
                (static_cast<uint64_t>(asccomm_urma_op_code::WRITE_WITH_NOTIFY) << 40U) | sq_idx;
     }
@@ -746,8 +948,6 @@ __simt_callee__ __forceinline__ void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CT
     const uint32_t bb_offset = first_word / ASCCOMM_SIMT_WQEBB_LANES;
     const uint32_t sq_idx = (head + bb_offset) & (depth - 1U);
     auto* pairs = reinterpret_cast<__gm__ ulonglong2*>(sq + static_cast<uint64_t>(sq_idx) * ASCCOMM_SIMT_WQEBB_LANES);
-    // SQ padding NOPs use the same GM store path as ordinary WQEs;
-    // publish_sq handles DWQE window stores separately.
     pairs[(first_word % ASCCOMM_SIMT_WQEBB_LANES) / 2U] = make_ulonglong2(first, second);
 };
 

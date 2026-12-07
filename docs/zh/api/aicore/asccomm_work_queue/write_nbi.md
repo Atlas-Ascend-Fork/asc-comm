@@ -30,7 +30,7 @@
 ## 函数原型
 
 ```cpp
-template <int64_t timeout_cycles, bool do_commit = true>
+template <bool do_commit = true>
 __aicore__ inline int32_t write_nbi(const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes);
 ```
 
@@ -40,7 +40,6 @@ __aicore__ inline int32_t write_nbi(const peer_info& peer, GM_ADDR dst_addr, GM_
 
 | 参数名 | 描述 |
 | --- | --- |
-| `timeout_cycles` | 轮询CQE等待完成的超时周期数，超过该周期数仍未等到CQE时触发调试期断言（Trap）。 |
 | `do_commit` | 是否随本次调用发布表项。`false`表示延迟发布，后续由`do_commit`为`true`的写接口或[ring_doorbell](./ring_doorbell.md)统一触发发布。默认`true`。 |
 
 **表2** 接口参数说明
@@ -68,7 +67,7 @@ __aicore__ inline int32_t write_nbi(const peer_info& peer, GM_ADDR dst_addr, GM_
 - `num_bytes`为传输长度，单位为字节，不超过256MB（256 * 1024 * 1024字节）。
 - 调用前需通过[asccomm_peer](./asccomm_peer.md)完成对端元数据解析，并通过[asccomm_work_queue](./asccomm_work_queue.md)构造函数绑定工作队列；工作队列未就绪时调试模式下触发Trap。
 - `dst_addr`需落在对端注册内存范围内，`src_addr`为本端源地址。
-- 单个`write_nbi`任务占用1个WQEBB（WQE Basic Block，WQE基本块）；`do_commit`模板参数设为`false`时延迟发布，积攒的任务需在SQ耗尽前通过后续`do_commit`为`true`的写接口或[ring_doorbell](./ring_doorbell.md)发布，否则后续任务提交将因SQ溢出而失败。
+- 单个`write_nbi`任务占用1个WQEBB（WQE Basic Block，WQE基本块）；`do_commit`模板参数设为`false`时延迟发布，积攒的任务需在SQ耗尽前通过后续`do_commit`为`true`的写接口或[ring_doorbell](./ring_doorbell.md)发布。调用方须按 WQEBB 数控制未回收的 SQ 占用。
 
 ## 调用示例
 
@@ -86,7 +85,7 @@ using peer_entity = peer_info::peer_entity;
 using work_queue_info = work_queue::work_queue;
 
 extern "C" __vector__ __global__ __aicore__ void work_queue_write_kernel(
-    GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR local_buffer, GM_ADDR remote_buffer)
+    GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR local_buffer, GM_ADDR remote_buffer, uint32_t wqe_event_id)
 {
     // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符80字节、WQE暂存缓冲128字节
     __ubuf__ uint8_t peer_buf[sizeof(peer_entity)];
@@ -95,10 +94,12 @@ extern "C" __vector__ __global__ __aicore__ void work_queue_write_kernel(
 
     // 解析对端元数据并绑定工作队列，二者使用同一通道列表与同一channel_idx
     const peer_info peer(reinterpret_cast<__ubuf__ peer_entity*>(peer_buf), channel_list, channel_idx);
-    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), wqe_buf, channel_list, channel_idx);
+    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), channel_list, channel_idx);
+    // 调用方为本队列预留有效事件号，供PIPE_S与PIPE_MTE3双向同步；不得与未完成的事件复用。
+    queue.set_wqe_buff(wqe_buf, static_cast<event_t>(wqe_event_id));
 
     // 本端local_buffer数据写入远端remote_buffer
-    queue.write_nbi<TIMEOUT_CYCLES>(peer, remote_buffer, local_buffer, BYTES);
+    queue.write_nbi(peer, remote_buffer, local_buffer, BYTES);
 
     // 阻塞等待写任务完成
     queue.drain<TIMEOUT_CYCLES>();

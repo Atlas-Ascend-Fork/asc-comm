@@ -78,7 +78,7 @@ using peer_entity = peer_info::peer_entity;
 using work_queue_info = work_queue::work_queue;
 
 extern "C" __vector__ __global__ __aicore__ void work_queue_peer_kernel(
-    GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR local_buffer, GM_ADDR remote_buffer)
+    GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR local_buffer, GM_ADDR remote_buffer, uint32_t wqe_event_id)
 {
     // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符80字节、WQE暂存缓冲128字节
     __ubuf__ uint8_t peer_buf[sizeof(peer_entity)];
@@ -88,10 +88,12 @@ extern "C" __vector__ __global__ __aicore__ void work_queue_peer_kernel(
     // 从通道列表channel_list中下标channel_idx的通道解析对端元数据，打包到peer_buf
     const peer_info peer(reinterpret_cast<__ubuf__ peer_entity*>(peer_buf), channel_list, channel_idx);
     // 构造时需与asccomm_peer使用同一通道列表与同一channel_idx
-    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), wqe_buf, channel_list, channel_idx);
+    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), channel_list, channel_idx);
+    // 调用方为本队列预留有效事件号，供PIPE_S与PIPE_MTE3双向同步；不得与未完成的事件复用。
+    queue.set_wqe_buff(wqe_buf, static_cast<event_t>(wqe_event_id));
 
     // 通过写接口引用peer提交写任务，最后阻塞等待写任务完成
-    queue.write_nbi<TIMEOUT_CYCLES>(peer, remote_buffer, local_buffer, BYTES);
+    queue.write_nbi(peer, remote_buffer, local_buffer, BYTES);
     queue.drain<TIMEOUT_CYCLES>();
 }
 ```

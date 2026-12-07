@@ -148,7 +148,13 @@ Kernel侧通过`asccomm_peer`和`asccomm_work_queue`接口直接从GM work queue
 - 运行样例需要至少2张NPU；单卡环境仅支持编译验证。
 - 样例只实际使用rank 0和rank 1，其余rank打印`SKIP`后直接退出，不加入通信域。
 - 样例仅支持单机多卡运行，不支持跨节点多机运行。
-- Kernel侧通过`AscendC::simt::LocalBufferAddr`解析缓冲区基址时，传入的是通道缓冲区表的下标，而不是
+- Kernel侧通过`asc::simt::get_local_buffer_addr` / `asc::simt::get_remote_buffer_addr`解析缓冲区基址时，传入的是通道缓冲区表的下标，而不是
   `memHandles`数组下标：本地表下标0由CCL buffer预留，第一个显式注册的缓冲区使用下标1；远端缓冲区
   下标通过`HcclChannelGetRemoteMems`按tag查找。
 - 编译依赖CANN ASC CMake能力，并在链接阶段依赖CANN `hcomm`库。
+
+## 队列调用流程
+
+VF 从通道表初始化队列，一个 32-lane warp 调用普通 WRITE 或 SGE 数组重载，随后调用 drain。SIMT 构造函数的第二块 UB 缓冲承载批次状态。本样例覆盖自动预留路径。
+
+[write_nbi](../../../../docs/zh/api/aicore/asccomm_work_queue/simt_write_nbi.md)

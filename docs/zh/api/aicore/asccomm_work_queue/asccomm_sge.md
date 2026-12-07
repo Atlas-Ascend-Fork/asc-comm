@@ -4,7 +4,7 @@
 
 头文件路径：`"asccomm_work_queue/asccomm_work_queue_simt.h"`。
 
-SIMT路径多SGE写接口的源段描述结构，描述一段连续的本端源数据。多SGE写时由用户构造asccomm_sge数组传入[write_nbi](./simt_write_nbi.md)的`sges`参数，写入远端的数据为各源段依次拼接的结果；普通写接口不使用本结构。
+SIMT [write_nbi](./simt_write_nbi.md) 使用该结构描述一段连续的本端源数据。数组重载通过 `sges` 接收源段数组；指定位置重载由每个有效 lane 通过 `sge` 传入自己的源段。两者均按有效源段顺序写入远端。
 
 ## 定义原型
 

@@ -125,9 +125,12 @@ public:
     __aicore__ inline HcommJetty(
         __ubuf__ HcommJettyInfo* jettyInfo, __ubuf__ uint8_t* ubufSqe, GM_ADDR jettyTable, uint32_t jettyIdx)
         : impl(
-              reinterpret_cast<__ubuf__ asc::asccomm_work_queue_info<asc::COMM_PROTOCOL_UB_CTP>*>(jettyInfo), ubufSqe,
+              reinterpret_cast<__ubuf__ asc::asccomm_work_queue_info<asc::COMM_PROTOCOL_UB_CTP>*>(jettyInfo),
               jettyTable, jettyIdx)
-    {}
+    {
+        // Legacy Jetty uses EVENT_ID0 for copies from its caller-provided WQE staging buffer.
+        impl.set_wqe_buff(ubufSqe, EVENT_ID0);
+    }
 
     // Deprecated PascalCase spellings of the snake_case class constants.
     static constexpr uint32_t kNumWriteWqebbs = asc::detail::num_write_wqebbs;
