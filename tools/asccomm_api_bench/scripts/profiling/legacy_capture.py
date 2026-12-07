@@ -17,6 +17,7 @@ client connection IDs, exported AICPU streams and pickup tolerances are unused.
 
 from dataclasses import asdict
 import json
+from pathlib import Path
 
 from . import api_core as api
 from . import ccu_core as ccu
@@ -68,9 +69,33 @@ class LegacyCaptureReader:
         self.cache = {}
         self.failures = {}
 
-    def prepare(self, path, index, manifest, expected_order):
+    def prepare(self, path, index, manifest, expected_order, *, entry_key=None):
         if path in self.cache:
             return
+        if index.get("collection_scope") == "entry":
+            keys = [(e.get("entry_id"), e.get("batch")) for e in index["entries"]]
+            require(
+                keys == expected_order,
+                "per-entry collectors differ from execution plan order",
+            )
+            selected = [
+                e
+                for e in index["entries"]
+                if (e.get("entry_id"), e.get("batch")) == entry_key
+            ]
+            require(
+                len(selected) == 1, "collector must identify exactly one declared entry"
+            )
+            relative = selected[0].get("collector_profile")
+            require(
+                isinstance(relative, str)
+                and relative
+                and tuple(path.parts[-len(Path(relative).parts) :])
+                == Path(relative).parts,
+                "entry collector path differs from its declaration",
+            )
+            index = dict(index, entries=selected)
+            expected_order = [entry_key]
         entries, warmup, iterations = declarations(index, expected_order)
         reader = self.device_reader
         profile = api.ProfileFile(
@@ -239,7 +264,7 @@ class LegacyCaptureReader:
         if path in self.failures:
             raise ValueError(self.failures[path])
         try:
-            self.prepare(path, index, manifest, expected_order)
+            self.prepare(path, index, manifest, expected_order, entry_key=key)
         except Exception as exc:
             self.failures[path] = str(exc)
             raise

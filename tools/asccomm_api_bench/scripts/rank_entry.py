@@ -103,6 +103,31 @@ exec "${mc2_bench_runtime_argv[@]}"
 """
 
 
+def node_identity():
+    """Use the boot identity also used by deployment locks and the plan cache."""
+    # Self-contained: the launcher serializes this function for the SSH probe.
+    from pathlib import Path
+    import socket
+    import subprocess
+    import sys
+    import uuid
+
+    try:
+        if sys.platform == "darwin":
+            # Keep host-only topology checks available on development machines.
+            boot = subprocess.check_output(
+                ["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"],
+                text=True,
+                timeout=5,
+            ).strip()
+        else:
+            boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        boot = str(uuid.UUID(boot))
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise ValueError("cannot read a valid node boot identity") from error
+    return {"hostname": socket.gethostname(), "boot_id": boot}
+
+
 def utc_now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -116,16 +141,20 @@ def atomic_json(path, value):
     os.replace(str(temporary), str(path))
 
 
-def mpi_integer(keys, label):
+def mpi_integer(keys, label, default=None):
     values = []
     for key in keys:
         if key not in os.environ:
             continue
         text = os.environ[key]
+        if not text and default is not None:
+            continue
         if not text.isascii() or not text.isdecimal():
             raise ValueError("invalid " + label + " in " + key)
         values.append((key, int(text)))
     if not values:
+        if default is not None:
+            return default
         raise ValueError("missing MPI " + label + "; checked " + ", ".join(keys))
     if len({value for _, value in values}) != 1:
         raise ValueError("conflicting MPI " + label + " variables")
@@ -161,7 +190,7 @@ def verify_payload(config_path, config):
     if (
         not isinstance(files, dict)
         or "config.json" not in files
-        or "rank_entry.py" not in files
+        or (not config.get("shared_payload") and "rank_entry.py" not in files)
     ):
         raise ValueError("invalid payload file manifest")
     for relative, expected in files.items():
@@ -174,6 +203,10 @@ def verify_payload(config_path, config):
             raise ValueError("unsafe payload file path")
         if not path.is_file() or digest(path) != expected:
             raise ValueError("payload checksum mismatch: " + relative)
+    if config.get("shared_payload"):
+        from batch_preparation import verify_shared_payload
+
+        verify_shared_payload(config)
     owner = json.loads(
         (Path(config["run_dir"]) / "run_owner.json").read_text(encoding="utf-8")
     )
@@ -301,8 +334,6 @@ def run(config_path):
         verify_payload(config_path, config)
         global_rank = mpi_integer(RANK_KEYS, "global rank")
         world_size = mpi_integer(WORLD_KEYS, "world size")
-        local_rank = mpi_integer(LOCAL_KEYS, "local rank")
-        local_size = mpi_integer(LOCAL_SIZE_KEYS, "local size")
         expected_ranks = config["ranks"]
         devices_per_node = config["devices_per_node"]
         if (
@@ -315,11 +346,28 @@ def run(config_path):
             raise ValueError("invalid expected rank layout")
         if world_size != expected_ranks or not 0 <= global_rank < world_size:
             raise ValueError("MPI world/rank does not match requested ranks")
+        # Match the legacy wrapper when Hydra omits local placement variables.
+        # The node's boot identity is still checked against this launch plan below.
+        local_rank = mpi_integer(
+            LOCAL_KEYS, "local rank", default=global_rank % devices_per_node
+        )
+        local_size = mpi_integer(
+            LOCAL_SIZE_KEYS, "local size", default=devices_per_node
+        )
         if local_size != devices_per_node or not 0 <= local_rank < local_size:
             raise ValueError("MPI local rank count does not match devices per node")
         if local_rank != global_rank % devices_per_node:
             raise ValueError("MPI placement must assign consecutive ranks per node")
         node_index = global_rank // devices_per_node
+        actual_node = node_identity()
+        nodes = config.get("node_identities")
+        expected_node = nodes.get(str(node_index)) if isinstance(nodes, dict) else None
+        if not isinstance(expected_node, dict) or actual_node[
+            "boot_id"
+        ] != expected_node.get("boot_id"):
+            raise ValueError(
+                "MPI rank is running on a node different from the launch plan"
+            )
         rank_dir = run_dir / "ranks" / ("rank_%06d" % global_rank)
         rank_dir.mkdir(parents=True, exist_ok=False)
         (rank_dir / "profiling").mkdir()
@@ -334,7 +382,8 @@ def run(config_path):
             "local_size": local_size,
             "node_index": node_index,
             "logical_device": local_rank,
-            "hostname": socket.gethostname(),
+            "hostname": actual_node["hostname"],
+            "boot_id": actual_node["boot_id"],
             "pid": os.getpid(),
             "backend_pid": None,
             "visible_devices": {
@@ -344,6 +393,7 @@ def run(config_path):
             "started_utc": status["started_utc"],
         }
         status["global_rank"] = global_rank
+        status["boot_id"] = actual_node["boot_id"]
         atomic_json(rank_dir / "manifest.json", manifest)
         for signum in (signal.SIGTERM, signal.SIGINT):
             old_signals[signum] = signal.signal(signum, interrupted)

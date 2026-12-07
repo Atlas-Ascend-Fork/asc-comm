@@ -235,9 +235,10 @@ class PlanCache:
             runtime = []
             for index in range(len(hosts)):
                 identity = node_context(transport, index, args.python, request)
-                if identity.get("hostname") != nodes[index][
-                    "hostname"
-                ] or not identity.get("boot_id"):
+                if (
+                    identity.get("hostname") != nodes[index]["hostname"]
+                    or identity.get("boot_id") != nodes[index]["boot_id"]
+                ):
                     raise ValueError("runtime node identity differs")
                 runtime.append(identity)
             signature = dict(

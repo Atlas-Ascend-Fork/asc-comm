@@ -915,6 +915,10 @@ class Deployment:
             save(self.path, self.manifest)
 
     def _transfer(self, index, payload):
+        # This module is also serialized as a remote agent; the shared transfer
+        # helper is needed only by the controller, never by the remote agent.
+        from transport import run_rsync
+
         config = self.config
         remote_stage = Path(config["run"]) / "deploy/staging/api"
         args = [
@@ -928,12 +932,7 @@ class Deployment:
             f"{config['user']}@{config['hosts'][index]}:{remote_stage}/",
         ]
         log = Path(config["run"]) / "deploy" / f"node_{index}" / "transfer.log"
-        log.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            log.write_text(command(args, timeout=600) or "transfer completed\n")
-        except Exception as exc:
-            log.write_text(str(exc) + "\n")
-            raise
+        run_rsync(args, log)
 
     def _distribute(self, verify_existing):
         config, manifest = self.config, self.manifest

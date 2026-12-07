@@ -93,18 +93,21 @@ void Numbers(std::ostream& output, const std::vector<T>& values)
 
 NativeProfilingSession::NativeProfilingSession(
     const std::string& directory, uint32_t device, const Options& options, uint32_t rank, const std::string& run_id,
-    const std::string& job_id, const std::string& measurement_mode)
+    const std::string& job_id, const std::string& measurement_mode, bool per_entry)
     : directory_(directory),
       run_id_(run_id),
       job_id_(job_id),
       measurement_mode_(measurement_mode),
       options_(options),
       rank_(rank),
-      device_(device)
+      device_(device),
+      per_entry_(per_entry)
 {
     if ((measurement_mode_ != "full" && measurement_mode_ != "comm_only") ||
         (measurement_mode_ == "comm_only" && options.engine != Engine::AicpuTs))
         throw std::invalid_argument("profiling measurement mode must be full, or comm_only with AICPU");
+    if (per_entry_ && options.engine == Engine::AicpuTs)
+        throw std::invalid_argument("per-entry collectors require the CCU engine");
     EmptyDirectory(directory_);
     const char* soc = aclrtGetSocName();
     if (soc != nullptr)
@@ -114,6 +117,8 @@ NativeProfilingSession::NativeProfilingSession(
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if (options.engine != Engine::AicpuTs && normalized.find("ascend950") != 0)
         throw std::runtime_error("CCU Wait cycle conversion requires the installed Ascend950 package and device");
+    if (per_entry_)
+        return;
     try {
         Check(hccl_api_test::StartProfiling(static_cast<int>(device_), profile_, directory_), "legacy StartProfiling");
     } catch (...) {
@@ -126,12 +131,47 @@ int NativeProfilingSession::Release() noexcept { return hccl_api_test::StopProfi
 
 NativeProfilingSession::~NativeProfilingSession() { Release(); }
 
+void NativeProfilingSession::BeginEntry(uint64_t entry_id, uint32_t batch)
+{
+    if (!per_entry_)
+        return;
+    if (finished_ || profile_.initialized || profile_.started)
+        throw std::runtime_error("previous CCU entry collector has not stopped");
+    active_entry_id_ = entry_id;
+    active_batch_ = batch;
+    active_collector_root_ = "entry_" + std::to_string(entry_id) + "_batch_" + std::to_string(batch);
+    const std::string path = directory_ + '/' + active_collector_root_;
+    EmptyDirectory(path);
+    try {
+        Check(hccl_api_test::StartProfiling(static_cast<int>(device_), profile_, path), "legacy StartProfiling(entry)");
+    } catch (...) {
+        Release();
+        throw;
+    }
+}
+
+void NativeProfilingSession::DrainAndStop()
+{
+    if (!profile_.initialized)
+        return;
+    // Complete attached server streams before stopping and flushing this collector.
+    const auto drain_started = std::chrono::steady_clock::now();
+    if (profile_.started)
+        Check(aclrtSynchronizeDevice(), "aclrtSynchronizeDevice(profiling)");
+    const auto stop_started = std::chrono::steady_clock::now();
+    Check(Release(), "profiling stop/finalize");
+    drain_seconds_ += std::chrono::duration<double>(stop_started - drain_started).count();
+    stop_seconds_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - stop_started).count();
+}
+
 void NativeProfilingSession::Record(
     const TestResult& result, const NativeDeviceResult& measured, uint32_t warmup, uint32_t iterations)
 {
     if (!profile_.started || finished_ || !measured.validated || iterations == 0 ||
         measured.iteration_samples.size() != static_cast<uint64_t>(warmup) + iterations)
         throw std::runtime_error("profiling submission coverage differs from the validated execution");
+    if (per_entry_ && (result.entry.id != active_entry_id_ || result.batch != active_batch_))
+        throw std::runtime_error("CCU collector belongs to another entry/batch");
     if (measured.warmup_min_wall_ms != 0 &&
         (!std::isfinite(measured.warmup_elapsed_ms) || measured.warmup_elapsed_ms < measured.warmup_min_wall_ms))
         throw std::runtime_error("CCU profiling startup warmup did not reach its wall-clock lower bound");
@@ -151,6 +191,9 @@ void NativeProfilingSession::Record(
     entry.measured = measured;
     entry.warmup = warmup;
     entry.iterations = iterations;
+    entry.collector_root = active_collector_root_;
+    if (per_entry_)
+        DrainAndStop();
     entries_.push_back(std::move(entry));
 }
 
@@ -158,30 +201,22 @@ void NativeProfilingSession::Finish()
 {
     if (finished_)
         return;
-    // The AICPU server runs on an attached stream. Its full tail must finish
-    // before stopping the collector; synchronizing only the client is insufficient.
-    const auto drain_started = std::chrono::steady_clock::now();
-    if (profile_.started)
-        Check(aclrtSynchronizeDevice(), "aclrtSynchronizeDevice(profiling)");
-    const auto stop_started = std::chrono::steady_clock::now();
-    Check(Release(), "profiling stop/finalize");
-    const double stop_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - stop_started).count();
-    const double drain_seconds = std::chrono::duration<double>(stop_started - drain_started).count();
+    DrainAndStop();
     const std::string temporary = directory_ + "/native_capture.json.tmp";
     std::ofstream output(temporary.c_str(), std::ios::out | std::ios::trunc);
     output.imbue(std::locale::classic());
-    output << std::setprecision(17)
-           << "{\"schema_version\":1,\"kind\":\"native_profile_capture\",\"run_id\":" << Quote(run_id_)
-           << ",\"job_id\":" << Quote(job_id_) << ",\"global_rank\":" << rank_ << ",\"world_size\":" << options_.ranks
-           << ",\"backend_pid\":" << getpid() << ",\"logical_device\":" << device_
-           << ",\"engine\":" << Quote(EngineName(options_.engine))
+    output << std::setprecision(17) << "{\"schema_version\":" << (per_entry_ ? 2 : 1)
+           << ",\"collection_scope\":" << Quote(per_entry_ ? "entry" : "run")
+           << ",\"kind\":\"native_profile_capture\",\"run_id\":" << Quote(run_id_) << ",\"job_id\":" << Quote(job_id_)
+           << ",\"global_rank\":" << rank_ << ",\"world_size\":" << options_.ranks << ",\"backend_pid\":" << getpid()
+           << ",\"logical_device\":" << device_ << ",\"engine\":" << Quote(EngineName(options_.engine))
            << ",\"measurement_mode\":" << Quote(measurement_mode_) << ",\"soc_name\":"
            << Quote(soc_name_)
            // Ascend950 GetSystemCycle uses the 1 GHz SYS_CNT clock. The
            // constructor rejects other CCU SoCs rather than applying this scale.
            << ",\"cycles_per_us\":" << (options_.engine == Engine::AicpuTs ? 0 : 1000)
            << ",\"host_phase_timings\":{\"initialization_seconds\":" << initialization_seconds_
-           << ",\"device_drain_seconds\":" << drain_seconds << ",\"profiling_stop_seconds\":" << stop_seconds
+           << ",\"device_drain_seconds\":" << drain_seconds_ << ",\"profiling_stop_seconds\":" << stop_seconds_
            << "},\"entries\":[";
     for (size_t index = 0; index < entries_.size(); ++index) {
         const auto& entry = entries_[index];
@@ -190,6 +225,8 @@ void NativeProfilingSession::Finish()
         output << "{\"entry_id\":" << entry.result.entry.id << ",\"batch\":" << entry.result.batch
                << ",\"requested_bytes\":" << entry.result.entry.requested_bytes << ",\"shape\":";
         Shape(output, entry.result.shape);
+        if (per_entry_)
+            output << ",\"collector_root\":" << Quote(entry.collector_root);
         output << ",\"iterations\":" << entry.iterations << ",\"warmup\":" << entry.warmup
                << ",\"warmup_min_wall_ms\":" << entry.measured.warmup_min_wall_ms
                << ",\"startup_warmup_exempt\":" << (entry.measured.startup_warmup_exempt ? "true" : "false")

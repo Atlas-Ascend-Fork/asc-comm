@@ -30,6 +30,8 @@ import socket
 import subprocess
 import tempfile
 
+from transport import TRANSFER_TIMEOUT, run_command, run_rsync
+
 
 _HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
 _USER = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*\$?\Z")
@@ -110,8 +112,40 @@ def _addresses(name):
         return set()
 
 
+def _interface_addresses():
+    """Read assigned NIC addresses when Linux iproute2 is available."""
+    executable = shutil.which("ip")
+    if executable is None:
+        return set()
+    try:
+        result = subprocess.run(
+            [executable, "-j", "address", "show"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=2,
+            check=True,
+        )
+        interfaces = json.loads(result.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return set()
+    addresses = set()
+    if isinstance(interfaces, list):
+        for interface in interfaces:
+            if not isinstance(interface, dict):
+                continue
+            info = interface.get("addr_info", [])
+            if not isinstance(info, list):
+                continue
+            for address in info:
+                if isinstance(address, dict) and isinstance(address.get("local"), str):
+                    addresses.add(address["local"].split("%", 1)[0])
+    return addresses
+
+
 def is_local_host(name):
-    """Recognize localhost, this machine's hostname, and its resolved addresses."""
+    """Recognize local names and IPs even when hostname DNS is loopback-only."""
     _validate_host(name)
     key = name.rstrip(".").casefold()
     if key in {"localhost", "127.0.0.1"}:
@@ -122,7 +156,26 @@ def is_local_host(name):
     local_addresses = {"127.0.0.1", "::1"}
     for item in local_names:
         local_addresses.update(_addresses(item))
-    return bool(local_addresses.intersection(_addresses(name)))
+    remote_addresses = _addresses(name)
+    if not remote_addresses:
+        return False
+    if local_addresses.intersection(remote_addresses):
+        return True
+    if _interface_addresses().intersection(remote_addresses):
+        return True
+    # Match the legacy launchers: UDP connect selects a local source address
+    # without sending a packet. A reachable remote host is not itself local.
+    for family in (socket.AF_INET, socket.AF_INET6):
+        try:
+            with socket.socket(family, socket.SOCK_DGRAM) as handle:
+                target = (name, 9) if family == socket.AF_INET else (name, 9, 0, 0)
+                handle.connect(target)
+                source = handle.getsockname()[0].split("%", 1)[0]
+                if source in remote_addresses:
+                    return True
+        except (OSError, UnicodeError):
+            pass
+    return False
 
 
 def _tree_manifest(path):
@@ -226,7 +279,15 @@ print(json.dumps(staging))
 
 
 class Cluster:
-    def __init__(self, hosts, ssh_user=None, timeout=60, log_dir=None):
+    def __init__(
+        self,
+        hosts,
+        ssh_user=None,
+        timeout=60,
+        log_dir=None,
+        *,
+        transfer_timeout=None,
+    ):
         if not hosts:
             raise ValueError("cluster must contain at least one host")
         self.hosts = tuple(hosts)
@@ -246,8 +307,18 @@ class Cluster:
             or timeout <= 0
         ):
             raise ValueError("command timeout must be finite and positive")
+        if transfer_timeout is None:
+            transfer_timeout = max(TRANSFER_TIMEOUT, timeout)
+        if (
+            isinstance(transfer_timeout, bool)
+            or not isinstance(transfer_timeout, (int, float))
+            or not math.isfinite(transfer_timeout)
+            or transfer_timeout <= 0
+        ):
+            raise ValueError("transfer timeout must be finite and positive")
         self.ssh_user = ssh_user
         self.timeout = timeout
+        self.transfer_timeout = transfer_timeout
         self.log_dir = (
             Path(log_dir) if log_dir is not None else Path.cwd() / "cluster_logs"
         )
@@ -262,25 +333,30 @@ class Cluster:
         host = self._host(index).name
         return (self.ssh_user + "@" if self.ssh_user else "") + host
 
-    def _execute(self, index, command, *, cwd=None, env=None, description=None):
+    def _execute(
+        self, index, command, *, cwd=None, env=None, description=None, timeout=None
+    ):
         host = self._host(index)
         self.log_dir.mkdir(parents=True, exist_ok=True)
         log_path = self.log_dir / "node_{:03d}.command_{:06d}.log".format(
             index, next(self._sequence)
         )
         try:
-            result = subprocess.run(
-                command,
-                cwd=cwd,
-                env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=self.timeout,
-                check=False,
-            )
+            if timeout is None:
+                result = subprocess.run(
+                    command,
+                    cwd=cwd,
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=self.timeout,
+                    check=False,
+                )
+            else:
+                result = run_command(command, cwd=cwd, env=env, timeout=timeout)
         except (OSError, subprocess.TimeoutExpired) as error:
             log_path.write_text(
                 json.dumps(description or {}, ensure_ascii=False)
@@ -310,7 +386,7 @@ class Cluster:
             )
         return result
 
-    def run(self, index, argv, cwd=None, env=None):
+    def run(self, index, argv, cwd=None, env=None, *, timeout=None):
         """Run one argv without shell interpolation; raise on errors or timeout.
 
         Remote commands are quoted once for the login shell used by SSH. Only
@@ -340,7 +416,12 @@ class Cluster:
             local_env = os.environ.copy()
             local_env.update(overrides)
             return self._execute(
-                index, arguments, cwd=directory, env=local_env, description=description
+                index,
+                arguments,
+                cwd=directory,
+                env=local_env,
+                description=description,
+                timeout=timeout,
             )
         remote_argv = (
             ["env", "--"]
@@ -359,10 +440,14 @@ class Cluster:
             self._endpoint(index),
             remote_command,
         ]
-        return self._execute(index, command, description=description)
+        return self._execute(index, command, description=description, timeout=timeout)
 
     def _scan(self, index, path):
-        output = self.run(index, ["python3", "-c", _TREE_SCRIPT, str(path)]).stdout
+        output = self.run(
+            index,
+            ["python3", "-c", _TREE_SCRIPT, str(path)],
+            timeout=self.transfer_timeout,
+        ).stdout
         try:
             manifest = json.loads(output)
         except (ValueError, TypeError) as error:
@@ -372,6 +457,16 @@ class Cluster:
         ):
             raise ClusterError("node returned an invalid transfer manifest")
         return manifest
+
+    def _transfer(self, index, command):
+        self.log_dir.mkdir(parents=True, exist_ok=True)
+        log_path = self.log_dir / "node_{:03d}.transfer_{:06d}.log".format(
+            index, next(self._sequence)
+        )
+        try:
+            run_rsync(command, log_path, timeout=self.transfer_timeout)
+        except RuntimeError as error:
+            raise ClusterError(str(error)) from error
 
     @staticmethod
     def _absolute(path):
@@ -451,6 +546,7 @@ class Cluster:
         command = [
             "rsync",
             "-a",
+            "--partial",
             "--protect-args",
             "-e",
             "ssh -o BatchMode=yes -o ConnectTimeout=10",
@@ -458,16 +554,7 @@ class Cluster:
             str(source) + "/",
             self._endpoint(index) + ":" + str(staging) + "/",
         ]
-        self._execute(
-            index,
-            command,
-            description={
-                "node": self._host(index).name,
-                "action": "deploy",
-                "source": str(source),
-                "staging": str(staging),
-            },
-        )
+        self._transfer(index, command)
         if self._scan(index, staging) != expected:
             raise ClusterError("deployed payload SHA256/mode verification failed")
         self.run(
@@ -480,6 +567,7 @@ class Cluster:
                 str(destination),
                 json.dumps(expected, sort_keys=True),
             ],
+            timeout=self.transfer_timeout,
         )
         return expected
 
@@ -533,6 +621,7 @@ class Cluster:
             command = [
                 "rsync",
                 "-a",
+                "--partial",
                 "--protect-args",
                 "-e",
                 "ssh -o BatchMode=yes -o ConnectTimeout=10",
@@ -540,16 +629,7 @@ class Cluster:
                 self._endpoint(index) + ":" + str(source) + "/",
                 str(staging) + "/",
             ]
-            self._execute(
-                index,
-                command,
-                description={
-                    "node": self._host(index).name,
-                    "action": "collect",
-                    "source": str(source),
-                    "staging": str(staging),
-                },
-            )
+            self._transfer(index, command)
         try:
             _publish_tree(staging, destination, expected)
             staging_parent.rmdir()

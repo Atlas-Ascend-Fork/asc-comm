@@ -12,10 +12,12 @@
 """Build, run and report AICPU/CCU benchmarks, or launch a prepared MPICH backend."""
 
 import argparse
+import copy
 from contextlib import ExitStack, nullcontext
 from datetime import datetime, timezone
 import getpass
 import hashlib
+import inspect
 import json
 import math
 import os
@@ -30,6 +32,7 @@ import uuid
 
 from cluster import Cluster, Host, is_local_host, parse_hostfile
 from phase_timings import PhaseTimings
+from rank_entry import node_identity
 
 
 TOOL_ROOT = Path(__file__).resolve().parents[1]
@@ -57,6 +60,7 @@ ENVIRONMENT_KEYS = (
     "PROFILING_OPTIONS",
     "MC2_BENCH_CCU_PROBE_RETRY_DISABLE",
     "MC2_BENCH_CCU_PARTITION_DISABLE",
+    "MC2_BENCH_CCU_CAPTURE_MODE",
 )
 REMOTE_PREPARE = """
 import json, pathlib, sys
@@ -72,12 +76,17 @@ else:
     with owner.open('x') as stream:
         json.dump({'run_id': run_id}, stream)
 """
-REMOTE_IDENTITY = """
-import json, socket, sys
+REMOTE_IDENTITY = (
+    inspect.getsource(node_identity)
+    + """
+import json, sys
 if sys.version_info < (3, 9):
     raise SystemExit('Python >=3.9 is required')
-print(json.dumps({'hostname': socket.gethostname(), 'python': sys.version.split()[0]}))
+identity = node_identity()
+identity['python'] = sys.version.split()[0]
+print(json.dumps(identity))
 """
+)
 
 
 def log_benchmark_phase(args, phase):
@@ -452,6 +461,11 @@ def parse_arguments(argv):
 
 
 def configure_collection_diagnosis(args, environment):
+    capture_mode = environment.get("MC2_BENCH_CCU_CAPTURE_MODE", "entry")
+    if capture_mode not in {"entry", "run"}:
+        raise ValueError("CCU capture mode must be entry or run")
+    if args.native_profile == "ccu":
+        environment["MC2_BENCH_CCU_CAPTURE_MODE"] = capture_mode
     retry_disable = environment.get("MC2_BENCH_CCU_PROBE_RETRY_DISABLE", "0")
     if retry_disable not in {"0", "1"}:
         raise ValueError("MC2_BENCH_CCU_PROBE_RETRY_DISABLE must be 0 or 1")
@@ -1106,7 +1120,7 @@ def source_revision():
         return None
 
 
-def mpi_command(args, payload):
+def mpi_command(args, payload, *, script_directory=None):
     command = [args.mpirun]
     if args.hostfile is not None:
         command.extend(["-f", str(args.output_dir / "hosts")])
@@ -1115,7 +1129,9 @@ def mpi_command(args, payload):
             "-n",
             str(args.ranks),
             args.python,
-            str(payload / "rank_entry.py"),
+            # Shared scripts must not create bytecode in the published asset tree.
+            *(["-B"] if script_directory is not None else []),
+            str((script_directory or payload) / "rank_entry.py"),
             "--config",
             str(payload / "config.json"),
         ]
@@ -1229,6 +1245,7 @@ def audit_rank_artifacts(
                     "node_index": node_index,
                     "logical_device": rank % devices_per_node,
                     "hostname": node_identities[node_index]["hostname"],
+                    "boot_id": node_identities[node_index]["boot_id"],
                 }
                 if any(
                     type(manifest.get(key)) is not type(value)
@@ -1240,7 +1257,13 @@ def audit_rank_artifacts(
                     )
                 if type(manifest.get("pid")) is not int or manifest["pid"] < 1:
                     raise ValueError("invalid rank PID")
-                for key in ("schema_version", "run_id", "mode", "global_rank"):
+                for key in (
+                    "schema_version",
+                    "run_id",
+                    "mode",
+                    "global_rank",
+                    "boot_id",
+                ):
                     if (
                         type(status.get(key)) is not type(expected[key])
                         or status.get(key) != expected[key]
@@ -1297,9 +1320,9 @@ def audit_rank_artifacts(
                         raise ValueError("conflicting duplicate rank evidence")
                     duplicates.append({"rank": rank, "source_node": source_index})
                     continue
-                identities = [(manifest["hostname"], manifest["pid"])]
+                identities = [(manifest["boot_id"], manifest["pid"])]
                 if backend_pid is not None:
-                    identities.append((manifest["hostname"], backend_pid))
+                    identities.append((manifest["boot_id"], backend_pid))
                 if any(identity in process_ids for identity in identities):
                     raise ValueError("one process identity claims multiple ranks")
                 for identity in identities:
@@ -1340,20 +1363,39 @@ def launch(
 ):
     from ccu_partitions import should_partition, launch_partitioned
 
-    if should_partition(args, environment):
-        return launch_partitioned(
-            args,
-            environment,
-            backend_args,
-            lambda child, env, arguments: launch(
-                child,
-                hosts,
-                env,
-                arguments,
-                cluster_factory=cluster_factory,
-                mpi_runner=mpi_runner,
-            ),
-        )
+    partitioned = should_partition(args, environment)
+    entry_batch = (
+        args.native_backend
+        and args.native_profile == "ccu"
+        and args.native_profiling
+        and not args.query_only
+        and not args.dry_run
+        and environment.get("MC2_BENCH_CCU_CAPTURE_MODE", "entry") == "entry"
+        and getattr(args, "_batch_preparation", None) is None
+    )
+    if partitioned or entry_batch:
+        from batch_preparation import BatchPreparation
+
+        with BatchPreparation(args, hosts, environment) as batch:
+            prepared_args = copy.copy(args)
+            prepared_args._batch_preparation = batch
+
+            def run(child, env, arguments):
+                return launch(
+                    child,
+                    hosts,
+                    env,
+                    arguments,
+                    cluster_factory=cluster_factory,
+                    mpi_runner=mpi_runner,
+                )
+
+            batch.result = (
+                launch_partitioned(prepared_args, environment, backend_args, run)
+                if partitioned
+                else run(prepared_args, environment, backend_args)
+            )
+            return batch.result
     # A retry uses a shallow args copy, but owns a fresh clock and output file.
     args._phase_timings = None
     status = "FAIL"
@@ -1382,6 +1424,10 @@ def launch(
 
 def _launch(args, hosts, environment, backend_args, cluster_factory, mpi_runner):
     run_id = uuid.uuid4().hex
+    batch = getattr(args, "_batch_preparation", None)
+    if batch is not None:
+        batch.validate(args, hosts, environment)
+    reuse_batch = batch is not None and batch.ready
     environment = dict(environment)
     plan_only = getattr(args, "ccu_plan_only", False)
     partition = getattr(args, "ccu_partition_child", False)
@@ -1403,6 +1449,13 @@ def _launch(args, hosts, environment, backend_args, cluster_factory, mpi_runner)
     ):
         raise ValueError("CCU partition child requires its parent and partition index")
     retry_child = getattr(args, "ccu_probe_retry_child", False)
+    entry_capture = (
+        args.native_backend
+        and args.native_profile == "ccu"
+        and args.native_profiling
+        and not plan_only
+        and environment.get("MC2_BENCH_CCU_CAPTURE_MODE", "entry") == "entry"
+    )
     if retry_child:
         context = getattr(args, "retry_context", None)
         if (
@@ -1425,7 +1478,9 @@ def _launch(args, hosts, environment, backend_args, cluster_factory, mpi_runner)
         environment["MC2_BENCH_CCU_RETRY_CHILD"] = "1" if retry_child else "0"
         environment["MC2_BENCH_CCU_PLAN_ONLY"] = "1" if plan_only else "0"
         environment["MC2_BENCH_CCU_PARTITION_EXEMPT"] = (
-            "1" if partition and partition_context["index"] >= 0 else "0"
+            "1"
+            if entry_capture or partition and partition_context["index"] >= 0
+            else "0"
         )
         if plan_only:
             environment["MC2_BENCH_NATIVE_PROFILING"] = "0"
@@ -1433,7 +1488,9 @@ def _launch(args, hosts, environment, backend_args, cluster_factory, mpi_runner)
             environment["PROFILING_OPTIONS"] = ""
     mode = "topology" if args.check_topology else "backend"
     payload = args.output_dir / "payload"
-    command = mpi_command(args, payload)
+    command = mpi_command(
+        args, payload, script_directory=batch.assets if batch is not None else None
+    )
     plan = {
         "schema_version": 1,
         "run_id": run_id,
@@ -1474,8 +1531,12 @@ def _launch(args, hosts, environment, backend_args, cluster_factory, mpi_runner)
             "profiling_mode": environment["PROFILING_MODE"],
             "profiling_options": environment["PROFILING_OPTIONS"],
             "startup_warmup_exempt": bool(
-                retry_child or partition and partition_context["index"] >= 0
+                retry_child
+                or entry_capture
+                or partition
+                and partition_context["index"] >= 0
             ),
+            "capture_mode": environment.get("MC2_BENCH_CCU_CAPTURE_MODE", "entry"),
             "retry_disabled_for_diagnosis": environment.get(
                 "MC2_BENCH_CCU_PROBE_RETRY_DISABLE", "0"
             )
@@ -1512,16 +1573,18 @@ def _launch(args, hosts, environment, backend_args, cluster_factory, mpi_runner)
     atomic_json(args.output_dir / "run_owner.json", {"run_id": run_id})
     atomic_json(args.output_dir / "launch_manifest.json", plan)
     payload.mkdir()
-    shutil.copy2(
-        str(Path(__file__).with_name("rank_entry.py")), str(payload / "rank_entry.py")
-    )
-    if args.native_backend:
+    if batch is None:
         shutil.copy2(
-            str(Path(__file__).with_name("process_output.py")),
-            str(payload / "process_output.py"),
+            str(Path(__file__).with_name("rank_entry.py")),
+            str(payload / "rank_entry.py"),
         )
+        if args.native_backend:
+            shutil.copy2(
+                str(Path(__file__).with_name("process_output.py")),
+                str(payload / "process_output.py"),
+            )
     executable = ""
-    if args.executable is not None:
+    if args.executable is not None and batch is None:
         shutil.copy2(str(args.executable), str(payload / "backend"))
         executable = str(payload / "backend")
     config = {
@@ -1580,33 +1643,95 @@ def _launch(args, hosts, environment, backend_args, cluster_factory, mpi_runner)
             timeout=args.transport_timeout,
             log_dir=args.output_dir / "transport_logs",
         )
+        if reuse_batch:
+            node_identities = copy.deepcopy(batch.nodes)
         for index in range(len(hosts)):
-            identity_result = transport.run(index, [args.python, "-c", REMOTE_IDENTITY])
-            identity = json.loads(identity_result.stdout)
-            if (
-                not isinstance(identity.get("hostname"), str)
-                or not identity["hostname"]
-            ):
-                raise ValueError("node did not report a valid hostname")
-            if identity["hostname"] in {
-                value["hostname"] for value in node_identities.values()
-            }:
-                raise ValueError("different hostfile entries resolve to the same node")
-            node_identities[index] = identity
+            if not reuse_batch:
+                identity_result = transport.run(
+                    index, [args.python, "-c", REMOTE_IDENTITY]
+                )
+                identity = json.loads(identity_result.stdout)
+                if (
+                    not isinstance(identity, dict)
+                    or not isinstance(identity.get("hostname"), str)
+                    or not identity["hostname"]
+                ):
+                    raise ValueError("node did not report a valid hostname")
+                boot = identity.get("boot_id")
+                if not isinstance(boot, str):
+                    raise ValueError("node did not report a valid boot identity")
+                try:
+                    identity["boot_id"] = str(uuid.UUID(boot))
+                except ValueError as error:
+                    raise ValueError(
+                        "node did not report a valid boot identity"
+                    ) from error
+                if identity["boot_id"] in {
+                    value["boot_id"] for value in node_identities.values()
+                }:
+                    raise ValueError(
+                        "different hostfile entries resolve to the same node"
+                    )
+                node_identities[index] = identity
             transport.run(
                 index, [args.python, "-c", REMOTE_PREPARE, str(args.output_dir), run_id]
             )
         plan["node_identities"] = node_identities
+        config["node_identities"] = {
+            str(index): identity for index, identity in node_identities.items()
+        }
+        atomic_json(payload / "config.json", config)
+        fingerprints = {
+            path.name: digest(path)
+            for path in sorted(payload.iterdir())
+            if path.name != "payload.json"
+        }
+        atomic_json(
+            payload / "payload.json",
+            {"schema_version": 1, "run_id": run_id, "files": fingerprints},
+        )
+        plan["payload_files"] = fingerprints
+        plan["payload_sha256"] = digest(payload / "payload.json")
+        atomic_json(args.output_dir / "launch_manifest.json", plan)
         if args.prepare_aicpu or args.prepare_ccu:
             stage = "package_preparation"
             log_benchmark_phase(args, stage)
             preparation = {"status": "preparing"}
-            preparation = (
-                prepare_ccu(args, hosts, run_id, stack)
-                if args.prepare_ccu
-                else prepare_aicpu(args, hosts, run_id, stack)
-            )
+            if reuse_batch:
+                log_benchmark_phase(args, "batch_preparation_reuse")
+                preparation = batch.reuse(args, run_id)
+                print("复用本轮CCU公共准备：包、后端及节点已验证。", flush=True)
+            else:
+                preparation = (
+                    prepare_ccu(
+                        args, hosts, run_id, batch.stack if batch is not None else stack
+                    )
+                    if args.prepare_ccu
+                    else prepare_aicpu(args, hosts, run_id, stack)
+                )
+                if batch is not None:
+                    batch.capture(args, run_id, preparation, node_identities, transport)
             plan["package_preparation"].update(preparation)
+        if batch is not None:
+            config.update(
+                batch_preparation=batch.reference,
+                shared_payload=str(batch.assets),
+                executable=str(batch.assets / "backend"),
+            )
+            plan["batch_preparation"] = batch.reference
+            plan["package_preparation"]["batch_preparation"] = batch.reference
+            atomic_json(payload / "config.json", config)
+            fingerprints = {
+                path.name: digest(path)
+                for path in sorted(payload.iterdir())
+                if path.name != "payload.json"
+            }
+            atomic_json(
+                payload / "payload.json",
+                {"schema_version": 1, "run_id": run_id, "files": fingerprints},
+            )
+            plan["payload_files"] = fingerprints
+            plan["payload_sha256"] = digest(payload / "payload.json")
         if args.query_only:
             stage = "query_backend_preparation"
             plan["query_backend"] = prepare_native_backend(args)
@@ -1654,8 +1779,9 @@ def _launch(args, hosts, environment, backend_args, cluster_factory, mpi_runner)
             if args.native_backend:
                 # The generated ACLNN headers are available only after installing
                 # the package. Publish the native binary after its locked build.
-                shutil.copy2(str(args.executable), str(payload / "backend"))
-                config["executable"] = str(payload / "backend")
+                if batch is None:
+                    shutil.copy2(str(args.executable), str(payload / "backend"))
+                    config["executable"] = str(payload / "backend")
                 atomic_json(payload / "config.json", config)
                 fingerprints = {
                     path.name: digest(path)
