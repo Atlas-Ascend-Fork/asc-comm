@@ -24,6 +24,11 @@ typedef uint64_t ccu_loop;
 typedef uint64_t ccu_loop_group;
 typedef uint64_t ccu_loop_executors;
 
+// 版本化 loop 配置 POD 的版本头取值；POD 本体属于公开类型，见 ccu_types.h。
+#define CCU_CFG_MAGIC_WORD 0xCC0CF000u
+#define CCU_LOOP_CFG_VERSION 1u
+#define CCU_LOOPGROUP_CFG_VERSION 1u
+
 #ifdef __cplusplus
 // 由封装统一盖版本头，用户无需关心；所有产出/传递 ccu_loop_cfg 的路径必须经此填头，
 // 禁止手抄四元组内联构造。

@@ -65,10 +65,6 @@ typedef struct {
 
 // 带版本头的 loop 配置 POD：header 校验通过后，version + size 决定尾部哪些字段有效；
 // 新字段仅可在尾部追加（reserved 区）以保持 ABI 兼容。布局与 CANN 包的 CcuLoopCfg / CcuLoopGroupCfg 对齐。
-#define CCU_CFG_MAGIC_WORD 0xCC0CF000u
-#define CCU_LOOP_CFG_VERSION 1u
-#define CCU_LOOPGROUP_CFG_VERSION 1u
-
 typedef struct {
     uint32_t magic;
     uint32_t version;
