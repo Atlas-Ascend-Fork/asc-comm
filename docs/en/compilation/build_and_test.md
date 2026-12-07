@@ -39,15 +39,19 @@ build/ut-asccomm
 
 ## Delivery and Build Method
 
-The asc-comm data plane artifacts are jointly compiled and delivered through the asc-devkit run package: this repository becomes a build subproject of asc-devkit through build hooking (the source repositories are independent and placed at the same level), and compilation does not depend on the hcomm source tree or installed hcomm headers. Cross-SO ABI HCCL/HCOMM compatibility headers reside in the repository's `pkg_inc/` directory. This repository also provides a development run package (`build.sh --pkg`). See the next section for details.
+The asc-comm data plane artifacts fall into two delivery paths: AIV direct-drive interfaces and implementation, the CCU and CPU+Ts libraries with their public headers, and the AI CPU+TS public headers ship in the `asc-devkit` run package, while the AI CPU+TS device library and AICPU package ship in the `runtime` run package.
 
 ## Build a Development Run Package
 
-After modifying asc-comm code locally, build a lightweight development package to install the relevant headers and libraries from the current worktree into an existing CANN environment without rebuilding the complete toolkit package:
+To test local changes in an existing CANN environment, use the following command to package the asc-comm headers and build artifacts without rebuilding the full toolkit.
 
 ```bash
 bash build.sh --pkg
 ```
+
+By default, the development run package includes the AICPU device library `libasccomm_aicpu.so` and the AICPU package `asccomm_aicpu.tar.gz`. When the application starts, TSD loads the AICPU package onto the device as needed. By default, the driver checks the package signature during loading. The `asccomm_aicpu.tar.gz` package built from this repository has no signature header. On devices with signature verification enabled, [temporarily disable AICPU operator signature verification](#disable-aicpu-operator-signature-verification) before loading the package.
+
+If your changes do not affect code that runs on the AICPU, you can run `bash build.sh --pkg --build_host_only` to skip building the AICPU device library. The resulting run package omits the device library `libasccomm_aicpu.so` and the unsigned AICPU package `asccomm_aicpu.tar.gz`. You can leave AICPU operator signature verification enabled.
 
 The generated file is placed in `build_out/` by default:
 
@@ -55,7 +59,7 @@ The generated file is placed in `build_out/` by default:
 cann-asc-comm_9.3.0_linux-<arch>.run
 ```
 
-`<arch>` is `aarch64` or `x86_64`. At packaging time, every `.h` file under the following directories is collected recursively:
+`<arch>` is `aarch64` or `x86_64`. At packaging time, all `.h` and `.hpp` files under the following directories are collected recursively, and the build outputs are packaged as well:
 
 | Repository scan directory | CANN installation directory |
 | --- | --- |
@@ -63,6 +67,12 @@ cann-asc-comm_9.3.0_linux-<arch>.run
 | `src/aicore/legacy/jetty/` | `asc/include/comm_api/aicore/jetty/` |
 | Other directories under `include/` | `asc/include/comm_api/`, preserving relative paths |
 | Other directories under `src/` | `asc/impl/comm_api/`, preserving relative paths |
+| Build output `libasccomm_ccu.so` | `lib64/libasccomm_ccu.so` |
+| Build output `libccu_runtime.a` | `lib64/libccu_runtime.a` |
+| Build output `libasccomm_cpu.so` | `lib64/libasccomm_cpu.so` |
+| Build output `libasccomm_aicpu.so` | `<arch>-linux/devlib/device/libasccomm_aicpu.so` |
+| Build output `asccomm_aicpu.tar.gz` | `opp/built-in/op_impl/aicpu/kernel/asccomm_aicpu.tar.gz` |
+| `cmake/asccomm-config.cmake` | `lib64/cmake/asccomm-config.cmake` |
 
 The installation paths follow the asc-devkit subpackage layout. Relative subdirectories within each source directory are preserved. Installation also creates this hcomm symbolic link:
 
@@ -70,7 +80,7 @@ The installation paths follow the asc-devkit subpackage layout. Relative subdire
 asc/include/comm_api/aicore/hcomm -> ../../adv_api/hcomm
 ```
 
-For example, `include/aicore/ain/` is installed under `asc/include/comm_api/aicore/ain/`, and `include/ccu/` is installed under `asc/include/comm_api/ccu/`. The run package collects only `.h` files that exist under these directories at packaging time; other file types such as `.cpp` and `.inc` are not included. New headers are included automatically the next time the package is built.
+For example, `include/aicore/ain/` is installed under `asc/include/comm_api/aicore/ain/`, and `include/ccu/` is installed under `asc/include/comm_api/ccu/`. `.cpp` and `.inc` files are not included as headers. New headers are included automatically the next time the package is built.
 
 > Note: The run package does not remove files from the target CANN installation when they are absent from its manifest. Before validating a header deletion or rename, remove the corresponding old file from the target CANN installation.
 
@@ -78,7 +88,7 @@ Common options are listed below:
 
 | Option | Description |
 | --- | --- |
-| `--full` | Install or update all packaged asc-comm headers and hcomm links in full mode. |
+| `--full` | Install or update all packaged asc-comm files and hcomm links in full mode. |
 | `--uninstall` | Restore original files from the baseline and remove files that were previously absent. |
 | `--check` | Verify the run archive, payload, and dependency compatibility without modifying CANN. |
 | `--install-path=<PATH>` | Select the Ascend installation root; defaults to `/usr/local/Ascend` for root or `$HOME/Ascend` for non-root users. |
@@ -132,6 +142,23 @@ For a non-root installation that needs to be available to other users, run:
 - A non-root installation uses modes `550`, `750`, and `550` by default. With `--install-for-all`, it uses `555`, `755`, and `555`. The target CANN root and its parent directories must allow other users to read and traverse them; otherwise, the installer refuses to proceed.
 - The installer saves existing managed files and valid hcomm links. It does not overwrite an incorrect link target or a regular file or directory occupying a link path.
 - The package records the major and minor versions of asc-devkit, hcomm, and runtime, as well as the system architecture. The architecture must match. An incompatible dependency version produces a warning and installation continues.
+
+### Disable AICPU operator signature verification
+
+Use Ascend HDK 25.5.T2.B001 or later, and use the `npu-smi` tool provided with the Ascend HDK to disable signature verification. The following reference commands must be executed as the root user on the physical machine (using device 0 as an example).
+
+```shell
+npu-smi set -t custom-op-secverify-enable -i 0 -d 1    # Enable signature verification configuration
+npu-smi set -t custom-op-secverify-mode -i 0 -d 0      # Disable user custom signature verification
+```
+
+Where:
+
+- `-i` specifies the device ID, which is the NPU ID obtained from the `npu-smi info -l` command.
+- `-d` specifies the attribute value for the corresponding configuration item.
+
+> [!CAUTION]
+> Disabling the driver security signature verification mechanism carries certain security risks. Users must ensure the security and reliability of custom communication operators to prevent malicious attacks.
 
 ### Reinstall
 

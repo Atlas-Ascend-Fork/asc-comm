@@ -39,15 +39,19 @@ build/ut-asccomm
 
 ## 交付与构建方式
 
-asc-comm数据面产物通过asc-devkit run包联合编译交付：本仓通过构建挂接成为asc-devkit的构建子工程（源码仓相互独立、同级放置），编译不依赖hcomm源码树或已安装的hcomm头文件；跨SO ABI的HCCL/HCOMM兼容头文件位于本仓`pkg_inc/`目录。本仓另外提供开发验证run包（`build.sh --pkg`），详见下节。
+asc-comm数据面产物分两条交付路径：AIV直驱接口与实现、CCU和CPU+Ts的库及公共头文件、AI CPU+TS的公共头文件随`asc-devkit` run包交付，AI CPU+TS的设备库与AICPU包则随`runtime` run包交付。
 
 ## 构建开发验证run包
 
-本地修改asc-comm代码后，可生成轻量开发验证包，将当前工作树中的相关头文件与库安装到已有CANN环境，无需重新生成完整toolkit包：
+要在已有CANN环境中验证本地改动，可用以下命令将asc-comm的头文件和编译产物打包，无需重新构建完整的toolkit包。
 
 ```bash
 bash build.sh --pkg
 ```
+
+开发验证run包默认包含AICPU设备库`libasccomm_aicpu.so`和AICPU包`asccomm_aicpu.tar.gz`。业务启动时，TSD组件按需将该AICPU包加载到设备，驱动默认在加载过程中校验包的签名。从本仓源码构建的`asccomm_aicpu.tar.gz`不含签名头，因此在启用验签的设备上加载该包前，需[临时关闭AICPU算子验签功能](#关闭aicpu算子验签功能)。
+
+如果改动不涉及AICPU侧代码，可运行`bash build.sh --pkg --build_host_only`跳过AICPU设备库的构建。生成的run包不含设备库`libasccomm_aicpu.so`和未签名的AICPU包`asccomm_aicpu.tar.gz`，无需关闭AICPU算子验签。
 
 生成文件默认位于`build_out/`：
 
@@ -55,7 +59,7 @@ bash build.sh --pkg
 cann-asc-comm_9.3.0_linux-<arch>.run
 ```
 
-其中`<arch>`为`aarch64`或`x86_64`。制包时会递归扫描以下目录中的全部`.h`文件：
+其中`<arch>`为`aarch64`或`x86_64`。制包时会递归收集以下目录中的全部`.h`、`.hpp`文件，并一并打包构建产物：
 
 | 仓库扫描目录 | CANN安装目录 |
 | --- | --- |
@@ -63,6 +67,12 @@ cann-asc-comm_9.3.0_linux-<arch>.run
 | `src/aicore/legacy/jetty/` | `asc/include/comm_api/aicore/jetty/` |
 | `include/`中的其他目录 | `asc/include/comm_api/`，保留相对路径 |
 | `src/`中的其他目录 | `asc/impl/comm_api/`，保留相对路径 |
+| 构建产物`libasccomm_ccu.so` | `lib64/libasccomm_ccu.so` |
+| 构建产物`libccu_runtime.a` | `lib64/libccu_runtime.a` |
+| 构建产物`libasccomm_cpu.so` | `lib64/libasccomm_cpu.so` |
+| 构建产物`libasccomm_aicpu.so` | `<arch>-linux/devlib/device/libasccomm_aicpu.so` |
+| 构建产物`asccomm_aicpu.tar.gz` | `opp/built-in/op_impl/aicpu/kernel/asccomm_aicpu.tar.gz` |
+| `cmake/asccomm-config.cmake` | `lib64/cmake/asccomm-config.cmake` |
 
 安装目录沿用asc-devkit子包布局，各扫描目录内部的相对目录结构会保留。安装时还会创建以下hcomm软链：
 
@@ -70,7 +80,7 @@ cann-asc-comm_9.3.0_linux-<arch>.run
 asc/include/comm_api/aicore/hcomm -> ../../adv_api/hcomm
 ```
 
-例如，`include/aicore/ain/`安装到`asc/include/comm_api/aicore/ain/`，`include/ccu/`安装到`asc/include/comm_api/ccu/`。run包仅收集上述目录中制包时存在的`.h`文件；`.cpp`、`.inc`等其他类型的文件不会进入包。在这些目录中新增头文件后重新制包，新文件会自动进入run包。
+例如，`include/aicore/ain/`安装到`asc/include/comm_api/aicore/ain/`，`include/ccu/`安装到`asc/include/comm_api/ccu/`。`.cpp`、`.inc`文件不会作为头文件进入包。在这些目录中新增头文件后重新制包，新文件会自动进入run包。
 
 > 注意：run包不会清理目标CANN中未列入包清单的文件。验证头文件删除或重命名时，需要先清理目标CANN中的对应旧文件。
 
@@ -78,7 +88,7 @@ asc/include/comm_api/aicore/hcomm -> ../../adv_api/hcomm
 
 | 参数 | 说明 |
 | --- | --- |
-| `--full` | 以full模式安装或更新包内全部asc-comm头文件及hcomm软链。 |
+| `--full` | 以full模式安装或更新包内全部asc-comm文件及hcomm软链。 |
 | `--uninstall` | 恢复基线中的原文件，并删除安装前不存在的文件。 |
 | `--check` | 校验run包归档、payload和依赖兼容性，不修改CANN。 |
 | `--install-path=<PATH>` | 指定Ascend安装根目录；root默认使用`/usr/local/Ascend`，非root默认使用`$HOME/Ascend`。 |
@@ -132,6 +142,23 @@ asc/include/comm_api/aicore/hcomm -> ../../adv_api/hcomm
 - 非root安装默认将上述权限分别设置为`550`、`750`和`550`；使用`--install-for-all`后设置为`555`、`755`和`555`。目标CANN根目录及其父目录需要允许其他用户读取和进入，否则安装器会拒绝操作。
 - 安装器会保存安装前已存在的受管文件和正确的hcomm软链。目标错误的软链，或者占用软链路径的普通文件、目录，不会被覆盖。
 - 制包时会记录asc-devkit、hcomm、runtime的主次版本和系统架构。系统架构必须匹配；依赖版本不兼容时会输出告警并继续安装。
+
+### 关闭AICPU算子验签功能
+
+配套使用Ascend HDK 25.5.T2.B001及以上版本，并通过该Ascend HDK自带的`npu-smi`工具关闭验签。以下为参考命令，需要以root用户在物理机上执行（以device 0为例）。
+
+```shell
+npu-smi set -t custom-op-secverify-enable -i 0 -d 1    # 开启验签配置
+npu-smi set -t custom-op-secverify-mode -i 0 -d 0      # 关闭用户自定义验签
+```
+
+其中：
+
+- `-i`用于指定设备ID，即通过`npu-smi info -l`命令查出的NPU ID。
+- `-d`用于指定对应配置项的属性值。
+
+> [!CAUTION]
+> 关闭驱动安全验签机制存在一定的安全风险，需要用户自行确保自定义通信算子的安全可靠，防止恶意攻击行为。
 
 ### 重复安装
 

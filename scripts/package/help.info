@@ -1,6 +1,6 @@
 asc-comm development patch package
 
-  --full                          Install or update packaged asc-comm headers
+  --full                          Install or update all packaged asc-comm files
   --uninstall                     Restore first-install originals and remove new files
   --check                         Verify payload and dependencies without modifying CANN
   --install-path=<ASCEND_ROOT>     Select the Ascend install root; default follows
