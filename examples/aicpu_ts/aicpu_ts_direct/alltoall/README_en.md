@@ -7,8 +7,6 @@ This sample shows how to develop an AlltoAll communication op with the HCCL comm
 1. Acquiring communication resources through the HCOMM control plane and implementing the AlltoAll collective with asc-comm POD AICPU dataplane primitives.
 2. Building and deploying the custom op package independently.
 
-This sample uses the control-plane-parsed POD entity architecture. Prepare matching asc-comm and hcomm source environments before building, and set `ASC_COMM_SOURCE_DIR`, `HCOMM_SOURCE_DIR`, `ASCCOMM_DEVICE_LIBRARY`, and `HCOMM_DEVICE_LIBRARY` when needed. CMake rejects an incompatible CANN dataplane header at configuration time.
-
 ## Directory Layout
 
 ```text
