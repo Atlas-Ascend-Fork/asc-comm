@@ -317,6 +317,38 @@ TEST_F(BinaryPipeline, ForeignPiCanBeReclaimedOnlyBeforeFirstPublicationOfOperat
     EXPECT_EQ(jfs.sqTail, ci);
 }
 
+TEST_F(BinaryPipeline, TwoReplayDomainsKeepCurrentOperatorPublicationsCharged)
+{
+    const auto first = ++testDomain;
+    const auto second = ++testDomain;
+    asccomm_ub_domain_exchange_v1(first);
+    Capture();
+    void* firstHandle = handle;
+    handle = nullptr;
+    asccomm_ub_domain_exchange_v1(second);
+    Capture();
+    asccomm_set_sq_full_timeout(1);
+    hardwareHead = tail;
+    auto& jfs = cq.contextInfo.ubJfs;
+    const auto entryPi = static_cast<uint16_t>(jfs.sqHead);
+    jfs.sqTail = entryPi - 6; // The first two-block lease fits, the second sees a full queue.
+    const auto ci = jfs.sqTail;
+    ScopedOperatorEntry scope;
+    AsccommReplayInfoV1 info{};
+    asccomm_ub_domain_exchange_v1(first);
+    cq.fence = 0;
+    ASSERT_EQ(asccomm_batch_mode_start(nullptr), 0);
+    ASSERT_EQ(asccomm_binary_replay_v1(ASCCOMM_REPLAY_EXECUTE, &firstHandle, &info, nullptr), 0);
+    ASSERT_EQ(jfs.sqHead, entryPi + 2);
+    asccomm_ub_domain_exchange_v1(second);
+    cq.fence = 0;
+    ASSERT_EQ(asccomm_batch_mode_start(nullptr), 0);
+    EXPECT_EQ(asccomm_binary_replay_v1(ASCCOMM_REPLAY_EXECUTE, &handle, &info, nullptr), 0);
+    EXPECT_EQ(jfs.sqHead, entryPi + 4);
+    EXPECT_EQ(jfs.sqTail, ci);
+    asccomm_binary_replay_v1(ASCCOMM_REPLAY_DESTROY, &firstHandle, nullptr, nullptr);
+}
+
 TEST_F(BinaryPipeline, CaptureAndHitInOneInvocationKeepNativeOccupancy)
 {
     asccomm_ub_domain_exchange_v1(++testDomain);

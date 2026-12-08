@@ -10,6 +10,7 @@
 #include "../../../src/aicpu/asccomm/resource/connection/ub_queue_budget.h"
 #include "../../../src/aicpu/asccomm/resource/connection/ub_completion.h"
 #include <cassert>
+#include <initializer_list>
 int main()
 {
     AsccommUbCompletion completion;
@@ -77,6 +78,31 @@ int main()
     prior.CancelReservation(6); // a different Jetty could not admit its lease
     assert(prior.expectedPi == 65534 && prior.used == 2 && prior.ci == 65532);
     assert(prior.Reserve(65534, 6));
+    // Replay domains may observe a stale shared CI both before and after its distance exceeds depth.
+    for (uint16_t entryPi : {uint16_t(32772), uint16_t(32784), uint16_t(65532)}) {
+        Asc::OperatorUbProgress progress{entryPi};
+        const auto pi = static_cast<uint16_t>(entryPi + 6);
+        progress.Commit(6, pi);
+        Asc::SharedUbQueueBudget next;
+        next.depth = 32768;
+        assert(next.Refresh(pi, 12));
+        assert(!progress.Restore(next, pi, next.depth - 5));
+        assert(progress.Restore(next, pi, 3));
+        assert(next.used == 6 && next.ci == entryPi && !next.needsCompletion);
+        assert(next.Reserve(pi, 3));
+        next.CancelReservation(3);
+        assert(next.used == 6);
+        progress.Observe(static_cast<uint16_t>(pi + 1)); // An untracked writer invalidates this scope.
+        progress.Observe(pi);
+        assert(!progress.Restore(next, pi, 3));
+    }
+    Asc::OperatorUbProgress lap{0};
+    lap.Commit(65535, 65535);
+    lap.Commit(1, 0);
+    assert(!lap.tracked);
+    Asc::OperatorUbProgress mismatch{1};
+    mismatch.Commit(2, 4);
+    assert(!mismatch.tracked);
     Asc::SharedUbQueueBudget invalid;
     assert(!invalid.Refresh(0, 0));
     invalid.depth = 65536;
