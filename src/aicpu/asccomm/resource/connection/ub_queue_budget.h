@@ -78,5 +78,42 @@ struct SharedUbQueueBudget : UbQueueBudget {
     }
 };
 
+// A single-context operator starts after its predecessor has completed. Keep every WQEBB
+// published since its first observation charged, even when another replay domain takes over.
+struct OperatorUbProgress {
+    uint16_t entryPi;
+    uint32_t published = 0;
+    bool tracked = true;
+
+    void Observe(uint16_t pi)
+    {
+        if (pi != static_cast<uint16_t>(entryPi + published)) {
+            tracked = false;
+        }
+    }
+
+    void Commit(uint32_t count, uint16_t pi)
+    {
+        if (count > UINT16_MAX - published) {
+            tracked = false; // A full 16-bit lap would alias the entry PI.
+            return;
+        }
+        published += count;
+        Observe(pi);
+    }
+
+    bool Restore(SharedUbQueueBudget& budget, uint16_t pi, uint32_t need) const
+    {
+        if (!tracked || budget.failed || !budget.initialized || pi != budget.expectedPi ||
+            pi != static_cast<uint16_t>(entryPi + published) || !need || need > budget.depth ||
+            published > budget.depth - need) {
+            return false;
+        }
+        budget.ci = entryPi;
+        budget.used = published;
+        budget.needsCompletion = false;
+        return true;
+    }
+};
 } // namespace Asc
 #endif
