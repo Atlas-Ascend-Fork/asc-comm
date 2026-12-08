@@ -7,8 +7,6 @@
 1. 基于HCOMM控制面申请通信资源，并使用asc-comm POD AICPU数据面原语实现ReduceScatter集合通信算子。
 2. 支持自定义算子包的独立构建、独立部署。
 
-> 本样例基于“控制面预解析POD实体”架构。编译前请准备配套的asc-comm与hcomm源码环境，并通过`ASC_COMM_SOURCE_DIR`、`HCOMM_SOURCE_DIR`、`ASCCOMM_DEVICE_LIBRARY`和`HCOMM_DEVICE_LIBRARY`指定源码与库路径；CANN安装包内旧版数据面不兼容时，CMake配置阶段会拦截并提示。
-
 ## 目录结构
 
 ```text
