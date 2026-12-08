@@ -2543,4 +2543,20 @@ extern "C" CcuAotError ccu_aot_bind_instance(CcuAotContext* ctx, uint32_t rank, 
     return CCU_AOT_SUCCESS;
 }
 
+extern "C" CcuAotError ccu_aot_select_enabled_die(CcuAotContext* ctx, uint32_t rank, uint32_t* dieId)
+{
+    if (!ctx || !dieId || rank >= ctx->pods.size())
+        return CCU_AOT_E_PARAM;
+    const CcuAotPod& pod = ctx->pods[rank];
+    if (!validPod(&pod))
+        return CCU_AOT_E_REGISTER;
+    const uint32_t selectedDie = choosePodDie(&pod, -1);
+    if (selectedDie == UINT32_MAX) {
+        CCU_AOT_LOGE("AOT POD materializer: no enabled die validMask=0x%x\n", pod.validDieMask);
+        return CCU_AOT_E_REGISTER;
+    }
+    *dieId = selectedDie;
+    return CCU_AOT_SUCCESS;
+}
+
 } // extern "C"

@@ -84,6 +84,9 @@ CcuAotError ccu_aot_bind_channels(CcuAotContext* ctx, const uint64_t* channels, 
 /** Bind and snapshot the caller-owned HCommCcuInstanceEntity at this address. */
 CcuAotError ccu_aot_bind_instance(CcuAotContext* ctx, uint32_t rank, uint64_t instanceEntityAddress);
 
+/** Select the first enabled die from the bound HComm instance snapshot. */
+CcuAotError ccu_aot_select_enabled_die(CcuAotContext* ctx, uint32_t rank, uint32_t* dieId);
+
 /**
  * Append a kernel from a .ccuobj to the context and return a context-local
  * kernel id. This entry performs registration, relocation, and instruction

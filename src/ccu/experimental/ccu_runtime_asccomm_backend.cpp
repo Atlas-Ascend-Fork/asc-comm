@@ -107,7 +107,6 @@ ccu_status_t bindLaunchChannels(HcommContext* context, HcomCcuSchd schd, uint32_
 {
     if (!dieId)
         return CCU_STATUS_INVALID_ARGUMENT;
-    *dieId = 0;
     if (schd.channelSize != 0 && !schd.channelList)
         return CCU_STATUS_INVALID_ARGUMENT;
     if (schd.channelSize > UINT32_MAX)
@@ -124,7 +123,7 @@ ccu_status_t bindLaunchChannels(HcommContext* context, HcomCcuSchd schd, uint32_
     if (context->channelsBound && context->boundChannels != channels)
         return CCU_STATUS_INVALID_ARGUMENT;
     if (channels.empty())
-        return CCU_STATUS_SUCCESS;
+        return mapCoreError(ccu_aot_select_enabled_die(context->runtime, 0, dieId));
 
     const ccu_status_t status = mapCoreError(
         ccu_aot_bind_channels(context->runtime, channels.data(), static_cast<uint32_t>(channels.size()), dieId));
