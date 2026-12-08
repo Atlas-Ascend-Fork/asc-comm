@@ -38,6 +38,8 @@ function(add_ain_ut target_name product_type tikicpu_product_dir)
     asccomm_add_product_definitions(${target_name} ${product_type})
     target_compile_definitions(${target_name} PRIVATE ASCENDC_CPU_DEBUG=1)
     target_include_directories(${target_name} PRIVATE ${AIN_UT_INCLUDE_DIRS})
+    # AIN includes the same URMA byte-copy path as the Hcomm CPU-debug tests.
+    target_include_directories(${target_name} BEFORE PRIVATE ${ASCCOMM_UT_ROOT}/aicore/jetty)
     target_compile_options(${target_name} PRIVATE
         -fno-access-control
         -Werror

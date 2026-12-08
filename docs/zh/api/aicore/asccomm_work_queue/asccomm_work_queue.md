@@ -1,0 +1,129 @@
+# asccomm_work_queue
+
+## 产品支持情况
+
+<!-- npu="950" id1 -->
+- Ascend 950PR&950DT系列产品：支持
+<!-- end id1 -->
+<!-- npu="A3" id2 -->
+- Atlas A3系列产品：不支持
+<!-- end id2 -->
+<!-- npu="910b" id3 -->
+- Atlas A2系列产品：不支持
+<!-- end id3 -->
+<!-- npu="310b" id4 -->
+- Atlas 200I/500 A2推理产品：不支持
+<!-- end id4 -->
+<!-- npu="310p" id5 -->
+- Atlas推理系列产品：不支持
+<!-- end id5 -->
+<!-- npu="910" id6 -->
+- Atlas训练系列产品：不支持
+<!-- end id6 -->
+
+## 功能说明
+
+头文件路径：`"asccomm_work_queue/asccomm_work_queue.h"`。
+
+`asc::asccomm_work_queue`是AIV侧基于工作队列的底层点对点通信接口模板。使用前先通过[asccomm_peer](./asccomm_peer.md)将指定通道上对端的远端元数据解析到用户分配的UB（Unified Buffer，统一缓冲区）对端描述符，再通过构造函数初始化UB工作队列描述符，使用SIMD普通写接口前再调用`set_wqe_buff`绑定WQE暂存缓冲，二者需使用同一通道列表与同一`channel_idx`配对。写接口[write_nbi](./write_nbi.md)、[write_value_nbi](./write_value_nbi.md)、[write_with_notify_nbi](./write_with_notify_nbi.md)向SQ（Send Queue，发送队列）异步添加写任务，[drain](./drain.md)通过轮询CQ（Completion Queue，完成队列）等待全部任务完成。
+
+通道的底层通信资源包含SQ与CQ：添加写任务时，任务描述（WQE，Work Queue Element，工作队列元素）记录一次写任务的目的地址、数据来源与长度等信息，先组装在WQE暂存缓冲中再写入SQ；任务完成后生成完成记录（CQE）写入CQ。任务提交容量即SQ深度（sqDepth），完成记录容量即CQ深度（cqDepth），均由Host侧创建通道资源时确定。单个任务的WQEBB（WQE Basic Block，WQE基本块，即SQ中64字节的基本存储单元）占用：`write_nbi`与`write_value_nbi`各占1个WQEBB，`write_with_notify_nbi`占2个WQEBB。
+
+写接口默认入队即发布（`do_commit`模板参数为`true`）；批量提交时将`do_commit`设为`false`连续入队多笔任务，最后调用[ring_doorbell](./ring_doorbell.md)一次性发布。
+
+典型使用流程如下：
+
+1. 构造[asccomm_peer](./asccomm_peer.md)解析对端元数据，构造`asccomm_work_queue`绑定工作队列（同一通道列表与同一`channel_idx`）。
+2. 通过写接口异步提交写任务（默认立即发布；批量提交时`do_commit`为`false`入队、[ring_doorbell](./ring_doorbell.md)发布）。
+3. 调用[drain](./drain.md)阻塞等待全部写任务完成。
+
+## 函数原型
+
+```cpp
+template <asc::CommProtocol comm_protocol = asc::COMM_PROTOCOL_UB_CTP>
+class asccomm_work_queue;
+```
+
+构造函数：
+
+```cpp
+__aicore__ inline asccomm_work_queue(
+    __ubuf__ work_queue* wq_buff, GM_ADDR channels, uint32_t channel_idx);
+```
+
+缓冲区管理接口见[get_wq_buff](./get_wq_buff.md)、[set_wq_buff](./set_wq_buff.md)、[get_wqe_buff](./get_wqe_buff.md)、[set_wqe_buff](./set_wqe_buff.md)。
+
+## 参数说明
+
+**表1** 模板参数说明
+
+| 参数名 | 描述 |
+| --- | --- |
+| `comm_protocol` | 通信协议类型，当前仅支持`COMM_PROTOCOL_UB_CTP`，默认值为`COMM_PROTOCOL_UB_CTP`，选定协议即确定对应通信路径。完整枚举定义见[CommProtocol](../../../../../include/aicore/asccomm/asccomm_common.h)。 |
+
+**表2** 接口参数说明（构造函数）
+
+| 参数名 | 输入/输出 | 描述 |
+| --- | --- | --- |
+| `wq_buff` | 输出 | 工作队列描述符`asccomm_work_queue_info`在UB中的地址，大小80字节，各成员由构造函数填充，用户无需初始化字段内容。 |
+| `channels` | 输入 | Host下发的设备侧通道列表基址，表项为uint64通道句柄数组，需在通道建立完成后使用。 |
+| `channel_idx` | 输入 | 通道在通道列表中的下标，需与[asccomm_peer](./asccomm_peer.md)构造时使用的下标一致。 |
+
+## 返回值说明
+
+任务提交类接口（`write_nbi`、`write_value_nbi`、`write_with_notify_nbi`）正常场景下仅返回`0`，约束不满足时通过调试期断言（Trap）报告错误，不返回错误码；[drain](./drain.md)在完成记录错误时返回`-1`，轮询超时时记录错误并触发Trap。`ring_doorbell`无返回值。各接口的具体返回值见对应API文档。
+
+## 约束说明
+
+**协议约束**
+
+- 当前仅支持`COMM_PROTOCOL_UB_CTP`协议。
+
+**通用约束**
+
+- 调用前通道资源需已完成初始化（通道建立完成、通道列表下发完成），违反时调试模式下触发Trap。
+- `asccomm_peer`与`asccomm_work_queue`需使用同一通道列表`channels`与同一`channel_idx`构造配对。
+- 用户缓冲区大小：对端描述符48字节、工作队列描述符80字节、WQE暂存缓冲不小于128字节，均在UB中由用户分配。
+
+各接口的工作区要求、任务占用与发布方式等细节约束见对应API文档，如[write_nbi](./write_nbi.md)、[drain](./drain.md)。
+
+## 调用示例
+
+asccomm_work_queue接口的调用示例如下，分Host侧与Kernel侧两部分。为聚焦调用流程，示例省略返回值检查与错误处理，完整样例参见[01_asccomm_work_queue_urma](https://gitcode.com/cann/asc-comm/blob/54f12a9a/examples/aicore/asccomm_work_queue/01_asccomm_work_queue_urma/README.md)。
+
+Host侧建链为每个peer获取通道句柄后（参见[`HcclChannelAcquire`](https://gitcode.com/cann/hcomm/blob/master/docs/zh/api_ref/comm_opdev/control_plane_api/comms_domain_resource_mgmt/HcclChannelAcquire.md)），将句柄按peer组装为`channels`并拷入Global Memory，基址经kernel入参下发。
+
+Kernel侧通过入参拿到`channels`基址与对端`channel_idx`，解析对端元数据并提交写任务：
+
+```cpp
+// CQE轮询超时周期数，超时后触发Trap
+constexpr int64_t TIMEOUT_CYCLES = 1000000;
+// 单次写入的数据长度，单位：字节
+constexpr uint64_t BYTES = 256;
+
+using work_queue = asc::asccomm_work_queue<asc::COMM_PROTOCOL_UB_CTP>;
+using peer_info = work_queue::peer_info;
+using peer_entity = peer_info::peer_entity;
+using work_queue_info = work_queue::work_queue;
+
+extern "C" __vector__ __global__ __aicore__ void work_queue_write_kernel(
+    GM_ADDR channels, uint32_t channel_idx, GM_ADDR local_buffer, GM_ADDR remote_buffer, uint32_t wqe_event_id)
+{
+    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符80字节、WQE暂存缓冲128字节
+    __ubuf__ uint8_t peer_buf[sizeof(peer_entity)];
+    __ubuf__ uint8_t wq_buf[sizeof(work_queue_info)];
+    __ubuf__ uint8_t wqe_buf[128];
+
+    // 解析对端元数据并绑定工作队列，二者使用同一通道列表与同一channel_idx
+    const peer_info peer(reinterpret_cast<__ubuf__ peer_entity*>(peer_buf), channels, channel_idx);
+    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), channels, channel_idx);
+    // 调用方为本队列预留有效事件号，供PIPE_S与PIPE_MTE3双向同步；不得与未完成的事件复用。
+    queue.set_wqe_buff(wqe_buf, static_cast<event_t>(wqe_event_id));
+
+    // 本端local_buffer数据写入远端remote_buffer
+    queue.write_nbi(peer, remote_buffer, local_buffer, BYTES);
+
+    // 阻塞等待写任务完成
+    queue.drain<TIMEOUT_CYCLES>();
+}
+```

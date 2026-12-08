@@ -1,0 +1,349 @@
+/**
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+ * CANN Open Software License Agreement Version 2.0 (the "License").
+ * Please refer to the License for details. You may not use this file except in compliance with the License.
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+ * See LICENSE in the root of the software repository for the full text of the License.
+ */
+
+/*!
+ * \file asccomm_work_queue_simt.h
+ * \brief Low-level SIMT work-queue primitives for URMA point-to-point writes.
+ */
+#ifndef INCLUDE_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_ASCCOMM_ASCCOMM_WORK_QUEUE_SIMT_H
+#define INCLUDE_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_ASCCOMM_ASCCOMM_WORK_QUEUE_SIMT_H
+
+#include <cstddef>
+#include <cstdint>
+
+#include "asccomm_work_queue.h"
+#include "../../../impl/comm_api/aicore/asccomm_work_queue/impl/asccomm_simt_work_queue_impl_def.h"
+
+namespace asc::simt {
+
+// One contiguous local source segment. Multi-segment WRITE users pass an array;
+// the single-segment API uses src/num_bytes directly, matching the SIMD API.
+struct asccomm_sge {
+    uint64_t addr = 0U;
+    uint32_t len = 0U;
+};
+
+using asc::ASCCOMM_DEFAULT_WQE_CFG;
+using asc::ASCCOMM_DEFAULT_WRITE_CFG;
+using asc::wqe_config;
+using asc::write_config;
+
+template <>
+struct asccomm_peer<COMM_PROTOCOL_UB_CTP> {
+    static constexpr CommProtocol protocol = COMM_PROTOCOL_UB_CTP;
+    using peer_entity = asccomm_peer_entity<COMM_PROTOCOL_UB_CTP>;
+
+    __ubuf__ peer_entity* entity = nullptr;
+    bool valid = false;
+
+    /*!
+     * @brief Load peer addressing and protection metadata from a channel.
+     * @param [out] entity: Caller-owned UB peer descriptor.
+     * @param [in] channels: Device-side channel handle table.
+     * @param [in] channel_idx: Remote channel index.
+     */
+    __simt_callee__ __forceinline__ asccomm_peer(__ubuf__ peer_entity* entity, GM_ADDR channels, uint32_t channel_idx);
+
+    /*!
+     * @brief Attach to a peer descriptor previously initialized and made visible to the calling lane.
+     * @param [in] entity: Caller-owned UB descriptor. A null pointer creates an invalid peer.
+     */
+    __simt_callee__ __forceinline__ explicit asccomm_peer(__ubuf__ peer_entity* entity);
+};
+
+/**
+ * @brief SIMT work queue owned by one AIV at a time.
+ * @note write_nbi publishes by default. Deferred posts require all producers to finish
+ *       before tail finalization and publication. Positioned write_nbi never publishes.
+ *       Keep the UB queue descriptor and separate batch state alive for all users.
+ *       Do not run concurrent CQ consumers or SIMD and SIMT producers on this queue.
+ *       A group synchronization does not join producers outside that group.
+ *       Registered payload buffers must remain valid through completion. Cursor getters
+ *       neither poll nor reserve space; SQ positions use WQEBBs and CQ positions use CQEs.
+ *       Unsigned cursor differences require outstanding work to remain within queue depth.
+ * @tparam comm_protocol: The communication protocol to use. UB_CTP is the default
+ *                        and currently the only supported protocol.
+ */
+template <CommProtocol comm_protocol = COMM_PROTOCOL_UB_CTP>
+class asccomm_work_queue {
+public:
+    static constexpr CommProtocol protocol = comm_protocol;
+    using peer_info = asccomm_peer<comm_protocol>;
+    using work_queue = asccomm_work_queue_info<comm_protocol>;
+    // Allocate sizeof(batch_state) bytes aligned to alignof(batch_state), separately
+    // from SIMD WQE staging, and zero-initialize before the first attach.
+    using batch_state = typename asccomm_work_queue_impl<comm_protocol>::batch_state;
+
+    /*!
+     * @brief Initialize a SIMT queue descriptor from a host-created channel.
+     * @param [out] wq_buff: Caller-owned UB queue descriptor.
+     * @param [in,out] wqe_buff: Independent UB batch_state buffer, zeroed before first use.
+     * @param [in] channels: Device-side channel handle table.
+     * @param [in] channel_idx: Channel index in the table.
+     */
+    __simt_callee__ __forceinline__ asccomm_work_queue(
+        __ubuf__ work_queue* wq_buff, __ubuf__ uint8_t* wqe_buff, GM_ADDR channels, uint32_t channel_idx);
+
+    /*!
+     * @brief Attach to initialized queue metadata and independent SIMT batch state.
+     * @param [in,out] wq_buff: Initialized caller-owned UB queue descriptor.
+     * @param [in,out] wqe_buff: Separate UB buffer of sizeof(batch_state), aligned to
+     *                         alignof(batch_state), zeroed before first use.
+     * @note Initialize the shared descriptor once and synchronize with all producers before attach.
+     *       Attach preserves the batch state and performs no synchronization.
+     */
+    __simt_callee__ __forceinline__ asccomm_work_queue(__ubuf__ work_queue* wq_buff, __ubuf__ uint8_t* wqe_buff);
+
+    /*!
+     * @brief Return WQEBBs for an SGE-based operation; no publication NOPs are included.
+     * @tparam op: WRITE (default), READ, WRITE_WITH_NOTIFY or WRITE_WITH_REDUCE.
+     * @param [in] num_sges: Valid SGE count after compaction: 1..13, or 1..11 with notify.
+     * @return 64-byte slot count; zero for an invalid count or a WQE exceeding 256 bytes.
+     * @note Describes layout size only; it does not add submission support for an opcode.
+     */
+    template <
+        asccomm_urma_op_code op = asccomm_urma_op_code::WRITE,
+        std::enable_if_t<asc::detail::is_work_queue_sge_op<op>, int> = 0>
+    __simt_callee__ static constexpr uint32_t num_slots(uint32_t num_sges)
+    {
+        return asccomm_work_queue_impl<comm_protocol>::template num_slots<op>(num_sges);
+    }
+
+    /*!
+     * @brief Return WQEBBs for a fixed-size operation.
+     * @tparam op: FAA/CAS occupy two slots; NOP occupies one slot.
+     * @return Fixed slot count, excluding any additional publication NOPs.
+     */
+    template <asccomm_urma_op_code op, std::enable_if_t<asc::detail::is_work_queue_fixed_op<op>, int> = 0>
+    __simt_callee__ static constexpr uint32_t num_slots()
+    {
+        return asccomm_work_queue_impl<comm_protocol>::template num_slots<op>();
+    }
+
+    /*!
+     * @brief Return WQEBBs for an inline WRITE value.
+     * @tparam op: WRITE; inline values use the WRITE opcode without an SGE list.
+     * @tparam T: Trivially copyable value type of at most 16 bytes, as in write_value_nbi.
+     * @return Slot count including the inline bytes and the WQE header.
+     */
+    template <
+        asccomm_urma_op_code op, typename T,
+        std::enable_if_t<
+            op == asccomm_urma_op_code::WRITE && std::is_trivially_copyable_v<T> && (sizeof(T) <= 16U), int> = 0>
+    __simt_callee__ static constexpr uint32_t num_slots()
+    {
+        return asccomm_work_queue_impl<comm_protocol>::template num_slots<op, T>();
+    }
+
+    /*! @brief Return the software SQ publication position in WQEBBs. */
+    __simt_callee__ __forceinline__ uint32_t get_sq_pi() const;
+
+    /*! @brief Return the reclaimed SQ position in WQEBBs without polling. */
+    __simt_callee__ __forceinline__ uint32_t get_sq_ci() const;
+
+    /*! @brief Return the SQ capacity in WQEBBs. */
+    __simt_callee__ __forceinline__ uint32_t get_sq_depth() const;
+
+    /*! @brief Return the cumulative software expected CQ position, not hardware readiness. */
+    __simt_callee__ __forceinline__ uint32_t get_cq_pi() const;
+
+    /*! @brief Return the consumed CQ position without polling. */
+    __simt_callee__ __forceinline__ uint32_t get_cq_ci() const;
+
+    /*! @brief Return the CQ capacity in entries. */
+    __simt_callee__ __forceinline__ uint32_t get_cq_depth() const;
+
+    /*!
+     * @brief Encode a positioned WRITE from a dense prefix of source lanes.
+     * @tparam config: WQE flags for SQ-indexed WRITE. Only this write_nbi overload accepts a caller-specified cqe bit.
+     *       Set cqe to 1 to request one local completion (default 0).
+     *       SGE WRITE requires inline_en = 0 and caller-managed polling (auto_poll_cq = 0).
+     * @tparam coop_group: One full 32-lane warp per WQE; all lanes participate.
+     * @param [in] group: All lanes use the same queue, sq_pi, peer, dst_addr and num_valid_sges.
+     * @param [in] sq_pi: Start of the disjoint WQEBBs reserved by the caller.
+     * @param [in] peer: Initialized remote peer.
+     * @param [out] dst_addr: Remote destination address.
+     * @param [in] num_valid_sges: Runtime SGE count, identical across the warp (1 to 13).
+     * @param [in] sge: Descriptor supplied by this lane. Lanes [0, num_valid_sges)
+     *       supply their respective valid source address/byte-length pairs in transmission order.
+     *       Other lanes participate with initialized descriptors whose values are ignored.
+     * @return 0 on success, or -1 for an out-of-range count before any SQ write.
+     * @note In logical SQ order, the next WQE starts at sq_pi + num_slots(num_valid_sges)
+     *       modulo 2^32. Assign disjoint ranges to concurrent warps and leave no gaps in
+     *       the published prefix. Join its producers and count its signaled WQEs before
+     *       publishing. A failed WRITE leaves its range unpublished until filled.
+     */
+    template <auto const& config = ASCCOMM_DEFAULT_WQE_CFG, typename coop_group = asccomm_coop_warp>
+    __simt_callee__ __forceinline__ int32_t write_nbi(
+        const coop_group& group, uint32_t sq_pi, const peer_info& peer, GM_ADDR dst_addr, uint32_t num_valid_sges,
+        const asccomm_sge& sge) const;
+
+    /*!
+     * @brief Publish an explicitly constructed SQ prefix without finalizing a batch.
+     * @tparam coop_group: Publishing cooperation group.
+     * @param [in] group: All members participate; join other producers before calling.
+     * @param [in] end_sq_pi: Exclusive end position of fully written requests in WQEBBs.
+     * @param [in] num_cqe: Number of CQE requests in this prefix, accounted at publication.
+     * @note The first warp must have lanes 0 through 15 active together: each supplies one
+     *       word of the aligned 128-byte DWQE in a single coalesced store. Group sizes below 16 trap.
+     *       One group publishes each queue. Reserve two extra WQEBBs for the DWQE NOPs.
+     *       The leader adds num_cqe to the expected CQ head and persists both cursors. Count only
+     *       successful CQE-requesting WRITEs in this interval. The two publication NOPs request
+     *       no CQE. Start the next interval after those NOPs; publish each interval once.
+     *       Do not mix pending automatic reservations with explicit publication.
+     */
+    template <typename coop_group>
+    __simt_callee__ __forceinline__ void ring_doorbell(
+        const coop_group& group, uint32_t end_sq_pi, uint32_t num_cqe) const;
+
+    /*!
+     * @brief Reclaim published work until both free-capacity targets are satisfied.
+     * @tparam timeout_cycles: Per-CQE polling bound.
+     * @tparam coop_group: One thread or one warp; one group consumes each queue.
+     * @param [in] group: Uniformly participating group; its leader consumes CQEs.
+     *                     For asccomm_coop_thread, the caller must be physical lane 0
+     *                     of its warp because the result is shuffled from lane 0.
+     * @param [in] free_sqes: Required payload capacity in 64-byte WQEBBs. Pass the payload count alone:
+     *                         for a nonzero target this function checks for two additional free WQEBBs
+     *                         for the next SIMT DWQE publication. Zero skips the SQ capacity requirement.
+     * @param [in] free_cqes: Required free CQ entries.
+     * @return 0 on success; -1 for invalid capacity, timeout, CQE error, unsupported group size or no
+     *         remaining expected CQE capable of satisfying the targets.
+     * @note Returns -1 if payload plus publication reserve exceeds SQ depth or the CQ
+     *       target exceeds CQ depth. Capacity is not reserved by this call; the caller
+     *       must prevent competing reservations and use one CQ consumer.
+     * @note The two NOPs appended by a SIMT doorbell do not request a CQE. If the last available CQE
+     *       covers only the preceding payload, those two WQEBBs remain occupied until a later completion
+     *       covers them. For SQ depth 32768, the maximum payload target is 32766 on an empty SQ or 32764
+     *       with just those two NOPs outstanding. A SIMD scalar doorbell appends no NOPs, but this
+     *       SIMT capacity check still includes the two extra slots for every nonzero SQ target.
+     */
+    template <uint64_t timeout_cycles, typename coop_group>
+    __simt_callee__ __forceinline__ int32_t
+    drain_until(const coop_group& group, uint32_t free_sqes, uint32_t free_cqes) const;
+
+    /*!
+     * @brief Request one tail completion for the pending writes without publishing.
+     * @return 0 on success or an empty batch; -1 if a batch reservation failed.
+     * @note Join all producers first, then call from one thread. Patches the last
+     *       request with odr=5/fence=1/cqe=1; does not append a NOP. Publish before drain.
+     */
+    __simt_callee__ __forceinline__ int32_t enforce_tail_ack() const;
+
+    /*!
+     * @brief Enqueue one contiguous source segment.
+     * @tparam do_commit: Immediate publication requires 16 to 32 participating lanes.
+     * @tparam coop_group: Cooperating thread or warp group.
+     * @param [in] group: Participating group; every member must call uniformly.
+     * @param [in] peer: Initialized remote peer.
+     * @param [out] dst_addr: Remote destination address.
+     * @param [in] src_addr: Local source address.
+     * @param [in] num_bytes: Transfer size in bytes, from 1 through 256 MiB.
+     * @return 0 on success; -1 on invalid size or reservation failure.
+     */
+    template <bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    __simt_callee__ __forceinline__ int32_t write_nbi(
+        const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes) const;
+
+    /*!
+     * @brief Enqueue a warp scatter/gather WRITE, compacting invalid SGEs in input order.
+     * @tparam sge_num: Maximum SGE count, from 1 through 13.
+     * @tparam do_commit: Immediate publication requires 16 to 32 participating lanes.
+     * @tparam coop_group: Cooperating warp group.
+     * @param [in] group: Participating warp; all lanes must call uniformly.
+     * @param [in] peer: Initialized remote peer.
+     * @param [out] dst_addr: Remote destination address.
+     * @param [in] sges: Source array; lane i reads sges[i] when i < sge_num.
+     * @return 0 on success; -1 for an empty warp or reservation failure.
+     * @note A valid SGE has nonzero address and length. Reserve actual WQEBBs:
+     *       1/2/6/12 valid SGEs require 1/2/3/4 WQEBBs. Deferred producers join before finalization.
+     *       Publish pending deferred warp writes before switching to immediate writes;
+     *       an immediate request rejects a pending batch rather than overwriting it.
+     */
+    template <uint32_t sge_num, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    __simt_callee__ __forceinline__ int32_t
+    write_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, const asccomm_sge* sges) const;
+
+    /*!
+     * @brief Enqueue an inline WRITE value.
+     * @tparam T: Value type, at most 16 bytes.
+     * @tparam do_commit: Immediate publication requires 16 to 32 participating lanes.
+     * @tparam coop_group: Participating cooperation group.
+     * @param [in] group: Group whose members call uniformly.
+     * @param [in] peer: Initialized remote peer.
+     * @param [out] dst_addr: Remote destination address.
+     * @param [in] value: Inline value copied into the WQE.
+     * @return 0 on success; -1 on reservation failure.
+     */
+    template <typename T, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    __simt_callee__ __forceinline__ int32_t
+    write_value_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, T value) const;
+
+    /*!
+     * @brief Enqueue a WRITE with a remote notification value.
+     * @tparam do_commit: Immediate publication requires 16 to 32 participating lanes.
+     * @tparam coop_group: Participating cooperation group.
+     * @param [in] group: Group whose members call uniformly.
+     * @param [in] peer: Initialized remote peer.
+     * @param [out] dst_addr: Remote payload destination.
+     * @param [in] src_addr: Local payload source.
+     * @param [in] num_bytes: Payload size in bytes, from 1 through 256 MiB.
+     * @param [out] notify_addr: Remote notification address.
+     * @param [in] notify_value: 64-bit notification value.
+     * @return 0 on success; -1 on invalid size or reservation failure.
+     */
+    template <bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    __simt_callee__ __forceinline__ int32_t write_with_notify_nbi(
+        const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes,
+        GM_ADDR notify_addr, uint64_t notify_value) const;
+
+    /*!
+     * @brief Finalize pending requests and publish the SQ.
+     * @tparam coop_group: Group participating in publication.
+     * @param [in] group: Publishing group; all producers must have joined beforehand.
+     * @note The first warp must have lanes 0 through 15 active together: each supplies one
+     *       word of the aligned 128-byte DWQE in a single coalesced store. Group sizes below 16 trap.
+     *       Publication consumes two NOP WQEBBs. One group publishes each queue.
+     *       Call only after all producers have succeeded. If a write fails, skip
+     *       publication and use enforce_tail_ack() to discard the failed deferred
+     *       reservation before replaying the batch. This void API assumes success.
+     */
+    template <typename coop_group>
+    __simt_callee__ __forceinline__ void ring_doorbell(const coop_group& group) const;
+
+    /*!
+     * @brief Consume CQEs until the expected completion position is reached.
+     * @tparam timeout_cycles: Polling retry bound used by the SIMT implementation.
+     * @tparam coop_group: Group participating in completion polling.
+     * @param [in] group: Polling group; publish pending requests before calling.
+     *                     For asccomm_coop_thread, the caller must be physical lane 0
+     *                     of its warp; group-local thread_rank() == 0 is not sufficient.
+     * @return 0 on success; -1 on unavailable or erroneous CQEs.
+     */
+    template <uint64_t timeout_cycles, typename coop_group>
+    __simt_callee__ __forceinline__ int32_t drain(const coop_group& group) const;
+
+private:
+    asccomm_work_queue_impl<comm_protocol> impl;
+};
+
+/*!
+ * @brief Alias for the URMA work queue.
+ * @tparam comm_protocol: Communication protocol forwarded to asccomm_work_queue.
+ */
+template <CommProtocol comm_protocol = COMM_PROTOCOL_UB_CTP>
+using urma_jetty = asccomm_work_queue<comm_protocol>;
+
+} // namespace asc::simt
+
+// Must stay after class asccomm_work_queue: it defines the member functions declared above.
+#include "../../../impl/comm_api/aicore/asccomm_work_queue/impl/asccomm_simt_work_queue_impl.h"
+
+#endif // INCLUDE_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_ASCCOMM_ASCCOMM_WORK_QUEUE_SIMT_H

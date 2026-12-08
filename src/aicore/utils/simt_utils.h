@@ -20,7 +20,7 @@
 #include <simt_api/cooperative_groups.h>
 
 #ifdef __CCE__
-namespace AscendC::simt {
+namespace asc::simt {
 
 template <uint32_t kNumCycles = 300>
 __simt_callee__ __forceinline__ void nop()
@@ -65,6 +65,15 @@ __simt_callee__ __forceinline__ int warp_exclusive_sum(const int& value, const i
     return warp_inclusive_sum(value, lane_idx) - value;
 }
 
+} // namespace asc::simt
+
+namespace AscendC::simt {
+using asc::simt::deduplicate;
+using asc::simt::exchange;
+using asc::simt::nop;
+using asc::simt::warp_exclusive_sum;
+using asc::simt::warp_inclusive_sum;
+
 struct HcommCoopThread {
     __simt_callee__ __forceinline__ void sync() const {}
     __simt_callee__ __forceinline__ int size() const { return 1; }
@@ -103,6 +112,18 @@ struct HcommCoopTraits<HcommCoopGroup> {
 };
 
 } // namespace AscendC::simt
+
+// The beta.3 Channel and Jetty headers share these warp primitives.
+namespace asc::simt {
+using asccomm_coop_thread = AscendC::simt::HcommCoopThread;
+using asccomm_coop_warp = AscendC::simt::HcommCoopWarp;
+using asccomm_coop_group = AscendC::simt::HcommCoopGroup;
+template <typename group>
+struct asccomm_coop_traits {
+    static constexpr bool warp_capable = AscendC::simt::HcommCoopTraits<group>::kWarpCapable;
+    static constexpr bool is_warp = AscendC::simt::HcommCoopTraits<group>::kIsWarp;
+};
+} // namespace asc::simt
 #endif
 
 #endif // SRC_AICORE_UTILS_SIMT_UTILS_H

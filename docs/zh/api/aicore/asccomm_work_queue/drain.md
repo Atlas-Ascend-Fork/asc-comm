@@ -1,0 +1,94 @@
+# drain
+
+## 产品支持情况
+
+<!-- npu="950" id1 -->
+- Ascend 950PR&950DT系列产品：支持
+<!-- end id1 -->
+<!-- npu="A3" id2 -->
+- Atlas A3系列产品：不支持
+<!-- end id2 -->
+<!-- npu="910b" id3 -->
+- Atlas A2系列产品：不支持
+<!-- end id3 -->
+<!-- npu="310b" id4 -->
+- Atlas 200I/500 A2推理产品：不支持
+<!-- end id4 -->
+<!-- npu="310p" id5 -->
+- Atlas推理系列产品：不支持
+<!-- end id5 -->
+<!-- npu="910" id6 -->
+- Atlas训练系列产品：不支持
+<!-- end id6 -->
+
+## 功能说明
+
+头文件路径：`"asccomm_work_queue/asccomm_work_queue.h"`。
+
+轮询已发布请求的 CQE，直到已消费位置达到软件记录的预期 CQ 位置。要确认一批写入全部完成，发布者须在覆盖批尾的有序 WQE 上请求 CQE。
+
+## 函数原型
+
+```cpp
+template <uint64_t timeout_cycles>
+__aicore__ inline int32_t drain();
+```
+
+## 参数说明
+
+**表1** 模板参数说明
+
+| 参数名 | 描述 |
+| --- | --- |
+| `timeout_cycles` | 轮询CQE等待完成的超时周期数。超过该周期数仍未等到CQE时输出 KERNEL_ERROR 日志并触发 Trap。 |
+
+## 返回值说明
+
+**表2** 返回值说明
+
+| 返回值 | 说明 |
+| --- | --- |
+| `0` | 已消费截至预期 CQ 位置的全部 CQE。 |
+| `-1` | 完成记录错误（CQE状态或子状态非0）。 |
+
+## 约束说明
+
+- 当前仅支持`COMM_PROTOCOL_UB_CTP`协议。
+- 调用前需通过[asccomm_work_queue](./asccomm_work_queue.md)构造函数绑定工作队列；工作队列未就绪时调试模式下触发Trap。
+
+## 调用示例
+
+drain接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，完整样例参见[01_asccomm_work_queue_urma](https://gitcode.com/cann/asc-comm/blob/54f12a9a/examples/aicore/asccomm_work_queue/01_asccomm_work_queue_urma/README.md)。
+
+Kernel侧先通过[asccomm_peer](./asccomm_peer.md)解析对端元数据并构造[asccomm_work_queue](./asccomm_work_queue.md)，调用write_nbi提交写任务后调用drain阻塞等待全部任务完成，数据落地以drain返回为准：
+
+```cpp
+// CQE轮询超时周期数，超时后触发Trap
+constexpr int64_t TIMEOUT_CYCLES = 1000000;
+// 单次写入的数据长度，单位：字节
+constexpr uint64_t BYTES = 256;
+
+using work_queue = asc::asccomm_work_queue<asc::COMM_PROTOCOL_UB_CTP>;
+using peer_info = work_queue::peer_info;
+using peer_entity = peer_info::peer_entity;
+using work_queue_info = work_queue::work_queue;
+
+extern "C" __vector__ __global__ __aicore__ void work_queue_drain_kernel(
+    GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR local_buffer, GM_ADDR remote_buffer, uint32_t wqe_event_id)
+{
+    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符80字节、WQE暂存缓冲128字节
+    __ubuf__ uint8_t peer_buf[sizeof(peer_entity)];
+    __ubuf__ uint8_t wq_buf[sizeof(work_queue_info)];
+    __ubuf__ uint8_t wqe_buf[128];
+
+    // 解析对端元数据并绑定工作队列，二者使用同一通道列表与同一channel_idx
+    const peer_info peer(reinterpret_cast<__ubuf__ peer_entity*>(peer_buf), channel_list, channel_idx);
+    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), channel_list, channel_idx);
+    // 调用方为本队列预留有效事件号，供PIPE_S与PIPE_MTE3双向同步；不得与未完成的事件复用。
+    queue.set_wqe_buff(wqe_buf, static_cast<event_t>(wqe_event_id));
+
+    // 提交写任务后阻塞等待其完成
+    queue.write_nbi(peer, remote_buffer, local_buffer, BYTES);
+    queue.drain<TIMEOUT_CYCLES>();
+}
+```

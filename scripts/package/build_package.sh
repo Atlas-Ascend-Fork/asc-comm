@@ -335,6 +335,10 @@ build_package()
         "${STAGING_DIR}/payload/asc/impl/adv_api/detail/hcomm" \
         550
     copy_headers \
+        "${PROJECT_ROOT}/src/aicore/legacy/jetty" \
+        "${STAGING_DIR}/payload/asc/include/comm_api/aicore/jetty" \
+        550
+    copy_headers \
         "${PROJECT_ROOT}/include" \
         "${STAGING_DIR}/payload/asc/include/comm_api" \
         550 \
@@ -348,7 +352,7 @@ build_package()
         "${PROJECT_ROOT}/src" \
         "${STAGING_DIR}/payload/asc/impl/comm_api" \
         550 \
-        aicore/hcomm
+        aicore/hcomm aicore/legacy/jetty
     install -D -m 550 "${CCU_LIBRARY}" \
         "${STAGING_DIR}/payload/asc/lib64/libasccomm_ccu.so"
     install -D -m 550 "${CPU_TS_LIBRARY}" \

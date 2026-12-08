@@ -9,21 +9,22 @@
  */
 
 /*!
- * \file hcomm_jetty_simt_impl_def.h
- * \brief Declarations the public SIMT Jetty header needs before class HcommJetty.
+ * \file asccomm_simt_work_queue_impl_def.h
+ * \brief Declarations the public SIMT work-queue header needs before class asccomm_work_queue.
  */
 
-#ifndef IMPL_ADV_API_DETAIL_HCOMM_IMPL_HCOMM_JETTY_SIMT_IMPL_DEF_H
-#define IMPL_ADV_API_DETAIL_HCOMM_IMPL_HCOMM_JETTY_SIMT_IMPL_DEF_H
+#ifndef IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_DEF_H
+#define IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_DEF_H
 
-#include "../../hcomm/common/hcomm_simt_utils.h"
+#include "../../asccomm/common/asccomm_simt_utils.h"
+#include "asccomm_work_queue_impl_layout.h"
 
 // SIMT Jetty is only available on v310. The ASC driver compiles each translation unit twice:
-// __NPU_ARCH__ is 3510, 9201, or 9202 in the device pass and undefined in the host pass. The public HcommJetty
-// holds a JettyImpl member, so the class must stay visible in both passes; gating on
+// __NPU_ARCH__ is 3510, 9201, or 9202 in the device pass and undefined in the host pass. The public asccomm_work_queue
+// holds an asccomm_work_queue_impl member, so the class must stay visible in both passes; gating on
 // "not some other arch" keeps v310 and the host pass while still excluding other platforms.
 #if !defined(__NPU_ARCH__) || __NPU_ARCH__ == 3510 || __NPU_ARCH__ == 9201 || __NPU_ARCH__ == 9202
-#include "platform_v310/hcomm_simt_urma_jetty_def.h"
+#include "platform_v310/asccomm_simt_urma_work_queue_def.h"
 #endif
 
-#endif // IMPL_ADV_API_DETAIL_HCOMM_IMPL_HCOMM_JETTY_SIMT_IMPL_DEF_H
+#endif // IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_ASCCOMM_SIMT_WORK_QUEUE_IMPL_DEF_H
