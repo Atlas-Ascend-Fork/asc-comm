@@ -364,6 +364,7 @@ public:
     /**
      * @brief Submit a scatter/gather Read task through a channel. Data is read contiguously from src and scattered
      *        into dst_descs in array order.
+     * @note URMA supports 1 to 6 destination descriptors per Read task.
      */
     template <
         bool commit = true, pipe_t commit_pipe = PIPE_S, pipe_t req_pipe = PIPE_MTE3,
@@ -401,7 +402,8 @@ public:
      * @return 0 indicates success and -1 indicates failure.
      * @note In multi-channel mode, the immediately preceding get_handle_ref call selects the logical channel for this
      *       task. All destination segments receive data through that channel and cannot span channels. The caller must
-     *       provide a valid descriptor array, payload addresses and lengths.
+     *       provide a valid descriptor array, payload addresses and lengths. URMA supports 1 to 6 destination
+     *       descriptors per Read task.
      */
     template <auto const& config = ASCCOMM_DEFAULT_CFG, typename T, typename handle_traits<T>::ChannelType* = nullptr>
     __aicore__ inline int32_t read_nbi(T& batch_handle, const buf_desc* dst_descs, uint32_t dst_num, GM_ADDR src);
