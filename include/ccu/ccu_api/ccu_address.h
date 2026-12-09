@@ -101,17 +101,6 @@ inline detail::ccu_arithmetic_operator<variable, address> operator+(const variab
 } // namespace ccu
 } // namespace asc
 
-template <>
-inline void asc::ccu::detail::ccu_arithmetic_operator<asc::ccu::address, asc::ccu::address>::check() const
-{}
-template <>
-inline void asc::ccu::detail::ccu_arithmetic_operator<asc::ccu::address, asc::ccu::variable>::check() const
-{}
-template <>
-inline void asc::ccu::detail::ccu_arithmetic_operator<asc::ccu::variable, asc::ccu::address>::check() const
-{}
-template <>
-inline void asc::ccu::detail::ccu_arithmetic_operator<asc::ccu::address, uint16_t>::check() const
-{}
+#include "ccu/ccu_api/ccu_address_detail.h"
 
 #endif // CCU_ADDRESS_H

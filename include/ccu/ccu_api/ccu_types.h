@@ -10,7 +10,7 @@
 
 /**
  * @file ccu_types.h
- * @brief CCU 对外基础类型、条件枚举、状态码 ccu_result 与版本化 loop 配置 POD 的定义。
+ * @brief CCU 对外基础类型、状态码 ccu_result 与版本化 loop 配置 POD 的定义；版本头 ccu_cfg_header 的定义见 ccu_cfg_header_detail.h。
  */
 
 #ifndef CCU_API_TYPES_H
@@ -23,15 +23,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-typedef enum {
-    ccu_condition_eq = 0,
-    ccu_condition_ne = 1,
-    ccu_condition_lt = 2,
-    ccu_condition_le = 3,
-    ccu_condition_gt = 4,
-    ccu_condition_ge = 5,
-} ccu_condition_type;
 
 // CCU 统一状态码：对外唯一错误类型，值与命名与 hcomm 侧 CcuResult 完全一致。
 typedef enum class ccu_result : int32_t {
@@ -63,14 +54,8 @@ typedef struct {
     uint32_t event_offset;
 } ccu_loop_group_config;
 
-// 带版本头的 loop 配置 POD：header 校验通过后，version + size 决定尾部哪些字段有效；
-// 新字段仅可在尾部追加（reserved 区）以保持 ABI 兼容。布局与 CANN 包的 CcuLoopCfg / CcuLoopGroupCfg 对齐。
-typedef struct {
-    uint32_t magic;
-    uint32_t version;
-    uint32_t size;
-    uint32_t reserved;
-} ccu_cfg_header;
+// 版本头 ccu_cfg_header 属于内部实现细节，下沉到 detail 头；ccu_loop_cfg / ccu_loop_group_cfg 仍为公开类型。
+#include "ccu/ccu_api/ccu_cfg_header_detail.h"
 
 typedef struct {
     ccu_cfg_header header;
@@ -102,7 +87,7 @@ typedef void* ccu_kernel_arg;
 }
 #endif
 
-// loop 句柄与版本化配置填充函数属于未文档化内部定义，下沉到 detail 头。
+// 条件枚举、loop 句柄与版本化配置填充函数属于未文档化内部定义，下沉到 detail 头。
 #include "ccu/ccu_api/ccu_types_detail.h"
 
 #endif // CCU_API_TYPES_H

@@ -10,7 +10,7 @@
 
 /**
  * @file ccu_types_detail.h
- * @brief CCU 内部类型定义：loop/loop group 句柄与版本化 loop 配置填充函数。
+ * @brief CCU 内部类型定义：条件枚举、loop/loop group 句柄与版本化 loop 配置填充函数。
  */
 
 #ifndef CCU_TYPES_DETAIL_H
@@ -23,6 +23,15 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+typedef enum {
+    ccu_condition_eq = 0,
+    ccu_condition_ne = 1,
+    ccu_condition_lt = 2,
+    ccu_condition_le = 3,
+    ccu_condition_gt = 4,
+    ccu_condition_ge = 5,
+} ccu_condition_type;
 
 typedef uint64_t ccu_loop;
 typedef uint64_t ccu_loop_group;
