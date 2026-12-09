@@ -14,7 +14,12 @@
 #include <vector>
 #define private public
 #include "kernel_operator.h"
+// Observe a device trap in this CPU test and inspect queue state at the fault.
+struct jetty_test_trap {};
+#define trap() \
+    throw jetty_test_trap {}
 #include "asccomm_work_queue/asccomm_work_queue.h"
+#undef trap
 // Bind SIMT compiler qualifiers and intrinsics to the existing CPU simulation APIs.
 #define __forceinline__ inline
 #define __uni
@@ -59,8 +64,8 @@ constexpr uint32_t JETTY_BUFFER_NUM = 2;
 
 class jetty_channel_resource {
 public:
-    jetty_channel_resource()
-        : sq_buffer(JETTY_SQ_DEPTH * JETTY_WQE_SIZE, 0), cq_buffer(JETTY_SQ_DEPTH * JETTY_CQE_SIZE, 0)
+    explicit jetty_channel_resource(uint32_t depth = JETTY_SQ_DEPTH)
+        : sq_buffer(depth * JETTY_WQE_SIZE, 0), cq_buffer(depth * JETTY_CQE_SIZE, 0)
     {
         channel.remoteBufferNum = JETTY_BUFFER_NUM;
         channel.remoteBufferAddr = remote_buffers.data();
@@ -82,7 +87,7 @@ public:
         sq_ctx.contextInfo.ubJfs.tailAddr = reinterpret_cast<uint64_t>(&completion_tail);
         sq_ctx.contextInfo.ubJfs.dbVa = reinterpret_cast<uint64_t>(&sq_doorbell);
         sq_ctx.contextInfo.ubJfs.wqeSize = JETTY_WQE_SIZE;
-        sq_ctx.contextInfo.ubJfs.sqDepth = JETTY_SQ_DEPTH;
+        sq_ctx.contextInfo.ubJfs.sqDepth = depth;
         sq_ctx.contextInfo.ubJfs.tpID = 77U;
         const std::array<uint32_t, 4> remote_eid = {0x11223344U, 0x55667788U, 0x99AABBCCU, 0xDDEEFF00U};
         std::memcpy(sq_ctx.contextInfo.ubJfs.remoteEID, remote_eid.data(), remote_eid.size() * sizeof(uint32_t));
@@ -92,7 +97,7 @@ public:
         cq_ctx.contextInfo.ubJfc.tailAddr = reinterpret_cast<uint64_t>(&cq_tail);
         cq_ctx.contextInfo.ubJfc.dbVa = reinterpret_cast<uint64_t>(&cq_doorbell);
         cq_ctx.contextInfo.ubJfc.cqeSize = JETTY_CQE_SIZE;
-        cq_ctx.contextInfo.ubJfc.cqDepth = JETTY_SQ_DEPTH;
+        cq_ctx.contextInfo.ubJfc.cqDepth = depth;
     }
 
     GM_ADDR get_jetty_table() { return reinterpret_cast<GM_ADDR>(jetty_table.data()); }
@@ -107,6 +112,17 @@ public:
     uint32_t get_sq_doorbell() const { return sq_doorbell; }
 
     void set_completion_tail(uint32_t tail) { completion_tail = tail; }
+
+    uint32_t get_cq_doorbell() const { return cq_doorbell; }
+
+    uint8_t sq_flags(uint32_t slot) const { return sq_buffer[slot * JETTY_WQE_SIZE + 2U]; }
+
+    void set_cqe_header(uint32_t slot, uint32_t header, uint32_t completed_block = 0U)
+    {
+        uint8_t* entry = cq_buffer.data() + slot * JETTY_CQE_SIZE;
+        std::memcpy(entry, &header, sizeof(header));
+        std::memcpy(entry + sizeof(header), &completed_block, sizeof(completed_block));
+    }
 
     void set_cq_tail(uint32_t tail) { cq_tail = tail; }
 
@@ -238,6 +254,114 @@ TEST_F(asccomm_jetty_test_suite, AIV_JETTY_DRAIN_NO_PENDING_COMPLETIONS)
 
     int32_t ret = workQueue.template drain<1000>();
     EXPECT_EQ(ret, ASCCOMM_SUCCESS);
+}
+
+constexpr wqe_config CUSTOM_WRITE_CFG = {6, 0, 1, 1, 0, 0};
+constexpr wqe_config CUSTOM_VALUE_CFG = {6, 0, 1, 1, 1, 1};
+constexpr wqe_config DRAIN_WRITE_CFG = {5, 1, 0, 1, 0, 1};
+
+TEST_F(asccomm_jetty_test_suite, AIV_JETTY_CONFIG_AND_BATCH_DRAIN)
+{
+    jetty_channel_resource resource(128U);
+    auto table = resource.get_jetty_table();
+    asccomm_peer<COMM_PROTOCOL_UB_CTP> peer(&peer_info, table, 0U);
+    asccomm_work_queue<> queue(&jetty_info, table, 0U);
+    queue.set_wqe_buff(ubuf_sqe.data(), EVENT_ID0);
+    auto dst = reinterpret_cast<GM_ADDR>(0x1008U);
+    auto src = reinterpret_cast<GM_ADDR>(0x2008U);
+    auto notify = reinterpret_cast<GM_ADDR>(0x1038U);
+    int32_t ret = queue.write_nbi<false, CUSTOM_WRITE_CFG>(peer, dst, src, 8U);
+    ASSERT_EQ(ret, ASCCOMM_SUCCESS);
+    ret = queue.write_with_notify_nbi<false, CUSTOM_WRITE_CFG>(peer, dst, src, 8U, notify, 1U);
+    ASSERT_EQ(ret, ASCCOMM_SUCCESS);
+    EXPECT_EQ(resource.get_sq_doorbell(), 0U);
+    resource.set_cqe_header(0U, 1U << 2U, 0U);
+    resource.set_cqe_header(1U, 1U << 2U, 2U);
+    resource.set_cqe_header(2U, 1U << 2U, 3U);
+    ret = queue.write_value_nbi<uint64_t, true, CUSTOM_VALUE_CFG>(peer, dst, 1U);
+    ASSERT_EQ(ret, ASCCOMM_SUCCESS);
+    EXPECT_EQ(resource.sq_flags(0U), 0x36U);
+    EXPECT_EQ(resource.sq_flags(1U), 0x36U);
+    EXPECT_EQ(resource.sq_flags(3U), 0x76U);
+    EXPECT_EQ(resource.get_sq_doorbell(), 4U);
+    EXPECT_EQ(resource.get_cq_doorbell(), 3U);
+    EXPECT_EQ(resource.get_packed_head(), (3ULL << 32U) | 4U);
+}
+
+TEST_F(asccomm_jetty_test_suite, AIV_JETTY_DRAIN_RETURNS_CQE_ERROR_AND_TRAPS_ON_TIMEOUT)
+{
+    jetty_channel_resource resource(128U);
+    auto table = resource.get_jetty_table();
+    asccomm_peer<COMM_PROTOCOL_UB_CTP> peer(&peer_info, table, 0U);
+    asccomm_work_queue<> queue(&jetty_info, table, 0U);
+    queue.set_wqe_buff(ubuf_sqe.data(), EVENT_ID0);
+    resource.set_cqe_header(0U, (1U << 24U) | (1U << 2U));
+    auto dst = reinterpret_cast<GM_ADDR>(0x1008U);
+    auto src = reinterpret_cast<GM_ADDR>(0x2008U);
+    int32_t ret = queue.write_nbi(peer, dst, src, 8U);
+    EXPECT_EQ(ret, ASCCOMM_SUCCESS);
+    EXPECT_EQ(queue.drain<1000>(), ASCCOMM_FAILED);
+    resource.set_cqe_header(0U, 0U);
+    EXPECT_THROW(queue.drain<0>(), jetty_test_trap);
+    EXPECT_EQ(resource.get_sq_doorbell(), 1U);
+    EXPECT_EQ(resource.get_cq_doorbell(), 0U);
+}
+
+TEST_F(asccomm_jetty_test_suite, AIV_JETTY_NOTIFY_DRAIN)
+{
+    jetty_channel_resource resource(128U);
+    auto table = resource.get_jetty_table();
+    asccomm_peer<COMM_PROTOCOL_UB_CTP> peer(&peer_info, table, 0U);
+    asccomm_work_queue<> queue(&jetty_info, table, 0U);
+    queue.set_wqe_buff(ubuf_sqe.data(), EVENT_ID0);
+    auto dst = reinterpret_cast<GM_ADDR>(0x1008U);
+    auto src = reinterpret_cast<GM_ADDR>(0x2008U);
+    auto notify = reinterpret_cast<GM_ADDR>(0x1038U);
+    resource.set_cqe_header(0U, 1U << 2U, 1U);
+    ASSERT_EQ((queue.write_with_notify_nbi<true, DRAIN_WRITE_CFG>(peer, dst, src, 8U, notify, 42U)), ASCCOMM_SUCCESS);
+    uint64_t notify_fields[2]{};
+    std::memcpy(
+        notify_fields, resource.sq_buffer.data() + sizeof(asccomm_urma_sqe_ctx) + sizeof(uint64_t),
+        sizeof(notify_fields));
+    EXPECT_EQ(notify_fields[0], reinterpret_cast<uint64_t>(notify));
+    EXPECT_EQ(notify_fields[1], 42U);
+    EXPECT_EQ(resource.get_packed_head(), (1ULL << 32U) | 2U);
+    EXPECT_EQ(resource.get_sq_doorbell(), 2U);
+    EXPECT_EQ(resource.get_cq_doorbell(), 1U);
+}
+
+TEST_F(asccomm_jetty_test_suite, AIV_JETTY_BATCH_DRAIN_TRAPS_ON_EARLIER_CQE)
+{
+    jetty_channel_resource resource(128U);
+    auto table = resource.get_jetty_table();
+    asccomm_peer<COMM_PROTOCOL_UB_CTP> peer(&peer_info, table, 0U);
+    asccomm_work_queue<> queue(&jetty_info, table, 0U);
+    queue.set_wqe_buff(ubuf_sqe.data(), EVENT_ID0);
+    auto dst = reinterpret_cast<GM_ADDR>(0x1008U);
+    auto src = reinterpret_cast<GM_ADDR>(0x2008U);
+    ASSERT_EQ(queue.write_nbi<false>(peer, dst, src, 8U), ASCCOMM_SUCCESS);
+    resource.set_cqe_header(0U, (1U << 24U) | (1U << 2U));
+    resource.set_cqe_header(1U, 1U << 2U);
+    EXPECT_THROW((queue.write_nbi<true, DRAIN_WRITE_CFG>(peer, dst, src, 8U)), jetty_test_trap);
+    EXPECT_EQ(resource.get_sq_doorbell(), 2U);
+    EXPECT_EQ(resource.get_cq_doorbell(), 0U);
+}
+
+TEST_F(asccomm_jetty_test_suite, AIV_JETTY_RECLAIM_PRESERVES_WRITE_RESULT_ON_CQE_ERROR)
+{
+    jetty_channel_resource resource(128U);
+    resource.set_packed_head(118U, 118U);
+    resource.set_cqe_header(0U, (1U << 16U) | (1U << 2U));
+    auto table = resource.get_jetty_table();
+    asccomm_peer<COMM_PROTOCOL_UB_CTP> peer(&peer_info, table, 0U);
+    asccomm_work_queue<> queue(&jetty_info, table, 0U);
+    queue.set_wqe_buff(ubuf_sqe.data(), EVENT_ID0);
+    EXPECT_EQ(
+        queue.write_nbi(peer, reinterpret_cast<GM_ADDR>(0x1008U), reinterpret_cast<GM_ADDR>(0x2008U), 8U),
+        ASCCOMM_SUCCESS);
+    EXPECT_EQ(resource.get_packed_head(), (119ULL << 32U) | 119U);
+    EXPECT_EQ(resource.get_sq_doorbell(), 119U);
+    EXPECT_EQ(resource.get_cq_doorbell(), 0U);
 }
 
 TEST_F(asccomm_jetty_test_suite, AIV_JETTY_SQE_OWNER_STAYS_ZERO_ACROSS_WRAP)

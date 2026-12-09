@@ -19,6 +19,9 @@ add_executable(asccomm_work_queue
     asccomm_work_queue.asc
 )
 
+option(ASCCOMM_EXAMPLE_AUTO_POLL_CQ "Drain on the final inline write" OFF)
+target_compile_definitions(asccomm_work_queue PRIVATE ASCCOMM_EXAMPLE_AUTO_POLL_CQ=$<BOOL:${ASCCOMM_EXAMPLE_AUTO_POLL_CQ}>)
+
 set_target_properties(asccomm_work_queue PROPERTIES
     LINKER_LANGUAGE ASC
 )

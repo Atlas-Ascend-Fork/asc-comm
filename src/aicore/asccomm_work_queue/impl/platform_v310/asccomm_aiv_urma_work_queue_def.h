@@ -37,12 +37,12 @@ public:
         sync_event_id = event_id;
     }
 
-    template <bool with_notify, bool do_commit>
+    template <bool with_notify, bool do_commit, auto const& config>
     __aicore__ inline int32_t post_write(
         const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes,
         GM_ADDR notify_addr, uint64_t notify_value, uint32_t num_wqebbs);
 
-    template <typename T, bool do_commit>
+    template <typename T, bool do_commit, auto const& config>
     __aicore__ inline int32_t post_write_value(
         const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR dst_addr, T value, uint32_t num_wqebbs);
 
@@ -68,16 +68,16 @@ public:
 private:
     __aicore__ inline bool ready();
 
-    // Submit the WQE already staged in ubuf_wqe: poll for SQ space, copy, advance and ring the doorbell.
-    template <bool do_commit>
+    // Submit the WQE already staged in ubuf_wqe: check CQ pressure, advance the head, copy, optionally publish and drain.
+    template <bool do_commit, auto const& config>
     __aicore__ inline int32_t post_sqe(uint32_t num_wqebbs);
 
-    template <bool with_notify>
+    template <bool with_notify, auto const& config>
     __aicore__ inline void build_write_sqe(
         const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes,
         GM_ADDR notify_addr, uint64_t notify_value);
 
-    template <typename T>
+    template <typename T, auto const& config>
     __aicore__ inline void build_write_value_sqe(
         const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR dst_addr, T value);
 

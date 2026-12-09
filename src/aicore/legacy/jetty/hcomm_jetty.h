@@ -143,7 +143,7 @@ public:
     template <int64_t timeoutCycles, bool doCommit = true>
     __aicore__ inline int32_t Write(const HcommPeer& peer, GM_ADDR dstAddr, GM_ADDR srcAddr, uint64_t numBytes)
     {
-        return impl.template post_write<false, doCommit>(
+        return impl.template post_write<false, doCommit, asc::ASCCOMM_JETTY_WRITE_CFG>(
             reinterpret_cast<const asc::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>&>(peer), dstAddr, srcAddr, numBytes,
             nullptr, 0U, asc::detail::num_write_wqebbs);
     }
@@ -154,7 +154,7 @@ public:
     template <int64_t timeoutCycles, typename T, bool doCommit = true>
     __aicore__ inline int32_t WriteValue(const HcommPeer& peer, GM_ADDR dstAddr, T value)
     {
-        return impl.template post_write_value<T, doCommit>(
+        return impl.template post_write_value<T, doCommit, asc::ASCCOMM_JETTY_INLINE_CFG>(
             reinterpret_cast<const asc::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>&>(peer), dstAddr, value,
             asc::detail::num_write_wqebbs);
     }
@@ -167,7 +167,7 @@ public:
         const HcommPeer& peer, GM_ADDR dstAddr, GM_ADDR srcAddr, uint64_t numBytes, GM_ADDR notifyAddr,
         uint64_t notifyValue)
     {
-        return impl.template post_write<true, true>(
+        return impl.template post_write<true, true, asc::ASCCOMM_JETTY_WRITE_CFG>(
             reinterpret_cast<const asc::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>&>(peer), dstAddr, srcAddr, numBytes,
             notifyAddr, notifyValue, asc::detail::num_write_with_notify_wqebbs);
     }

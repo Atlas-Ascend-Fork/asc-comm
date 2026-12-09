@@ -25,12 +25,12 @@
 
 头文件路径：`"asccomm_work_queue/asccomm_work_queue.h"`。
 
-将数据从本端`src_addr`写入远端`dst_addr`，并携带远端通知地址`notify_addr`和通知值`notify_value`，不等待完成即返回。`do_commit`模板参数设为`true`时入队并立即发布；设为`false`时仅入队不发布，后续由`do_commit`为`true`的写接口或[ring_doorbell](./ring_doorbell.md)发布积攒的任务。
+将数据从本端`src_addr`写入远端`dst_addr`，并携带远端通知地址`notify_addr`和通知值`notify_value`，默认异步返回。`do_commit`模板参数设为`true`时入队并立即发布；设为`false`时仅入队不发布，后续由`do_commit`为`true`的写接口或[ring_doorbell](./ring_doorbell.md)发布积攒的任务。
 
 ## 函数原型
 
 ```cpp
-template <bool do_commit = true>
+template <bool do_commit = true, auto const& config = ASCCOMM_JETTY_WRITE_CFG>
 __aicore__ inline int32_t write_with_notify_nbi(
     const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes, GM_ADDR notify_addr,
     uint64_t notify_value);
@@ -43,6 +43,13 @@ __aicore__ inline int32_t write_with_notify_nbi(
 | 参数名 | 描述 |
 | --- | --- |
 | `do_commit` | 是否随本次调用发布表项。`false`表示延迟发布，后续由`do_commit`为`true`的写接口或[ring_doorbell](./ring_doorbell.md)统一触发发布。默认`true`。 |
+| `config` | 默认使用`ASCCOMM_JETTY_WRITE_CFG`（`{5,1,0,1,0,0}`），类型为 `asc::wqe_config`，字段依次为 `odr`、`fence`、`se`、`cqe`、`inline_en`、`auto_poll_cq`。本接口要求`cqe=1`、`inline_en=0`。`se`设置WQE的远端事件标志；带通知写的通知地址和值由独立的通知上下文传递。 |
+
+写入新任务前，如果尚待回收的完成记录（CQE）数量接近完成队列容量，接口会先等待并回收一批CQE，再将新任务入队。
+
+如需在写接口内等待完成，使用 `asc::wqe_config` 并将第六个字段 `auto_poll_cq` 置 1。必须同时设置`do_commit=true`。写接口敲发送队列门铃后，会等待截至本次发布的全部预期CQE，包括此前已发布的写请求和随本次一起发布的延迟写请求所请求的CQE。
+
+提交后自动轮询读到错误 CQE 时会记录错误并触发 Trap。入队前的近满回收沿用既有行为，错误 CQE 不推进回收游标，写接口继续入队。两处轮询超时均触发 Trap。等待单条CQE的超时均为`ASCCOMM_POLLCQ_CYCLES`（1000000000个周期）。显式调用[drain](./drain.md)时，超时由调用方指定。
 
 **表2** 接口参数说明
 
@@ -61,7 +68,7 @@ __aicore__ inline int32_t write_with_notify_nbi(
 
 | 返回值 | 说明 |
 | --- | --- |
-| `0` | 写任务提交成功。 |
+| `0` | WQE已入队。`do_commit=true`时已敲门铃发布任务。若同时设置`config.auto_poll_cq=1`，接口已成功回收截至本次发布的全部预期CQE。 |
 
 接口约束不满足时（如工作队列未就绪）通过调试期断言（Trap）报告错误，不返回错误码。
 

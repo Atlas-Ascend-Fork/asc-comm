@@ -81,6 +81,8 @@
 
   在本样例目录下执行如下命令。可执行文件内部fork出全部rank进程，直接运行即可。
 
+  默认显式调用`drain`。配置CMake时加入`-DASCCOMM_EXAMPLE_AUTO_POLL_CQ=ON`，可让批尾内联写在敲SQ门铃后等待两笔写完成。两种模式都校验各peer的数据和marker。
+
   ```bash
   mkdir -p build
   cd build
@@ -102,6 +104,7 @@
   | --- | --- | --- |
   | `CMAKE_ASC_RUN_MODE` | `npu`（默认） | 运行模式，本样例仅支持NPU运行 |
   | `CMAKE_ASC_ARCHITECTURES` | `dav-3510` | NPU架构，对应Ascend 950PR&950DT系列产品 |
+  | `ASCCOMM_EXAMPLE_AUTO_POLL_CQ` | `OFF`（默认）、`ON` | `OFF`：批尾发布后显式调用`drain()`。`ON`：批尾内联写在敲SQ门铃后轮询数据写和marker写的完成状态。 |
 
 - 执行结果
 

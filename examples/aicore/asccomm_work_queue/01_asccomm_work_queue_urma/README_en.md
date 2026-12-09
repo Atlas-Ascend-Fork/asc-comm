@@ -81,6 +81,8 @@ Follow the steps below in the root directory of this sample to compile and run i
 
   Execute the following commands in the sample directory. The executable internally forks all rank processes, so it can be run directly:
 
+  By default the sample drains explicitly. Configure CMake with `-DASCCOMM_EXAMPLE_AUTO_POLL_CQ=ON` to drain both writes inside the final inline write after ringing the SQ doorbell. Both modes verify the peer data and marker.
+
   ```bash
   mkdir -p build
   cd build
@@ -102,6 +104,7 @@ Follow the steps below in the root directory of this sample to compile and run i
   | --- | --- | --- |
   | `CMAKE_ASC_RUN_MODE` | `npu` (default) | Execution mode; this sample only supports NPU execution |
   | `CMAKE_ASC_ARCHITECTURES` | `dav-3510` | NPU architecture, corresponding to Ascend 950PR&950DT products |
+  | `ASCCOMM_EXAMPLE_AUTO_POLL_CQ` | `OFF` (default), `ON` | With `OFF`, the sample calls `drain()` after publishing the batch. With `ON`, the final inline write rings the SQ doorbell and polls for completion of both the data write and the marker write. |
 
 - Expected output
 

@@ -23,8 +23,8 @@
 namespace asc {
 
 /*!
- * @brief Compile-time flags for caller-positioned WQEs.
- * @note The caller owns SQ and CQ capacity. Default writes neither poll nor request a CQE.
+ * @brief Compile-time WQE flags and software polling control for Jetty writes.
+ * @note For positioned writes, the caller owns SQ and CQ capacity. Their default configuration requests no CQE.
  */
 struct wqe_config {
     uint32_t odr : 3;          ///< Execution ordering in bits 0:1, completion ordering in bit 2.
@@ -32,9 +32,13 @@ struct wqe_config {
     uint32_t se : 1;           ///< Request remote event notification.
     uint32_t cqe : 1;          ///< Local completion request bit: 0 skips the CQE, 1 requests one CQE.
     uint32_t inline_en : 1;    ///< Channel WQE inline-data bit. SGE WRITE and NOP require zero.
-    uint32_t auto_poll_cq : 1; ///< Must be zero for caller-positioned write_nbi; CQ polling is caller-managed.
+    uint32_t auto_poll_cq : 1; ///< Poll after publication for ordinary writes. Positioned WRITE and NOP require zero.
 } __attribute__((packed));
 inline constexpr wqe_config ASCCOMM_DEFAULT_WQE_CFG{1U, 0U, 0U, 0U, 0U, 0U};
+
+// Ordinary writes request a CQE and leave post-publication polling disabled by default.
+inline constexpr wqe_config ASCCOMM_JETTY_WRITE_CFG{5U, 1U, 0U, 1U, 0U, 0U};
+inline constexpr wqe_config ASCCOMM_JETTY_INLINE_CFG{5U, 1U, 0U, 1U, 1U, 0U};
 
 // Source compatibility for existing SQ-indexed WRITE callers.
 using write_config = wqe_config;
@@ -139,37 +143,43 @@ public:
     __aicore__ inline void set_wqe_buff(__ubuf__ uint8_t* wqe_buff, event_t event_id);
 
     /*!
-     * @brief Enqueue a write WQE on the work-queue SQ without waiting for completion.
-     * @tparam do_commit: Set false to enqueue the WQE without ringing the SQ doorbell; a later
-     *                    write_nbi<true> or ring_doorbell publishes the accumulated SQ entries.
+     * @brief Enqueue a write WQE on the work-queue SQ.
+     * @note Returns asynchronously by default.
+     * @tparam do_commit: Ring the SQ doorbell after enqueueing. Set false to defer publication.
+     * @tparam config: WQE flags and software polling control. Set auto_poll_cq=1 with do_commit=true to
+     *                 poll up to the cumulative CQE count at publication. Post-publication polling traps on CQE errors.
      * @param [in] peer: The remote peer resolved by asccomm_peer.
      * @param [out] dst_addr: The externally supplied remote device address.
      * @param [in] src_addr: The local source device address.
      * @param [in] num_bytes: The length of the data to write, from 1 through 256 MiB.
      * @note Source and destination must be registered and valid through completion.
      *       Publish deferred requests before capacity reclamation needs their CQEs.
-     * @return 0 indicates success and -1 indicates failure.
+     * @return 0 when enqueued. With do_commit=true the entry has also been published.
      */
-    template <bool do_commit = true>
+    template <bool do_commit = true, auto const& config = ASCCOMM_JETTY_WRITE_CFG>
     __aicore__ inline int32_t write_nbi(const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes);
 
     /*!
      * @brief Enqueue a URMA write WQE that carries the value inline in a single WQEBB.
-     * @tparam do_commit: Set false to enqueue the WQE without ringing the SQ doorbell; a later
-     *                    write_nbi<true> or ring_doorbell publishes the accumulated SQ entries.
+     * @note Returns asynchronously by default.
+     * @tparam T: Type of the inline value.
+     * @tparam do_commit: Ring the SQ doorbell after enqueueing. Set false to defer publication.
+     * @tparam config: WQE flags and software polling control. Set auto_poll_cq=1 with do_commit=true to
+     *                 poll up to the cumulative CQE count at publication. Post-publication polling traps on CQE errors.
      * @param [in] peer: The remote peer resolved by asccomm_peer.
      * @param [out] dst_addr: The externally supplied remote device address.
      * @param [in] value: The value to write; T must fit after the SQE header of one WQEBB.
-     * @return 0 indicates success and -1 indicates failure.
+     * @return 0 when enqueued. With do_commit=true the entry has also been published.
      */
-    template <typename T, bool do_commit = true>
+    template <typename T, bool do_commit = true, auto const& config = ASCCOMM_JETTY_INLINE_CFG>
     __aicore__ inline int32_t write_value_nbi(const peer_info& peer, GM_ADDR dst_addr, T value);
 
     /*!
      * @brief Enqueue a URMA write WQE and notify the remote side once it completes.
-     * @tparam do_commit: Set false to enqueue the WQE without ringing the SQ doorbell; a later
-     *                    write_nbi<true>, write_with_notify_nbi<true> or ring_doorbell
-     *                    publishes the accumulated SQ entries.
+     * @note Returns asynchronously by default.
+     * @tparam do_commit: Ring the SQ doorbell after enqueueing. Set false to defer publication.
+     * @tparam config: WQE flags and software polling control. Set auto_poll_cq=1 with do_commit=true to
+     *                 poll up to the cumulative CQE count at publication. Post-publication polling traps on CQE errors.
      * @param [in] peer: The remote peer resolved by asccomm_peer.
      * @param [out] dst_addr: The externally supplied remote device address.
      * @param [in] src_addr: The local source device address.
@@ -178,9 +188,9 @@ public:
      *       Publish deferred requests before capacity reclamation needs their CQEs.
      * @param [out] notify_addr: The externally supplied remote notify address.
      * @param [in] notify_value: The 64-bit value written to notify_addr on completion.
-     * @return 0 indicates success and -1 indicates failure.
+     * @return 0 when enqueued. With do_commit=true the entry has also been published.
      */
-    template <bool do_commit = true>
+    template <bool do_commit = true, auto const& config = ASCCOMM_JETTY_WRITE_CFG>
     __aicore__ inline int32_t write_with_notify_nbi(
         const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes, GM_ADDR notify_addr,
         uint64_t notify_value);
@@ -192,7 +202,7 @@ public:
      *       drain waits for CQEs counted at publication. A prefix without a CQE needs a later
      *       ordered completion covering it before its SQ slots can be reclaimed.
      * @tparam timeout_cycles: Cycles to wait before trapping while polling CQEs.
-     * @return 0 indicates success and -1 indicates failure.
+     * @return 0 after completion, -1 on a CQE error. Polling timeout triggers a trap.
      */
     template <uint64_t timeout_cycles>
     __aicore__ inline int32_t drain();
