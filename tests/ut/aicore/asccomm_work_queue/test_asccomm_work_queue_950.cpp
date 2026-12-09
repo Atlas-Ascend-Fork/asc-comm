@@ -229,9 +229,9 @@ TEST_F(asccomm_jetty_test_suite, AIV_JETTY_WRITE_WITH_NOTIFY_DELAYED_COMMIT)
     EXPECT_EQ(jetty_info.packed_head, (5U | (8ULL << 32U)));
     EXPECT_EQ(channel.get_sq_doorbell(), 0U);
 
-    // The test queue has only 10 CQEs, while the implementation polls once the near-full
-    // threshold (10) is reached. Model hardware progress before the second post so the test
-    // exercises submission and commit accounting without CQ polling.
+    // The implementation polls only once outstanding CQEs reach cq_depth (10); this sequence
+    // never does. Keep the completion cursors level with the expected CQE count so the second
+    // post has nothing outstanding and never polls.
     channel.set_completion_tail(8U);
     channel.set_cq_tail(8U);
 
@@ -350,7 +350,7 @@ TEST_F(asccomm_jetty_test_suite, AIV_JETTY_BATCH_DRAIN_TRAPS_ON_EARLIER_CQE)
 TEST_F(asccomm_jetty_test_suite, AIV_JETTY_RECLAIM_PRESERVES_WRITE_RESULT_ON_CQE_ERROR)
 {
     jetty_channel_resource resource(128U);
-    resource.set_packed_head(118U, 118U);
+    resource.set_packed_head(128U, 128U);
     resource.set_cqe_header(0U, (1U << 16U) | (1U << 2U));
     auto table = resource.get_jetty_table();
     asccomm_peer<COMM_PROTOCOL_UB_CTP> peer(&peer_info, table, 0U);
@@ -359,8 +359,8 @@ TEST_F(asccomm_jetty_test_suite, AIV_JETTY_RECLAIM_PRESERVES_WRITE_RESULT_ON_CQE
     EXPECT_EQ(
         queue.write_nbi(peer, reinterpret_cast<GM_ADDR>(0x1008U), reinterpret_cast<GM_ADDR>(0x2008U), 8U),
         ASCCOMM_SUCCESS);
-    EXPECT_EQ(resource.get_packed_head(), (119ULL << 32U) | 119U);
-    EXPECT_EQ(resource.get_sq_doorbell(), 119U);
+    EXPECT_EQ(resource.get_packed_head(), (129ULL << 32U) | 129U);
+    EXPECT_EQ(resource.get_sq_doorbell(), 129U);
     EXPECT_EQ(resource.get_cq_doorbell(), 0U);
 }
 

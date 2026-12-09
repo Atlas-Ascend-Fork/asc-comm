@@ -1013,7 +1013,7 @@ template <typename T, asccomm_reduce_op reduce_op, bool commit, pipe_t commit_pi
 __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::write_reduce_nbi(
     ChannelHandle channel, GM_ADDR dst, GM_ADDR src, uint64_t count)
 {
-    constexpr uint32_t reduce_data_type = ASCCOMM_URMA_REDUCE_DATA_TYPE<T>;
+    constexpr uint32_t reduce_data_type = asccomm_urma_reduce_data_type<T>();
     static_assert(
         reduce_data_type != ASCCOMM_URMA_INVALID_REDUCE_DATA_TYPE,
         "write_reduce_nbi only supports int8_t, int16_t, int32_t, uint32_t, half, float and bfloat16_t");

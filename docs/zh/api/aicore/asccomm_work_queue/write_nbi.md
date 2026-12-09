@@ -30,7 +30,7 @@
 ## 函数原型
 
 ```cpp
-template <bool do_commit = true, auto const& config = ASCCOMM_JETTY_WRITE_CFG>
+template <bool do_commit = true, auto const& config = ASCCOMM_JETTY_DEFAULT_CFG>
 __aicore__ inline int32_t write_nbi(const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes);
 ```
 
@@ -41,7 +41,7 @@ __aicore__ inline int32_t write_nbi(const peer_info& peer, GM_ADDR dst_addr, GM_
 | 参数名 | 描述 |
 | --- | --- |
 | `do_commit` | 是否随本次调用发布表项。`false`表示延迟发布，后续由`do_commit`为`true`的写接口或[ring_doorbell](./ring_doorbell.md)统一触发发布。默认`true`。 |
-| `config` | 默认使用`ASCCOMM_JETTY_WRITE_CFG`（`{5,1,0,1,0,0}`），类型为 `asc::wqe_config`，字段依次为 `odr`、`fence`、`se`、`cqe`、`inline_en`、`auto_poll_cq`。本接口要求`cqe=1`、`inline_en=0`。`se`设置WQE的远端事件标志；带通知写的通知地址和值由独立的通知上下文传递。 |
+| `config` | 默认使用`ASCCOMM_JETTY_DEFAULT_CFG`（`{5,1,0,1,0,0}`），类型为 `asc::wqe_config`，字段依次为 `odr`、`fence`、`se`、`cqe`、`inline_en`、`auto_poll_cq`。本接口要求`cqe=1`、`inline_en=0`。`se`设置WQE的远端事件标志；带通知写的通知地址和值由独立的通知上下文传递。 |
 
 写入新任务前，如果尚待回收的完成记录（CQE）数量接近完成队列容量，接口会先等待并回收一批CQE，再将新任务入队。
 

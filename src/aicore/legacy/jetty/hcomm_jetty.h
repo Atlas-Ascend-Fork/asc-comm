@@ -133,9 +133,9 @@ public:
     }
 
     // Deprecated PascalCase spellings of the snake_case class constants.
-    static constexpr uint32_t kNumWriteWqebbs = asc::detail::num_write_wqebbs;
-    static constexpr uint32_t kNumWriteWithNotifyWqebbs = asc::detail::num_write_with_notify_wqebbs;
-    static constexpr uint32_t kNumMaxSqeBytes = asc::detail::num_write_with_notify_wqebbs * 64U;
+    static constexpr uint32_t kNumWriteWqebbs = asc::detail::num_wqebbs_standard;
+    static constexpr uint32_t kNumWriteWithNotifyWqebbs = asc::detail::num_wqebbs_extended;
+    static constexpr uint32_t kNumMaxSqeBytes = asc::detail::num_wqebbs_extended * 64U;
 
     /*!
      * @brief Deprecated PascalCase method accepting the mirrored HcommPeer descriptor.
@@ -143,9 +143,8 @@ public:
     template <int64_t timeoutCycles, bool doCommit = true>
     __aicore__ inline int32_t Write(const HcommPeer& peer, GM_ADDR dstAddr, GM_ADDR srcAddr, uint64_t numBytes)
     {
-        return impl.template post_write<false, doCommit, asc::ASCCOMM_JETTY_WRITE_CFG>(
-            reinterpret_cast<const asc::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>&>(peer), dstAddr, srcAddr, numBytes,
-            nullptr, 0U, asc::detail::num_write_wqebbs);
+        return impl.template post_send<doCommit, asc::asccomm_urma_op_code::WRITE, asc::ASCCOMM_JETTY_DEFAULT_CFG>(
+            reinterpret_cast<const asc::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>&>(peer), dstAddr, srcAddr, numBytes);
     }
 
     /*!
@@ -154,9 +153,9 @@ public:
     template <int64_t timeoutCycles, typename T, bool doCommit = true>
     __aicore__ inline int32_t WriteValue(const HcommPeer& peer, GM_ADDR dstAddr, T value)
     {
-        return impl.template post_write_value<T, doCommit, asc::ASCCOMM_JETTY_INLINE_CFG>(
-            reinterpret_cast<const asc::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>&>(peer), dstAddr, value,
-            asc::detail::num_write_wqebbs);
+        return impl.template post_send<doCommit, asc::asccomm_urma_op_code::WRITE, asc::ASCCOMM_JETTY_INLINE_CFG, T>(
+            reinterpret_cast<const asc::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>&>(peer), dstAddr, dstAddr, sizeof(T),
+            nullptr, value);
     }
 
     /*!
@@ -167,9 +166,11 @@ public:
         const HcommPeer& peer, GM_ADDR dstAddr, GM_ADDR srcAddr, uint64_t numBytes, GM_ADDR notifyAddr,
         uint64_t notifyValue)
     {
-        return impl.template post_write<true, true, asc::ASCCOMM_JETTY_WRITE_CFG>(
+        return impl.template post_send<
+            true, asc::asccomm_urma_op_code::WRITE_WITH_NOTIFY, asc::ASCCOMM_JETTY_DEFAULT_CFG, uint64_t>(
+
             reinterpret_cast<const asc::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>&>(peer), dstAddr, srcAddr, numBytes,
-            notifyAddr, notifyValue, asc::detail::num_write_with_notify_wqebbs);
+            notifyAddr, notifyValue);
     }
 
     /*!

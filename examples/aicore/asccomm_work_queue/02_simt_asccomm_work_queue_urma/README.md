@@ -46,7 +46,7 @@ Kernel侧通过`asccomm_peer`和`asccomm_work_queue`接口直接从GM work queue
 | 项目 | 说明 |
 | --- | --- |
 | 通信模式 | SIMT点对点通信，仅rank 0发送、rank 1接收 |
-| 通信协议 | `COMM_PROTOCOL_UBC_CTP` |
+| 通信协议 | `COMM_PROTOCOL_UB_CTP` |
 | 调用方式 | SIMT Kernel内直接调用asccomm_work_queue接口 |
 | 测试模式 | `write`、`write-sge`、`all`（默认） |
 | 支持rank数 | 任意 >= 2（rank 2及以上不参与通信） |
@@ -56,7 +56,7 @@ Kernel侧通过`asccomm_peer`和`asccomm_work_queue`接口直接从GM work queue
 1. 可执行文件直接拉起全部rank进程（进程内fork，参见`examples/aicore/utils/process_manager.h`）；
    rank 2及以上直接退出，rank 0和rank 1通过命令行指定的TCP控制通道
    （`examples/aicore/utils/rank_sync.h`）交换root info并创建通信域。
-2. rank 0和rank 1各自注册`send_buf`和`recv_buf`，创建UBC_CTP Channel，并把channel handle写入
+2. rank 0和rank 1各自注册`send_buf`和`recv_buf`，创建UB_CTP Channel，并把channel handle写入
    device侧work queue表供kernel解析。
 3. 正确性模式下逐轮下发kernel，每轮经过`written`/`checked`两个barrier：发送侧等待写入落地，
    接收侧校验并清零后再放行下一轮。

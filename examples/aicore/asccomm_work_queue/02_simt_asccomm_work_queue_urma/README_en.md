@@ -46,7 +46,7 @@ The sample provides two warp-level test modes, both of which can be run sequenti
 | Item | Description |
 | --- | --- |
 | Communication mode | SIMT point-to-point communication: only rank 0 sends and rank 1 receives |
-| Communication protocol | `COMM_PROTOCOL_UBC_CTP` |
+| Communication protocol | `COMM_PROTOCOL_UB_CTP` |
 | Invocation | asccomm_work_queue interfaces called directly inside the SIMT Kernel |
 | Test modes | `write`, `write-sge`, `all` (default) |
 | Supported ranks | Any >= 2 (rank 2 and above do not participate) |
@@ -56,7 +56,7 @@ The sample provides two warp-level test modes, both of which can be run sequenti
 1. The executable directly launches all rank processes (in-process fork, see `examples/aicore/utils/process_manager.h`);
    rank 2 and above exit immediately, while rank 0 and rank 1 exchange root info over the TCP control channel
    specified on the command line (`examples/aicore/utils/rank_sync.h`) and create the communicator.
-2. Rank 0 and rank 1 each register `send_buf` and `recv_buf`, create a UBC_CTP channel, and write the channel
+2. Rank 0 and rank 1 each register `send_buf` and `recv_buf`, create a UB_CTP channel, and write the channel
    handle into a device-side work queue table for the kernel to resolve.
 3. In correctness mode the kernel is launched round by round; each round goes through the `written`/`checked`
    barriers: the sender waits for its WQEs to land, and the receiver verifies and re-zeroes the buffer before the

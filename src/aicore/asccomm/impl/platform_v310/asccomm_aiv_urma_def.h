@@ -32,7 +32,6 @@ constexpr uint32_t ASCCOMM_URMA_ADDR_ALIGNMENT = 32U;
 constexpr uint32_t ASCCOMM_URMA_TMP_BUF_SIZE = 512;
 constexpr uint32_t ASCCOMM_URMA_WQE_U32_NUM = 32;
 constexpr uint32_t ASCCOMM_URMA_CQE_U32_NUM = 16;
-constexpr uint32_t ASCCOMM_URMA_UDF_FLAG = 0x80U;
 constexpr uint32_t POLL_CQ_THRESHOLD = 10;
 constexpr uint32_t NUM_CQE_PER_POLL_CQ = 100;
 #if defined(UT_TEST)
@@ -52,18 +51,6 @@ constexpr uint32_t ASCCOMM_URMA_BATCH_NOTIFY_MAX_SGE_NUM =
     sizeof(asccomm_urma_sge_ctx);
 // The UB_CTP read WQE supports at most six scatter destinations.
 constexpr uint32_t ASCCOMM_URMA_READ_MAX_SGE_NUM = 6U;
-
-constexpr uint32_t ASCCOMM_URMA_INVALID_REDUCE_DATA_TYPE = 0xFFFFFFFFU;
-template <typename T>
-constexpr uint32_t ASCCOMM_URMA_REDUCE_DATA_TYPE =
-    std::is_same<T, int8_t>::value     ? 0x0U :
-    std::is_same<T, int16_t>::value    ? 0x1U :
-    std::is_same<T, int32_t>::value    ? 0x2U :
-    std::is_same<T, uint32_t>::value   ? 0x5U :
-    std::is_same<T, half>::value       ? 0x6U :
-    std::is_same<T, float>::value      ? 0x7U :
-    std::is_same<T, bfloat16_t>::value ? 0x8U :
-                                         ASCCOMM_URMA_INVALID_REDUCE_DATA_TYPE;
 
 template <typename T>
 struct udma_params {

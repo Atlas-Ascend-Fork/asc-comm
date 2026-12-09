@@ -1,11 +1,14 @@
-# WORK QUEUE WRITE样例
+# WORK QUEUE WRITE/READ样例
 
 ## 概述
 
 本样例演示如何在AIV Kernel中直接向SQ提交WQE，完成多卡间的点对点单边通信。样例采用多rank
 对称执行方式：每个rank向其余所有rank各执行一次`asccomm_work_queue::write_nbi`和一次
-`asccomm_work_queue::write_value_nbi`，并逐peer通过`asccomm_work_queue::drain`等待对应WQE完成。Host侧准备通信域、注册内存并建立URMA Channel，数据面
-执行期间不需要Host逐次参与；各rank随后校验收到的数据与marker，主进程最后汇总所有rank的执行结果。
+`asccomm_work_queue::write_value_nbi`，再从每个peer的send区执行一次`asccomm_work_queue::read_nbi`，
+并对每个peer的reduce源区执行一次`asccomm_work_queue::read_reduce_nbi`（uint32按元素SUM归约），
+逐peer通过`asccomm_work_queue::drain`等待对应WQE完成。Host侧准备通信域、注册内存并建立URMA
+Channel，数据面执行期间不需要Host逐次参与；各rank随后校验收到与读回的数据，主进程最后汇总
+所有rank的执行结果。
 
 ## 本样例支持的产品及CANN软件版本
 
@@ -27,20 +30,26 @@
 
 ### 功能说明
 
-每个rank把本端一段数据写入其余所有rank的接收槽位，并向独立的marker地址写入一个标识值。Kernel侧
+每个rank把本端一段数据写入其余所有rank的接收槽位，并向独立的marker地址写入一个标识值；同时
+从每个peer的send区读回一段数据到本地read结果槽，并把每个peer的reduce源区按uint32元素归约
+到本地reduce结果槽（槽内先由Host填好初值，归约结果为初值与源数据按算子计算的结果）。Kernel侧
 用`asccomm_peer<COMM_PROTOCOL_UB_CTP>`和`asccomm_work_queue<COMM_PROTOCOL_UB_CTP>`直接构造并提交WQE：
-`write_nbi`搬运256字节数据，`write_value_nbi`写入8字节marker，每个peer提交两笔写后调用`drain`等待完成。
-所有rank的写入落地后，各rank校验来自每个peer的数据槽与marker是否与约定值一致。
+每个peer按启动参数选定的mode依次调用`write_nbi`（搬运256字节数据）、`write_value_nbi`（写入
+8字节marker）、`read_nbi`（读回256字节）与`read_reduce_nbi`（归约64个uint32元素，算子由
+`--reduce-op`选择SUM/MAX/MIN），随后调用`drain`等待本peer全部WQE完成。所有rank的WQE落地后，
+各rank按mode校验收到的数据槽、marker，以及本地read/reduce结果槽是否与约定值一致。
 
 ### 样例规格
 
 | 项目 | 说明 |
 | --- | --- |
-| 通信模式 | 全体rank两两互写的多对多点对点通信 |
-| 通信协议 | `COMM_PROTOCOL_UBC_CTP` |
+| 通信模式 | 全体rank两两互读互写的多对多点对点通信 |
+| 通信协议 | `COMM_PROTOCOL_UB_CTP` |
 | 通信引擎 | `COMM_ENGINE_AIV` |
-| 调用方式 | AIV Kernel内`asccomm_work_queue::write_nbi`/`write_value_nbi`/`drain` |
-| 数据校验 | 每个rank校验来自所有peer的数据槽与WriteValue marker |
+| 调用方式 | AIV Kernel内`asccomm_work_queue::write_nbi`/`write_value_nbi`/`read_nbi`/`read_reduce_nbi`/`drain` |
+| 测试模式 | `write`、`write_value`、`read`、`read_reduce`单接口模式与`all`全接口模式（默认） |
+| 可配置项 | 归约算子（`--reduce-op`），仅对含归约接口的mode有意义，默认`sum` |
+| 数据校验 | 按mode校验来自所有peer的数据槽与marker，以及本地read/reduce结果槽 |
 | 支持rank数 | 2至16，且不超过本机可用NPU数量 |
 
 ### 实现流程
@@ -48,12 +57,14 @@
 1. 可执行文件直接拉起全部rank进程（进程内fork，参见`examples/aicore/utils/process_manager.h`）；
    rank间通过命令行指定的TCP控制通道（`examples/aicore/utils/rank_sync.h`）交换root info并
    创建通信域。
-2. 各rank准备待发送数据、注册通信内存，并为每个peer构造`COMM_PROTOCOL_UBC_CTP`的Channel描述后
-   建立Channel。
-3. 各rank把全部work queue handle写入一张device侧表，并按peer下发context：本端buffer地址、远端数据
-   槽地址、远端marker地址与marker值。
-4. 全体建链完成后下发kernel，Kernel侧逐个peer调用`write_nbi`、`write_value_nbi`，并用`drain`等待完成。
-5. 各rank回读通信buffer，校验所有peer写入的数据槽与marker，主进程汇总所有rank的执行结果。
+2. 各rank准备待发送数据、reduce源区数据与reduce结果槽初值，注册通信内存，并为每个peer构造
+   `COMM_PROTOCOL_UB_CTP`的Channel描述后建立Channel。
+3. 各rank把全部work queue handle写入一张device侧表，并按peer下发context：本端buffer地址、远端
+   数据槽地址、远端marker地址与marker值，以及read/read_reduce的远端源地址与本地结果槽地址。
+4. 全体建链完成后下发kernel，Kernel侧按mode逐个peer调用`write_nbi`、`write_value_nbi`、
+   `read_nbi`与`read_reduce_nbi`，并用`drain`等待完成。
+5. 各rank回读通信buffer，校验所有peer写入的数据槽与marker，以及本地read/reduce结果槽，主进程
+   汇总所有rank的执行结果。
 
 ## 编译运行
 
@@ -79,7 +90,8 @@
 
 - 样例执行
 
-  在本样例目录下执行如下命令。可执行文件内部fork出全部rank进程，直接运行即可。
+  在本样例目录下执行如下命令。可执行文件内部fork出全部rank进程，直接运行即可。除必选的
+  控制通道地址与rank数外，可通过可选的mode参数选择测试的接口：
 
   默认显式调用`drain`。配置CMake时加入`-DASCCOMM_EXAMPLE_AUTO_POLL_CQ=ON`，可让批尾内联写在敲SQ门铃后等待两笔写完成。两种模式都校验各peer的数据和marker。
 
@@ -88,7 +100,10 @@
   cd build
   cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 ..
   make -j
+  # 默认跑全部接口（mode=all）
   ./asccomm_work_queue tcp://127.0.0.1:29627 <rank_num>
+  # 只测read_reduce，MAX归约
+  ./asccomm_work_queue tcp://127.0.0.1:29627 <rank_num> read_reduce --reduce-op max
   ```
 
 - 启动参数说明
@@ -97,6 +112,8 @@
   | --- | --- | --- |
   | `<ip:port>` | 无默认 | rank 0监听的控制通道地址（`tcp://ip:port`格式），用于root info交换与Host侧barrier；并行运行多个实例时错开端口 |
   | `<rank_num>` | 无默认 | 启动的rank数量，取值范围`2-16`，不能超过本机可用NPU数量 |
+  | `[mode]` | `all` | 测试的接口类型，取值`write`/`write_value`/`read`/`read_reduce`/`all`；无法识别的mode会直接报错，不会静默回退 |
+  | `--reduce-op` | `sum` | `read_reduce_nbi`使用的归约算子，取值`sum`/`max`/`min`；仅对含归约接口的mode有意义，显式传入却配非归约mode会直接报错 |
 
 - 编译选项说明
 
@@ -111,12 +128,13 @@
   2卡运行成功时，每个rank输出校验通过信息，主进程最终输出：
 
   ```text
-  [rank 0] asccomm_work_queue | write and write_value verified for 1 peer(s) | PASS
-  [rank 1] asccomm_work_queue | write and write_value verified for 1 peer(s) | PASS
-  RESULT | Example=asccomm_work_queue | Status=PASS
+  [rank 0] asccomm_work_queue mode=all verified for 1 peer(s) | PASS
+  [rank 1] asccomm_work_queue mode=all verified for 1 peer(s) | PASS
+  RESULT | Example=asccomm_work_queue Mode=all | Status=PASS
   ```
 
-  主进程输出`Status=FAIL`或任一rank报错时，表示本次work queue写入或数据校验未通过。
+  PASS行中的mode为本次实际执行并校验通过的接口模式。主进程输出`Status=FAIL`或任一rank报错时，
+  表示本次work queue读写、归约或数据校验未通过。
 
 ## 注意事项
 

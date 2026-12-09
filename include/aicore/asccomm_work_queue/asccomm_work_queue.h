@@ -37,7 +37,7 @@ struct wqe_config {
 inline constexpr wqe_config ASCCOMM_DEFAULT_WQE_CFG{1U, 0U, 0U, 0U, 0U, 0U};
 
 // Ordinary writes request a CQE and leave post-publication polling disabled by default.
-inline constexpr wqe_config ASCCOMM_JETTY_WRITE_CFG{5U, 1U, 0U, 1U, 0U, 0U};
+inline constexpr wqe_config ASCCOMM_JETTY_DEFAULT_CFG{5U, 1U, 0U, 1U, 0U, 0U};
 inline constexpr wqe_config ASCCOMM_JETTY_INLINE_CFG{5U, 1U, 0U, 1U, 1U, 0U};
 
 // Source compatibility for existing SQ-indexed WRITE callers.
@@ -156,7 +156,7 @@ public:
      *       Publish deferred requests before capacity reclamation needs their CQEs.
      * @return 0 when enqueued. With do_commit=true the entry has also been published.
      */
-    template <bool do_commit = true, auto const& config = ASCCOMM_JETTY_WRITE_CFG>
+    template <bool do_commit = true, auto const& config = ASCCOMM_JETTY_DEFAULT_CFG>
     __aicore__ inline int32_t write_nbi(const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes);
 
     /*!
@@ -190,10 +190,47 @@ public:
      * @param [in] notify_value: The 64-bit value written to notify_addr on completion.
      * @return 0 when enqueued. With do_commit=true the entry has also been published.
      */
-    template <bool do_commit = true, auto const& config = ASCCOMM_JETTY_WRITE_CFG>
+    template <bool do_commit = true, auto const& config = ASCCOMM_JETTY_DEFAULT_CFG>
     __aicore__ inline int32_t write_with_notify_nbi(
         const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes, GM_ADDR notify_addr,
         uint64_t notify_value);
+
+    /*!
+     * @brief Enqueue a read WQE on the work-queue SQ without waiting for completion.
+     * @tparam do_commit: Set false to enqueue the WQE without ringing the SQ doorbell; a later
+     *                    read<..., true> or ring_doorbell publishes the accumulated SQ entries.
+     * @tparam config: WQE flags and software polling control. Set auto_poll_cq=1 with do_commit=true to
+     *                 poll up to the cumulative CQE count at publication. Post-publication polling traps on CQE errors.
+     * @param [in] peer: The remote peer resolved by asccomm_peer.
+     * @param [out] dst_addr: The local destination device address the data is read into.
+     * @param [in] src_addr: The remote source device address to read from.
+     * @param [in] num_bytes: The length of the data to read in bytes.
+     * @return 0 indicates success and -1 indicates failure.
+     */
+    template <bool do_commit = true, auto const& config = ASCCOMM_JETTY_DEFAULT_CFG>
+    __aicore__ inline int32_t read_nbi(const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes);
+
+    /*!
+     * @brief Enqueue a read-reduce WQE on the work-queue SQ without waiting for completion.
+     * @tparam T: The element type of the reduction; int8_t, int16_t, int32_t, uint32_t, half,
+     *            float and bfloat16_t are supported.
+     * @tparam reduce_op: The reduction operation; MAX, MIN or SUM.
+     * @tparam do_commit: Set false to enqueue the WQE without ringing the SQ doorbell; a later
+     *                    read_reduce<..., true> or ring_doorbell publishes the accumulated SQ entries.
+     * @tparam config: WQE flags and software polling control. Set auto_poll_cq=1 with do_commit=true to
+     *                 poll up to the cumulative CQE count at publication. Post-publication polling traps on CQE errors.
+     * @param [in] peer: The remote peer resolved by asccomm_peer.
+     * @param [in,out] dst_addr: The local destination device address holding the initial values; the
+     *                    reduction result is written back to it.
+     * @param [in] src_addr: The remote source device address providing the data to reduce.
+     * @param [in] count: The number of elements to read and reduce; count * sizeof(T) must not
+     *                    exceed 256 MiB.
+     * @return 0 indicates success and -1 indicates failure.
+     */
+    template <
+        typename T, asccomm_reduce_op reduce_op, bool do_commit = true, auto const& config = ASCCOMM_JETTY_DEFAULT_CFG>
+    __aicore__ inline int32_t read_reduce_nbi(
+        const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t count);
 
     /*!
      * @brief Poll the CQ until the initialized UB descriptor's expected CQ head is reached.

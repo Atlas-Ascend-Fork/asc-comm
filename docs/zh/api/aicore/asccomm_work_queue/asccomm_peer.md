@@ -25,7 +25,7 @@
 
 头文件路径：`"asccomm_work_queue/asccomm_work_queue.h"`。
 
-`asc::asccomm_peer`封装与远端对端通信所需的远端元数据。构造时从通道列表`channels`中下标`channel_idx`的通道实体解析对端tpId、远端EID（Entity ID，功能实体标识）、远端注册内存的token元数据，并打包写入用户分配的48字节UB（Unified Buffer，统一缓冲区）对端描述符`asccomm_peer_entity`，供[asccomm_work_queue](./asccomm_work_queue.md)的写接口通过`peer`参数引用。
+`asc::asccomm_peer`封装与远端对端通信所需的远端元数据。构造时从通道列表`channels`中下标`channel_idx`的通道实体解析对端tpId、远端EID（Entity ID，功能实体标识）、远端注册内存的token元数据，并打包写入用户分配的48字节UB（Unified Buffer，统一缓冲区）对端描述符`asccomm_peer_entity`，供[asccomm_work_queue](./asccomm_work_queue.md)的读/写接口通过`peer`参数引用。
 
 ## 函数原型
 

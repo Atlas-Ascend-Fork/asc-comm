@@ -17,15 +17,6 @@
 
 namespace asc {
 
-namespace detail {
-
-// Number of WQEBBs occupied by a write / write_value WQE.
-constexpr uint32_t num_write_wqebbs = 1U;
-// Number of WQEBBs occupied by a write_with_notify WQE.
-constexpr uint32_t num_write_with_notify_wqebbs = 2U;
-
-} // namespace detail
-
 template <CommProtocol comm_protocol>
 __aicore__ inline uint32_t asccomm_work_queue<comm_protocol>::get_sq_pi() const
 {
@@ -98,8 +89,8 @@ template <bool do_commit, auto const& config>
 __aicore__ inline int32_t asccomm_work_queue<comm_protocol>::write_nbi(
     const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes)
 {
-    return impl.template post_write<false, do_commit, config>(
-        peer, dst_addr, src_addr, num_bytes, nullptr, 0U, detail::num_write_wqebbs);
+    static_assert(asccomm_config_inline_en(config) == 0, "SGE writes require inline_en=0");
+    return impl.template post_send<do_commit, asccomm_urma_op_code::WRITE, config>(peer, dst_addr, src_addr, num_bytes);
 }
 
 template <CommProtocol comm_protocol>
@@ -108,9 +99,11 @@ __aicore__ inline int32_t asccomm_work_queue<comm_protocol>::write_value_nbi(
     const peer_info& peer, GM_ADDR dst_addr, T value)
 {
     static_assert(
-        sizeof(T) <= detail::num_write_wqebbs * 64U - sizeof(asccomm_urma_sqe_ctx),
+        sizeof(T) <= detail::num_wqebbs_standard * 64U - sizeof(asccomm_urma_sqe_ctx),
         "write_value value is too large for one WQEBB");
-    return impl.template post_write_value<T, do_commit, config>(peer, dst_addr, value, detail::num_write_wqebbs);
+    static_assert(asccomm_config_inline_en(config) == 1, "value writes require inline_en=1");
+    return impl.template post_send<do_commit, asccomm_urma_op_code::WRITE, config, T>(
+        peer, dst_addr, dst_addr, sizeof(T), nullptr, value);
 }
 
 template <CommProtocol comm_protocol>
@@ -119,8 +112,39 @@ __aicore__ inline int32_t asccomm_work_queue<comm_protocol>::write_with_notify_n
     const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes, GM_ADDR notify_addr,
     uint64_t notify_value)
 {
-    return impl.template post_write<true, do_commit, config>(
-        peer, dst_addr, src_addr, num_bytes, notify_addr, notify_value, detail::num_write_with_notify_wqebbs);
+    static_assert(asccomm_config_inline_en(config) == 0, "SGE writes require inline_en=0");
+    return impl.template post_send<do_commit, asccomm_urma_op_code::WRITE_WITH_NOTIFY, config, uint64_t>(
+        peer, dst_addr, src_addr, num_bytes, notify_addr, notify_value);
+}
+
+template <CommProtocol comm_protocol>
+template <bool do_commit, auto const& config>
+__aicore__ inline int32_t asccomm_work_queue<comm_protocol>::read_nbi(
+    const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes)
+{
+    static_assert(asccomm_config_inline_en(config) == 0, "SGE reads require inline_en=0");
+    return impl.template post_send<do_commit, asccomm_urma_op_code::READ, config>(peer, src_addr, dst_addr, num_bytes);
+}
+
+template <CommProtocol comm_protocol>
+template <typename T, asccomm_reduce_op reduce_op, bool do_commit, auto const& config>
+__aicore__ inline int32_t asccomm_work_queue<comm_protocol>::read_reduce_nbi(
+    const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t count)
+{
+    constexpr uint32_t reduce_data_type = asccomm_urma_reduce_data_type<T>();
+    static_assert(
+        reduce_data_type != ASCCOMM_URMA_INVALID_REDUCE_DATA_TYPE,
+        "read_reduce_nbi only supports int8_t, int16_t, int32_t, uint32_t, half, float and bfloat16_t");
+    static_assert(
+        reduce_op == asccomm_reduce_op::MAX || reduce_op == asccomm_reduce_op::MIN ||
+            reduce_op == asccomm_reduce_op::SUM,
+        "read_reduce_nbi only supports MAX, MIN and SUM");
+    static_assert(asccomm_config_inline_en(config) == 0, "SGE reads require inline_en=0");
+    ASCCOMM_DEBUG_TRAP_IF(
+        count > ASCCOMM_URMA_MAX_TRANSFER_BYTES / sizeof(T),
+        "asccomm_work_queue read_reduce count is larger than the 256MB element limit\n");
+    return impl.template post_send<do_commit, asccomm_urma_op_code::READ_WITH_REDUCE, config>(
+        peer, src_addr, dst_addr, count * sizeof(T), nullptr, {}, reduce_data_type, static_cast<uint32_t>(reduce_op));
 }
 
 template <CommProtocol comm_protocol>

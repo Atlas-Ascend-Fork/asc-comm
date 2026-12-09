@@ -25,17 +25,17 @@
 
 头文件路径：`"asccomm_work_queue/asccomm_work_queue.h"`。
 
-`asc::asccomm_work_queue`是AIV侧基于工作队列的底层点对点通信接口模板。使用前先通过[asccomm_peer](./asccomm_peer.md)将指定通道上对端的远端元数据解析到用户分配的UB（Unified Buffer，统一缓冲区）对端描述符，再通过构造函数初始化UB工作队列描述符，使用SIMD普通写接口前再调用`set_wqe_buff`绑定WQE暂存缓冲，二者需使用同一通道列表与同一`channel_idx`配对。写接口[write_nbi](./write_nbi.md)、[write_value_nbi](./write_value_nbi.md)、[write_with_notify_nbi](./write_with_notify_nbi.md)向SQ（Send Queue，发送队列）异步添加写任务，[drain](./drain.md)通过轮询CQ（Completion Queue，完成队列）等待全部任务完成。
+`asc::asccomm_work_queue`是AIV侧基于工作队列的底层点对点通信接口模板。使用前先通过[asccomm_peer](./asccomm_peer.md)将指定通道上对端的远端元数据解析到用户分配的UB（Unified Buffer，统一缓冲区）对端描述符，再通过构造函数初始化UB工作队列描述符，使用SIMD普通写接口前再调用`set_wqe_buff`绑定WQE暂存缓冲，二者需使用同一通道列表与同一`channel_idx`配对。写接口[write_nbi](./write_nbi.md)、[write_value_nbi](./write_value_nbi.md)、[write_with_notify_nbi](./write_with_notify_nbi.md)向SQ（Send Queue，发送队列）异步添加写任务，读接口[read_nbi](./read_nbi.md)异步添加读任务，[read_reduce_nbi](./read_reduce_nbi.md)异步添加读归约任务，[drain](./drain.md)通过轮询CQ（Completion Queue，完成队列）等待全部任务完成。
 
-通道的底层通信资源包含SQ与CQ：添加写任务时，任务描述（WQE，Work Queue Element，工作队列元素）记录一次写任务的目的地址、数据来源与长度等信息，先组装在WQE暂存缓冲中再写入SQ；任务完成后生成完成记录（CQE）写入CQ。任务提交容量即SQ深度（sqDepth），完成记录容量即CQ深度（cqDepth），均由Host侧创建通道资源时确定。单个任务的WQEBB（WQE Basic Block，WQE基本块，即SQ中64字节的基本存储单元）占用：`write_nbi`与`write_value_nbi`各占1个WQEBB，`write_with_notify_nbi`占2个WQEBB。
+通道的底层通信资源包含SQ与CQ：添加任务时，任务描述（WQE，Work Queue Element，工作队列元素）记录一次任务的对端地址、本地地址与长度等信息，先组装在WQE暂存缓冲中再写入SQ；任务完成后生成完成记录（CQE）写入CQ。任务提交容量即SQ深度（sqDepth），完成记录容量即CQ深度（cqDepth），均由Host侧创建通道资源时确定。单个任务的WQEBB（WQE Basic Block，WQE基本块，即SQ中64字节的基本存储单元）占用：`write_nbi`、`write_value_nbi`、`read_nbi`与`read_reduce_nbi`各占1个WQEBB，`write_with_notify_nbi`占2个WQEBB。
 
-写接口默认入队即发布（`do_commit`模板参数为`true`）；批量提交时将`do_commit`设为`false`连续入队多笔任务，最后调用[ring_doorbell](./ring_doorbell.md)一次性发布。
+写接口默认入队即发布（`do_commit`模板参数为`true`）；批量提交时将`do_commit`设为`false`连续入队多笔任务，最后调用[ring_doorbell](./ring_doorbell.md)一次性发布。读接口的发布方式与之相同。
 
 典型使用流程如下：
 
 1. 构造[asccomm_peer](./asccomm_peer.md)解析对端元数据，构造`asccomm_work_queue`绑定工作队列（同一通道列表与同一`channel_idx`）。
-2. 通过写接口异步提交写任务（默认立即发布；批量提交时`do_commit`为`false`入队、[ring_doorbell](./ring_doorbell.md)发布）。
-3. 调用[drain](./drain.md)阻塞等待全部写任务完成。
+2. 通过读/写接口异步提交任务（默认立即发布；批量提交时`do_commit`为`false`入队、[ring_doorbell](./ring_doorbell.md)发布）。
+3. 调用[drain](./drain.md)阻塞等待全部任务完成。
 
 ## 函数原型
 
@@ -71,7 +71,7 @@ __aicore__ inline asccomm_work_queue(
 
 ## 返回值说明
 
-任务提交类接口（`write_nbi`、`write_value_nbi`、`write_with_notify_nbi`）正常场景下仅返回`0`，约束不满足时通过调试期断言（Trap）报告错误，不返回错误码；[drain](./drain.md)在完成记录错误时返回`-1`，轮询超时时记录错误并触发Trap。`ring_doorbell`无返回值。各接口的具体返回值见对应API文档。
+任务提交类接口（`write_nbi`、`write_value_nbi`、`write_with_notify_nbi`）正常场景下仅返回`0`，约束不满足时通过调试期断言（Trap）报告错误，不返回错误码；[drain](./drain.md)在完成记录错误时返回`-1`，轮询超时触发调试期断言（Trap）。`ring_doorbell`无返回值。各接口的具体返回值见对应API文档。
 
 ## 约束说明
 
