@@ -247,6 +247,10 @@ typedef struct {
             uint32_t sqDepth;
             uint32_t tpID;
             uint8_t remoteEID[16];
+            uint32_t sqHead;
+            uint32_t sqTail;
+            uint32_t maxReadSize;
+            uint32_t maxWriteSize;
         } ubJfs;
         struct {
             uint64_t sqVa;
@@ -259,9 +263,13 @@ typedef struct {
             uint32_t depth;
             uint8_t sl;
             uint64_t dbVendorSpecified;
+            uint32_t sqHead;
+            uint32_t sqTail;
         } roceSq;
-        uint8_t raws[120];
+        uint8_t raws[112];
     } contextInfo;
+    uint8_t fence;
+    uint8_t reserve[3];
 } SqContext;
 
 typedef struct {
@@ -275,6 +283,8 @@ typedef struct {
             uint32_t jfcID;
             uint32_t cqeSize;
             uint32_t cqDepth;
+            uint32_t cqHead;
+            uint32_t cqTail;
         } ubJfc;
         struct {
             uint64_t cqVa;
@@ -286,6 +296,9 @@ typedef struct {
             uint32_t cqeSize;
             uint32_t cqDepth;
             uint64_t dbVendorSpecified;
+            uint32_t cqHead;
+            uint32_t cqTail;
+            uint8_t cqDbFlush;
         } roceCq;
         uint8_t raws[120];
     } contextInfo;
@@ -308,7 +321,7 @@ typedef struct {
     SqContext* sqContextAddr;
     CqContext* cqContextAddr;
     uint8_t resv1[48]; // for other data seg in aicpu
-    // RoCE and URMA both use this field as the SQ producer WQEBB index.
+    // URMA use this field as the SQ producer WQEBB index.
     uint32_t sqHead;
     // Completed SQ consumer WQEBB index.
     uint32_t sqTail;

@@ -160,7 +160,7 @@ TEST_F(HcommRoCETestSuite, Init_ReadNbi_Drain)
     SetCqe(0, 0);
     ret = hcomm.Drain(channelHandle);
     EXPECT_EQ(ret, 0);
-    EXPECT_EQ(channel_.sqTail, 1U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqTail, 1U);
 }
 
 TEST_F(HcommRoCETestSuite, Init_WriteNbi_Drain)
@@ -197,46 +197,46 @@ TEST_F(HcommRoCETestSuite, DrainWithoutNewCqeKeepsSqTail)
 {
     Hcomm<COMM_PROTOCOL_ROCE> hcomm;
     ASSERT_EQ(hcomm.Init(tempTensor_, 512), HCOMM_SUCCESS);
-    channel_.cqHead = 1;
-    channel_.cqTail = 1;
-    channel_.sqTail = 7U;
+    cqCtx_.contextInfo.roceCq.cqHead = 1;
+    cqCtx_.contextInfo.roceCq.cqTail = 1;
+    sqCtx_.contextInfo.roceSq.sqTail = 7U;
 
     EXPECT_EQ(hcomm.Drain(reinterpret_cast<ChannelHandle>(&channel_)), HCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqTail, 7U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqTail, 7U);
 }
 
 TEST_F(HcommRoCETestSuite, DrainConsumesCqeWhenTargetWrapsToZero)
 {
     Hcomm<COMM_PROTOCOL_ROCE> hcomm;
     ASSERT_EQ(hcomm.Init(tempTensor_, 512), HCOMM_SUCCESS);
-    channel_.sqHead = 0;
-    channel_.sqTail = UINT32_MAX;
-    channel_.cqHead = 0;
-    channel_.cqTail = UINT32_MAX;
+    sqCtx_.contextInfo.roceSq.sqHead = 0;
+    sqCtx_.contextInfo.roceSq.sqTail = UINT32_MAX;
+    cqCtx_.contextInfo.roceCq.cqHead = 0;
+    cqCtx_.contextInfo.roceCq.cqTail = UINT32_MAX;
     SetCqe(UINT32_MAX, UINT32_MAX);
 
     EXPECT_EQ(hcomm.Drain(reinterpret_cast<ChannelHandle>(&channel_)), HCOMM_SUCCESS);
-    EXPECT_EQ(channel_.cqTail, 0U);
-    EXPECT_EQ(channel_.sqTail, 0U);
+    EXPECT_EQ(cqCtx_.contextInfo.roceCq.cqTail, 0U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqTail, 0U);
 }
 
 TEST_F(HcommRoCETestSuite, DrainRejectsCounterAtOrBeyondProducer)
 {
     Hcomm<COMM_PROTOCOL_ROCE> hcomm;
     ASSERT_EQ(hcomm.Init(tempTensor_, 512), HCOMM_SUCCESS);
-    channel_.sqHead = 10U;
-    channel_.sqTail = 9U;
-    channel_.cqHead = 1;
-    channel_.cqTail = 0;
+    sqCtx_.contextInfo.roceSq.sqHead = 10U;
+    sqCtx_.contextInfo.roceSq.sqTail = 9U;
+    cqCtx_.contextInfo.roceCq.cqHead = 1;
+    cqCtx_.contextInfo.roceCq.cqTail = 0;
 
     for (uint32_t counter : {10U, 11U}) {
         SCOPED_TRACE(counter);
         SetCqe(0, counter - 1U);
         if (counter == 10U) {
             EXPECT_EQ(hcomm.Drain(reinterpret_cast<ChannelHandle>(&channel_)), HCOMM_SUCCESS);
-            EXPECT_EQ(channel_.sqTail, counter);
-            EXPECT_EQ(channel_.cqTail, 1U);
-            channel_.cqTail = 0U;
+            EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqTail, counter);
+            EXPECT_EQ(cqCtx_.contextInfo.roceCq.cqTail, 1U);
+            cqCtx_.contextInfo.roceCq.cqTail = 0U;
         } else {
             EXPECT_DEATH(hcomm.Drain(reinterpret_cast<ChannelHandle>(&channel_)), "");
         }
@@ -247,25 +247,25 @@ TEST_F(HcommRoCETestSuite, DrainAcceptsLastOutstandingWqe)
 {
     Hcomm<COMM_PROTOCOL_ROCE> hcomm;
     ASSERT_EQ(hcomm.Init(tempTensor_, 512), HCOMM_SUCCESS);
-    channel_.sqHead = 10U;
-    channel_.sqTail = 7U;
-    channel_.cqHead = 1;
-    channel_.cqTail = 0;
+    sqCtx_.contextInfo.roceSq.sqHead = 10U;
+    sqCtx_.contextInfo.roceSq.sqTail = 7U;
+    cqCtx_.contextInfo.roceCq.cqHead = 1;
+    cqCtx_.contextInfo.roceCq.cqTail = 0;
     SetCqe(0, 9);
 
     EXPECT_EQ(hcomm.Drain(reinterpret_cast<ChannelHandle>(&channel_)), HCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqTail, 10U);
-    EXPECT_EQ(channel_.cqTail, 1U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqTail, 10U);
+    EXPECT_EQ(cqCtx_.contextInfo.roceCq.cqTail, 1U);
 }
 
 TEST_F(HcommRoCETestSuite, DrainErrorCqeDoesNotAdvanceCounters)
 {
     Hcomm<COMM_PROTOCOL_ROCE> hcomm;
     ASSERT_EQ(hcomm.Init(tempTensor_, 512), HCOMM_SUCCESS);
-    channel_.sqHead = 2U;
-    channel_.sqTail = 0U;
-    channel_.cqHead = 1U;
-    channel_.cqTail = 0U;
+    sqCtx_.contextInfo.roceSq.sqHead = 2U;
+    sqCtx_.contextInfo.roceSq.sqTail = 0U;
+    cqCtx_.contextInfo.roceCq.cqHead = 1U;
+    cqCtx_.contextInfo.roceCq.cqTail = 0U;
     SetErrorCqe(0);
 
     EXPECT_DEATH(hcomm.Drain(reinterpret_cast<ChannelHandle>(&channel_)), "");
@@ -275,10 +275,10 @@ TEST_F(HcommRoCETestSuite, DrainInvalidCompletionDoesNotAdvanceCounters)
 {
     Hcomm<COMM_PROTOCOL_ROCE> hcomm;
     ASSERT_EQ(hcomm.Init(tempTensor_, 512), HCOMM_SUCCESS);
-    channel_.sqHead = 2U;
-    channel_.sqTail = 0U;
-    channel_.cqHead = 1U;
-    channel_.cqTail = 0U;
+    sqCtx_.contextInfo.roceSq.sqHead = 2U;
+    sqCtx_.contextInfo.roceSq.sqTail = 0U;
+    cqCtx_.contextInfo.roceCq.cqHead = 1U;
+    cqCtx_.contextInfo.roceCq.cqTail = 0U;
     SetCqe(0, 2U);
 
     EXPECT_DEATH(hcomm.Drain(reinterpret_cast<ChannelHandle>(&channel_)), "");
@@ -288,15 +288,15 @@ TEST_F(HcommRoCETestSuite, DrainHandles16BitWqebbCounterWrap)
 {
     Hcomm<COMM_PROTOCOL_ROCE> hcomm;
     ASSERT_EQ(hcomm.Init(tempTensor_, 512), HCOMM_SUCCESS);
-    channel_.sqHead = 1U;
-    channel_.sqTail = UINT16_MAX - 1U;
-    channel_.cqHead = 1;
-    channel_.cqTail = 0;
+    sqCtx_.contextInfo.roceSq.sqHead = 1U;
+    sqCtx_.contextInfo.roceSq.sqTail = UINT16_MAX - 1U;
+    cqCtx_.contextInfo.roceCq.cqHead = 1;
+    cqCtx_.contextInfo.roceCq.cqTail = 0;
     SetCqe(0, 0U);
 
     EXPECT_EQ(hcomm.Drain(reinterpret_cast<ChannelHandle>(&channel_)), HCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqTail, channel_.sqHead);
-    EXPECT_EQ(channel_.cqTail, 1U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqTail, sqCtx_.contextInfo.roceSq.sqHead);
+    EXPECT_EQ(cqCtx_.contextInfo.roceCq.cqTail, 1U);
 }
 
 TEST_F(HcommRoCETestSuite, WriteNbiWithoutCqeDoesNotAdvanceCqHead)
@@ -304,16 +304,16 @@ TEST_F(HcommRoCETestSuite, WriteNbiWithoutCqeDoesNotAdvanceCqHead)
     Hcomm<COMM_PROTOCOL_ROCE> hcomm;
     ASSERT_EQ(hcomm.Init(tempTensor_, 512), HCOMM_SUCCESS);
     ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
-    channel_.sqHead = 0;
-    channel_.sqTail = 0;
-    channel_.cqHead = 0;
-    channel_.cqTail = 0;
+    sqCtx_.contextInfo.roceSq.sqHead = 0;
+    sqCtx_.contextInfo.roceSq.sqTail = 0;
+    cqCtx_.contextInfo.roceCq.cqHead = 0;
+    cqCtx_.contextInfo.roceCq.cqTail = 0;
 
     int32_t ret = hcomm.WriteNbi<false, PIPE_S, PIPE_MTE3, kRoceNoCqeCfg>(
         channelHandle, reinterpret_cast<GM_ADDR>(0x220), reinterpret_cast<GM_ADDR>(0x110), 10);
     EXPECT_EQ(ret, HCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqHead, 1U);
-    EXPECT_EQ(channel_.cqHead, 0U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqHead, 1U);
+    EXPECT_EQ(cqCtx_.contextInfo.roceCq.cqHead, 0U);
 }
 
 TEST_F(HcommRoCETestSuite, PostSendKeepsOneSqSlotForInvalidMarker)
@@ -321,19 +321,19 @@ TEST_F(HcommRoCETestSuite, PostSendKeepsOneSqSlotForInvalidMarker)
     Hcomm<COMM_PROTOCOL_ROCE> hcomm;
     ASSERT_EQ(hcomm.Init(tempTensor_, 512), HCOMM_SUCCESS);
     ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
-    channel_.sqHead = 14U;
-    channel_.sqTail = 0;
-    channel_.cqHead = 14;
-    channel_.cqTail = 14;
+    sqCtx_.contextInfo.roceSq.sqHead = 14U;
+    sqCtx_.contextInfo.roceSq.sqTail = 0;
+    cqCtx_.contextInfo.roceCq.cqHead = 14;
+    cqCtx_.contextInfo.roceCq.cqTail = 14;
 
     int32_t ret = hcomm.WriteNbi<false, PIPE_S, PIPE_MTE3, kRoceNoCqeCfg>(
         channelHandle, reinterpret_cast<GM_ADDR>(0x220), reinterpret_cast<GM_ADDR>(0x110), 10);
     EXPECT_EQ(ret, HCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqHead, 15U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqHead, 15U);
     ret = hcomm.WriteNbi<false, PIPE_S, PIPE_MTE3, kRoceNoCqeCfg>(
         channelHandle, reinterpret_cast<GM_ADDR>(0x220), reinterpret_cast<GM_ADDR>(0x110), 10);
     EXPECT_EQ(ret, HCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqHead, 16U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqHead, 16U);
 }
 
 TEST_F(HcommRoCETestSuite, PostSendRejectsFullSqAfterPollCq)
@@ -341,15 +341,15 @@ TEST_F(HcommRoCETestSuite, PostSendRejectsFullSqAfterPollCq)
     Hcomm<COMM_PROTOCOL_ROCE> hcomm;
     ASSERT_EQ(hcomm.Init(tempTensor_, 512), HCOMM_SUCCESS);
     ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
-    channel_.sqHead = 15U;
-    channel_.sqTail = 0U;
-    channel_.cqHead = 15U;
-    channel_.cqTail = 15U;
+    sqCtx_.contextInfo.roceSq.sqHead = 15U;
+    sqCtx_.contextInfo.roceSq.sqTail = 0U;
+    cqCtx_.contextInfo.roceCq.cqHead = 15U;
+    cqCtx_.contextInfo.roceCq.cqTail = 15U;
 
     int32_t ret = hcomm.WriteNbi<false, PIPE_S, PIPE_MTE3>(
         channelHandle, reinterpret_cast<GM_ADDR>(0x220), reinterpret_cast<GM_ADDR>(0x110), 10);
     EXPECT_EQ(ret, HCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqHead, 16U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqHead, 16U);
 }
 
 TEST_F(HcommRoCETestSuite, PostSendRejectsOverflowSqAfterPollCq)
@@ -357,15 +357,15 @@ TEST_F(HcommRoCETestSuite, PostSendRejectsOverflowSqAfterPollCq)
     Hcomm<COMM_PROTOCOL_ROCE> hcomm;
     ASSERT_EQ(hcomm.Init(tempTensor_, 512), HCOMM_SUCCESS);
     ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
-    channel_.sqHead = 17U;
-    channel_.sqTail = 0U;
-    channel_.cqHead = 17U;
-    channel_.cqTail = 17U;
+    sqCtx_.contextInfo.roceSq.sqHead = 17U;
+    sqCtx_.contextInfo.roceSq.sqTail = 0U;
+    cqCtx_.contextInfo.roceCq.cqHead = 17U;
+    cqCtx_.contextInfo.roceCq.cqTail = 17U;
 
     int32_t ret = hcomm.WriteNbi<false, PIPE_S, PIPE_MTE3>(
         channelHandle, reinterpret_cast<GM_ADDR>(0x220), reinterpret_cast<GM_ADDR>(0x110), 10);
     EXPECT_EQ(ret, HCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqHead, 18U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqHead, 18U);
 }
 
 TEST_F(HcommRoCETestSuite, PostSendHandlesSqCounterWrap)
@@ -373,16 +373,16 @@ TEST_F(HcommRoCETestSuite, PostSendHandlesSqCounterWrap)
     Hcomm<COMM_PROTOCOL_ROCE> hcomm;
     ASSERT_EQ(hcomm.Init(tempTensor_, 512), HCOMM_SUCCESS);
     ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
-    channel_.sqHead = 1U;
-    channel_.sqTail = UINT16_MAX - 1U;
-    channel_.cqHead = 1U;
-    channel_.cqTail = 1U;
+    sqCtx_.contextInfo.roceSq.sqHead = 1U;
+    sqCtx_.contextInfo.roceSq.sqTail = UINT16_MAX - 1U;
+    cqCtx_.contextInfo.roceCq.cqHead = 1U;
+    cqCtx_.contextInfo.roceCq.cqTail = 1U;
 
     EXPECT_EQ(
         (hcomm.WriteNbi<false, PIPE_S, PIPE_MTE3>(
             channelHandle, reinterpret_cast<GM_ADDR>(0x220), reinterpret_cast<GM_ADDR>(0x110), 10)),
         HCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqHead, 2U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqHead, 2U);
 }
 
 TEST_F(HcommRoCETestSuite, BatchCommitChecksAccumulatedSqCapacity)
@@ -390,8 +390,8 @@ TEST_F(HcommRoCETestSuite, BatchCommitChecksAccumulatedSqCapacity)
     Hcomm<COMM_PROTOCOL_ROCE> hcomm;
     ASSERT_EQ(hcomm.Init(tempTensor_, 512), HCOMM_SUCCESS);
     ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
-    channel_.sqHead = 14U;
-    channel_.sqTail = 0;
+    sqCtx_.contextInfo.roceSq.sqHead = 14U;
+    sqCtx_.contextInfo.roceSq.sqTail = 0;
     auto batchHandle = hcomm.MakeBatchHandle(
         channelHandle, tempTensor_, 128, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x110));
     ASSERT_NE(batchHandle.channelHandle, 0U);
@@ -401,7 +401,7 @@ TEST_F(HcommRoCETestSuite, BatchCommitChecksAccumulatedSqCapacity)
             batchHandle, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x110), 10),
         HCOMM_SUCCESS);
     EXPECT_EQ(hcomm.BatchCommit(batchHandle), HCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqHead, 15U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqHead, 15U);
     EXPECT_EQ(batchHandle.cursor.pre_sq_cnt, 0U);
 
     ASSERT_EQ(
@@ -409,7 +409,7 @@ TEST_F(HcommRoCETestSuite, BatchCommitChecksAccumulatedSqCapacity)
             batchHandle, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x110), 10),
         HCOMM_SUCCESS);
     EXPECT_EQ(hcomm.BatchCommit(batchHandle), HCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqHead, 16U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqHead, 16U);
     EXPECT_EQ(batchHandle.cursor.pre_sq_cnt, 0U);
 }
 
@@ -428,10 +428,10 @@ TEST_F(HcommRoCETestSuite, BatchCommitPollsCqWhenSqIsNearFull)
 {
     Hcomm<COMM_PROTOCOL_ROCE> hcomm;
     ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
-    channel_.sqHead = 12U;
-    channel_.sqTail = 0U;
-    channel_.cqHead = 12U;
-    channel_.cqTail = 12U;
+    sqCtx_.contextInfo.roceSq.sqHead = 12U;
+    sqCtx_.contextInfo.roceSq.sqTail = 0U;
+    cqCtx_.contextInfo.roceCq.cqHead = 12U;
+    cqCtx_.contextInfo.roceCq.cqTail = 12U;
     auto batchHandle = hcomm.MakeBatchHandle(
         channelHandle, tempTensor_[64], 64, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x110));
     ASSERT_NE(batchHandle.channelHandle, 0U);
@@ -441,10 +441,10 @@ TEST_F(HcommRoCETestSuite, BatchCommitPollsCqWhenSqIsNearFull)
             batchHandle, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x110), 10),
         HCOMM_SUCCESS);
     ASSERT_EQ(hcomm.BatchCommit(batchHandle), HCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqHead, 13U);
-    EXPECT_EQ(channel_.cqHead, 12U);
-    EXPECT_EQ(channel_.cqTail, 12U);
-    EXPECT_EQ(channel_.sqTail, 0U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqHead, 13U);
+    EXPECT_EQ(cqCtx_.contextInfo.roceCq.cqHead, 12U);
+    EXPECT_EQ(cqCtx_.contextInfo.roceCq.cqTail, 12U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqTail, 0U);
     EXPECT_EQ(batchHandle.cursor.cq_tail, 12U);
     EXPECT_EQ(batchHandle.cursor.sq_tail, 0U);
 }
@@ -453,8 +453,8 @@ TEST_F(HcommRoCETestSuite, BatchCommitChecksSingleSgeSqCapacity)
 {
     Hcomm<COMM_PROTOCOL_ROCE> hcomm;
     ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
-    channel_.sqHead = 15U;
-    channel_.sqTail = 0U;
+    sqCtx_.contextInfo.roceSq.sqHead = 15U;
+    sqCtx_.contextInfo.roceSq.sqTail = 0U;
     auto batchHandle = hcomm.MakeBatchHandle(
         channelHandle, tempTensor_, 128, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x110));
     ASSERT_NE(batchHandle.channelHandle, 0U);
@@ -463,7 +463,7 @@ TEST_F(HcommRoCETestSuite, BatchCommitChecksSingleSgeSqCapacity)
         hcomm.WriteNbi(batchHandle, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x110), 10),
         HCOMM_SUCCESS);
     EXPECT_EQ(hcomm.BatchCommit(batchHandle), HCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqHead, 16U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqHead, 16U);
     EXPECT_EQ(batchHandle.cursor.pre_sq_cnt, 0U);
 }
 
@@ -473,10 +473,10 @@ TEST_F(HcommRoCETestSuite, BatchCommitPollsPriorCqeWhenNearFull)
     ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
     // WQEBB 12 has already been submitted and completed, but its CQE is still
     // outstanding. The new batch starts at WQEBB 13.
-    channel_.sqHead = 13U;
-    channel_.sqTail = 0U;
-    channel_.cqHead = 12U;
-    channel_.cqTail = 11U;
+    sqCtx_.contextInfo.roceSq.sqHead = 13U;
+    sqCtx_.contextInfo.roceSq.sqTail = 0U;
+    cqCtx_.contextInfo.roceCq.cqHead = 12U;
+    cqCtx_.contextInfo.roceCq.cqTail = 11U;
     auto batchHandle = hcomm.MakeBatchHandle(
         channelHandle, tempTensor_[64], 64, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x110));
     ASSERT_NE(batchHandle.channelHandle, 0U);
@@ -486,18 +486,18 @@ TEST_F(HcommRoCETestSuite, BatchCommitPollsPriorCqeWhenNearFull)
         HCOMM_SUCCESS);
     SetCqe(11, 11);
     ASSERT_EQ(hcomm.BatchCommit(batchHandle), HCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqHead, 14U);
-    EXPECT_EQ(channel_.cqHead, 13U);
-    EXPECT_EQ(channel_.cqTail, 12U);
-    EXPECT_EQ(channel_.sqTail, 12U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqHead, 14U);
+    EXPECT_EQ(cqCtx_.contextInfo.roceCq.cqHead, 13U);
+    EXPECT_EQ(cqCtx_.contextInfo.roceCq.cqTail, 12U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqTail, 12U);
 }
 
 TEST_F(HcommRoCETestSuite, BatchCommitChecksMultiSgeSqCapacity)
 {
     Hcomm<COMM_PROTOCOL_ROCE> hcomm;
     ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
-    channel_.sqHead = 14U;
-    channel_.sqTail = 0U;
+    sqCtx_.contextInfo.roceSq.sqHead = 14U;
+    sqCtx_.contextInfo.roceSq.sqTail = 0U;
     auto batchHandle = hcomm.MakeBatchHandle(
         channelHandle, tempTensor_, 128, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x110));
     ASSERT_NE(batchHandle.channelHandle, 0U);
@@ -510,7 +510,7 @@ TEST_F(HcommRoCETestSuite, BatchCommitChecksMultiSgeSqCapacity)
     };
     ASSERT_EQ(hcomm.WriteNbi(batchHandle, reinterpret_cast<GM_ADDR>(0x200), descs, 4), HCOMM_SUCCESS);
     EXPECT_EQ(hcomm.BatchCommit(batchHandle), HCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqHead, 16U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqHead, 16U);
     EXPECT_EQ(batchHandle.cursor.pre_sq_cnt, 0U);
 }
 
@@ -550,15 +550,15 @@ TEST_F(HcommRoCETestSuite, BatchCommitPollsCqThresholdWithoutInit)
         if (i + 1U == pollCount) {
             // This is the first commit at which the CQ polling threshold is
             // reached; all currently published CQEs are consumed.
-            EXPECT_EQ(channel_.cqTail, i + 1U);
-            EXPECT_EQ(channel_.sqTail, i + 1U);
+            EXPECT_EQ(cqCtx_.contextInfo.roceCq.cqTail, i + 1U);
+            EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqTail, i + 1U);
         }
     }
 
     EXPECT_EQ(hcomm.Drain(batchHandle), HCOMM_SUCCESS);
-    EXPECT_EQ(channel_.cqTail, pollCount + 1U);
-    EXPECT_EQ(channel_.sqTail, pollCount + 1U);
-    EXPECT_EQ(batchHandle.cursor.sq_tail, channel_.sqTail);
+    EXPECT_EQ(cqCtx_.contextInfo.roceCq.cqTail, pollCount + 1U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqTail, pollCount + 1U);
+    EXPECT_EQ(batchHandle.cursor.sq_tail, sqCtx_.contextInfo.roceSq.sqTail);
 }
 
 TEST_F(HcommRoCETestSuite, BatchPostSendUsesWqebbStride)
@@ -588,10 +588,10 @@ TEST_F(HcommRoCETestSuite, BatchPostSendUses64BitWqeEncoding)
     Hcomm<COMM_PROTOCOL_ROCE> hcomm;
     ASSERT_EQ(hcomm.Init(tempTensor_, 512), HCOMM_SUCCESS);
     ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
-    channel_.sqHead = 0;
-    channel_.sqTail = 0;
-    channel_.cqHead = 0;
-    channel_.cqTail = 0;
+    sqCtx_.contextInfo.roceSq.sqHead = 0;
+    sqCtx_.contextInfo.roceSq.sqTail = 0;
+    cqCtx_.contextInfo.roceCq.cqHead = 0;
+    cqCtx_.contextInfo.roceCq.cqTail = 0;
     auto batchHandle = hcomm.MakeBatchHandle(
         channelHandle, tempTensor_, 256, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x110));
     ASSERT_NE(batchHandle.channelHandle, 0U);
@@ -667,10 +667,10 @@ TEST_F(HcommRoCETestSuite, BatchPostSendMaintainsWqebbCursor)
 {
     Hcomm<COMM_PROTOCOL_ROCE> hcomm;
     ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
-    channel_.sqHead = 14U;
+    sqCtx_.contextInfo.roceSq.sqHead = 14U;
     // Leave enough room for one single-SGE WQE (1 WQEBB) plus one 4-SGE WQE (2 WQEBBs)
     // while still preserving one SQ slot for the invalid marker.
-    channel_.sqTail = 2U;
+    sqCtx_.contextInfo.roceSq.sqTail = 2U;
     auto batchHandle = hcomm.MakeBatchHandle(
         channelHandle, tempTensor_, 256, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x110));
     ASSERT_NE(batchHandle.channelHandle, 0U);
@@ -711,10 +711,10 @@ TEST_F(HcommRoCETestSuite, BatchCommitPreservesWqebbCounter)
     };
     ASSERT_EQ(hcomm.WriteNbi(batchHandle, reinterpret_cast<GM_ADDR>(0x200), descs, 2), HCOMM_SUCCESS);
     ASSERT_EQ(hcomm.BatchCommit(batchHandle), HCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqHead, 2U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqHead, 2U);
     SetCqe(0, 1);
     ASSERT_EQ(hcomm.Drain(channelHandle), HCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqTail, 2U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqTail, 2U);
 
     ASSERT_EQ(
         hcomm.WriteNbi(batchHandle, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x110), 10),
@@ -722,18 +722,18 @@ TEST_F(HcommRoCETestSuite, BatchCommitPreservesWqebbCounter)
     const auto* words = reinterpret_cast<const uint64_t*>(batchHandle.buffer.raw_buffer);
     EXPECT_EQ(batchHandle.cursor.sq_head, 2U);
     ASSERT_EQ(hcomm.BatchCommit(batchHandle), HCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqHead, 3U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqHead, 3U);
     SetCqe(1, 2);
     ASSERT_EQ(hcomm.Drain(channelHandle), HCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqTail, 3U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqTail, 3U);
 }
 
 TEST_F(HcommRoCETestSuite, BatchCommitWritesNextWqebbOwnerMarker)
 {
     Hcomm<COMM_PROTOCOL_ROCE> hcomm;
     ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
-    channel_.sqHead = 0U;
-    channel_.sqTail = 0U;
+    sqCtx_.contextInfo.roceSq.sqHead = 0U;
+    sqCtx_.contextInfo.roceSq.sqTail = 0U;
     auto batchHandle = hcomm.MakeBatchHandle(
         channelHandle, tempTensor_[128], 128, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x110));
     ASSERT_NE(batchHandle.channelHandle, 0U);
@@ -745,7 +745,7 @@ TEST_F(HcommRoCETestSuite, BatchCommitWritesNextWqebbOwnerMarker)
     ASSERT_EQ(hcomm.BatchCommit(batchHandle), HCOMM_SUCCESS);
 
     EXPECT_EQ(sqVa_[asc::ASCCOMM_ROCE_WQEBB_SIZE], 0xffU);
-    EXPECT_EQ(channel_.sqHead, 1U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqHead, 1U);
 }
 
 TEST_F(HcommRoCETestSuite, MakeWqeWritesNextWqebbOwnerMarker)
@@ -753,13 +753,13 @@ TEST_F(HcommRoCETestSuite, MakeWqeWritesNextWqebbOwnerMarker)
     Hcomm<COMM_PROTOCOL_ROCE> hcomm;
     ASSERT_EQ(hcomm.Init(tempTensor_, HCOMM_UB_BUF_SIZE), HCOMM_SUCCESS);
     ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
-    channel_.sqHead = 0U;
-    channel_.sqTail = 0U;
+    sqCtx_.contextInfo.roceSq.sqHead = 0U;
+    sqCtx_.contextInfo.roceSq.sqTail = 0U;
 
     int32_t ret = hcomm.WriteNbi<false, PIPE_S, PIPE_MTE3>(
         channelHandle, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x110), 10);
     ASSERT_EQ(ret, HCOMM_SUCCESS);
 
     EXPECT_EQ(sqVa_[asc::ASCCOMM_ROCE_WQEBB_SIZE], 0xffU);
-    EXPECT_EQ(channel_.sqHead, 1U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqHead, 1U);
 }

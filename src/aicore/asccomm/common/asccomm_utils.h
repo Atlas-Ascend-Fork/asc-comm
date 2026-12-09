@@ -146,9 +146,30 @@ __aicore__ inline int32_t asccomm_channel_unlock(ChannelHandle channel)
     }
 
     __gm__ ChannelEntity* channel_entity = reinterpret_cast<__gm__ ChannelEntity*>(channel);
-    __gm__ uint8_t* counter_addr = reinterpret_cast<__gm__ uint8_t*>(channel_entity) + offsetof(ChannelEntity, sqHead);
-    // Flush the four contiguous channel counters: sqHead, sqTail, cqHead, and cqTail.
-    cache_write_through<uint8_t>(counter_addr, 4U * sizeof(uint32_t));
+    if constexpr (protocol == COMM_PROTOCOL_ROCE || protocol == COMM_PROTOCOL_ROCEV2_MLX5) {
+        cache_write_through<uint8_t>(
+            reinterpret_cast<__gm__ uint8_t*>(reinterpret_cast<uintptr_t>(
+                &channel_entity->sqContextAddr[ASCCOMM_DEFAULT_QP_IDX].contextInfo.roceSq.sqHead)),
+            2U * sizeof(uint32_t));
+        cache_write_through<uint8_t>(
+            reinterpret_cast<__gm__ uint8_t*>(reinterpret_cast<uintptr_t>(
+                &channel_entity->cqContextAddr[ASCCOMM_DEFAULT_QP_IDX].contextInfo.roceCq.cqHead)),
+            2U * sizeof(uint32_t));
+    } else if constexpr (protocol_traits<protocol>::uses_urma_backend) {
+        cache_write_through<uint8_t>(
+            reinterpret_cast<__gm__ uint8_t*>(reinterpret_cast<uintptr_t>(
+                &channel_entity->sqContextAddr[ASCCOMM_DEFAULT_QP_IDX].contextInfo.ubJfs.sqHead)),
+            2U * sizeof(uint32_t));
+        cache_write_through<uint8_t>(
+            reinterpret_cast<__gm__ uint8_t*>(reinterpret_cast<uintptr_t>(
+                &channel_entity->cqContextAddr[ASCCOMM_DEFAULT_QP_IDX].contextInfo.ubJfc.cqHead)),
+            2U * sizeof(uint32_t));
+    } else {
+        __gm__ uint8_t* counter_addr =
+            reinterpret_cast<__gm__ uint8_t*>(channel_entity) + offsetof(ChannelEntity, sqHead);
+        // Flush the four contiguous channel counters: sqHead, sqTail, cqHead, and cqTail.
+        cache_write_through<uint8_t>(counter_addr, 4U * sizeof(uint32_t));
+    }
 
     __gm__ uint32_t* lock_addr = asccomm_get_lock_addr<protocol>(channel_entity);
     uint32_t old_value = AtomicCas(lock_addr, ASCCOMM_LOCK_HELD, ASCCOMM_LOCK_FREE);

@@ -63,7 +63,7 @@ make -j
 ```
 
 如果要使能 `ASCENDC_DEBUG`，请将 CMakeLists.txt 中的 ASCENDC_DEBUG 设置为 ON。
-如需启用 支持 CX7 网卡的 RoCE 后端，请将 CMakeLists.txt 中的 ASCOMM_ROCE_BACKEND_MLX5 设置为 ON。
+如需启用 支持 CX7 网卡的 RoCE 后端，请将 CMakeLists.txt 中的 ASCCOMM_ROCE_BACKEND_MLX5 设置为 ON。
 
 Kernel 侧默认使用 1825 网卡：`asc::asccomm<asc::COMM_PROTOCOL_ROCE>`（`COMM_PROTOCOL_ROCEV2_HNS1825` 为其别名）。Host 侧创建通信通道固定使用 `COMM_PROTOCOL_ROCE`，与实际网卡类型无关。1825 数据面已支持普通版多 SGE，`--mode normal` 会调用普通多 SGE `write_nbi/read_nbi`、`commit` 和 `drain`。
 

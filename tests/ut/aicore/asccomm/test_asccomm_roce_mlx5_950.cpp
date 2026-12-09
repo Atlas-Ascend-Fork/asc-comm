@@ -166,8 +166,8 @@ TEST_F(AsccommMlx5RoCETestSuite, InitReadWriteAndDrain)
     SetMlx5Cqe(0, 0, asc::ASCCOMM_MLX5_OPCODE_RDMA_WRITE);
     SetMlx5Cqe(1, 1, asc::ASCCOMM_MLX5_OPCODE_RDMA_READ);
     ASSERT_EQ(asccomm.drain(channelHandle), ASCCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqHead, 2U);
-    EXPECT_EQ(channel_.sqTail, 2U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqHead, 2U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqTail, 2U);
 }
 
 TEST_F(AsccommMlx5RoCETestSuite, ReadNbiUsesRemoteSourceAndLocalDestination)
@@ -206,8 +206,8 @@ TEST_F(AsccommMlx5RoCETestSuite, ReadNbiRejectsInvalidLocalAddress)
     ASSERT_EQ(
         asccomm.read_nbi<false>(channelHandle, reinterpret_cast<GM_ADDR>(0x500), reinterpret_cast<GM_ADDR>(0x200), 10),
         ASCCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqHead, 1U);
-    EXPECT_EQ(channel_.cqHead, 1U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqHead, 1U);
+    EXPECT_EQ(cqCtx_.contextInfo.roceCq.cqHead, 1U);
     EXPECT_NE(*reinterpret_cast<uint64_t*>(sqVa_), 0U);
 }
 
@@ -232,17 +232,17 @@ TEST_F(AsccommMlx5RoCETestSuite, SqWatermarkUsesForwardDeltaAcrossWrap)
         asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr()), ASCCOMM_UB_BUF_SIZE),
         ASCCOMM_SUCCESS);
     ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
-    channel_.sqHead = UINT16_MAX + 10U;
-    channel_.sqTail = UINT16_MAX - 4U;
-    channel_.cqHead = 0U;
-    channel_.cqTail = 0U;
+    sqCtx_.contextInfo.roceSq.sqHead = UINT16_MAX + 10U;
+    sqCtx_.contextInfo.roceSq.sqTail = UINT16_MAX - 4U;
+    cqCtx_.contextInfo.roceCq.cqHead = 0U;
+    cqCtx_.contextInfo.roceCq.cqTail = 0U;
 
     // Keep 32-bit producer/consumer serials. Their low 16-bit hardware indices wrap,
     // but the outstanding count remains a normal serial subtraction.
     ASSERT_EQ(
         asccomm.write_nbi<false>(channelHandle, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x100), 10),
         ASCCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqHead, UINT16_MAX + 11U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqHead, UINT16_MAX + 11U);
 }
 
 TEST_F(AsccommMlx5RoCETestSuite, CqeTailUpdatesAcrossSqWrap)
@@ -252,18 +252,18 @@ TEST_F(AsccommMlx5RoCETestSuite, CqeTailUpdatesAcrossSqWrap)
         asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr()), ASCCOMM_UB_BUF_SIZE),
         ASCCOMM_SUCCESS);
     ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
-    channel_.sqHead = UINT16_MAX + 1U;
-    channel_.sqTail = UINT16_MAX - 1U;
-    channel_.cqHead = 1U;
-    channel_.cqTail = 0U;
+    sqCtx_.contextInfo.roceSq.sqHead = UINT16_MAX + 1U;
+    sqCtx_.contextInfo.roceSq.sqTail = UINT16_MAX - 1U;
+    cqCtx_.contextInfo.roceCq.cqHead = 1U;
+    cqCtx_.contextInfo.roceCq.cqTail = 0U;
     constexpr uint32_t sqDepth = 16U;
     auto* ctrl = reinterpret_cast<asc::roce_mlx5_wqe_ctrl_seg*>(sqVa_ + (sqDepth - 1U) * asc::ASCCOMM_MLX5_WQEBB_SIZE);
     ctrl->qpn_ds = asc::hto_nl((1U << 8U) | 3U);
     SetMlx5Cqe(0U, static_cast<uint16_t>(asc::ASCCOMM_MLX5_SQ_INDEX_MASK), asc::ASCCOMM_MLX5_OPCODE_RDMA_WRITE);
 
     ASSERT_EQ(asccomm.drain(channelHandle), ASCCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqTail, UINT16_MAX + 1U);
-    EXPECT_EQ(channel_.cqTail, 1U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqTail, UINT16_MAX + 1U);
+    EXPECT_EQ(cqCtx_.contextInfo.roceCq.cqTail, 1U);
 }
 
 TEST_F(AsccommMlx5RoCETestSuite, CommitRejectsEmptyAndRepeatedCommits)
@@ -293,7 +293,7 @@ TEST_F(AsccommMlx5RoCETestSuite, CommitRejectsEmptyAndRepeatedCommits)
         asccomm.write_nbi<false>(channelHandle, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x100), 10),
         ASCCOMM_SUCCESS);
     const uint64_t firstExpectedDbValue = *reinterpret_cast<const uint64_t*>(tempTensor_.GetPhyAddr());
-    channel_.sqHead = 2U;
+    sqCtx_.contextInfo.roceSq.sqHead = 2U;
 #ifdef ASCENDC_DEBUG
     EXPECT_EQ(asccomm.commit(channelHandle), ASCCOMM_FAILED);
     EXPECT_EQ(*reinterpret_cast<const uint64_t*>(dbVa_), 0U);
@@ -302,7 +302,7 @@ TEST_F(AsccommMlx5RoCETestSuite, CommitRejectsEmptyAndRepeatedCommits)
     EXPECT_EQ(*reinterpret_cast<const uint64_t*>(dbVa_), firstExpectedDbValue);
     EXPECT_EQ(reinterpret_cast<uint32_t*>(dbrVa_)[1], asc::hto_nl(1U));
 #endif
-    channel_.sqHead = 1U;
+    sqCtx_.contextInfo.roceSq.sqHead = 1U;
     ASSERT_EQ(
         asccomm.write_nbi<false>(channelHandle, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x100), 10),
         ASCCOMM_SUCCESS);
@@ -327,20 +327,20 @@ TEST_F(AsccommMlx5RoCETestSuite, DeferredPostDoesNotUseUnpublishedWqesForCqRecla
         asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr()), ASCCOMM_UB_BUF_SIZE),
         ASCCOMM_SUCCESS);
     ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
-    channel_.sqHead = 15U;
-    channel_.sqTail = 0U;
+    sqCtx_.contextInfo.roceSq.sqHead = 15U;
+    sqCtx_.contextInfo.roceSq.sqTail = 0U;
     reinterpret_cast<uint32_t*>(dbVa_)[1] = asc::hto_nl(10U);
-    channel_.cqHead = 0U;
-    channel_.cqTail = 0U;
+    cqCtx_.contextInfo.roceCq.cqHead = 0U;
+    cqCtx_.contextInfo.roceCq.cqTail = 0U;
 
     // Ten active WQEBBs are below the near-full threshold; five deferred-only WQEBBs
     // must not trigger a CQE wait for completions that were never doorbelled.
     ASSERT_EQ(
         asccomm.write_nbi<false>(channelHandle, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x100), 10),
         ASCCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqHead, 16U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqHead, 16U);
     EXPECT_EQ(asc::hto_nl(reinterpret_cast<uint32_t*>(dbVa_)[1]), 10U);
-    EXPECT_EQ(channel_.sqTail, 0U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqTail, 0U);
 }
 
 TEST_F(AsccommMlx5RoCETestSuite, BatchCommitUsesLastWqeControlWordAsDoorbell)
@@ -366,7 +366,7 @@ TEST_F(AsccommMlx5RoCETestSuite, BatchCommitUsesLastWqeControlWordAsDoorbell)
     EXPECT_EQ(batchState.last_wqe_wqebb_idx, 0U);
 
     ASSERT_EQ(asccomm.batch_commit(batchHandle), ASCCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqHead, 2U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqHead, 2U);
     // The last WQEBB contains SGE data, not the control segment. The UAR value must
     // come from the WQE's first 64 bits.
     EXPECT_EQ(*reinterpret_cast<uint64_t*>(dbVa_), expectedDbValue);
@@ -392,7 +392,7 @@ TEST_F(AsccommMlx5RoCETestSuite, InlineWriteEncodesWqe)
     EXPECT_EQ(asc::hto_nl(raddr->rkey), 123456U);
     EXPECT_EQ(asc::hto_nl(inl->byte_count), sizeof(uint64_t) | asc::ASCCOMM_MLX5_INLINE_SEG);
     EXPECT_EQ(*reinterpret_cast<const uint64_t*>(inl + 1), 0x1122334455667788ULL);
-    EXPECT_EQ(channel_.sqHead, 1U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqHead, 1U);
 }
 
 TEST_F(AsccommMlx5RoCETestSuite, InlineWriteEncodesUint32Value)
@@ -432,10 +432,10 @@ TEST_F(AsccommMlx5RoCETestSuite, InlineWriteEncodesNarrowValueBits)
     // Reuse slot 0 only after the first request has completed. The serial
     // producer/consumer indexes then remain self-consistent, and post_send
     // does not try to reclaim a CQE that the CPU-debug test never supplies.
-    channel_.sqHead = 0U;
-    channel_.sqTail = 1U;
-    channel_.cqHead = 0U;
-    channel_.cqTail = 0U;
+    sqCtx_.contextInfo.roceSq.sqHead = 0U;
+    sqCtx_.contextInfo.roceSq.sqTail = 1U;
+    cqCtx_.contextInfo.roceCq.cqHead = 0U;
+    cqCtx_.contextInfo.roceCq.cqTail = 0U;
     const uint16_t uint16Value = 0xaabbU;
     ASSERT_EQ(asccomm.write_value_nbi(channelHandle, reinterpret_cast<GM_ADDR>(0x200), uint16Value), ASCCOMM_SUCCESS);
     inl = reinterpret_cast<asc::roce_mlx5_wqe_inl_data_seg*>(
@@ -497,12 +497,12 @@ TEST_F(AsccommMlx5RoCETestSuite, BatchMultiSgeAndCommit)
     ASSERT_EQ(asccomm.write_nbi(batchHandle, reinterpret_cast<GM_ADDR>(0x200), descs, 2), ASCCOMM_SUCCESS);
     EXPECT_EQ(batchHandle.cursor.pre_sq_cnt, 1U);
     ASSERT_EQ(asccomm.batch_commit(batchHandle), ASCCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqHead, 1U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqHead, 1U);
     auto* ctrl = reinterpret_cast<asc::roce_mlx5_wqe_ctrl_seg*>(sqVa_);
     EXPECT_EQ(asc::hto_nl(ctrl->qpn_ds), (1U << 8U) | 4U);
     SetMlx5Cqe(0, 0, asc::ASCCOMM_MLX5_OPCODE_RDMA_WRITE);
     ASSERT_EQ(asccomm.drain(channelHandle), ASCCOMM_SUCCESS);
-    EXPECT_EQ(channel_.sqTail, 1U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqTail, 1U);
 }
 
 TEST_F(AsccommMlx5RoCETestSuite, BatchPostSendRejectsZeroLength)
@@ -528,14 +528,14 @@ TEST_F(AsccommMlx5RoCETestSuite, CqeOwnerAndTail)
         asccomm.init(reinterpret_cast<__ubuf__ uint8_t*>(tempTensor_.GetPhyAddr()), ASCCOMM_UB_BUF_SIZE),
         ASCCOMM_SUCCESS);
     ChannelHandle channelHandle = reinterpret_cast<ChannelHandle>(&channel_);
-    channel_.sqHead = 1;
-    channel_.cqHead = 1;
+    sqCtx_.contextInfo.roceSq.sqHead = 1;
+    cqCtx_.contextInfo.roceCq.cqHead = 1;
     auto* ctrl = reinterpret_cast<asc::roce_mlx5_wqe_ctrl_seg*>(sqVa_);
     ctrl->qpn_ds = asc::hto_nl((1U << 8U) | 3U);
     SetMlx5Cqe(0, 0, asc::ASCCOMM_MLX5_OPCODE_RDMA_WRITE);
     ASSERT_EQ(asccomm.drain(channelHandle), ASCCOMM_SUCCESS);
-    EXPECT_EQ(channel_.cqTail, 1U);
-    EXPECT_EQ(channel_.sqTail, 1U);
+    EXPECT_EQ(cqCtx_.contextInfo.roceCq.cqTail, 1U);
+    EXPECT_EQ(sqCtx_.contextInfo.roceSq.sqTail, 1U);
 }
 
 // Both NIC implementations must be usable in one translation unit without backend macros.
@@ -564,7 +564,7 @@ TEST_F(AsccommMlx5RoCETestSuite, ProtocolTemplatesCoexist)
     EXPECT_TRUE(hns1825.impl.check_channel_param(&channel_));
     EXPECT_EQ(hns1825.lock(channelHandle), ASCCOMM_SUCCESS);
     EXPECT_EQ(hns1825.unlock(channelHandle), ASCCOMM_SUCCESS);
-    channel_.sqHead = 0;
+    sqCtx_.contextInfo.roceSq.sqHead = 0;
     ASSERT_EQ(
         hns1825.write_nbi<false>(channelHandle, reinterpret_cast<GM_ADDR>(0x200), reinterpret_cast<GM_ADDR>(0x100), 10),
         ASCCOMM_SUCCESS);

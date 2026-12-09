@@ -65,7 +65,7 @@ send 区域按 rank 和地址偏移生成可区分的数据模式，用于发现
     make -j
 
 如果要使能 `ASCENDC_DEBUG`，请将 CMakeLists.txt 中的 ASCENDC_DEBUG 设置为 ON。
-如需启用 支持 CX7 网卡的 RoCE 后端，请将 CMakeLists.txt 中的 ASCOMM_ROCE_BACKEND_MLX5 设置为 ON。
+如需启用 支持 CX7 网卡的 RoCE 后端，请将 CMakeLists.txt 中的 ASCCOMM_ROCE_BACKEND_MLX5 设置为 ON。
 
 
 编译本样例要求 MPI C++ 编译器（mpicxx）可用。

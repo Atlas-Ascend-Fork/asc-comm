@@ -22,7 +22,7 @@
 namespace HcommRoceAtomicExample {
 
 class KernelHcommRoceAtomicInline {
-#ifdef ASCOMM_ROCE_BACKEND_MLX5
+#ifdef ASCCOMM_ROCE_BACKEND_MLX5
     using AsccommType = asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5>;
 #else
     using AsccommType = asc::asccomm<asc::COMM_PROTOCOL_ROCE>;

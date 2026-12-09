@@ -65,6 +65,6 @@ endif()
 option(ASCCOMM_ROCE_BACKEND_MLX5 "Build the RoCE batch path with the backend for the CX7 NIC" OFF)
 if(ASCCOMM_ROCE_BACKEND_MLX5)
     target_compile_definitions(asccomm_roce_batch_write_read PRIVATE
-        ASCOMM_ROCE_BACKEND_MLX5
+        ASCCOMM_ROCE_BACKEND_MLX5
     )
 endif()

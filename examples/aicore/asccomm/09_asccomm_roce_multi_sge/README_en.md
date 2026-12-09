@@ -65,7 +65,7 @@ make -j
 ```
 
 To enable `ASCENDC_DEBUG`, set ASCENDC_DEBUG to ON in CMakeLists.txt.
-To enable the RoCE backend for the CX7 NIC, set ASCOMM_ROCE_BACKEND_MLX5 to ON in CMakeLists.txt.
+To enable the RoCE backend for the CX7 NIC, set ASCCOMM_ROCE_BACKEND_MLX5 to ON in CMakeLists.txt.
 
 The kernel side defaults to the 1825 NIC with `asc::asccomm<asc::COMM_PROTOCOL_ROCE>` (`COMM_PROTOCOL_ROCEV2_HNS1825` is its alias). The host side always creates communication channels with `COMM_PROTOCOL_ROCE`, independent of the NIC type. The 1825 data plane now supports normal multi-SGE, so `--mode normal` invokes normal multi-SGE `write_nbi/read_nbi`, `commit`, and `drain`.
 

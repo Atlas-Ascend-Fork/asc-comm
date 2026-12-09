@@ -304,19 +304,19 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::post_send(
     }
     __gm__ ChannelEntity* chnl_ptr = (__gm__ ChannelEntity*)(channel);
     ASCCOMM_DEBUG_TRAP_IF(!check_channel_param(chnl_ptr), "Asccomm HNS1825 post_send failed with invalid channel.\n");
-    uint32_t wqebb_head = chnl_ptr->sqHead;
-    uint32_t wqebb_tail = chnl_ptr->sqTail;
+    uint32_t wqebb_head = chnl_ptr->sqContextAddr[0].contextInfo.roceSq.sqHead;
+    uint32_t wqebb_tail = chnl_ptr->sqContextAddr[0].contextInfo.roceSq.sqTail;
     uint32_t sq_depth = chnl_ptr->sqContextAddr[0].contextInfo.roceSq.depth;
     ASCCOMM_KERNEL_LOG(
         KERNEL_INFO, "Asccomm HNS1825 post_send: op_type = %u, sq_head = 0x%x, sq_tail = 0x%x, sq_depth = %u.\n",
-        static_cast<uint32_t>(op_type), chnl_ptr->sqHead, chnl_ptr->sqTail, sq_depth);
+        static_cast<uint32_t>(op_type), wqebb_head, wqebb_tail, sq_depth);
     uint16_t outstanding = static_cast<uint16_t>(wqebb_head - wqebb_tail);
     if (outstanding >= sq_depth || sq_depth - outstanding <= ASCCOMM_POLL_CQ_THRESHOLD) {
         ASCCOMM_KERNEL_LOG(
             KERNEL_INFO, "Asccomm HNS1825 post_send: RoCE SQ overflow sq_head=%u sq_tail=%u sq_depth=%u\n", wqebb_head,
             wqebb_tail, sq_depth);
-        (void)poll_cq<true>(chnl_ptr, chnl_ptr->cqHead, ASCCOMM_POLL_CQ_THRESHOLD);
-        wqebb_tail = chnl_ptr->sqTail;
+        (void)poll_cq<true>(chnl_ptr, chnl_ptr->cqContextAddr[0].contextInfo.roceCq.cqHead, ASCCOMM_POLL_CQ_THRESHOLD);
+        wqebb_tail = chnl_ptr->sqContextAddr[0].contextInfo.roceSq.sqTail;
         outstanding = static_cast<uint16_t>(wqebb_head - wqebb_tail);
     }
     constexpr uint32_t public_seg_size = sizeof(roce_wqe_ctrl_seg) + sizeof(roce_wqe_task_seg);
@@ -335,12 +335,12 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::post_send(
         sge_num, wqebb_num);
 
     if constexpr (config.cqe != 0) {
-        uint32_t cq_head = chnl_ptr->cqHead + 1U;
-        chnl_ptr->cqHead = cq_head;
+        uint32_t cq_head = chnl_ptr->cqContextAddr[0].contextInfo.roceCq.cqHead + 1U;
+        chnl_ptr->cqContextAddr[0].contextInfo.roceCq.cqHead = cq_head;
         ASCCOMM_KERNEL_LOG(KERNEL_INFO, "Asccomm HNS1825 post_send: update CQ PI cq_head = %u\n", cq_head);
     }
-    chnl_ptr->sqHead = next_wqebb_head;
-    ASCCOMM_KERNEL_LOG(KERNEL_INFO, "Asccomm HNS1825 post_send: update SQ PI sq_head = %u\n", chnl_ptr->sqHead);
+    chnl_ptr->sqContextAddr[0].contextInfo.roceSq.sqHead = next_wqebb_head;
+    ASCCOMM_KERNEL_LOG(KERNEL_INFO, "Asccomm HNS1825 post_send: update SQ PI sq_head = %u\n", next_wqebb_head);
 
     if constexpr (commit) {
         knock_door_bell(chnl_ptr, next_wqebb_head);
@@ -495,8 +495,8 @@ __aicore__ inline void asccomm_impl<COMM_PROTOCOL_ROCE>::knock_door_bell(
     st_dev(db_value, db_hw_addr + (sq_head & 0xff), 0);
     ASCCOMM_KERNEL_LOG(KERNEL_INFO, "Asccomm HNS1825 knock_door_bell: write hw db ok, hw_db_val = %llu\n", db_value);
 
-    uint32_t cq_head = chnl_ptr->cqHead;
-    uint32_t cq_tail = chnl_ptr->cqTail;
+    uint32_t cq_head = chnl_ptr->cqContextAddr[0].contextInfo.roceCq.cqHead;
+    uint32_t cq_tail = chnl_ptr->cqContextAddr[0].contextInfo.roceCq.cqTail;
     uint32_t cq_depth = chnl_ptr->cqContextAddr[0].contextInfo.roceCq.cqDepth;
     uint32_t sq_depth = chnl_ptr->sqContextAddr[0].contextInfo.roceSq.depth;
     uint32_t cq_outstanding = cq_head - cq_tail;
@@ -520,7 +520,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::commit(ChannelHandle
     __gm__ ChannelEntity* chnl_ptr = (__gm__ ChannelEntity*)(channel);
     ASCCOMM_DEBUG_TRAP_IF(!check_channel_param(chnl_ptr), "Asccomm HNS1825 commit failed with invalid channel.\n");
     // post_send updates the software PI; the hardware head is not a staging location for deferred posts.
-    uint32_t sq_head = chnl_ptr->sqHead;
+    uint32_t sq_head = chnl_ptr->sqContextAddr[0].contextInfo.roceSq.sqHead;
     ASCCOMM_KERNEL_LOG(KERNEL_INFO, "Asccomm HNS1825 commit: sq_head = %u\n", sq_head);
 
     knock_door_bell(chnl_ptr, sq_head);
@@ -586,15 +586,15 @@ template <bool sq_safe_mode>
 __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::poll_cq(
     __gm__ ChannelEntity* chnl_ptr, uint32_t expect_idx, uint32_t threshold)
 {
-    if (expect_idx == chnl_ptr->cqTail) {
+    if (expect_idx == chnl_ptr->cqContextAddr[0].contextInfo.roceCq.cqTail) {
         return ASCCOMM_SUCCESS;
     }
     auto cq_context_info = chnl_ptr->cqContextAddr[0].contextInfo;
     uint32_t cqe_size = cq_context_info.roceCq.cqeSize;
     uint32_t cq_depth = cq_context_info.roceCq.cqDepth;
-    uint32_t cq_tail = chnl_ptr->cqTail;
-    uint16_t wqebb_head = static_cast<uint16_t>(chnl_ptr->sqHead);
-    uint16_t wqebb_tail = static_cast<uint16_t>(chnl_ptr->sqTail);
+    uint32_t cq_tail = chnl_ptr->cqContextAddr[0].contextInfo.roceCq.cqTail;
+    uint16_t wqebb_head = static_cast<uint16_t>(chnl_ptr->sqContextAddr[0].contextInfo.roceSq.sqHead);
+    uint16_t wqebb_tail = static_cast<uint16_t>(chnl_ptr->sqContextAddr[0].contextInfo.roceSq.sqTail);
     uint32_t sq_depth = chnl_ptr->sqContextAddr[0].contextInfo.roceSq.depth;
     uint32_t expected_qpn = chnl_ptr->sqContextAddr[0].contextInfo.roceSq.qpn & ROCE_1825_CQE_QPN_MASK;
     ASCCOMM_KERNEL_LOG(KERNEL_INFO, "Asccomm HNS1825 poll_cq: cq_tail= %u expect_idx = %u\n", cq_tail, expect_idx);
@@ -636,13 +636,13 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::poll_cq(
         cq_tail += 1;
         ASCCOMM_KERNEL_LOG(KERNEL_INFO, "Asccomm HNS1825 poll_cq: cq_tail = %u\n", cq_tail);
     }
-    chnl_ptr->cqTail = cq_tail;
-    chnl_ptr->sqTail = wqebb_tail;
+    chnl_ptr->cqContextAddr[0].contextInfo.roceCq.cqTail = cq_tail;
+    chnl_ptr->sqContextAddr[0].contextInfo.roceSq.sqTail = wqebb_tail;
     __gm__ uint32_t* db_sw_addr = reinterpret_cast<__gm__ uint32_t*>(cq_context_info.roceCq.dbSwVa);
     st_dev(hto_nl(cq_tail & ROCE_1825_CQE_UPDATE_CI_MASK), db_sw_addr, 0);
     ASCCOMM_KERNEL_LOG(
         KERNEL_INFO, "Asccomm HNS1825 poll_cq: knock cq_db ok, cq_tail = %u, sq_tail = %u\n", cq_tail,
-        chnl_ptr->sqTail);
+        chnl_ptr->sqContextAddr[0].contextInfo.roceSq.sqTail);
     return ASCCOMM_SUCCESS;
 }
 
@@ -652,7 +652,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::drain(ChannelHandle 
     ASCCOMM_KERNEL_LOG(KERNEL_INFO, "Asccomm HNS1825 drain: Enter\n");
     __gm__ ChannelEntity* chnl_ptr = (__gm__ ChannelEntity*)(channel);
     ASCCOMM_DEBUG_TRAP_IF(!check_channel_param(chnl_ptr), "Asccomm HNS1825 drain failed with invalid channel.\n");
-    uint32_t cq_head = chnl_ptr->cqHead;
+    uint32_t cq_head = chnl_ptr->cqContextAddr[0].contextInfo.roceCq.cqHead;
     ASCCOMM_KERNEL_LOG(KERNEL_INFO, "Asccomm HNS1825 drain: cq_head = %u\n", cq_head);
     if (poll_cq(chnl_ptr, cq_head) != ASCCOMM_SUCCESS) {
         ASCCOMM_KERNEL_LOG(KERNEL_ERROR, "Asccomm HNS1825 drain: poll_cq failed.\n");
@@ -701,10 +701,10 @@ __aicore__ inline roce_batch_handle asccomm_impl<COMM_PROTOCOL_ROCE>::make_batch
     batch_handle.channel_handle = channel;
     batch_handle.sq_context = sq_ctx;
     batch_handle.cq_context = cq_ctx;
-    batch_handle.cursor.sq_head = chnl_ptr->sqHead;
-    batch_handle.cursor.sq_tail = chnl_ptr->sqTail;
-    batch_handle.cursor.cq_head = chnl_ptr->cqHead;
-    batch_handle.cursor.cq_tail = chnl_ptr->cqTail;
+    batch_handle.cursor.sq_head = chnl_ptr->sqContextAddr[0].contextInfo.roceSq.sqHead;
+    batch_handle.cursor.sq_tail = chnl_ptr->sqContextAddr[0].contextInfo.roceSq.sqTail;
+    batch_handle.cursor.cq_head = chnl_ptr->cqContextAddr[0].contextInfo.roceCq.cqHead;
+    batch_handle.cursor.cq_tail = chnl_ptr->cqContextAddr[0].contextInfo.roceCq.cqTail;
     batch_handle.cursor.pre_sq_cnt = 0U;
     batch_handle.buffer.raw_buffer = reinterpret_cast<__ubuf__ uint32_t*>(buff);
     batch_handle.buffer.buffer_capacity = buff_len / ASCCOMM_ROCE_WQEBB_SIZE;
@@ -793,7 +793,7 @@ __aicore__ inline bool asccomm_impl<COMM_PROTOCOL_ROCE>::has_batch_sq_capacity(
     __gm__ ChannelEntity* chnl_ptr, const roce_batch_handle& batch_handle, uint32_t additional_wqebb_num)
 {
     uint32_t sq_depth = batch_handle.sq_context.contextInfo.roceSq.depth;
-    uint16_t sq_tail = static_cast<uint16_t>(chnl_ptr->sqTail);
+    uint16_t sq_tail = static_cast<uint16_t>(chnl_ptr->sqContextAddr[0].contextInfo.roceSq.sqTail);
     uint32_t end_wqebb_index =
         (batch_handle.cursor.sq_head + batch_handle.cursor.pre_sq_cnt + additional_wqebb_num) & ROCE_SQ_INDEX_MASK;
     uint16_t outstanding = static_cast<uint16_t>(end_wqebb_index - sq_tail);
@@ -804,7 +804,7 @@ __aicore__ inline bool asccomm_impl<COMM_PROTOCOL_ROCE>::is_batch_sq_near_full(
     __gm__ ChannelEntity* chnl_ptr, const roce_batch_handle& batch_handle)
 {
     uint32_t sq_depth = batch_handle.sq_context.contextInfo.roceSq.depth;
-    uint16_t sq_tail = static_cast<uint16_t>(chnl_ptr->sqTail);
+    uint16_t sq_tail = static_cast<uint16_t>(chnl_ptr->sqContextAddr[0].contextInfo.roceSq.sqTail);
     uint32_t end_wqebb_index = (batch_handle.cursor.sq_head + batch_handle.cursor.pre_sq_cnt) & ROCE_SQ_INDEX_MASK;
     uint16_t outstanding = static_cast<uint16_t>(end_wqebb_index - sq_tail);
     return outstanding >= sq_depth || sq_depth - outstanding <= ASCCOMM_POLL_CQ_THRESHOLD;
@@ -912,9 +912,9 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::batch_commit(roce_ba
         ASCCOMM_KERNEL_LOG(
             KERNEL_INFO,
             "Asccomm HNS1825 batch_commit: RoCE SQ near full, poll CQ first. sq_head=%u sq_tail=%u sq_depth=%u\n",
-            (batch_handle.cursor.sq_head + pre_sq_cnt) & ROCE_SQ_INDEX_MASK, chnl_ptr->sqTail,
-            batch_handle.sq_context.contextInfo.roceSq.depth);
-        (void)poll_cq<true>(chnl_ptr, chnl_ptr->cqHead, ASCCOMM_POLL_CQ_THRESHOLD);
+            (batch_handle.cursor.sq_head + pre_sq_cnt) & ROCE_SQ_INDEX_MASK,
+            chnl_ptr->sqContextAddr[0].contextInfo.roceSq.sqTail, batch_handle.sq_context.contextInfo.roceSq.depth);
+        (void)poll_cq<true>(chnl_ptr, chnl_ptr->cqContextAddr[0].contextInfo.roceCq.cqHead, ASCCOMM_POLL_CQ_THRESHOLD);
     }
     ASCCOMM_DEBUG_TRAP_IF(
         !has_batch_sq_capacity(chnl_ptr, batch_handle),
@@ -929,8 +929,8 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::batch_commit(roce_ba
     // remaining WQEBBs, if any, to the beginning of the circular SQ.
     submit_wqe_to_sq(
         sq_base_addr, batch_handle.buffer.raw_buffer, sq_head % sq_depth, sq_depth, pre_sq_cnt, new_sq_head);
-    chnl_ptr->sqHead = new_sq_head;
-    chnl_ptr->cqHead = batch_handle.cursor.cq_head;
+    chnl_ptr->sqContextAddr[0].contextInfo.roceSq.sqHead = new_sq_head;
+    chnl_ptr->cqContextAddr[0].contextInfo.roceCq.cqHead = batch_handle.cursor.cq_head;
     knock_door_bell(chnl_ptr, new_sq_head);
     batch_handle.cursor.sq_head = new_sq_head;
     batch_handle.cursor.pre_sq_cnt = 0;
@@ -945,8 +945,8 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::poll_batch_cq(
     if (poll_ret != ASCCOMM_SUCCESS) {
         return poll_ret;
     }
-    batch_handle.cursor.cq_tail = chnl_ptr->cqTail;
-    batch_handle.cursor.sq_tail = chnl_ptr->sqTail;
+    batch_handle.cursor.cq_tail = chnl_ptr->cqContextAddr[0].contextInfo.roceCq.cqTail;
+    batch_handle.cursor.sq_tail = chnl_ptr->sqContextAddr[0].contextInfo.roceSq.sqTail;
     return ASCCOMM_SUCCESS;
 }
 
