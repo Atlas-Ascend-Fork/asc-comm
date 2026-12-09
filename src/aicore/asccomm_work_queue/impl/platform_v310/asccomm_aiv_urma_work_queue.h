@@ -229,6 +229,7 @@ __aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::advance_sq
     const uint32_t expected_cqe_cnt = jetty_info->expected_cq_head + 1U;
     jetty_info->packed_head = static_cast<uint64_t>(head) | (static_cast<uint64_t>(expected_cqe_cnt) << 32U);
     WriteGmBypassDCache(reinterpret_cast<__gm__ uint64_t*>(jetty_info->sq_head_addr), jetty_info->packed_head);
+    asc_sync_data_barrier(mem_dsb_t::DSB_DDR);
 }
 
 __aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::ring_doorbell()
@@ -353,7 +354,6 @@ __aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::post_se
     poll_cq_when_sq_overflow<ASCCOMM_POLLCQ_CYCLES>();
     copy_wqe_to_sq_nbi(head, num_wqebbs);
     advance_sq(num_wqebbs);
-    asc_sync_data_barrier(mem_dsb_t::DSB_DDR);
     sync_action<PIPE_MTE3, PIPE_S>(sync_event_id);
     if constexpr (do_commit) {
         ring_doorbell();
