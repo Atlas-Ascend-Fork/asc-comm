@@ -89,7 +89,7 @@ private:
         __ubuf__ uint64_t* ctx_words, const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR notify_addr,
         uint64_t notify_value);
 
-    __aicore__ inline void copy_wqe_to_sq(uint32_t current_head, uint32_t num_wqebbs);
+    __aicore__ inline void copy_wqe_to_sq_nbi(uint32_t current_head, uint32_t num_wqebbs);
 
     template <uint64_t timeout_cycles>
     __aicore__ inline int32_t poll_cq(uint32_t expected_tail);
