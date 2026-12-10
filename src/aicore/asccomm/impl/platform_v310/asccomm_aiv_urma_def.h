@@ -50,6 +50,8 @@ constexpr uint32_t ASCCOMM_URMA_BATCH_DATA_MAX_SGE_NUM =
 constexpr uint32_t ASCCOMM_URMA_BATCH_NOTIFY_MAX_SGE_NUM =
     (ASCCOMM_URMA_BATCH_MAX_WQE_BYTES - sizeof(asccomm_urma_sqe_ctx) - sizeof(asccomm_urma_notify_ctx)) /
     sizeof(asccomm_urma_sge_ctx);
+// The UB_CTP read WQE supports at most six scatter destinations.
+constexpr uint32_t ASCCOMM_URMA_READ_MAX_SGE_NUM = 6U;
 
 constexpr uint32_t ASCCOMM_URMA_INVALID_REDUCE_DATA_TYPE = 0xFFFFFFFFU;
 template <typename T>

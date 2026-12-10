@@ -556,12 +556,14 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::batch_post_send(
     static_assert(asccomm_config_inline_en(config) == 0, "batch_post_send does not support inline data");
 
     constexpr bool with_notify = op_code == asccomm_urma_op_code::WRITE_WITH_NOTIFY;
+    constexpr uint32_t max_sge_num =
+        op_code == asccomm_urma_op_code::READ ?
+            ASCCOMM_URMA_READ_MAX_SGE_NUM :
+            (with_notify ? ASCCOMM_URMA_BATCH_NOTIFY_MAX_SGE_NUM : ASCCOMM_URMA_BATCH_DATA_MAX_SGE_NUM);
     ASCCOMM_DEBUG_TRAP_IF(
-        sge_num < ASCCOMM_URMA_BATCH_MIN_SGE_NUM ||
-            sge_num > (with_notify ? ASCCOMM_URMA_BATCH_NOTIFY_MAX_SGE_NUM : ASCCOMM_URMA_BATCH_DATA_MAX_SGE_NUM),
+        sge_num < ASCCOMM_URMA_BATCH_MIN_SGE_NUM || sge_num > max_sge_num,
         "Hcomm batch_post_send failed with invalid SGE count sge_num=%u valid_range=[%u, %u]\n", sge_num,
-        ASCCOMM_URMA_BATCH_MIN_SGE_NUM,
-        with_notify ? ASCCOMM_URMA_BATCH_NOTIFY_MAX_SGE_NUM : ASCCOMM_URMA_BATCH_DATA_MAX_SGE_NUM);
+        ASCCOMM_URMA_BATCH_MIN_SGE_NUM, max_sge_num);
 
     constexpr uint32_t fixed_bytes =
         sizeof(asccomm_urma_sqe_ctx) + (with_notify ? sizeof(asccomm_urma_notify_ctx) : 0U);
@@ -783,7 +785,9 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::post_send(
     uint32_t cqe_cnt = channel_entity->cqHead;
     constexpr bool with_notify = op_code == asccomm_urma_op_code::WRITE_WITH_NOTIFY;
     constexpr uint32_t max_sge_num =
-        with_notify ? ASCCOMM_URMA_BATCH_NOTIFY_MAX_SGE_NUM : ASCCOMM_URMA_BATCH_DATA_MAX_SGE_NUM;
+        op_code == asccomm_urma_op_code::READ ?
+            ASCCOMM_URMA_READ_MAX_SGE_NUM :
+            (with_notify ? ASCCOMM_URMA_BATCH_NOTIFY_MAX_SGE_NUM : ASCCOMM_URMA_BATCH_DATA_MAX_SGE_NUM);
     if constexpr (asccomm_config_inline_en(config) == 0) {
         ASCCOMM_DEBUG_TRAP_IF(
             local_descs == nullptr || sge_num < ASCCOMM_URMA_BATCH_MIN_SGE_NUM || sge_num > max_sge_num,
