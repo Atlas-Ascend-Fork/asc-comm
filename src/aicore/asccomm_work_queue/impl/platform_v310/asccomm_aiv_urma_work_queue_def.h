@@ -60,7 +60,7 @@ private:
     __aicore__ inline void fill_write_sqe_header(
         const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR dst_addr, uint32_t inline_msg_len, uint32_t sge_num);
 
-    __aicore__ inline void copy_wqe_to_sq(uint32_t current_head, uint32_t num_wqebbs);
+    __aicore__ inline void copy_wqe_to_sq_nbi(uint32_t current_head, uint32_t num_wqebbs);
 
     template <uint64_t timeout_cycles>
     __aicore__ inline int32_t poll_cq(uint32_t expected_tail);

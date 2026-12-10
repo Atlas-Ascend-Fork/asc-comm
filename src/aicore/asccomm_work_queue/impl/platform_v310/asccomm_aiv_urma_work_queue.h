@@ -23,6 +23,7 @@
 
 #include "../../../asccomm/common/asccomm_inner_def.h"
 #include "../../../asccomm/common/asccomm_log.h"
+#include "../../../asccomm/common/asccomm_utils.h"
 
 namespace asc {
 
@@ -147,13 +148,12 @@ __aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::build_writ
     *reinterpret_cast<__ubuf__ T*>(ubuf_wqe + sizeof(asccomm_urma_sqe_ctx)) = value;
 }
 
-__aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::copy_wqe_to_sq(
+__aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::copy_wqe_to_sq_nbi(
     uint32_t current_head, uint32_t num_wqebbs)
 {
     uint32_t sq_idx = current_head & (jetty_info->sq_depth - 1U);
     uint32_t first = num_wqebbs < jetty_info->sq_depth - sq_idx ? num_wqebbs : jetty_info->sq_depth - sq_idx;
-    asc_sync_notify(PIPE_S, PIPE_MTE3, EVENT_ID0);
-    asc_sync_wait(PIPE_S, PIPE_MTE3, EVENT_ID0);
+    sync_action<PIPE_S, PIPE_MTE3>(EVENT_ID0);
     asc_copy_ub2gm_align(
         reinterpret_cast<__gm__ uint8_t*>(
             jetty_info->sq_base_addr + static_cast<uint64_t>(jetty_info->num_wqebb_bytes) * sq_idx),
@@ -163,8 +163,6 @@ __aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::copy_wqe_t
             reinterpret_cast<__gm__ uint8_t*>(jetty_info->sq_base_addr), ubuf_wqe + jetty_info->num_wqebb_bytes * first,
             1, jetty_info->num_wqebb_bytes * (num_wqebbs - first), asc_store_l2_cache_mode::NOTALLOC_CLEAN, 0, 0);
     }
-    asc_sync_notify(PIPE_MTE3, PIPE_S, EVENT_ID0);
-    asc_sync_wait(PIPE_MTE3, PIPE_S, EVENT_ID0);
 }
 
 __aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::advance_sq(uint32_t num_wqebbs)
@@ -252,8 +250,9 @@ __aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::post_sq
 {
     uint32_t head = static_cast<uint32_t>(jetty_info->packed_head);
     poll_cq_when_sq_overflow<ASCCOMM_POLLCQ_CYCLES>();
+    copy_wqe_to_sq_nbi(head, num_wqebbs);
     advance_sq(num_wqebbs);
-    copy_wqe_to_sq(head, num_wqebbs);
+    sync_action<PIPE_MTE3, PIPE_S>(EVENT_ID0);
     if constexpr (do_commit) {
         ring_doorbell();
     }
