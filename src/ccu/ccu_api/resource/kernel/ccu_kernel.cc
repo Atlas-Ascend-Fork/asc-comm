@@ -2385,7 +2385,7 @@ ccu_result ccu_kernel::ensure_loop_engine_pool(uint32_t max_loop_num)
     return ccu_result::CCU_SUCCESS;
 }
 
-ccu_result ccu_kernel::loop_group_create(ccu_loop_group* group, uint32_t max_loop_num, const ccu_loop_group_cfg* cfg)
+ccu_result ccu_kernel::loop_group_create(ccu_loop_group* group, uint32_t max_loop_num, const ccu_loop_group_config* cfg)
 {
     HCCL_INFO("[loop_group_create] max_loop_num=%u", max_loop_num);
     if (group == nullptr || cfg == nullptr) {
@@ -2561,7 +2561,7 @@ ccu_result ccu_kernel::lookup_loop_group_and_loop(
     return ccu_result::CCU_SUCCESS;
 }
 
-ccu_result ccu_kernel::loop_group_add_loop(ccu_loop_group group, ccu_loop loop, const ccu_loop_cfg* cfg)
+ccu_result ccu_kernel::loop_group_add_loop(ccu_loop_group group, ccu_loop loop, const ccu_loop_config* cfg)
 {
     HCCL_INFO("[loop_group_add_loop] group=%llu, loop=%llu", group, loop);
     if (cfg == nullptr) {

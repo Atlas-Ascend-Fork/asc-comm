@@ -210,18 +210,18 @@ extern ccu_result ccu_loop_body_exit(ccu_loop loop);
 // loop_group 创建时按需扩容 LoopEngine 池：传入本 group 实际要 add_loop 的次数
 // （含展开复用）。各 loop_group 之间通过 local loop_idx 复用低位 executorId，
 // 因此池子按"取最大值"被动扩容，不会按组累加。
+// config 为带版本头的 POD（ccu_loop_group_config），header 校验在本入口完成；调用方须先经
+// ccu_loop_group_config_init() 初始化版本头（DSL 封装已统一代劳），未初始化返回 CCU_E_PARA。
 extern ccu_result ccu_loop_group_create(
     ccu_loop_group* group, uint32_t max_loop_num, const ccu_loop_group_config* config);
-extern ccu_result ccu_loop_group_create_cfg(
-    ccu_loop_group* group, uint32_t max_loop_num, const ccu_loop_group_cfg* cfg);
 extern ccu_result ccu_loop_group_create_from_var(
     ccu_loop_group* group, uint32_t max_loop_num, ccu_variable_handle parallel_var, ccu_variable_handle offset_var);
 // 0.5rtt 专用（V2）：三变量创建 loop_group，var_offset_var 为 XN 变量偏移配置；V1 上返回 CCU_E_NOT_SUPPORT。
 extern ccu_result ccu_loop_group_create_from_var_v2(
     ccu_loop_group* group, uint32_t max_loop_num, ccu_variable_handle parallel_var_v2,
     ccu_variable_handle offset_var_v2, ccu_variable_handle var_offset_var);
+// config 契约同 ccu_loop_group_create：须先经 ccu_loop_config_init() 初始化版本头，未初始化返回 CCU_E_PARA。
 extern ccu_result ccu_loop_group_add_loop(ccu_loop_group group, ccu_loop loop, const ccu_loop_config* config);
-extern ccu_result ccu_loop_group_add_loop_cfg(ccu_loop_group group, ccu_loop loop, const ccu_loop_cfg* cfg);
 extern ccu_result ccu_loop_group_add_loop_from_var(
     ccu_loop_group group, ccu_loop loop, ccu_variable_handle loop_param_var);
 // 0.5rtt 专用（V2）：向 loop_group 追加三变量 Loop；V1 上返回 CCU_E_NOT_SUPPORT。

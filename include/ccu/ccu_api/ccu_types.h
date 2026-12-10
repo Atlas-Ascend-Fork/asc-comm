@@ -41,28 +41,14 @@ typedef enum class ccu_result : int32_t {
     CCU_E_RESERVED = 9216
 } ccu_result;
 
-typedef struct {
-    uint64_t addr_offset;
-    uint64_t iter_num;
-} ccu_loop_config;
-
-typedef struct {
-    uint32_t clone_num;
-    uint32_t clone_loop_offset;
-    uint32_t addr_offset;
-    uint32_t ccu_buffer_offset;
-    uint32_t event_offset;
-} ccu_loop_group_config;
-
-// 版本头 ccu_cfg_header 属于内部实现细节，下沉到 detail 头；ccu_loop_cfg / ccu_loop_group_cfg 仍为公开类型。
+// 版本头 ccu_cfg_header 属于内部实现细节，下沉到 detail 头；ccu_loop_config / ccu_loop_group_config 仍为公开类型。
 #include "ccu/ccu_api/ccu_cfg_header_detail.h"
-
 typedef struct {
     ccu_cfg_header header;
     uint64_t addr_offset;
     uint64_t iter_num;
     uint64_t reserved[4];
-} ccu_loop_cfg;
+} ccu_loop_config;
 
 typedef struct {
     ccu_cfg_header header;
@@ -71,9 +57,9 @@ typedef struct {
     uint32_t addr_offset;
     uint32_t ccu_buffer_offset;
     uint32_t event_offset;
-    uint32_t var_offset; // V2 专属，旧 ccu_loop_group_config 不含此字段
+    uint32_t var_offset; // V2 专属，V1 不消费该字段
     uint32_t reserved[8];
-} ccu_loop_group_cfg;
+} ccu_loop_group_config;
 
 typedef uint64_t ccu_variable_handle;
 typedef uint64_t ccu_address_handle;

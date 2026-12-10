@@ -651,10 +651,10 @@ TEST_F(CcuVariableOperatorTest, Assign_BasicImmediateAndVariable)
     EXPECT_ARGS(asc::ut::last_call("variable_assign_var"), res.handle, varA.handle);
 }
 
-// ==================== loop / loop_group DSL：V2 与版本化 cfg 构造 ====================
+// ==================== loop / loop_group DSL：V2 与版本化 config 构造 ====================
 // 覆盖自 hcomm ccu_loop.hpp 迁移的 4 个新构造：loop(iter, addr, func)（VarBasedV2）、
-// loop(const ccu_loop_cfg&, func)、loop_group(p2, o2, varOff, max, loops)（FromVarV2）、
-// loop_group(const ccu_loop_group_cfg&, max, loops)；断言 DSL -> C ABI ->
+// loop(const ccu_loop_config&, func)、loop_group(p2, o2, varOff, max, loops)（FromVarV2）、
+// loop_group(const ccu_loop_group_config&, max, loops)；断言 DSL -> C ABI ->
 // 录制桩 kernel 的全链路实参传递。
 
 TEST_F(CcuVariableOperatorTest, Loop_V2Constructor_ComposesBodyAndAllocsCtxVar)
@@ -680,7 +680,7 @@ TEST_F(CcuVariableOperatorTest, Loop_V2Constructor_ComposesBodyAndAllocsCtxVar)
 TEST_F(CcuVariableOperatorTest, Loop_CfgConstructor_ComposesBodyWithoutExtraVar)
 {
     ccu::func body([&]() {});
-    ccu_loop_cfg cfg{};
+    ccu_loop_config cfg{};
     asc::ut::clear_calls();
 
     ccu::loop cfg_loop(cfg, body);
@@ -688,7 +688,7 @@ TEST_F(CcuVariableOperatorTest, Loop_CfgConstructor_ComposesBodyWithoutExtraVar)
     EXPECT_EQ(asc::ut::count_of("loop_create"), 1U);
     EXPECT_EQ(asc::ut::count_of("loop_body_enter"), 1U);
     EXPECT_EQ(asc::ut::count_of("loop_body_exit"), 1U);
-    // cfg 路径不创建三变量
+    // config 路径不创建三变量
     EXPECT_EQ(asc::ut::count_of("variable_alloc"), 0U);
     EXPECT_FALSE(cfg_loop.is_var_based());
     EXPECT_NE(cfg_loop.handle(), 0U);
@@ -761,24 +761,41 @@ TEST_F(CcuVariableOperatorTest, LoopGroup_MixedModes_DispatchesPerLoopMode)
 TEST_F(CcuVariableOperatorTest, LoopGroup_CfgConstructor_WalksCfgChannel)
 {
     ccu::func body([&]() {});
-    ccu_loop_cfg loop_cfg{};
+    ccu_loop_config loop_cfg{};
     ccu::loop cfg_loop(loop_cfg, body);
 
-    ccu_loop_group_cfg group_cfg{};
+    ccu_loop_group_config group_cfg{};
     asc::ut::clear_calls();
     ccu::loop_group group(group_cfg, /*max_loop_num=*/1, {cfg_loop});
 
-    // 版本化 cfg 经 create_cfg 归一化后走 kernel::loop_group_create（stub 记录 max_loop_num）
+    // 版本化 config 经 header 校验后走 kernel::loop_group_create（stub 记录 max_loop_num）
     auto* create = asc::ut::last_call("loop_group_create");
     ASSERT_NE(create, nullptr);
     EXPECT_EQ(create->args[0], uint64_t(1));
     EXPECT_NE(group.handle(), 0U);
 
-    // cfg 版 loop 走 add_loop_cfg -> kernel::loop_group_add_loop
+    // config 版 loop 走 add_loop -> kernel::loop_group_add_loop
     auto* add = asc::ut::last_call("loop_group_add_loop");
     ASSERT_NE(add, nullptr);
     EXPECT_EQ(add->args[0], group.handle());
     EXPECT_EQ(add->args[1], cfg_loop.handle());
+}
+
+TEST_F(CcuVariableOperatorTest, LoopGroup_CfgHeaderUninitialized_RejectedAtCAbiBoundary)
+{
+    ccu_loop_group_config group_cfg{};
+    group_cfg.clone_num = 1;
+    ccu_loop_group group = 0;
+    asc::ut::clear_calls();
+    EXPECT_EQ(::asc::ccu_loop_group_create(&group, 1, &group_cfg), ccu_result::CCU_E_PARA);
+
+    ccu_loop_config loop_cfg{};
+    loop_cfg.iter_num = 2;
+    ccu_loop loop_handle = 0;
+    EXPECT_EQ(::asc::ccu_loop_group_add_loop(group, loop_handle, &loop_cfg), ccu_result::CCU_E_PARA);
+
+    EXPECT_EQ(asc::ut::count_of("loop_group_create"), 0U);
+    EXPECT_EQ(asc::ut::count_of("loop_group_add_loop"), 0U);
 }
 
 TEST_F(CcuVariableOperatorTest, LoopGroup_FromVarV2_FailurePropagatesAsException)

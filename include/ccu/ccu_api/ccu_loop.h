@@ -33,10 +33,8 @@ class loop {
 public:
     loop(variable& loop_cfg, const func& func);
 
+    // config-based 构造（版本化 POD）：header 由封装统一盖版本头，用户无需关心。
     loop(const ccu_loop_config& loop_cfg, const func& func);
-
-    // 版本化 cfg 构造：header 由封装统一盖版本头，用户无需关心。
-    loop(const ccu_loop_cfg& loop_cfg, const func& func);
 
     // 0.5rtt 专用（V2）：三变量构造，iter_num 与 addr_offset 由调用方持有。
     loop(variable& iter_num, variable& addr_offset, const func& func);
@@ -64,7 +62,7 @@ private:
 
     variable* ctx_id_var() const { return ctx_id_var_.get(); }
 
-    const ccu_loop_cfg* config() const { return &cfg_; }
+    const ccu_loop_config* config() const { return &cfg_; }
 
     void compose_loop_body(const func& func);
 
@@ -76,7 +74,7 @@ private:
     variable* iter_num_var_{nullptr};
     variable* addr_offset_var_{nullptr};
     std::shared_ptr<variable> ctx_id_var_{nullptr};
-    ccu_loop_cfg cfg_{};
+    ccu_loop_config cfg_{};
 };
 
 class loop_group {
@@ -88,16 +86,12 @@ public:
         variable& parallel_cfg_v2, variable& offset_cfg_v2, variable& var_offset_cfg, uint32_t max_loop_num,
         const std::vector<loop>& loops);
 
+    // config-based 构造（版本化 POD）：header 由封装统一盖版本头，用户无需关心。
     loop_group(const ccu_loop_group_config& loop_group_cfg, uint32_t max_loop_num, const std::vector<loop>& loops);
-
-    // 版本化 cfg 构造：header 由封装统一盖版本头，用户无需关心。
-    loop_group(const ccu_loop_group_cfg& loop_group_cfg, uint32_t max_loop_num, const std::vector<loop>& loops);
 
     ccu_loop_group handle() const { return handle_; }
 
 private:
-    static ccu_loop_group_cfg to_cfg(const ccu_loop_group_config& config);
-
     void add_loops(const std::vector<loop>& loops);
 
     ccu_loop_group handle_{0};

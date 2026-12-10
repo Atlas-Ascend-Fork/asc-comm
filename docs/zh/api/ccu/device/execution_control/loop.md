@@ -64,8 +64,10 @@ config-based构造的`loop_cfg`类型，字段如下：
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
+| `header` | `ccu_cfg_header` | ccu_cfg_header为带版本信息的POD结构体。由框架统一填写与校验，无需用户填写。 |
 | `addr_offset` | `uint64_t` | 每轮迭代，`address`自动偏移的字节数。 |
 | `iter_num` | `uint64_t` | 迭代总次数。 |
+| `reserved` | `uint64_t[4]` | 预留字段。无需用户填写。 |
 
 ### var-based：`ccu::variable`<a id="loop-cfg-var-based"></a>
 

@@ -25,21 +25,31 @@
 namespace asc {
 
 // 校验带版本头的 cfg POD：magic / version(1..max) / size 三元组均须匹配。
-static ccu_result validate_ccu_cfg_header(const ccu_cfg_header* header, uint32_t expect_size, uint32_t max_version)
+static ccu_result validate_ccu_cfg_header(
+    const ccu_cfg_header* header, uint32_t expect_size, uint32_t max_version, const char* caller)
 {
     if (header == nullptr) {
         return ccu_result::CCU_E_PTR;
     }
     if (header->magic != CCU_CFG_MAGIC_WORD) {
-        HCCL_ERROR("[validate_ccu_cfg_header] bad magic 0x%x", header->magic);
+        HCCL_ERROR(
+            "[validate_ccu_cfg_header] %s: bad magic 0x%x (expect 0x%x), cfg version header is not initialized; "
+            "C ABI callers must call ccu_loop_config_init()/ccu_loop_group_config_init() before passing the config",
+            caller, header->magic, CCU_CFG_MAGIC_WORD);
         return ccu_result::CCU_E_PARA;
     }
     if (header->version == 0 || header->version > max_version) {
-        HCCL_ERROR("[validate_ccu_cfg_header] bad version %u (max %u)", header->version, max_version);
+        HCCL_ERROR(
+            "[validate_ccu_cfg_header] %s: bad version %u (max %u), re-initialize the cfg with "
+            "ccu_loop_config_init()/ccu_loop_group_config_init()",
+            caller, header->version, max_version);
         return ccu_result::CCU_E_PARA;
     }
     if (header->size != expect_size) {
-        HCCL_ERROR("[validate_ccu_cfg_header] bad size %u (expect %u)", header->size, expect_size);
+        HCCL_ERROR(
+            "[validate_ccu_cfg_header] %s: bad size %u (expect %u), caller and library use different "
+            "ccu_loop_config/ccu_loop_group_config layouts",
+            caller, header->size, expect_size);
         return ccu_result::CCU_E_PARA;
     }
     return ccu_result::CCU_SUCCESS;
@@ -879,28 +889,12 @@ ccu_result ccu_loop_group_create(ccu_loop_group* group, uint32_t max_loop_num, c
     if (config == nullptr) {
         return ccu_result::CCU_E_PTR;
     }
-    // 旧 config 无 var_offset，在边界归一化为 cfg（var_offset=0），kernel 只认 cfg。
-    ccu_loop_group_cfg cfg{};
-    ccu_loop_group_cfg_init(&cfg);
-    cfg.clone_num = config->clone_num;
-    cfg.clone_loop_offset = config->clone_loop_offset;
-    cfg.addr_offset = config->addr_offset;
-    cfg.ccu_buffer_offset = config->ccu_buffer_offset;
-    cfg.event_offset = config->event_offset;
-    cfg.var_offset = 0;
-    return ccu_loop_group_create_cfg(group, max_loop_num, &cfg);
-}
-
-ccu_result ccu_loop_group_create_cfg(ccu_loop_group* group, uint32_t max_loop_num, const ccu_loop_group_cfg* cfg)
-{
-    if (cfg == nullptr) {
-        return ccu_result::CCU_E_PTR;
-    }
-    CCU_CHK_RET_ASC(validate_ccu_cfg_header(&cfg->header, sizeof(ccu_loop_group_cfg), CCU_LOOPGROUP_CFG_VERSION));
+    CCU_CHK_RET_ASC(validate_ccu_cfg_header(
+        &config->header, sizeof(ccu_loop_group_config), CCU_LOOPGROUP_CFG_VERSION, "ccu_loop_group_create"));
     const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
     auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
     CCU_CHK_PTR_NULL_ASC(kernel);
-    CCU_CHK_RET_ASC(kernel->loop_group_create(group, max_loop_num, cfg));
+    CCU_CHK_RET_ASC(kernel->loop_group_create(group, max_loop_num, config));
     return ccu_result::CCU_SUCCESS;
 }
 
@@ -931,23 +925,12 @@ ccu_result ccu_loop_group_add_loop(ccu_loop_group group, ccu_loop loop, const cc
     if (config == nullptr) {
         return ccu_result::CCU_E_PTR;
     }
-    ccu_loop_cfg cfg{};
-    ccu_loop_cfg_init(&cfg);
-    cfg.addr_offset = config->addr_offset;
-    cfg.iter_num = config->iter_num;
-    return ccu_loop_group_add_loop_cfg(group, loop, &cfg);
-}
-
-ccu_result ccu_loop_group_add_loop_cfg(ccu_loop_group group, ccu_loop loop, const ccu_loop_cfg* cfg)
-{
-    if (cfg == nullptr) {
-        return ccu_result::CCU_E_PTR;
-    }
-    CCU_CHK_RET_ASC(validate_ccu_cfg_header(&cfg->header, sizeof(ccu_loop_cfg), CCU_LOOP_CFG_VERSION));
+    CCU_CHK_RET_ASC(validate_ccu_cfg_header(
+        &config->header, sizeof(ccu_loop_config), CCU_LOOP_CFG_VERSION, "ccu_loop_group_add_loop"));
     const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
     auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
     CCU_CHK_PTR_NULL_ASC(kernel);
-    CCU_CHK_RET_ASC(kernel->loop_group_add_loop(group, loop, cfg));
+    CCU_CHK_RET_ASC(kernel->loop_group_add_loop(group, loop, config));
     return ccu_result::CCU_SUCCESS;
 }
 

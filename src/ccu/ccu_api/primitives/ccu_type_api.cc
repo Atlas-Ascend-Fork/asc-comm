@@ -338,18 +338,8 @@ loop::loop(const ccu_loop_config& loop_cfg, const func& func)
 {
     compose_loop_body(func);
     mode_ = mode::config_based;
-    // 旧 config 无扩展字段，归一化为版本化 cfg；版本头由封装统一盖，用户无需关心。
-    ccu_loop_cfg_init(&cfg_);
-    cfg_.addr_offset = loop_cfg.addr_offset;
-    cfg_.iter_num = loop_cfg.iter_num;
-}
-
-loop::loop(const ccu_loop_cfg& loop_cfg, const func& func)
-{
-    compose_loop_body(func);
-    mode_ = mode::config_based;
     cfg_ = loop_cfg;
-    ccu_loop_cfg_init(&cfg_); // 由封装统一盖版本头，用户无需关心
+    ccu_loop_config_init(&cfg_); // 由封装统一盖版本头，用户无需关心
 }
 
 loop::loop(variable& iter_num, variable& addr_offset, const func& func)
@@ -402,34 +392,11 @@ loop_group::loop_group(
 loop_group::loop_group(
     const ccu_loop_group_config& loop_group_cfg, uint32_t max_loop_num, const std::vector<loop>& loops)
 {
-    // 旧 config 与版本化 cfg 都归一化为 ccu_loop_group_cfg，统一走 cfg 路径；
-    // 版本头由封装统一盖，用户无需关心。
-    ccu_loop_group_cfg local_cfg = to_cfg(loop_group_cfg);
+    ccu_loop_group_config local_cfg = loop_group_cfg;
+    ccu_loop_group_config_init(&local_cfg); // 由封装统一盖版本头，用户无需关心
     CCU_THROW_IF_FAILED(
-        ::asc::ccu_loop_group_create_cfg(&handle_, max_loop_num, &local_cfg), "ccu_loop_group_create_cfg failed");
+        ::asc::ccu_loop_group_create(&handle_, max_loop_num, &local_cfg), "ccu_loop_group_create failed");
     add_loops(loops);
-}
-
-loop_group::loop_group(const ccu_loop_group_cfg& loop_group_cfg, uint32_t max_loop_num, const std::vector<loop>& loops)
-{
-    ccu_loop_group_cfg local_cfg = loop_group_cfg;
-    ccu_loop_group_cfg_init(&local_cfg); // 由封装统一盖版本头，用户无需关心
-    CCU_THROW_IF_FAILED(
-        ::asc::ccu_loop_group_create_cfg(&handle_, max_loop_num, &local_cfg), "ccu_loop_group_create_cfg failed");
-    add_loops(loops);
-}
-
-ccu_loop_group_cfg loop_group::to_cfg(const ccu_loop_group_config& config)
-{
-    ccu_loop_group_cfg cfg{};
-    ccu_loop_group_cfg_init(&cfg);
-    cfg.clone_num = config.clone_num;
-    cfg.clone_loop_offset = config.clone_loop_offset;
-    cfg.addr_offset = config.addr_offset;
-    cfg.ccu_buffer_offset = config.ccu_buffer_offset;
-    cfg.event_offset = config.event_offset;
-    cfg.var_offset = 0; // 旧 config 无 var_offset
-    return cfg;
 }
 
 void loop_group::add_loops(const std::vector<loop>& loops)
@@ -457,8 +424,7 @@ void loop_group::add_loops(const std::vector<loop>& loops)
                 "ccu_loop_group_add_loop_from_var failed");
         } else {
             CCU_THROW_IF_FAILED(
-                ::asc::ccu_loop_group_add_loop_cfg(handle_, l.handle(), l.config()),
-                "ccu_loop_group_add_loop_cfg failed");
+                ::asc::ccu_loop_group_add_loop(handle_, l.handle(), l.config()), "ccu_loop_group_add_loop failed");
         }
     }
 }

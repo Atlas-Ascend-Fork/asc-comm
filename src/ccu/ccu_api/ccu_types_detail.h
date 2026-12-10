@@ -47,21 +47,23 @@ typedef uint64_t ccu_loop_executors;
 #endif
 
 #ifdef __cplusplus
-// 由封装统一盖版本头，用户无需关心；所有产出/传递 ccu_loop_cfg 的路径必须经此填头，
-// 禁止手抄四元组内联构造。
-static inline void ccu_loop_cfg_init(ccu_loop_cfg* cfg)
+// 由封装统一盖版本头，用户无需关心；所有产出/传递 ccu_loop_config 的路径必须经此填头，
+// 禁止手抄四元组内联构造。直接调用 C ABI（ccu_loop_group_create/ccu_loop_group_add_loop）的
+// 调用方必须先经本函数初始化（或整体拷贝已初始化的 cfg），否则入口校验返回 CCU_E_PARA。
+static inline void ccu_loop_config_init(ccu_loop_config* cfg)
 {
     cfg->header.magic = CCU_CFG_MAGIC_WORD;
     cfg->header.version = CCU_LOOP_CFG_VERSION;
-    cfg->header.size = static_cast<uint32_t>(sizeof(ccu_loop_cfg));
+    cfg->header.size = static_cast<uint32_t>(sizeof(ccu_loop_config));
     cfg->header.reserved = 0u;
 }
 
-static inline void ccu_loop_group_cfg_init(ccu_loop_group_cfg* cfg)
+// 契约同 ccu_loop_config_init：直接调用 C ABI 前必须先初始化版本头。
+static inline void ccu_loop_group_config_init(ccu_loop_group_config* cfg)
 {
     cfg->header.magic = CCU_CFG_MAGIC_WORD;
     cfg->header.version = CCU_LOOPGROUP_CFG_VERSION;
-    cfg->header.size = static_cast<uint32_t>(sizeof(ccu_loop_group_cfg));
+    cfg->header.size = static_cast<uint32_t>(sizeof(ccu_loop_group_config));
     cfg->header.reserved = 0u;
 }
 #endif

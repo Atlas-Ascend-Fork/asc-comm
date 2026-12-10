@@ -417,12 +417,6 @@ ccu_loop_group_create(ccu_loop_group* group, uint32_t max_loop_num, const ccu_lo
     return ccu_result::CCU_SUCCESS;
 }
 #pragma GCC diagnostic ignored "-Wunused-parameter"
-__attribute__((weak)) ccu_result
-ccu_loop_group_create_cfg(ccu_loop_group* group, uint32_t max_loop_num, const ccu_loop_group_cfg* cfg)
-{
-    return ccu_result::CCU_SUCCESS;
-}
-#pragma GCC diagnostic ignored "-Wunused-parameter"
 __attribute__((weak)) ccu_result ccu_loop_group_create_from_var(
     ccu_loop_group* group, uint32_t max_loop_num, ccu_variable_handle parallel_var, ccu_variable_handle offset_var)
 {
@@ -431,12 +425,6 @@ __attribute__((weak)) ccu_result ccu_loop_group_create_from_var(
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 __attribute__((weak)) ccu_result
 ccu_loop_group_add_loop(ccu_loop_group group, ccu_loop loop, const ccu_loop_config* config)
-{
-    return ccu_result::CCU_SUCCESS;
-}
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-__attribute__((weak)) ccu_result
-ccu_loop_group_add_loop_cfg(ccu_loop_group group, ccu_loop loop, const ccu_loop_cfg* cfg)
 {
     return ccu_result::CCU_SUCCESS;
 }
