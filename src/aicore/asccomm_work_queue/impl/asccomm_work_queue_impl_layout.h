@@ -75,9 +75,11 @@ struct alignas(8) asccomm_work_queue_info<COMM_PROTOCOL_UB_CTP> {
     uint32_t num_cqe_bytes;   // CQE size in bytes.
     uint32_t sq_depth;        // SQ depth in WQEBBs.
     uint32_t cq_depth;        // CQ depth in CQEs.
+    uint32_t sq_tail;         // WQEBBs reclaimed by the consumer of this shared UB descriptor.
+    uint32_t cq_tail;         // CQEs consumed by that same consumer.
 };
 
-static_assert(sizeof(asccomm_work_queue_info<COMM_PROTOCOL_UB_CTP>) == 80U, "UB_CTP work-queue info must be 80 bytes");
+static_assert(sizeof(asccomm_work_queue_info<COMM_PROTOCOL_UB_CTP>) == 88U, "UB_CTP work-queue info must be 88 bytes");
 static_assert(
     offsetof(asccomm_work_queue_info<COMM_PROTOCOL_UB_CTP>, packed_head) == 56U,
     "SIMT/SIMD packed head offset mismatch");

@@ -29,7 +29,7 @@ add_asccomm_ut(
         asccomm_jetty_test_suite.AIV_JETTY_DRAIN_RETURNS_CQE_ERROR_AND_TRAPS_ON_TIMEOUT
         asccomm_jetty_test_suite.AIV_JETTY_NOTIFY_DRAIN
         asccomm_jetty_test_suite.AIV_JETTY_BATCH_DRAIN_TRAPS_ON_EARLIER_CQE
-        asccomm_jetty_test_suite.AIV_JETTY_RECLAIM_PRESERVES_WRITE_RESULT_ON_CQE_ERROR
+        asccomm_jetty_test_suite.AIV_JETTY_RECLAIM_FAILURE_STOPS_WRITE
         asccomm_jetty_test_suite.AIV_JETTY_SQE_OWNER_STAYS_ZERO_ACROSS_WRAP
         asccomm_jetty_test_suite.SIMT_JETTY_SPARSE_WRITE_AND_TAIL_ACK_ACROSS_WRAP
         asccomm_jetty_test_suite.SIMT_JETTY_INLINE_COMMIT_PRESERVES_HEADER

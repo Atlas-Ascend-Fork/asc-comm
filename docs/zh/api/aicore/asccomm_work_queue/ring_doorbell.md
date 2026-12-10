@@ -70,7 +70,7 @@ using work_queue_info = work_queue::work_queue;
 extern "C" __vector__ __global__ __aicore__ void work_queue_ring_doorbell_kernel(
     GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR local_buffer, GM_ADDR remote_buffer, uint32_t wqe_event_id)
 {
-    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符80字节、WQE暂存缓冲128字节
+    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符按类型大小分配、WQE暂存缓冲128字节
     __ubuf__ uint8_t peer_buf[sizeof(peer_entity)];
     __ubuf__ uint8_t wq_buf[sizeof(work_queue_info)];
     __ubuf__ uint8_t wqe_buf[128];

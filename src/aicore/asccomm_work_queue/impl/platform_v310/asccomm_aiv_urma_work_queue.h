@@ -92,6 +92,8 @@ __aicore__ inline asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::asccomm_work_qu
     jetty_info->cq_doorbell_addr = cq_context->contextInfo.ubJfc.dbVa;
     // Initial ownership may follow a different kernel/AIV; load the persisted descriptor once.
     jetty_info->packed_head = ReadGmBypassDCache(reinterpret_cast<__gm__ uint64_t*>(jetty_info->sq_head_addr));
+    jetty_info->cq_tail = ReadGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(jetty_info->cq_tail_addr));
+    jetty_info->sq_tail = ReadGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(jetty_info->sq_tail_addr));
     jetty_info->num_wqebb_bytes = sq_context->contextInfo.ubJfs.wqeSize;
     jetty_info->num_cqe_bytes = cq_context->contextInfo.ubJfc.cqeSize;
     jetty_info->sq_depth = sq_context->contextInfo.ubJfs.sqDepth;
@@ -197,7 +199,7 @@ __aicore__ inline uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_sq
 
 __aicore__ inline uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_sq_ci() const
 {
-    return *reinterpret_cast<__gm__ uint32_t*>(jetty_info->sq_tail_addr);
+    return jetty_info->sq_tail;
 }
 
 __aicore__ inline uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_sq_depth() const
@@ -212,7 +214,7 @@ __aicore__ inline uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_cq
 
 __aicore__ inline uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_cq_ci() const
 {
-    return *reinterpret_cast<__gm__ uint32_t*>(jetty_info->cq_tail_addr);
+    return jetty_info->cq_tail;
 }
 
 __aicore__ inline uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_cq_depth() const
@@ -270,26 +272,25 @@ __aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::ring_doorb
 }
 
 template <uint64_t timeout_cycles>
-__aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::poll_cq_when_sq_overflow()
+__aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::poll_cq_when_sq_overflow()
 {
-    // Poll once the outstanding CQEs (expected minus completed) come within the threshold of
-    // cq_depth. Use >= instead of ==: multiple WQEs may be posted between two checks, so the
-    // distance can jump past an exact value and an equality test would never fire.
     constexpr uint32_t reclaim_batch = 100U;
     uint32_t completions = jetty_info->expected_cq_head;
-    const uint32_t tail = *reinterpret_cast<__gm__ uint32_t*>(jetty_info->cq_tail_addr);
+    const uint32_t tail = jetty_info->cq_tail;
     const uint32_t outstanding = completions - tail;
+    // Use the full documented CQ capacity: reclaim before posting when all cq_depth entries are outstanding.
     if (outstanding >= jetty_info->cq_depth) {
-        poll_cq<ASCCOMM_POLLCQ_CYCLES>(tail + (outstanding < reclaim_batch ? outstanding : reclaim_batch));
+        return poll_cq<timeout_cycles>(tail + (outstanding < reclaim_batch ? outstanding : reclaim_batch));
     }
+    return ASCCOMM_SUCCESS;
 }
 
 template <uint64_t timeout_cycles>
 __aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::poll_cq(uint32_t expected_tail)
 {
-    // These are software cursors owned by this AIV, unlike the hardware-written CQEs below.
-    uint32_t current_tail = *reinterpret_cast<__gm__ uint32_t*>(jetty_info->cq_tail_addr);
-    uint32_t released = *reinterpret_cast<__gm__ uint32_t*>(jetty_info->sq_tail_addr);
+    // SIMD and SIMT share these consumer cursors in the same UB descriptor.
+    uint32_t current_tail = jetty_info->cq_tail;
+    uint32_t released = jetty_info->sq_tail;
     const uint32_t sq_mask = jetty_info->sq_depth - 1U;
     while (current_tail != expected_tail) {
         auto* cqe = reinterpret_cast<__gm__ uint32_t*>(
@@ -320,11 +321,13 @@ __aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::poll_cq
         released += ((completed - released) & sq_mask) + 1U;
         ++current_tail;
     }
-    *reinterpret_cast<__gm__ uint32_t*>(jetty_info->cq_tail_addr) = current_tail;
+    jetty_info->sq_tail = released;
+    jetty_info->cq_tail = current_tail;
+    WriteGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(jetty_info->cq_tail_addr), current_tail);
     WriteGmBypassDCache(
         reinterpret_cast<__gm__ uint32_t*>(jetty_info->cq_doorbell_addr),
         current_tail & ASCCOMM_JETTY_CQ_DOORBELL_MASK);
-    *reinterpret_cast<__gm__ uint32_t*>(jetty_info->sq_tail_addr) = released;
+    WriteGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(jetty_info->sq_tail_addr), released);
     asc_sync_data_barrier(mem_dsb_t::DSB_DDR);
     return ASCCOMM_SUCCESS;
 }
@@ -351,7 +354,10 @@ __aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::post_se
     // The caller must finalize any deferred SIMT batch before returning producer
     // ownership to SIMD: that batch reserves from sq_head without advancing it.
     uint32_t head = jetty_info->sq_head;
-    poll_cq_when_sq_overflow<ASCCOMM_POLLCQ_CYCLES>();
+    // A failed completion leaves the CQ full. Do not publish another WQE against it.
+    if (poll_cq_when_sq_overflow<ASCCOMM_POLLCQ_CYCLES>() != ASCCOMM_SUCCESS) {
+        return ASCCOMM_FAILED;
+    }
     copy_wqe_to_sq_nbi(head, num_wqebbs);
     advance_sq(num_wqebbs);
     sync_action<PIPE_MTE3, PIPE_S>(sync_event_id);

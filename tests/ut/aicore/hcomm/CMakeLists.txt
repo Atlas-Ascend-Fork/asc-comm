@@ -105,6 +105,7 @@ function(add_hcomm_ut target_name product_type tikicpu_product_dir)
             HcommJettyTestSuite.Aiv_Jetty_InfoSplitsPackedHead
             HcommJettyTestSuite.Aiv_Jetty_AdvanceSqAndRingDoorbell
             HcommJettyTestSuite.Aiv_Jetty_AdvanceSqWrapsHead
+            HcommJettyTestSuite.Aiv_Jetty_DrainPublishesWrappedConsumerCursors
             HcommJettyTestSuite.Aiv_Jetty_DrainNoPendingCompletions
         )
     elseif(target_name MATCHES "urma")

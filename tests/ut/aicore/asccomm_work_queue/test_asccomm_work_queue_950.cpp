@@ -229,12 +229,6 @@ TEST_F(asccomm_jetty_test_suite, AIV_JETTY_WRITE_WITH_NOTIFY_DELAYED_COMMIT)
     EXPECT_EQ(jetty_info.packed_head, (5U | (8ULL << 32U)));
     EXPECT_EQ(channel.get_sq_doorbell(), 0U);
 
-    // The implementation polls only once outstanding CQEs reach cq_depth (10); this sequence
-    // never does. Keep the completion cursors level with the expected CQE count so the second
-    // post has nothing outstanding and never polls.
-    channel.set_completion_tail(8U);
-    channel.set_cq_tail(8U);
-
     // The omitted do_commit argument keeps the original auto-commit behavior and publishes
     // both WQEs accumulated in the SQ.
     ret = workQueue.write_with_notify_nbi(
@@ -248,9 +242,8 @@ TEST_F(asccomm_jetty_test_suite, AIV_JETTY_WRITE_WITH_NOTIFY_DELAYED_COMMIT)
 TEST_F(asccomm_jetty_test_suite, AIV_JETTY_DRAIN_NO_PENDING_COMPLETIONS)
 {
     channel.set_packed_head(2U, 4U);
-    asccomm_work_queue<COMM_PROTOCOL_UB_CTP> workQueue = make_work_queue();
-    // Set the hardware completion tail so no CQE needs to be polled.
     channel.set_cq_tail(4U);
+    asccomm_work_queue<COMM_PROTOCOL_UB_CTP> workQueue = make_work_queue();
 
     int32_t ret = workQueue.template drain<1000>();
     EXPECT_EQ(ret, ASCCOMM_SUCCESS);
@@ -347,7 +340,7 @@ TEST_F(asccomm_jetty_test_suite, AIV_JETTY_BATCH_DRAIN_TRAPS_ON_EARLIER_CQE)
     EXPECT_EQ(resource.get_cq_doorbell(), 0U);
 }
 
-TEST_F(asccomm_jetty_test_suite, AIV_JETTY_RECLAIM_PRESERVES_WRITE_RESULT_ON_CQE_ERROR)
+TEST_F(asccomm_jetty_test_suite, AIV_JETTY_RECLAIM_FAILURE_STOPS_WRITE)
 {
     jetty_channel_resource resource(128U);
     resource.set_packed_head(128U, 128U);
@@ -358,9 +351,9 @@ TEST_F(asccomm_jetty_test_suite, AIV_JETTY_RECLAIM_PRESERVES_WRITE_RESULT_ON_CQE
     queue.set_wqe_buff(ubuf_sqe.data(), EVENT_ID0);
     EXPECT_EQ(
         queue.write_nbi(peer, reinterpret_cast<GM_ADDR>(0x1008U), reinterpret_cast<GM_ADDR>(0x2008U), 8U),
-        ASCCOMM_SUCCESS);
-    EXPECT_EQ(resource.get_packed_head(), (129ULL << 32U) | 129U);
-    EXPECT_EQ(resource.get_sq_doorbell(), 129U);
+        ASCCOMM_FAILED);
+    EXPECT_EQ(resource.get_packed_head(), (128ULL << 32U) | 128U);
+    EXPECT_EQ(resource.get_sq_doorbell(), 0U);
     EXPECT_EQ(resource.get_cq_doorbell(), 0U);
 }
 
@@ -447,8 +440,11 @@ TEST_F(asccomm_jetty_test_suite, INDEXED_WRITE_PUBLISH_AND_RECLAIM_ACROSS_WRAP)
         cqe[1] = (pi + slots - 1U) & 7U;
         AscendC::Simt::VF_CALL<drain_indexed>(AscendC::Simt::Dim3(32), &queue, 6U, 8U, &rc);
         EXPECT_EQ(rc, 0);
-        EXPECT_EQ(queue.get_sq_ci(), pi + slots);
-        EXPECT_EQ(queue.get_cq_ci(), 1U);
+        EXPECT_EQ(publisher.get_sq_ci(), pi + slots);
+        EXPECT_EQ(publisher.get_cq_ci(), 1U);
+        auto restored = make_work_queue();
+        EXPECT_EQ(restored.get_sq_ci(), pi + slots);
+        EXPECT_EQ(restored.get_cq_ci(), 1U);
     }
 }
 
@@ -636,6 +632,8 @@ TEST_F(asccomm_jetty_test_suite, SIMT_JETTY_NOTIFY_OPCODE_AND_COMMIT)
 
 TEST_F(asccomm_jetty_test_suite, SIMT_JETTY_RESERVE_CROSSES_UINT32_MAX)
 {
+    channel.set_packed_head(UINT32_MAX, 0U);
+    channel.set_completion_tail(UINT32_MAX);
     make_work_queue();
     using queue_type = asc::simt::asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>;
     queue_type queue;
@@ -643,8 +641,7 @@ TEST_F(asccomm_jetty_test_suite, SIMT_JETTY_RESERVE_CROSSES_UINT32_MAX)
     jetty_info.sq_depth = 8U;
     queue_type::batch_state state{};
     queue.stage_addr = reinterpret_cast<uint64_t>(&state);
-    jetty_info.packed_head = 0xFFFFFFFFU;
-    channel.set_completion_tail(0xFFFFFFFFU);
+
     // The last 32-bit cursor is a successful reservation, not the failure marker.
     EXPECT_EQ(queue.reserve_batch_sq(1U), 0xFFFFFFFFULL);
     EXPECT_EQ(queue.reserve_batch_sq(1U), 0ULL);

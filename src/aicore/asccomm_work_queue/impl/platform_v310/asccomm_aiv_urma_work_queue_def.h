@@ -95,7 +95,7 @@ private:
     __aicore__ inline int32_t poll_cq(uint32_t expected_tail);
 
     template <uint64_t timeout_cycles>
-    __aicore__ inline void poll_cq_when_sq_overflow();
+    __aicore__ inline int32_t poll_cq_when_sq_overflow();
 
     __ubuf__ work_queue* jetty_info = nullptr;
     __ubuf__ uint8_t* ubuf_wqe = nullptr;

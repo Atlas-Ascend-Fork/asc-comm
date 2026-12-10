@@ -65,6 +65,7 @@ __aicore__ inline int32_t read_reduce_nbi(const peer_info& peer, GM_ADDR dst_add
 | 返回值 | 说明 |
 | --- | --- |
 | `0` | 读归约任务提交成功。`do_commit=true`时已敲门铃发布任务。若同时设置`config.auto_poll_cq=1`，接口已成功回收截至本次发布的全部预期CQE。 |
+| `-1` | 入队前回收CQE失败，本次任务未发布。 |
 
 接口约束不满足时（如工作队列未就绪）通过调试期断言（Trap）报告错误，不返回错误码。
 
@@ -97,14 +98,15 @@ using work_queue_info = work_queue::work_queue;
 extern "C" __vector__ __global__ __aicore__ void work_queue_read_reduce_kernel(
     GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR local_buffer, GM_ADDR remote_buffer)
 {
-    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符80字节、WQE暂存缓冲128字节
+    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符按类型大小分配、WQE暂存缓冲128字节
     __ubuf__ uint8_t peer_buf[sizeof(peer_entity)];
     __ubuf__ uint8_t wq_buf[sizeof(work_queue_info)];
     __ubuf__ uint8_t wqe_buf[128];
 
     // 解析对端元数据并绑定工作队列，二者使用同一通道列表与同一channel_idx
     const peer_info peer(reinterpret_cast<__ubuf__ peer_entity*>(peer_buf), channel_list, channel_idx);
-    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), wqe_buf, channel_list, channel_idx);
+    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), channel_list, channel_idx);
+    queue.set_wqe_buff(wqe_buf, EVENT_ID0);
 
     // 对local_buffer按元素SUM就地归约：初值须在调用前预置，远端数据与初值逐元素相加，结果写回local_buffer
     queue.read_reduce_nbi<uint32_t, asc::asccomm_reduce_op::SUM>(peer, local_buffer, remote_buffer, COUNT);

@@ -72,6 +72,8 @@ __simt_callee__ __forceinline__ asccomm_work_queue(
 
 ## 约束说明
 
+- Host创建通道时，SQ与CQ深度均须为2的次幂。
+
 **协议约束**
 
 - 当前仅支持`COMM_PROTOCOL_UB_CTP`协议。

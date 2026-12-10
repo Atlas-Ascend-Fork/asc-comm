@@ -162,12 +162,31 @@ TEST_F(HcommJettyTestSuite, Aiv_Jetty_AdvanceSqWrapsHead)
 TEST_F(HcommJettyTestSuite, Aiv_Jetty_DrainNoPendingCompletions)
 {
     channel_.SetPackedHead(2U, 4U);
-    HcommJetty jetty = MakeJetty();
-    // Set the hardware completion tail so no CQE needs to be polled.
     channel_.SetCqTail(4U);
+    channel_.SetCompletionTail(2U);
+    HcommJetty jetty = MakeJetty();
+    EXPECT_EQ(jettyInfo_.sqTail, 2U);
+    EXPECT_EQ(jettyInfo_.cqTail, 4U);
+    // Subsequent polling reads the initialized UB cursor.
+    channel_.SetCqTail(0U);
 
     int32_t ret = jetty.Drain<1000>();
     EXPECT_EQ(ret, HCOMM_SUCCESS);
+}
+
+TEST_F(HcommJettyTestSuite, Aiv_Jetty_DrainPublishesWrappedConsumerCursors)
+{
+    channel_.SetPackedHead(1U, 0U);
+    channel_.SetCqTail(UINT32_MAX);
+    channel_.SetCompletionTail(UINT32_MAX);
+    HcommJetty jetty = MakeJetty();
+    // At this phase the zero-initialized CQE is ready and completes SQ slot zero.
+    ASSERT_EQ(jetty.Drain<1000>(), HCOMM_SUCCESS);
+    EXPECT_EQ(jettyInfo_.sqTail, 1U);
+    EXPECT_EQ(jettyInfo_.cqTail, 0U);
+    MakeJetty();
+    EXPECT_EQ(jettyInfo_.sqTail, 1U);
+    EXPECT_EQ(jettyInfo_.cqTail, 0U);
 }
 
 } // namespace

@@ -61,7 +61,7 @@ static_assert(
 struct alignas(8) HcommJettyInfo {
     uint64_t sqBaseAddr;         // SQ base address in device memory.
     uint64_t sqHeadAddr;         // Address of the packed 64-bit SQ head in GM.
-    uint64_t completionTailAddr; // Address of the 32-bit SQ completion tail published by the hardware.
+    uint64_t completionTailAddr; // Address of the 32-bit SQ completion tail published by CQ polling.
     uint64_t sqDoorbellAddr;     // SQ doorbell address.
     uint64_t cqBaseAddr;         // CQ base address in device memory.
     uint64_t cqTailAddr;         // Address of the 32-bit CQ tail.
@@ -73,11 +73,13 @@ struct alignas(8) HcommJettyInfo {
     uint32_t numCqeBytes;        // CQE size in bytes.
     uint32_t sqDepth;            // SQ depth in WQEBBs.
     uint32_t cqDepth;            // CQ depth in CQEs.
+    uint32_t sqTail;
+    uint32_t cqTail;
 };
 static_assert(
     sizeof(HcommJettyInfo) == sizeof(asc::asccomm_work_queue_info<asc::COMM_PROTOCOL_UB_CTP>),
     "mirror layout mismatch");
-static_assert(sizeof(HcommJettyInfo) == 80U, "HcommJettyInfo must be 80 bytes");
+static_assert(sizeof(HcommJettyInfo) == 88U, "HcommJettyInfo must be 88 bytes");
 static_assert(
     offsetof(HcommJettyInfo, packedHead) ==
         offsetof(asc::asccomm_work_queue_info<asc::COMM_PROTOCOL_UB_CTP>, packed_head),

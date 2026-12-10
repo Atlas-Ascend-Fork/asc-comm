@@ -43,11 +43,11 @@ __aicore__ inline int32_t write_nbi(const peer_info& peer, GM_ADDR dst_addr, GM_
 | `do_commit` | 是否随本次调用发布表项。`false`表示延迟发布，后续由`do_commit`为`true`的写接口或[ring_doorbell](./ring_doorbell.md)统一触发发布。默认`true`。 |
 | `config` | 默认使用`ASCCOMM_JETTY_DEFAULT_CFG`（`{5,1,0,1,0,0}`），类型为 `asc::wqe_config`，字段依次为 `odr`、`fence`、`se`、`cqe`、`inline_en`、`auto_poll_cq`。本接口要求`cqe=1`、`inline_en=0`。`se`设置WQE的远端事件标志；带通知写的通知地址和值由独立的通知上下文传递。 |
 
-写入新任务前，如果尚待回收的完成记录（CQE）数量接近完成队列容量，接口会先等待并回收一批CQE，再将新任务入队。
+写入新任务前，如果尚待回收的完成记录（CQE）数量达到完成队列容量，接口会先等待并回收一批CQE，再将新任务入队。
 
 如需在写接口内等待完成，使用 `asc::wqe_config` 并将第六个字段 `auto_poll_cq` 置 1。必须同时设置`do_commit=true`。写接口敲发送队列门铃后，会等待截至本次发布的全部预期CQE，包括此前已发布的写请求和随本次一起发布的延迟写请求所请求的CQE。
 
-提交后自动轮询读到错误 CQE 时会记录错误并触发 Trap。入队前的近满回收沿用既有行为，错误 CQE 不推进回收游标，写接口继续入队。两处轮询超时均触发 Trap。等待单条CQE的超时均为`ASCCOMM_POLLCQ_CYCLES`（1000000000个周期）。显式调用[drain](./drain.md)时，超时由调用方指定。
+提交后自动轮询读到错误 CQE 时会记录错误并触发 Trap。入队前回收遇到错误 CQE 时返回 -1，本次任务未入队。两处轮询超时均触发 Trap。等待单条CQE的超时均为`ASCCOMM_POLLCQ_CYCLES`（1000000000个周期）。显式调用[drain](./drain.md)时，超时由调用方指定。
 
 **表2** 接口参数说明
 
@@ -65,10 +65,13 @@ __aicore__ inline int32_t write_nbi(const peer_info& peer, GM_ADDR dst_addr, GM_
 | 返回值 | 说明 |
 | --- | --- |
 | `0` | WQE已入队。`do_commit=true`时已敲门铃发布任务。若同时设置`config.auto_poll_cq=1`，接口已成功回收截至本次发布的全部预期CQE。 |
+| `-1` | 入队前回收CQE失败，本次任务未发布。 |
 
 接口约束不满足时（如工作队列未就绪）通过调试期断言（Trap）报告错误，不返回错误码。
 
 ## 约束说明
+
+- 每个WRITE需要1个可用WQEBB和1个CQE。延迟提交的请求须在队列满前发布，回收后再复用槽位。
 
 - 仅支持`COMM_PROTOCOL_UB_CTP`协议。
 - `num_bytes`为传输长度，单位为字节，不超过256MB（256 * 1024 * 1024字节）。
@@ -94,7 +97,7 @@ using work_queue_info = work_queue::work_queue;
 extern "C" __vector__ __global__ __aicore__ void work_queue_write_kernel(
     GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR local_buffer, GM_ADDR remote_buffer, uint32_t wqe_event_id)
 {
-    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符80字节、WQE暂存缓冲128字节
+    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符按类型大小分配、WQE暂存缓冲128字节
     __ubuf__ uint8_t peer_buf[sizeof(peer_entity)];
     __ubuf__ uint8_t wq_buf[sizeof(work_queue_info)];
     __ubuf__ uint8_t wqe_buf[128];

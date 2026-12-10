@@ -36,4 +36,4 @@ __aicore__ inline void write_nop_nbi(uint32_t sq_pi);
 
 ## 使用说明
 
-SIMD在调用方预留的一个WQEBB写入NOP，`sq_pi`是该槽的逻辑起点。调用后SQ PI保持原值。配置支持`odr`、`fence`和`cqe`，要求`se`、`inline_en`和`auto_poll_cq`为0。使用`ring_doorbell(end_sq_pi, num_cqe)`发布包含该槽的连续前缀；若该NOP请求CQE，将其计入本次的`num_cqe`。
+SIMD在调用方预留的一个WQEBB写入NOP，`sq_pi`是该槽的逻辑起点。调用后SQ PI保持原值。配置支持`odr`、`fence`和`cqe`，要求`se`、`inline_en`和`auto_poll_cq`为0。使用`ring_doorbell(end_sq_pi, num_cqe)`发布包含该槽的连续前缀，该区间不得混入自动预留的WQE；若该NOP请求CQE，将其计入本次的`num_cqe`。
