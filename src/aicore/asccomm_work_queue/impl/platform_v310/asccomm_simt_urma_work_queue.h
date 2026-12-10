@@ -363,7 +363,8 @@ __simt_callee__ __forceinline__ void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CT
     // SQ cursors wrap at 32 bits; unsigned distance remains valid across zero.
     ASCCOMM_SIMT_DEBUG_TRAP_IF(
         end - implicit_begin_head != submitted_wqebbs || submitted_wqebbs > ASCCOMM_SIMT_SLOT_WQEBBS,
-        "invalid SIMT asccomm_work_queue advance range\n");
+        "invalid SIMT asccomm_work_queue advance range: begin=%u end=%u submitted_wqebbs=%u max_slot_wqebbs=%u\n",
+        implicit_begin_head, end, submitted_wqebbs, ASCCOMM_SIMT_SLOT_WQEBBS);
     const uint32_t idx = implicit_begin_head & (info->sq_depth - 1U);
     auto* header =
         reinterpret_cast<__gm__ uint64_t*>(info->sq_base_addr) + static_cast<uint64_t>(idx) * ASCCOMM_SIMT_WQEBB_LANES;

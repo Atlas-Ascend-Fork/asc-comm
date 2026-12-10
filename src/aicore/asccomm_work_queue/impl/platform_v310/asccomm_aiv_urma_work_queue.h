@@ -348,7 +348,8 @@ __aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::post_se
     ASCCOMM_DEBUG_TRAP_IF(!ready() || ubuf_wqe == nullptr, "asccomm_work_queue post on an unready work queue\n");
     ASCCOMM_DEBUG_TRAP_IF(
         num_bytes == 0U || num_bytes > ASCCOMM_URMA_MAX_TRANSFER_BYTES,
-        "asccomm_work_queue post num_bytes is 0 or larger than 256MB\n");
+        "asccomm_work_queue post failed: num_bytes=%llu valid_range=[1, %u] bytes\n", num_bytes,
+        ASCCOMM_URMA_MAX_TRANSFER_BYTES);
     build_sqe<op_code, config, T>(
         peer, remote_addr, local_addr, num_bytes, notify_addr, value, reduce_data_type, reduce_opcode);
     // The caller must finalize any deferred SIMT batch before returning producer

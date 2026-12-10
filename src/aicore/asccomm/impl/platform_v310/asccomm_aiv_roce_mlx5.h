@@ -36,7 +36,9 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::init(__ubuf__
         (reinterpret_cast<uintptr_t>(buff) & (ASCCOMM_MLX5_ADDR_ALIGNMENT - 1U)) != 0U,
         "Asccomm MLX5 init failed: buff is not 32-byte aligned. addr = %llu\n",
         static_cast<uint64_t>(reinterpret_cast<uintptr_t>(buff)));
-    ASCCOMM_DEBUG_TRAP_IF(len < ASCCOMM_UB_BUF_SIZE, "Asccomm MLX5 init failed: len = %u\n", len);
+    ASCCOMM_DEBUG_TRAP_IF(
+        len < ASCCOMM_UB_BUF_SIZE, "Asccomm MLX5 init failed: len=%u bytes, expected >= %u bytes\n", len,
+        ASCCOMM_UB_BUF_SIZE);
     wqe_ub = reinterpret_cast<__ubuf__ uint32_t*>(buff);
     return ASCCOMM_SUCCESS;
 }
@@ -46,8 +48,8 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::init(const Lo
 {
     ASCCOMM_DEBUG_TRAP_IF(
         len < ASCCOMM_UB_BUF_SIZE || buff.GetSize() * sizeof(T) < ASCCOMM_UB_BUF_SIZE,
-        "Asccomm MLX5 init failed: len = %u, tensor_size = %llu\n", len,
-        static_cast<uint64_t>(buff.GetSize()) * sizeof(T));
+        "Asccomm MLX5 init failed: len=%u bytes, tensor_size=%llu bytes, expected >= %u bytes\n", len,
+        static_cast<uint64_t>(buff.GetSize()) * sizeof(T), ASCCOMM_UB_BUF_SIZE);
     ASCCOMM_DEBUG_TRAP_IF(
         (reinterpret_cast<uintptr_t>(buff.GetPhyAddr()) & (ASCCOMM_MLX5_ADDR_ALIGNMENT - 1U)) != 0U,
         "Asccomm MLX5 init failed: buff is not 32-byte aligned. addr = %llu\n",
@@ -76,7 +78,15 @@ __aicore__ inline bool asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::check_channel_pa
         (sq.depth & (sq.depth - 1U)) != 0 || (sq.dbHwVa & db_hw_align_mask) != 0 || cq.cqVa == 0 || cq.dbSwVa == 0 ||
         cq.cqeSize != ASCCOMM_MLX5_CQE_SIZE || cq.cqDepth == 0 || (cq.cqDepth & (cq.cqDepth - 1U)) != 0 ||
         cq.headAddr == 0) {
-        ASCCOMM_KERNEL_LOG(KERNEL_ERROR, "Asccomm MLX5 check_channel_param failed: invalid SQ/CQ context.\n");
+        ASCCOMM_KERNEL_LOG(
+            KERNEL_ERROR,
+            "Asccomm MLX5 check_channel_param failed: protocol=%u sq_va_valid=%u db_hw_valid=%u db_sw_valid=%u "
+            "qpn=%u wqe_size=%u sq_depth=%u cq_va_valid=%u cq_db_sw_valid=%u cqe_size=%u cq_depth=%u "
+            "cq_head_valid=%u\n",
+            static_cast<uint32_t>(chnl_ptr->protocol), static_cast<uint32_t>(sq.sqVa != 0U),
+            static_cast<uint32_t>(sq.dbHwVa != 0U), static_cast<uint32_t>(sq.dbSwVa != 0U), sq.qpn, sq.wqeSize,
+            sq.depth, static_cast<uint32_t>(cq.cqVa != 0U), static_cast<uint32_t>(cq.dbSwVa != 0U), cq.cqeSize,
+            cq.cqDepth, static_cast<uint32_t>(cq.headAddr != 0U));
         return false;
     }
     return true;
@@ -288,7 +298,8 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::post_send(
     if constexpr (sge_mode == roce_sge_mode::MULTI) {
         ASCCOMM_DEBUG_TRAP_IF(
             local_descs == nullptr || seg_num == 0U || seg_num > ASCCOMM_MLX5_MAX_SGE_NUM,
-            "Asccomm MLX5 post_send failed: local_descs is null or invalid SGE number. seg_num = %u\n", seg_num);
+            "Asccomm MLX5 post_send failed: local_descs_valid=%u seg_num=%u valid_range=[1, %u]\n",
+            static_cast<uint32_t>(local_descs != nullptr), seg_num, ASCCOMM_MLX5_MAX_SGE_NUM);
         for (uint32_t i = 0; i < seg_num; ++i) {
             ASCCOMM_DEBUG_TRAP_IF(
                 local_descs[i].addr == 0U || local_descs[i].len == 0U || local_descs[i].len > ASCCOMM_MLX5_MAX_DATA_LEN,
@@ -341,7 +352,8 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::post_send(
         total_wqebb_num = get_wqebb_num(get_ds(segment_bytes));
         ASCCOMM_DEBUG_TRAP_IF(
             static_cast<uint64_t>(total_wqebb_num) * ASCCOMM_MLX5_WQEBB_SIZE > ASCCOMM_UB_BUF_SIZE,
-            "Asccomm MLX5 post_send failed: WQE with %u WQEBBs is larger than the init workspace.\n", total_wqebb_num);
+            "Asccomm MLX5 post_send failed: total_wqebb_num=%u required_bytes=%llu workspace_bytes=%u\n",
+            total_wqebb_num, static_cast<uint64_t>(total_wqebb_num) * ASCCOMM_MLX5_WQEBB_SIZE, ASCCOMM_UB_BUF_SIZE);
     }
 
     // Stop reclaiming once the published WQEBBs plus deferred WQEBBs and the
@@ -356,8 +368,8 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::post_send(
     const uint32_t reserved = sq_head - sq_tail + total_wqebb_num;
     ASCCOMM_DEBUG_TRAP_IF(
         reserved > sq_depth,
-        "Asccomm MLX5 post_send failed because SQ is full. sq_head = %u sq_tail = %u wqebb_num = %u\n", sq_head,
-        sq_tail, total_wqebb_num);
+        "Asccomm MLX5 post_send failed because SQ is full: sq_head=%u sq_tail=%u wqebb_num=%u sq_depth=%u\n", sq_head,
+        sq_tail, total_wqebb_num, sq_depth);
 
     if constexpr (sge_mode == roce_sge_mode::MULTI) {
         const uint32_t start_slot = sq_head & (sq_depth - 1U);
@@ -555,7 +567,8 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::commit(Channe
     ASCCOMM_DEBUG_TRAP_IF(!check_channel_param(chnl_ptr), "Asccomm MLX5 commit failed with invalid channel.\n");
     ASCCOMM_DEBUG_TRAP_IF(
         chnl_ptr->sqContextAddr[0].contextInfo.roceSq.sqHead != pending_sq_head,
-        "Asccomm MLX5 commit failed: pending SQ head changed.\n");
+        "Asccomm MLX5 commit failed: SQ head changed, current=%u expected=%u\n",
+        chnl_ptr->sqContextAddr[0].contextInfo.roceSq.sqHead, pending_sq_head);
     knock_door_bell(chnl_ptr, pending_sq_head, pending_db_value, wqe_ub);
     pending_valid = false;
     return ASCCOMM_SUCCESS;
@@ -657,7 +670,12 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::poll_cq(
                 wait_cqe_and_update_sq_tail(cqe_addr, local_cq_tail, cq_depth, sq_depth, sq_base, sq_head, sq_tail);
         }
         if (status == asccomm_mlx5_cqe_status::NOT_READY) {
-            ASCCOMM_KERNEL_LOG(KERNEL_ERROR, "Asccomm MLX5 poll_cq failed: timeout.\n");
+            ASCCOMM_KERNEL_LOG(
+                KERNEL_ERROR,
+                "Asccomm MLX5 poll_cq failed: timeout, expect_idx=%u cq_tail=%u cq_depth=%u sq_head=%u sq_tail=%u "
+                "sq_depth=%u threshold=%u timeout_cycles=%llu\n",
+                expect_idx, local_cq_tail, cq_depth, sq_head, sq_tail, sq_depth, threshold,
+                static_cast<uint64_t>(ASCCOMM_MLX5_POLL_CQ_TIMEOUT_CYCLES));
             AscendC::Trap();
             return ASCCOMM_FAILED;
         }
@@ -706,10 +724,11 @@ __aicore__ inline roce_batch_handle asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::mak
     roce_batch_handle batch_handle{};
     __gm__ ChannelEntity* chnl_ptr = reinterpret_cast<__gm__ ChannelEntity*>(channel);
     const uintptr_t buffer_addr = reinterpret_cast<uintptr_t>(buff);
+    ASCCOMM_DEBUG_TRAP_IF(!check_channel_param(chnl_ptr), "Asccomm MLX5 make_batch_handle failed: invalid channel\n");
     ASCCOMM_DEBUG_TRAP_IF(
-        !check_channel_param(chnl_ptr) || buff_len < ASCCOMM_MLX5_WQEBB_SIZE ||
-            (buffer_addr & (ASCCOMM_MLX5_ADDR_ALIGNMENT - 1U)) != 0U,
-        "Asccomm MLX5 make_batch_handle failed with invalid channel or buffer.\n");
+        buff_len < ASCCOMM_MLX5_WQEBB_SIZE || (buffer_addr & (ASCCOMM_MLX5_ADDR_ALIGNMENT - 1U)) != 0U,
+        "Asccomm MLX5 make_batch_handle failed: buff_len=%u required_min=%u buffer_aligned=%u\n", buff_len,
+        ASCCOMM_MLX5_WQEBB_SIZE, static_cast<uint32_t>((buffer_addr & (ASCCOMM_MLX5_ADDR_ALIGNMENT - 1U)) == 0U));
     const int32_t remote_idx =
         asccomm_find_buffer_idx(chnl_ptr->remoteBufferAddr, chnl_ptr->remoteBufferNum, remote_addr, 1);
     ASCCOMM_DEBUG_TRAP_IF(
@@ -743,7 +762,9 @@ __aicore__ inline roce_batch_handle asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::mak
     ChannelHandle channel, const LocalTensor<U>& buff, uint32_t buff_len, GM_ADDR remote_addr, GM_ADDR local_addr)
 {
     ASCCOMM_DEBUG_TRAP_IF(
-        buff.GetSize() * sizeof(U) < buff_len, "Asccomm MLX5 make_batch_handle failed with invalid buffer size.\n");
+        buff.GetSize() * sizeof(U) < buff_len,
+        "Asccomm MLX5 make_batch_handle failed: buffer_size=%llu bytes, expected >= %u bytes\n",
+        static_cast<uint64_t>(buff.GetSize()) * sizeof(U), buff_len);
     return make_batch_handle(
         channel, reinterpret_cast<__ubuf__ uint8_t*>(buff.GetPhyAddr()), buff_len, remote_addr, local_addr);
 }
@@ -775,13 +796,18 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::batch_post_se
 {
     auto* chnl_ptr = reinterpret_cast<__gm__ ChannelEntity*>(batch_handle.channel_handle);
     ASCCOMM_DEBUG_TRAP_IF(
-        batch_handle.channel_handle == 0U || remote_addr == 0U || !check_channel_param(chnl_ptr),
-        "Asccomm MLX5 batch_post_send failed with invalid handle or request.\n");
+        batch_handle.channel_handle == 0U || remote_addr == 0U,
+        "Asccomm MLX5 batch_post_send failed: channel_handle_valid=%u remote_addr_valid=%u\n",
+        static_cast<uint32_t>(batch_handle.channel_handle != 0U), static_cast<uint32_t>(remote_addr != 0U));
+    ASCCOMM_DEBUG_TRAP_IF(
+        batch_handle.channel_handle != 0U && !check_channel_param(chnl_ptr),
+        "Asccomm MLX5 batch_post_send failed: invalid channel\n");
 
     if constexpr (sge_mode == roce_sge_mode::MULTI) {
         ASCCOMM_DEBUG_TRAP_IF(
             local_descs == nullptr || seg_num == 0U || seg_num > ASCCOMM_MLX5_MAX_SGE_NUM,
-            "Asccomm MLX5 batch_post_send failed with invalid SGE request.\n");
+            "Asccomm MLX5 batch_post_send failed: local_descs_valid=%u seg_num=%u valid_range=[1, %u]\n",
+            static_cast<uint32_t>(local_descs != nullptr), seg_num, ASCCOMM_MLX5_MAX_SGE_NUM);
     }
 
     const uint32_t segment_bytes = sge_mode == roce_sge_mode::SINGLE ?
@@ -790,8 +816,11 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::batch_post_se
     const uint32_t wqebb_num = get_wqebb_num(get_ds(segment_bytes));
     const uint32_t pre_sq_cnt = batch_handle.cursor.pre_sq_cnt;
     ASCCOMM_DEBUG_TRAP_IF(
-        wqebb_num > batch_handle.buffer.buffer_capacity - pre_sq_cnt,
-        "Asccomm MLX5 batch_post_send failed with insufficient staging buffer.\n");
+        pre_sq_cnt > batch_handle.buffer.buffer_capacity ||
+            wqebb_num > batch_handle.buffer.buffer_capacity - pre_sq_cnt,
+        "Asccomm MLX5 batch_post_send failed with insufficient staging buffer: wqebb_num=%u buffer_capacity=%u "
+        "pre_sq_cnt=%u\n",
+        wqebb_num, batch_handle.buffer.buffer_capacity, pre_sq_cnt);
 
     __ubuf__ uint8_t* scratch =
         reinterpret_cast<__ubuf__ uint8_t*>(batch_handle.buffer.raw_buffer + pre_sq_cnt * ASCCOMM_MLX5_WQEBB_U32_NUM);
@@ -823,7 +852,8 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::batch_post_se
     }
     ASCCOMM_DEBUG_TRAP_IF(
         total_len == 0U || total_len > ASCCOMM_MLX5_MAX_DATA_LEN,
-        "Asccomm MLX5 batch_post_send failed with invalid message length.\n");
+        "Asccomm MLX5 batch_post_send failed: total_len=%llu valid_range=[1, %u] bytes\n", total_len,
+        ASCCOMM_MLX5_MAX_DATA_LEN);
 
     update_batch_cursor<config>(batch_handle, wqebb_num);
     return ASCCOMM_SUCCESS;
@@ -866,7 +896,8 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::batch_commit(
     const uint32_t pre_sq_cnt = batch_handle.cursor.pre_sq_cnt;
     ASCCOMM_DEBUG_TRAP_IF(
         pre_sq_cnt == 0 || pre_sq_cnt > ASCCOMM_MLX5_SQ_INDEX_MASK || pre_sq_cnt > batch_handle.buffer.buffer_capacity,
-        "Asccomm MLX5 batch_commit failed with invalid WQEBB count.\n");
+        "Asccomm MLX5 batch_commit failed: pre_sq_cnt=%u sq_index_max=%u buffer_capacity=%u\n", pre_sq_cnt,
+        ASCCOMM_MLX5_SQ_INDEX_MASK, batch_handle.buffer.buffer_capacity);
     __gm__ ChannelEntity* chnl_ptr = reinterpret_cast<__gm__ ChannelEntity*>(batch_handle.channel_handle);
     ASCCOMM_DEBUG_TRAP_IF(!check_channel_param(chnl_ptr), "Asccomm MLX5 batch_commit failed with invalid channel.\n");
 
@@ -885,7 +916,9 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCEV2_MLX5>::batch_commit(
     ASCCOMM_DEBUG_TRAP_IF(
         !has_batch_sq_capacity(
             sq_depth, chnl_ptr->sqContextAddr[0].contextInfo.roceSq.sqTail, sq_db_head, sq_head, pre_sq_cnt),
-        "Asccomm MLX5 batch_commit failed because batch is larger than SQ capacity.\n");
+        "Asccomm MLX5 batch_commit failed because batch is larger than SQ capacity: pre_sq_cnt=%u sq_depth=%u "
+        "sq_head=%u sq_tail=%u sq_db_head=%u\n",
+        pre_sq_cnt, sq_depth, sq_head, chnl_ptr->sqContextAddr[0].contextInfo.roceSq.sqTail, sq_db_head);
 
     const uint32_t start_wqebb_index = sq_head;
     const uint32_t new_sq_head = start_wqebb_index + pre_sq_cnt;

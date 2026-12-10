@@ -530,8 +530,8 @@ __simt_callee__ inline ubc_ctp_batch_handle asccomm_impl<COMM_PROTOCOL_UB_CTP>::
     ubc_ctp_batch_handle batch_handle;
     constexpr uint32_t workspace_bytes = ASCCOMM_SIMT_BATCH_CONTEXT_BYTES + ASCCOMM_SIMT_BATCH_ITEM_BYTES;
     ASCCOMM_SIMT_DEBUG_TRAP_IF(
-        buff == nullptr || buff_len < workspace_bytes, "SIMT URMA make_batch_handle failed: buff_len=%u required=%u\n",
-        buff_len, workspace_bytes);
+        buff == nullptr || buff_len < workspace_bytes,
+        "SIMT URMA make_batch_handle failed: buff_len=%u bytes required=%u bytes\n", buff_len, workspace_bytes);
     __ubuf__ asccomm_simt_batch_static_context* context =
         reinterpret_cast<__ubuf__ asccomm_simt_batch_static_context*>(buff);
     // Publisher WQEs fill the first three vectors; the full DWQE copy also includes the fourth.
@@ -583,7 +583,8 @@ __simt_callee__ inline ubc_ctp_batch_handle asccomm_impl<COMM_PROTOCOL_UB_CTP>::
     // All lanes must supply the same arguments; reject invalid storage before any lane reads it.
     ASCCOMM_SIMT_DEBUG_TRAP_IF(
         buff == nullptr || buff_len < workspace_bytes || size < ASCCOMM_SIMT_DWQE_LANES,
-        "SIMT URMA group make_batch_handle failed: buff_len=%u required=%u size=%u\n", buff_len, workspace_bytes, size);
+        "SIMT URMA group make_batch_handle failed: buff_len=%u bytes required=%u bytes size=%u\n", buff_len,
+        workspace_bytes, size);
     const uint32_t rank = static_cast<uint32_t>(group.thread_rank());
     __ubuf__ asccomm_simt_batch_static_context* context =
         reinterpret_cast<__ubuf__ asccomm_simt_batch_static_context*>(buff);
@@ -1053,7 +1054,9 @@ __simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::post_wqe(
     ASCCOMM_SIMT_DEBUG_TRAP_IF(!initialized, "SIMT URMA post_wqe failed before init\n");
     // asccomm_urma_sge_ctx::len is 32-bit; URMA transfers cap at 256MB.
     ASCCOMM_SIMT_DEBUG_TRAP_IF(
-        desc.target_len > ASCCOMM_URMA_MAX_TRANSFER_BYTES, "SIMT URMA post_wqe failed: target_len exceeds 256MB\n");
+        desc.target_len > ASCCOMM_URMA_MAX_TRANSFER_BYTES,
+        "SIMT URMA post_wqe failed: target_len=%llu bytes exceeds max=%u bytes\n",
+        static_cast<uint64_t>(desc.target_len), ASCCOMM_URMA_MAX_TRANSFER_BYTES);
 
     asccomm_simt_resolved_post post;
     const int32_t resolve_status = resolve_post(channel, post);

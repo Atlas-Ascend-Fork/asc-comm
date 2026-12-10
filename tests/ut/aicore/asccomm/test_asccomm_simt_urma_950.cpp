@@ -693,7 +693,7 @@ TEST(asccomm_simt_urma_debug_test_suite, SIMT_OVERSIZED_POST_TRAPS)
     EXPECT_EXIT(
         comm.write_nbi(
             resource.handle(), resource.remote.data(), resource.local.data(), ASCCOMM_URMA_MAX_TRANSFER_BYTES + 1ULL),
-        ::testing::ExitedWithCode(EXIT_FAILURE), "target_len exceeds 256MB");
+        ::testing::ExitedWithCode(EXIT_FAILURE), "target_len=268435457 bytes exceeds max=268435456 bytes");
 }
 
 TEST(asccomm_simt_urma_debug_test_suite, SIMT_UNDERSIZED_BATCH_WORKSPACE_TRAPS)
@@ -703,7 +703,7 @@ TEST(asccomm_simt_urma_debug_test_suite, SIMT_UNDERSIZED_BATCH_WORKSPACE_TRAPS)
     ASSERT_EQ(comm.init(nullptr, 0), 0);
     EXPECT_EXIT(
         comm.make_batch_handle(resource.handle(), resource.workspace.data(), resource.workspace.size() - 1),
-        ::testing::ExitedWithCode(EXIT_FAILURE), "make_batch_handle failed: buff_len=255 required=256");
+        ::testing::ExitedWithCode(EXIT_FAILURE), "make_batch_handle failed: buff_len=255 bytes required=256 bytes");
 }
 
 TEST(asccomm_simt_urma_debug_test_suite, SIMT_OUT_OF_RANGE_BUFFER_INDEX_TRAPS)

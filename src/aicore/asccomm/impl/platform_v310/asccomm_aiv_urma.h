@@ -353,7 +353,9 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::init(__ubuf__ uint
         (reinterpret_cast<uintptr_t>(buff) & (ASCCOMM_URMA_ADDR_ALIGNMENT - 1U)) != 0U,
         "Hcomm init failed: buff is not 32-byte aligned. addr = %llu\n",
         static_cast<uint64_t>(reinterpret_cast<uintptr_t>(buff)));
-    ASCCOMM_DEBUG_TRAP_IF(len < ASCCOMM_URMA_TMP_BUF_SIZE, "Hcomm init failed: len = %u\n", len);
+    ASCCOMM_DEBUG_TRAP_IF(
+        len < ASCCOMM_URMA_TMP_BUF_SIZE, "Hcomm init failed: len = %u bytes, expected >= %u bytes\n", len,
+        ASCCOMM_URMA_TMP_BUF_SIZE);
 
     wqe_item = reinterpret_cast<__ubuf__ uint32_t*>(buff);
     return ASCCOMM_SUCCESS;
@@ -479,7 +481,9 @@ __aicore__ inline ubc_batch_handle& asccomm_impl<COMM_PROTOCOL_UB_CTP>::get_hand
     multi_batch_handle.handle.remote_info = batch_remote_info{};
     multi_batch_handle.handle.channel_handle = 0U;
     ASCCOMM_DEBUG_TRAP_IF(
-        channel_idx >= multi_batch_handle.channel_num, "Hcomm get_handle_ref failed with invalid channel index\n");
+        channel_idx >= multi_batch_handle.channel_num,
+        "Hcomm get_handle_ref failed: channel_idx=%u channel_num=%u valid_range=[0, %u)\n", channel_idx,
+        multi_batch_handle.channel_num, multi_batch_handle.channel_num);
 
     auto* remote_infos = reinterpret_cast<__gm__ multi_channel_remote_info*>(multi_batch_handle.remote_info_addr);
     multi_channel_remote_info remote_source{};
@@ -514,7 +518,8 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::batch_post_send(
     ASCCOMM_DEBUG_TRAP_IF(
         pre_sq_cnt > batch_handle.buffer.buffer_capacity ||
             wqebb_count > batch_handle.buffer.buffer_capacity - pre_sq_cnt,
-        "Hcomm batch_post_send failed with insufficient buffer\n");
+        "Hcomm batch_post_send failed with insufficient buffer: wqebb_count=%u pre_sq_cnt=%u buffer_capacity=%u\n",
+        wqebb_count, pre_sq_cnt, batch_handle.buffer.buffer_capacity);
 
     // Contract: descriptors and remote addresses are valid for the channel/MR selected by batch_handle.
     // These caller guarantees are not revalidated here.
@@ -564,6 +569,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::batch_post_send(
         sge_num < ASCCOMM_URMA_BATCH_MIN_SGE_NUM || sge_num > max_sge_num,
         "Hcomm batch_post_send failed with invalid SGE count sge_num=%u valid_range=[%u, %u]\n", sge_num,
         ASCCOMM_URMA_BATCH_MIN_SGE_NUM, max_sge_num);
+    ASCCOMM_DEBUG_TRAP_IF(local_descs == nullptr, "Hcomm batch_post_send failed: local_descs is nullptr\n");
 
     constexpr uint32_t fixed_bytes =
         sizeof(asccomm_urma_sqe_ctx) + (with_notify ? sizeof(asccomm_urma_notify_ctx) : 0U);
@@ -573,7 +579,8 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::batch_post_send(
     ASCCOMM_DEBUG_TRAP_IF(
         pre_sq_cnt > batch_handle.buffer.buffer_capacity ||
             wqebb_count > batch_handle.buffer.buffer_capacity - pre_sq_cnt,
-        "Hcomm batch_post_send failed with insufficient buffer\n");
+        "Hcomm batch_post_send failed with insufficient buffer: wqebb_count=%u pre_sq_cnt=%u buffer_capacity=%u\n",
+        wqebb_count, pre_sq_cnt, batch_handle.buffer.buffer_capacity);
 
     // Contract: descriptors and remote addresses are valid for the channel/MR selected by batch_handle.
     // These caller guarantees are not revalidated here.
@@ -789,8 +796,9 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::post_send(
             ASCCOMM_URMA_READ_MAX_SGE_NUM :
             (with_notify ? ASCCOMM_URMA_BATCH_NOTIFY_MAX_SGE_NUM : ASCCOMM_URMA_BATCH_DATA_MAX_SGE_NUM);
     if constexpr (asccomm_config_inline_en(config) == 0) {
+        ASCCOMM_DEBUG_TRAP_IF(local_descs == nullptr, "asccomm post_send failed: local_descs is nullptr\n");
         ASCCOMM_DEBUG_TRAP_IF(
-            local_descs == nullptr || sge_num < ASCCOMM_URMA_BATCH_MIN_SGE_NUM || sge_num > max_sge_num,
+            sge_num < ASCCOMM_URMA_BATCH_MIN_SGE_NUM || sge_num > max_sge_num,
             "asccomm post_send failed with invalid SGE count sge_num=%u valid_range=[%u, %u]\n", sge_num,
             ASCCOMM_URMA_BATCH_MIN_SGE_NUM, max_sge_num);
     }
@@ -1115,7 +1123,8 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::batch_commit(ubc_b
     uint32_t pre_sq_cnt = batch_handle.cursor.pre_sq_cnt;
     ASCCOMM_DEBUG_TRAP_IF(
         pre_sq_cnt == 0 || pre_sq_cnt > batch_handle.buffer.buffer_capacity,
-        "Hcomm batch_commit failed with invalid WQEBB count\n");
+        "Hcomm batch_commit failed: pre_sq_cnt=%u valid_range=[1, %u]\n", pre_sq_cnt,
+        batch_handle.buffer.buffer_capacity);
 
     uint32_t sq_depth = batch_handle.sq_context.contextInfo.ubJfs.sqDepth;
     auto* channel_entity = reinterpret_cast<__gm__ ChannelEntity*>(batch_handle.channel_handle);
