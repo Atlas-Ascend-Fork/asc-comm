@@ -255,9 +255,11 @@ inline int32_t prepare_multi_channel_entity(
 
     *total_size = sizeof(multi_channel_entity) + (size_t)channel_num * sizeof(multi_channel_remote_info);
     if (owns_channels != 0) {
-        if ((size_t)channel_num > (SIZE_MAX - *total_size) / sizeof(ChannelHandle)) {
+        size_t max_channel_num = (SIZE_MAX - *total_size) / sizeof(ChannelHandle);
+        if ((size_t)channel_num > max_channel_num) {
             ASC_CPU_LOG_ERROR(
-                "[ERROR] [%s] owned channel array size overflow, channel_num[%u].", __func__, channel_num);
+                "[ERROR] [%s] owned channel array size overflow, channel_num[%u], max allowed channel_num[%llu].",
+                __func__, channel_num, (unsigned long long)max_channel_num);
             return HCCL_E_MEMORY;
         }
         *total_size += (size_t)channel_num * sizeof(ChannelHandle);
@@ -322,7 +324,9 @@ inline HcclResult hccl_build_multi_channel_entity_with_comm(
     HcclResult ret =
         dl_hcomm_api::hccl_engine_ctx_create(comm, shared_queue_tag, COMM_ENGINE_AIV, total_size, device_memory);
     if (ret != HCCL_SUCCESS || *device_memory == NULL) {
-        ASC_CPU_LOG_ERROR("[ERROR] [%s] hccl_engine_ctx_create failed, ret[%d].", __func__, ret);
+        ASC_CPU_LOG_ERROR(
+            "[ERROR] [%s] hccl_engine_ctx_create failed, ret[%d], output device_memory is %s.", __func__, ret,
+            *device_memory == NULL ? "null" : "not null");
         (void)aclrtFreeHost(host_memory);
         return ret == HCCL_SUCCESS ? HCCL_E_MEMORY : ret;
     }
@@ -349,7 +353,9 @@ inline HcommResult build_multi_channel_entity(const ChannelHandle* channels, uin
 
     aclError acl_ret = aclrtMalloc(device_memory, total_size, ACL_MEM_MALLOC_HUGE_FIRST);
     if (acl_ret != ACL_SUCCESS || *device_memory == NULL) {
-        ASC_CPU_LOG_ERROR("[ERROR] [%s] aclrtMalloc failed, ret[%d].", __func__, acl_ret);
+        ASC_CPU_LOG_ERROR(
+            "[ERROR] [%s] aclrtMalloc failed, ret[%d], output device_memory is %s.", __func__, acl_ret,
+            *device_memory == NULL ? "null" : "not null");
         (void)aclrtFreeHost(host_memory);
         return acl_ret == ACL_SUCCESS ? HCCL_E_MEMORY : HCCL_E_RUNTIME;
     }
@@ -361,7 +367,7 @@ inline HcommResult build_multi_channel_entity(const ChannelHandle* channels, uin
         ASC_CPU_LOG_ERROR("[ERROR] [%s] copy multi-channel entity to device failed, ret[%d].", __func__, acl_ret);
         aclError free_ret = aclrtFree(*device_memory);
         if (free_ret != ACL_SUCCESS) {
-            ASC_CPU_LOG_ERROR("[ERROR] [%s] cleanup aclrtFree failed, ret[%d].", __func__, free_ret);
+            ASC_CPU_LOG_WARNING("[WARNING] [%s] cleanup aclrtFree failed, ret[%d].", __func__, free_ret);
         }
         *device_memory = NULL;
         return HCCL_E_RUNTIME;
@@ -379,21 +385,25 @@ inline HcclResult make_multi_channel_handle(
     aclError acl_ret;
 
     if (multi_channel == NULL) {
-        ASC_CPU_LOG_ERROR("[ERROR] [%s] invalid parameter.", __func__);
+        ASC_CPU_LOG_ERROR("[ERROR] [%s] invalid parameter: multi_channel is null.", __func__);
         return HCCL_E_PARA;
     }
     *multi_channel = 0U;
 
     if (comm == NULL || shared_queue_tag == NULL || channel_descs == NULL || channel_num == 0U) {
-        ASC_CPU_LOG_ERROR("[ERROR] [%s] invalid parameter.", __func__);
+        ASC_CPU_LOG_ERROR(
+            "[ERROR] [%s] invalid parameter: comm is %s, shared_queue_tag is %s, channel_descs is %s, "
+            "channel_num[%u], channel_num must be greater than 0.",
+            __func__, comm == NULL ? "null" : "not null", shared_queue_tag == NULL ? "null" : "not null",
+            channel_descs == NULL ? "null" : "not null", channel_num);
         return HCCL_E_PARA;
     }
 
     acl_ret = aclrtMallocHost((void**)&channels, (size_t)channel_num * sizeof(ChannelHandle));
     if (acl_ret != ACL_SUCCESS || channels == NULL) {
         ASC_CPU_LOG_ERROR(
-            "[ERROR] [%s] aclrtMallocHost channel handles failed, channel_num[%u], ret[%d].", __func__, channel_num,
-            acl_ret);
+            "[ERROR] [%s] aclrtMallocHost channel handles failed, channel_num[%u], ret[%d], output channels is %s.",
+            __func__, channel_num, acl_ret, channels == NULL ? "null" : "not null");
         if (channels != NULL) {
             (void)aclrtFreeHost(channels);
         }
@@ -430,20 +440,25 @@ inline HcommResult make_multi_channel_handle(
     aclError acl_ret;
 
     if (multi_channel == NULL) {
-        ASC_CPU_LOG_ERROR("[ERROR] [%s] invalid parameter.", __func__);
+        ASC_CPU_LOG_ERROR("[ERROR] [%s] invalid parameter: multi_channel is null.", __func__);
         return HCCL_E_PARA;
     }
     *multi_channel = 0U;
 
     if (endpoint_handle == NULL || channel_descs == NULL || channel_num == 0U) {
-        ASC_CPU_LOG_ERROR("[ERROR] [%s] invalid parameter.", __func__);
+        ASC_CPU_LOG_ERROR(
+            "[ERROR] [%s] invalid parameter: endpoint_handle is %s, channel_descs is %s, channel_num[%u], "
+            "channel_num must be greater than 0.",
+            __func__, endpoint_handle == NULL ? "null" : "not null", channel_descs == NULL ? "null" : "not null",
+            channel_num);
         return HCCL_E_PARA;
     }
 
     acl_ret = aclrtMallocHost((void**)&channels, (size_t)channel_num * sizeof(ChannelHandle));
     if (acl_ret != ACL_SUCCESS || channels == NULL) {
         ASC_CPU_LOG_ERROR(
-            "[ERROR] [%s] aclrtMallocHost failed, channel_num[%u], ret[%d].", __func__, channel_num, acl_ret);
+            "[ERROR] [%s] aclrtMallocHost failed, channel_num[%u], ret[%d], output channels is %s.", __func__,
+            channel_num, acl_ret, channels == NULL ? "null" : "not null");
         if (channels != NULL) {
             (void)aclrtFreeHost(channels);
         }
@@ -467,7 +482,7 @@ inline HcommResult make_multi_channel_handle(
     if (ret != HCCL_SUCCESS) {
         HcommResult destroy_ret = dl_hcomm_api::hcomm_channel_destroy(channels, channel_num);
         if (destroy_ret != HCCL_SUCCESS) {
-            ASC_CPU_LOG_ERROR("[ERROR] [%s] cleanup hcomm_channel_destroy failed, ret[%d].", __func__, destroy_ret);
+            ASC_CPU_LOG_WARNING("[WARNING] [%s] cleanup hcomm_channel_destroy failed, ret[%d].", __func__, destroy_ret);
         }
     }
     acl_ret = aclrtFreeHost(channels);
@@ -503,18 +518,26 @@ inline HcommResult destroy_multi_channel_handle(multi_channel_handle multi_chann
         return HCCL_E_RUNTIME;
     }
     if (entity.channel_num == 0U) {
-        ASC_CPU_LOG_ERROR("[ERROR] [%s] invalid channel count in multi-channel handle.", __func__);
+        ASC_CPU_LOG_ERROR(
+            "[ERROR] [%s] invalid channel count[%u] in multi-channel handle, channel_num must be greater than 0.",
+            __func__, entity.channel_num);
         return HCCL_E_PARA;
     }
-    if ((size_t)entity.channel_num > (SIZE_MAX - sizeof(multi_channel_entity)) / sizeof(multi_channel_remote_info)) {
+    size_t max_channel_num = (SIZE_MAX - sizeof(multi_channel_entity)) / sizeof(multi_channel_remote_info);
+    if ((size_t)entity.channel_num > max_channel_num) {
         ASC_CPU_LOG_ERROR(
-            "[ERROR] [%s] invalid channel_num[%u] in multi-channel entity.", __func__, entity.channel_num);
+            "[ERROR] [%s] invalid channel_num[%u] in multi-channel entity, max allowed channel_num[%llu].", __func__,
+            entity.channel_num, (unsigned long long)max_channel_num);
         return HCCL_E_INTERNAL;
     }
     size_t channel_offset =
         sizeof(multi_channel_entity) + (size_t)entity.channel_num * sizeof(multi_channel_remote_info);
     if ((uint64_t)multi_channel > (uint64_t)UINTPTR_MAX - channel_offset) {
-        ASC_CPU_LOG_ERROR("[ERROR] [%s] owned channel address overflow.", __func__);
+        ASC_CPU_LOG_ERROR(
+            "[ERROR] [%s] owned channel address overflow, multi_channel[%llu], channel_offset[%llu], max allowed "
+            "address[%llu].",
+            __func__, (unsigned long long)multi_channel, (unsigned long long)channel_offset,
+            (unsigned long long)((uint64_t)UINTPTR_MAX - channel_offset));
         return HCCL_E_INTERNAL;
     }
 

@@ -32,12 +32,14 @@ namespace asc {
 
 __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::init(__ubuf__ uint8_t* buff, uint32_t len)
 {
-    ASCCOMM_DEBUG_TRAP_IF(buff == nullptr, "Asccomm HNS1825 init failed: buff is nullptr.\n");
+    ASCCOMM_DEBUG_TRAP_IF(buff == nullptr, "Asccomm HNS1825 init failed: buff is nullptr.");
     ASCCOMM_DEBUG_TRAP_IF(
         (reinterpret_cast<uintptr_t>(buff) & (ASCCOMM_ROCE_ADDR_ALIGNMENT - 1U)) != 0U,
-        "Asccomm HNS1825 init failed: buff is not 32-byte aligned. addr = %llu\n",
+        "Asccomm HNS1825 init failed: buff is not 32-byte aligned. addr = %llu",
         static_cast<uint64_t>(reinterpret_cast<uintptr_t>(buff)));
-    ASCCOMM_DEBUG_TRAP_IF(len < ASCCOMM_UB_BUF_SIZE, "Asccomm HNS1825 init failed: len = %u\n", len);
+    ASCCOMM_DEBUG_TRAP_IF(
+        len < ASCCOMM_UB_BUF_SIZE, "Asccomm HNS1825 init failed: len = %u, min required = %u", len,
+        ASCCOMM_UB_BUF_SIZE);
     wqe_ub = reinterpret_cast<__ubuf__ uint32_t*>(buff);
     return ASCCOMM_SUCCESS;
 }
@@ -47,8 +49,8 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::init(const LocalTens
 {
     ASCCOMM_DEBUG_TRAP_IF(
         len < ASCCOMM_UB_BUF_SIZE || buff.GetSize() * sizeof(T) < ASCCOMM_UB_BUF_SIZE,
-        "Asccomm HNS1825 init failed: len = %u, tensor_size = %llu\n", len,
-        static_cast<uint64_t>(buff.GetSize()) * sizeof(T));
+        "Asccomm HNS1825 init failed: len = %u, tensor_size = %llu, min required = %u", len,
+        static_cast<uint64_t>(buff.GetSize()) * sizeof(T), ASCCOMM_UB_BUF_SIZE);
     ASCCOMM_DEBUG_TRAP_IF(
         (reinterpret_cast<uintptr_t>(buff.GetPhyAddr()) & (ASCCOMM_ROCE_ADDR_ALIGNMENT - 1U)) != 0U,
         "Asccomm HNS1825 init failed: buff is not 32-byte aligned. addr = %llu\n",
@@ -265,7 +267,16 @@ __aicore__ inline bool asccomm_impl<COMM_PROTOCOL_ROCE>::check_channel_param(__g
         chnl_ptr->cqContextAddr[0].contextInfo.roceCq.cqVa == 0 ||
         chnl_ptr->cqContextAddr[0].contextInfo.roceCq.dbSwVa == 0 || cqe_size < sizeof(roce_cqe_entry) ||
         (cq_depth & (cq_depth - 1U)) != 0) {
-        ASCCOMM_KERNEL_LOG(KERNEL_ERROR, "Asccomm HNS1825 check_channel_param failed: invalid SQ/CQ context.\n");
+        ASCCOMM_KERNEL_LOG(
+            KERNEL_ERROR,
+            "Asccomm HNS1825 check_channel_param failed: invalid SQ/CQ context. protocol = %u (must be %u), sq_depth "
+            "= %u (power of 2, 1 < sq_depth <= %u), sq_va = %llu, db_hw_va = %llu, cq_depth = %u (power of 2, > 0), "
+            "cq_va = %llu, db_sw_va = %llu, cqe_size = %u (>= %u).\n",
+            static_cast<uint32_t>(chnl_ptr->protocol), static_cast<uint32_t>(COMM_PROTOCOL_ROCE), sq_depth,
+            ROCE_SQ_INDEX_MASK, chnl_ptr->sqContextAddr[0].contextInfo.roceSq.sqVa,
+            chnl_ptr->sqContextAddr[0].contextInfo.roceSq.dbHwVa, cq_depth,
+            chnl_ptr->cqContextAddr[0].contextInfo.roceCq.cqVa, chnl_ptr->cqContextAddr[0].contextInfo.roceCq.dbSwVa,
+            cqe_size, static_cast<uint32_t>(sizeof(roce_cqe_entry)));
         return false;
     }
     return true;
@@ -292,15 +303,22 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::post_send(
     if constexpr (sge_mode == roce_sge_mode::MULTI) {
         ASCCOMM_DEBUG_TRAP_IF(
             dst == 0 || local_descs == nullptr || seg_num == 0U || seg_num > ROCE_1825_MAX_SGE_NUM,
-            "Asccomm HNS1825 post_multi_sge_send: failed with invalid request.\n");
+            "Asccomm HNS1825 post_multi_sge_send: failed with invalid request. dst = %llu, local_descs = %llu, "
+            "seg_num = %u, seg_num must be in range [1, %u].\n",
+            dst, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(local_descs)), seg_num, ROCE_1825_MAX_SGE_NUM);
         total_len = get_desc_total_len(local_descs, seg_num);
         ASCCOMM_DEBUG_TRAP_IF(
             total_len >= ROCE_1825_WQE_MAX_DATA_LEN,
-            "Asccomm HNS1825 post_multi_sge_send: failed with invalid message length. total_len = %llu\n", total_len);
+            "Asccomm HNS1825 post_multi_sge_send: failed with invalid message length. total_len = %llu, total_len must "
+            "be less than %llu bytes\n",
+            total_len, ROCE_1825_WQE_MAX_DATA_LEN);
     } else {
         ASCCOMM_DEBUG_TRAP_IF(
             dst == 0 || (config.inline_en == 0U && src == 0) || (!is_atomic && len >= ROCE_1825_WQE_MAX_DATA_LEN),
-            "Asccomm HNS1825 post_send failed: dst = %llu, src = %llu, len = %llu.\n", dst, src, len);
+            "Asccomm HNS1825 post_send failed: dst = %llu, src = %llu, len = %llu, inline_en = %u, is_atomic = %u, "
+            "len must be less than %llu bytes.\n",
+            dst, src, len, static_cast<uint32_t>(config.inline_en), static_cast<uint32_t>(is_atomic),
+            ROCE_1825_WQE_MAX_DATA_LEN);
     }
     __gm__ ChannelEntity* chnl_ptr = (__gm__ ChannelEntity*)(channel);
     ASCCOMM_DEBUG_TRAP_IF(!check_channel_param(chnl_ptr), "Asccomm HNS1825 post_send failed with invalid channel.\n");
@@ -413,7 +431,9 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::atomic_faa_nbi(
     ASCCOMM_DEBUG_TRAP_IF(
         (reinterpret_cast<uint64_t>(dst) & (sizeof(uint64_t) - 1U)) != 0U ||
             (reinterpret_cast<uint64_t>(fetch_addr) & (sizeof(uint64_t) - 1U)) != 0U,
-        "Asccomm HNS1825 asccomm_atomic_faa_nbi failed: dst and fetch_addr must be 8-byte aligned.\n");
+        "Asccomm HNS1825 asccomm_atomic_faa_nbi failed: dst = %llu, fetch_addr = %llu, both must be 8-byte "
+        "aligned.\n",
+        dst, fetch_addr);
     return post_send<commit, config, asccomm_roce_op_type::ATOMIC_FAA, roce_sge_mode::SINGLE>(
         channel, dst, fetch_addr, sizeof(uint64_t), nullptr, 1U, static_cast<uint64_t>(add_val), 0);
 }
@@ -436,7 +456,9 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::atomic_cas_nbi(
     ASCCOMM_DEBUG_TRAP_IF(
         (reinterpret_cast<uint64_t>(dst) & (sizeof(uint64_t) - 1U)) != 0U ||
             (reinterpret_cast<uint64_t>(fetch_addr) & (sizeof(uint64_t) - 1U)) != 0U,
-        "Asccomm HNS1825 asccomm_atomic_cas_nbi failed: dst and fetch_addr must be 8-byte aligned.\n");
+        "Asccomm HNS1825 asccomm_atomic_cas_nbi failed: dst = %llu, fetch_addr = %llu, both must be 8-byte "
+        "aligned.\n",
+        dst, fetch_addr);
     return post_send<commit, config, asccomm_roce_op_type::ATOMIC_CAS, roce_sge_mode::SINGLE>(
         channel, dst, fetch_addr, sizeof(uint64_t), nullptr, 1U, static_cast<uint64_t>(swap_val),
         static_cast<uint64_t>(compare_val));
@@ -575,7 +597,10 @@ __aicore__ inline asccomm_cqe_status asccomm_impl<COMM_PROTOCOL_ROCE>::wait_cqe_
     uint16_t wqebb_outstanding = static_cast<uint16_t>(wqebb_head - wqebb_tail);
     if (wqebb_advance == 0U || wqebb_advance > wqebb_outstanding) {
         ASCCOMM_KERNEL_LOG(
-            KERNEL_ERROR, "Asccomm HNS1825 poll_cq: invalid SQ completion, wqebb_index = %u.\n", completed_wqebb_index);
+            KERNEL_ERROR,
+            "Asccomm HNS1825 poll_cq: invalid SQ completion, wqebb_index = %u, wqebb_advance = %u, wqebb_outstanding "
+            "= %u, wqebb_head = %u, wqebb_tail = %u, wqebb_advance must be in range [1, wqebb_outstanding].\n",
+            completed_wqebb_index, wqebb_advance, wqebb_outstanding, wqebb_head, wqebb_tail);
         return asccomm_cqe_status::INVALID;
     }
     wqebb_tail = next_wqebb_tail;
@@ -634,7 +659,6 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::poll_cq(
             return ASCCOMM_FAILED;
         }
         cq_tail += 1;
-        ASCCOMM_KERNEL_LOG(KERNEL_INFO, "Asccomm HNS1825 poll_cq: cq_tail = %u\n", cq_tail);
     }
     chnl_ptr->cqContextAddr[0].contextInfo.roceCq.cqTail = cq_tail;
     chnl_ptr->sqContextAddr[0].contextInfo.roceSq.sqTail = wqebb_tail;
@@ -689,7 +713,9 @@ __aicore__ inline roce_batch_handle asccomm_impl<COMM_PROTOCOL_ROCE>::make_batch
     ASCCOMM_DEBUG_TRAP_IF(
         !check_channel_param(chnl_ptr) || buff_len < ASCCOMM_ROCE_WQEBB_SIZE ||
             (buffer_addr & (ASCCOMM_ROCE_ADDR_ALIGNMENT - 1U)) != 0U,
-        "Asccomm HNS1825 make_batch_handle: failed with invalid channel or buffer.\n");
+        "Asccomm HNS1825 make_batch_handle: failed with invalid channel or buffer. channel = %llu, buff_len = %u "
+        "(>= %u), buffer_addr = %llu (must be %u-byte aligned).\n",
+        channel, buff_len, ASCCOMM_ROCE_WQEBB_SIZE, static_cast<uint64_t>(buffer_addr), ASCCOMM_ROCE_ADDR_ALIGNMENT);
     int32_t remote_idx = asccomm_find_buffer_idx(chnl_ptr->remoteBufferAddr, chnl_ptr->remoteBufferNum, remote_addr, 1);
     ASCCOMM_DEBUG_TRAP_IF(
         remote_idx < 0, "Asccomm HNS1825 make_batch_handle: failed with invalid remote addr %llu.\n", remote_addr);
@@ -726,7 +752,10 @@ __aicore__ inline roce_batch_handle asccomm_impl<COMM_PROTOCOL_ROCE>::make_batch
     ChannelHandle channel, const LocalTensor<U>& buff, uint32_t buff_len, GM_ADDR remote_addr, GM_ADDR local_addr)
 {
     ASCCOMM_DEBUG_TRAP_IF(
-        buff.GetSize() * sizeof(U) < buff_len, "Asccomm HNS1825 make_batch_handle: failed with invalid buffer size.\n");
+        buff.GetSize() * sizeof(U) < buff_len,
+        "Asccomm HNS1825 make_batch_handle: failed with invalid buffer size. tensor_size = %llu, buff_len = %u, "
+        "tensor_size must be >= buff_len.\n",
+        static_cast<uint64_t>(buff.GetSize()) * sizeof(U), buff_len);
     return make_batch_handle(
         channel, reinterpret_cast<__ubuf__ uint8_t*>(buff.GetPhyAddr()), buff_len, remote_addr, local_addr);
 }
@@ -823,7 +852,10 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::batch_post_send(
             (sge_mode == roce_sge_mode::MULTI &&
              (local_descs == nullptr || seg_num == 0 || seg_num > ROCE_1825_MAX_SGE_NUM)) ||
             !check_channel_param(chnl_ptr),
-        "Asccomm HNS1825 batch_post_send: failed with invalid handle or request.\n");
+        "Asccomm HNS1825 batch_post_send: failed with invalid handle or request. channel_handle = %llu, remote_addr = "
+        "%llu, local_descs = %llu, seg_num = %u (must be in range [1, %u]).\n",
+        batch_handle.channel_handle, remote_addr, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(local_descs)),
+        seg_num, ROCE_1825_MAX_SGE_NUM);
 
     uint64_t total_len = len;
     if constexpr (sge_mode == roce_sge_mode::MULTI) {
@@ -831,7 +863,9 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::batch_post_send(
     }
     ASCCOMM_DEBUG_TRAP_IF(
         total_len >= ROCE_1825_WQE_MAX_DATA_LEN,
-        "Asccomm HNS1825 batch_post_send: failed with invalid message length\n");
+        "Asccomm HNS1825 batch_post_send: failed with invalid message length. total_len = %llu, total_len must be "
+        "less than %llu bytes\n",
+        total_len, ROCE_1825_WQE_MAX_DATA_LEN);
 
     constexpr uint32_t public_seg_size = sizeof(roce_wqe_ctrl_seg) + sizeof(roce_wqe_task_seg);
     const uint32_t sge_num = sge_mode == roce_sge_mode::SINGLE ? 1U : seg_num;
@@ -841,7 +875,9 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::batch_post_send(
     ASCCOMM_DEBUG_TRAP_IF(
         pre_sq_cnt >= batch_handle.buffer.buffer_capacity ||
             wqebb_num > batch_handle.buffer.buffer_capacity - pre_sq_cnt,
-        "Asccomm HNS1825 batch_post_send: failed with insufficient buffer\n");
+        "Asccomm HNS1825 batch_post_send: failed with insufficient buffer. pre_sq_cnt = %u, wqebb_num = %u, "
+        "buffer_capacity = %u, requires pre_sq_cnt + wqebb_num <= buffer_capacity.\n",
+        pre_sq_cnt, wqebb_num, batch_handle.buffer.buffer_capacity);
     __ubuf__ uint64_t* wqe =
         reinterpret_cast<__ubuf__ uint64_t*>(batch_handle.buffer.raw_buffer + pre_sq_cnt * ASCCOMM_ROCE_WQEBB_U32_NUM);
     uint32_t sq_depth = batch_handle.sq_context.contextInfo.roceSq.depth;
@@ -918,7 +954,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::batch_commit(roce_ba
     }
     ASCCOMM_DEBUG_TRAP_IF(
         !has_batch_sq_capacity(chnl_ptr, batch_handle),
-        "Asccomm HNS1825 batch_commit: failed because batch num larger than SQ capacity\n");
+        "Asccomm HNS1825 batch_commit: failed because batch num is larger than SQ capacity\n");
     uint32_t sq_depth = batch_handle.sq_context.contextInfo.roceSq.depth;
     uint32_t start_wqebb_index = batch_handle.cursor.sq_head;
     uint32_t new_sq_head = (start_wqebb_index + pre_sq_cnt) & ROCE_SQ_INDEX_MASK;
@@ -961,7 +997,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::drain(roce_batch_han
 
     int32_t poll_ret = poll_batch_cq(batch_handle, batch_handle.cursor.cq_head);
     if (poll_ret != ASCCOMM_SUCCESS) {
-        ASCCOMM_KERNEL_LOG(KERNEL_ERROR, "Asccomm HNS1825 RoCE drain by batch handle failed.\n");
+        ASCCOMM_KERNEL_LOG(KERNEL_ERROR, "Asccomm HNS1825 RoCE drain by batch handle failed, ret = %d.\n", poll_ret);
         return poll_ret;
     }
     return ASCCOMM_SUCCESS;
