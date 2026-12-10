@@ -338,19 +338,19 @@ TEST_F(CcuLocalBufferReduceTransferTest, SumExpansionCarriesAllMsSlots)
     }
 }
 
-TEST_F(CcuLocalBufferReduceTransferTest, IllegalCombo_RejectedBeforeHandleRead)
+TEST_F(CcuLocalBufferReduceTransferTest, IllegalCombo_FallsBackToCountSlots)
 {
-    // 非SUM误传升精度组合：读缓冲区句柄前即拒绝（CCU_E_NOT_SUPPORT），不追加rep，
-    // 避免按升精度SUM的槽位数读取count之外的元素
-    EXPECT_EQ(
+    // 类型/组合校验已统一前移至公共API前端（check_buf_reduce_types，非法抛CCU_E_NOT_SUPPORT）；
+    // kernel层直调（绕过公共API）不再拒绝，仅保留越界防护：非法组合按count收集槽位
+    //（不按升精度SUM的膨胀槽位数读取count之外的元素），收集到的句柄完整进入rep的mem_。
+    ASSERT_EQ(
         kernel_.local_buffer_reduce(
             bufHandles_, 2, HCCL_DATA_TYPE_INT8, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_MAX, len_, event_, 0xF),
-        ccu_result::CCU_E_NOT_SUPPORT);
-    EXPECT_EQ(
-        kernel_.local_buffer_reduce(
-            bufHandles_, 4, HCCL_DATA_TYPE_FP16, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_SUM, len_, event_, 0xF),
-        ccu_result::CCU_E_NOT_SUPPORT);
-    EXPECT_EQ(kernel_.get_rep_sequence().size(), 0U);
+        ccu_result::CCU_SUCCESS);
+    auto* representation = dynamic_cast<asc::ccu_rep::ccu_rep_buf_reduce*>(kernel_.get_rep_sequence()[0].get());
+    ASSERT_NE(representation, nullptr);
+    EXPECT_EQ(representation->get_count(), 2U);
+    EXPECT_EQ(representation->get_mem().size(), 2U);
 }
 
 TEST_F(CcuLocalBufferReduceTransferTest, SamePrecisionKeepsCountSlots)

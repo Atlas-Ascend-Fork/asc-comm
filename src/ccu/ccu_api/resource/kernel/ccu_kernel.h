@@ -477,8 +477,9 @@ protected:
         const ccu_rep::local_addr& dst, const ccu_rep::local_addr& src, const ccu_rep::variable& len,
         HcclDataType data_type, HcclReduceOp op_type, ccu_rep::completed_event event, uint32_t mask);
     HcclResult local_reduce_nb(
-        const ccu_rep::ccu_buf* bufs, uint32_t count, HcclDataType data_type, HcclDataType output_data_type,
-        HcclReduceOp op_type, const ccu_rep::variable& len, ccu_rep::completed_event event, uint32_t mask);
+        const ccu_rep::ccu_buf* bufs, uint32_t ms_slot, uint32_t count, HcclDataType data_type,
+        HcclDataType output_data_type, HcclReduceOp op_type, const ccu_rep::variable& len,
+        ccu_rep::completed_event event, uint32_t mask);
 
     // 参数操作
     void load(const ccu_rep::variable& var);

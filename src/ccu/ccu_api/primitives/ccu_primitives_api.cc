@@ -140,6 +140,8 @@ ccu_result local_reduce(
     local_addr dst, local_addr src, variable len, HcclDataType data_type, HcclReduceOp op_type, event evt,
     uint16_t mask)
 {
+    // 统一前端类型校验：非法data_type/op_type抛CCU_E_NOT_SUPPORT并中断，由<<<>>>统一接住
+    ccu_rep::check_ub_reduce_types("local_reduce", data_type, op_type);
     return ::asc::ccu_local_mem_reduce(dst.handle, src.handle, len.handle, data_type, op_type, evt.handle, mask);
 }
 
@@ -150,14 +152,11 @@ ccu_result local_reduce(
     if (buffers == nullptr || count == 0) {
         return ccu_result::CCU_E_PARA;
     }
-    // 指令ms_id列表须覆盖max(输入路数, 输出膨胀比例)，膨胀场景须连带预留的输出buffer一并传给
-    // kernel（硬件输出区仅由数据类型膨胀比决定，与count无关）；count仍表示输入路数。
-    // 非法组合（升精度非SUM、非同精度等）返回0：须在读句柄前拒绝，避免按升精度SUM的
-    // 预留约束读取count之外的元素。
-    const uint32_t ms_slot = ccu_rep::get_buf_reduce_ms_slot_count(count, data_type, output_data_type, op_type);
-    if (ms_slot == 0) {
-        return ccu_result::CCU_E_NOT_SUPPORT;
-    }
+    // 统一前端校验：类型集/组合非法抛CCU_E_NOT_SUPPORT、count超上限抛CCU_E_PARA，前移至此
+    //（在读缓冲区句柄之前），并输出指令ms_id槽位数（max(count, 膨胀比例)，膨胀场景须连带
+    // 预留的输出buffer一并传给kernel，硬件输出区仅由数据类型膨胀比决定、与count无关）。
+    uint32_t ms_slot = 0;
+    ccu_rep::check_buf_reduce_types("local_reduce", count, data_type, output_data_type, op_type, &ms_slot);
     std::vector<ccu_buffer_handle> buf_handles(ms_slot);
     for (uint32_t i = 0; i < ms_slot; i++) {
         buf_handles[i] = buffers[i].handle;
@@ -182,6 +181,8 @@ ccu_result read_reduce(
     ChannelHandle ch, local_addr local, remote_addr remote, variable len, HcclDataType data_type, HcclReduceOp op_type,
     event evt, uint16_t mask)
 {
+    // 统一前端类型校验：非法data_type/op_type抛CCU_E_NOT_SUPPORT并中断，由<<<>>>统一接住
+    ccu_rep::check_ub_reduce_types("read_reduce", data_type, op_type);
     return ::asc::ccu_read_mem_to_mem_reduce(
         ch, local.handle, remote.handle, len.handle, data_type, op_type, evt.handle, mask);
 }
@@ -202,6 +203,8 @@ ccu_result write_reduce(
     ChannelHandle ch, remote_addr remote, local_addr local, variable len, HcclDataType data_type, HcclReduceOp op_type,
     event evt, uint16_t mask)
 {
+    // 统一前端类型校验：非法data_type/op_type抛CCU_E_NOT_SUPPORT并中断，由<<<>>>统一接住
+    ccu_rep::check_ub_reduce_types("write_reduce", data_type, op_type);
     return ::asc::ccu_write_mem_to_mem_reduce(
         ch, remote.handle, local.handle, len.handle, data_type, op_type, evt.handle, mask);
 }

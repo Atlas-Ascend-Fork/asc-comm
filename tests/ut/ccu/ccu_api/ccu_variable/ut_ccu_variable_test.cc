@@ -392,6 +392,49 @@ TEST_F(CcuVariableOperatorTest, KernelFailure_ThrowsCcUException)
 
 // ==================== 无 current kernel：构造/接口错误路径 ====================
 
+// C ABI独立调用边界校验：绕过C++便捷层直调C接口（ccu_primitives_impl.cc），
+// 非法类型/组合同样以CCU_E_NOT_SUPPORT前置拦截（先于kernel句柄解析，无需current kernel），
+// 不再穿透到深层映射报CCU_E_INTERNAL。
+TEST_F(CcuVariableOperatorTest, CAbiDirectCall_IllegalType_ThrowsNotSupport)
+{
+    try {
+        (void)::asc::ccu_local_mem_reduce(1, 2, 3, HCCL_DATA_TYPE_UINT8, HCCL_REDUCE_SUM, 4, 1);
+        FAIL() << "should throw for UINT8";
+    } catch (const ccu::detail::ccu_exception& e) {
+        EXPECT_EQ(e.code(), ccu_result::CCU_E_NOT_SUPPORT);
+        EXPECT_NE(std::string(e.what()).find("local_reduce"), std::string::npos);
+    }
+    try {
+        (void)::asc::ccu_read_mem_to_mem_reduce(0, 1, 2, 3, HCCL_DATA_TYPE_UINT16, HCCL_REDUCE_SUM, 4, 1);
+        FAIL() << "should throw for UINT16";
+    } catch (const ccu::detail::ccu_exception& e) {
+        EXPECT_EQ(e.code(), ccu_result::CCU_E_NOT_SUPPORT);
+        EXPECT_NE(std::string(e.what()).find("read_reduce"), std::string::npos);
+    }
+    try {
+        (void)::asc::ccu_write_mem_to_mem_reduce(0, 1, 2, 3, HCCL_DATA_TYPE_FP8E4M3, HCCL_REDUCE_PROD, 4, 1);
+        FAIL() << "should throw for FP8E4M3/PROD";
+    } catch (const ccu::detail::ccu_exception& e) {
+        EXPECT_EQ(e.code(), ccu_result::CCU_E_NOT_SUPPORT);
+    }
+    ccu_buffer_handle bufs[2] = {1, 2};
+    try {
+        (void)::asc::ccu_local_buffer_reduce(
+            bufs, 2, HCCL_DATA_TYPE_UINT16, HCCL_DATA_TYPE_UINT16, HCCL_REDUCE_SUM, 3, 4, 1);
+        FAIL() << "should throw for UINT16 same-precision";
+    } catch (const ccu::detail::ccu_exception& e) {
+        EXPECT_EQ(e.code(), ccu_result::CCU_E_NOT_SUPPORT);
+    }
+    try {
+        ccu_buffer_handle bufs9[9] = {0};
+        (void)::asc::ccu_local_buffer_reduce(
+            bufs9, 9, HCCL_DATA_TYPE_FP16, HCCL_DATA_TYPE_FP16, HCCL_REDUCE_SUM, 3, 4, 1);
+        FAIL() << "should throw for count>8";
+    } catch (const ccu::detail::ccu_exception& e) {
+        EXPECT_EQ(e.code(), ccu_result::CCU_E_PARA);
+    }
+}
+
 TEST_F(CcuVariableOperatorTest, NoCurrentKernel_ErrorPaths)
 {
     asc::ut::set_current_kernel(nullptr);

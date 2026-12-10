@@ -20,6 +20,7 @@
 #include "ccu_api/common/ccu_device_context.h"
 
 #include "ccu_api/resource/kernel/ccu_kernel_mgr.h"
+#include "ccu_api/resource/microcode/ccu_assist_v1.h"
 
 namespace asc {
 
@@ -577,6 +578,9 @@ ccu_result ccu_local_mem_reduce(
     ccu_local_addr_handle dst, ccu_local_addr_handle src, ccu_variable_handle len, HcclDataType data_type,
     HcclReduceOp op_type, ccu_event_handle event, uint16_t mask)
 {
+    // C ABI独立调用边界的前端校验（与ccu_primitives_api.cc同规则）：绕过C++便捷层直调本接口
+    // 时，非法类型/算子仍以CCU_E_NOT_SUPPORT拦截，避免穿透到深层映射报CCU_E_INTERNAL。
+    ccu_rep::check_ub_reduce_types("local_reduce", data_type, op_type);
     const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
     auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
     CCU_CHK_PTR_NULL_ASC(kernel);
@@ -592,11 +596,16 @@ ccu_result ccu_local_buffer_reduce(
         HCCL_ERROR("[ccu_local_buffer_reduce] invalid args, buffers[%p] count[%u]", buffers, count);
         return ccu_result::CCU_E_PARA;
     }
+    // C ABI独立调用边界的前端校验（与ccu_primitives_api.cc同规则）：类型集/组合非法抛
+    // CCU_E_NOT_SUPPORT、count超上限抛CCU_E_PARA，在kernel读取句柄之前拦截。
+    uint32_t ms_slot = 0; // 本层不收集句柄（kernel层自行按槽位数收集），仅承接校验出参
+    ccu_rep::check_buf_reduce_types("local_reduce", count, data_type, output_data_type, op_type, &ms_slot);
+    (void)ms_slot;
     // 契约：buffers数组须提供max(count, 膨胀比例)个有效句柄。
     // buffers 同时作为输入和输出，作为输入要求数组长度 >= count；作为输出时要求数组长度 >=
     // 膨胀比例（升精度SUM场景膨胀比例 = 输出/输入元素大小比）。
     // kernel层按该槽位数读取以填充指令ms_id列表；count仍为输入路数。
-    // 公共C++ API（ccu_primitives_api.cc）已按同规则收集，直接调用本C接口须自行保证。
+    // 公共C++ API（ccu_primitives_api.cc）已按同规则收集。
     const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
     auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
     CCU_CHK_PTR_NULL_ASC(kernel);
@@ -632,6 +641,8 @@ ccu_result ccu_read_mem_to_mem_reduce(
     ChannelHandle channel, ccu_local_addr_handle local_handle, ccu_remote_addr_handle remote_handle,
     ccu_variable_handle len, HcclDataType data_type, HcclReduceOp op_type, ccu_event_handle event, uint16_t mask)
 {
+    // C ABI独立调用边界的前端校验（与ccu_primitives_api.cc同规则）
+    ccu_rep::check_ub_reduce_types("read_reduce", data_type, op_type);
     const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
     auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
     CCU_CHK_PTR_NULL_ASC(kernel);
@@ -666,6 +677,8 @@ ccu_result ccu_write_mem_to_mem_reduce(
     ChannelHandle channel, ccu_remote_addr_handle remote, ccu_local_addr_handle local, ccu_variable_handle len,
     HcclDataType data_type, HcclReduceOp op_type, ccu_event_handle event, uint16_t mask)
 {
+    // C ABI独立调用边界的前端校验（与ccu_primitives_api.cc同规则）
+    ccu_rep::check_ub_reduce_types("write_reduce", data_type, op_type);
     const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
     auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
     CCU_CHK_PTR_NULL_ASC(kernel);
