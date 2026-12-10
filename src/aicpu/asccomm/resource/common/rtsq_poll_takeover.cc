@@ -212,7 +212,7 @@ void sync_sq_head_mirror(RtsqTakeoverLedger& ledger, uint32_t absoluteHead)
     }
     const uint32_t current = ledger.rtsqHeadSeq.load(std::memory_order_acquire);
     const uint32_t advance = Asc::RtsqSeqDistance(absoluteHead, current, ledger.wrapMax);
-    if (advance == 0 || advance >= ledger.sqDepth) {
+    if (advance == 0 || advance >= ledger.wrapMax / 2U) {
         return;
     }
     ledger.rtsqHeadSeq.store(absoluteHead, std::memory_order_release);
@@ -339,8 +339,10 @@ void consume_to_cursor_locked(RtsqTakeoverLedger& ledger, uint32_t targetCursor)
     ledger.ascHeadCursor.store(cursor, std::memory_order_release);
 }
 
-// 将提交侧 tail 绝对镜像重新对齐到共享 tail（对齐 hcomm RtsqA5::ResyncTailTotalFromShared）；
-// 镜像过期会使 wrapSlotIdx 落到完成游标永远到不了的位置。
+// 将提交侧 tail 绝对镜像重新对齐到共享已发布边界。sqTotalTail 是唯一权威：
+// hcomm 与 asc-comm 的每一条发布路径都在 ConfigSqTail 成功后推进它；只要它与共享
+// 槽位一致，就直接采用绝对域。仅当两者暂时不一致（并发采样或旧版本发布者）时，
+// 才按环上前向距离补齐本地镜像，绝不用硬件槽位重建绝对域或回写共享字段。
 void resync_tail_total_from_shared(RtsqTakeoverLedger& ledger)
 {
     if (ledger.rtsq == nullptr) {
@@ -348,6 +350,14 @@ void resync_tail_total_from_shared(RtsqTakeoverLedger& ledger)
     }
     const uint32_t sharedTail = __atomic_load_n(&ledger.rtsq->sqTail, __ATOMIC_ACQUIRE);
     if (sharedTail >= ledger.sqDepth) {
+        return;
+    }
+    const uint32_t sharedTailTotal = __atomic_load_n(&ledger.rtsq->sqTotalTail, __ATOMIC_ACQUIRE);
+    if (sharedTailTotal == UINT32_MAX) {
+        return;
+    }
+    if (sharedTailTotal % ledger.sqDepth == sharedTail) {
+        ledger.submittedTailAbs = sharedTailTotal;
         return;
     }
     const uint32_t ringPos = ledger.submittedTailAbs % ledger.sqDepth;
@@ -465,7 +475,7 @@ InflightDoorbellClass classify_inflight_doorbells(
             const uint32_t tail = ledger->dbSendTail.load(std::memory_order_acquire);
             for (uint32_t index = head; index != tail;
                  index = (index + 1U == ledger->dbSendDepth) ? 0U : (index + 1U)) {
-                if (ledger->dbSendSlots[index].wrapSlotIdx == slot) {
+                if (ledger->dbSendSlots[index].wrapSlotIdx % sqDepth == slot) {
                     owned = true;
                     break;
                 }
@@ -500,20 +510,15 @@ void asccomm_rtsq_takeover_poll_callback(uint64_t threadHandle, uint32_t curHead
     if (ledger->errorState.load(std::memory_order_acquire) != 0) {
         return;
     }
-    if (!ledger->headDomainReady.load(std::memory_order_acquire)) {
-        // 首次回调仅建立域映射；注册到首次回调之间的完成（无 asc-comm 门铃）被有意忽略。
-        ledger->firstHcommHead = curHead;
-        ledger->headDomainReady.store(true, std::memory_order_release);
-        return;
-    }
-    const uint32_t advance = Asc::RtsqSeqDistance(curHead, ledger->firstHcommHead, ledger->wrapMax);
-    const uint32_t newCursor = Asc::WrapAdd(ledger->headBaseSeq, advance, ledger->wrapMax);
+    // hcomm 回调传入的 head 始终是共享绝对域，首次与后续回调处理完全相同：
+    // 从注册时建立的本地绝对锚点消费到该 head，不丢弃注册后、首回调前提交的门铃。
+    const uint32_t newCursor = curHead;
     const uint32_t cursor = ledger->ascHeadCursor.load(std::memory_order_acquire);
     if (newCursor == cursor) {
         return;
     }
-    if (Asc::RtsqSeqDistance(newCursor, cursor, ledger->wrapMax) >= ledger->sqDepth) {
-        // 单轮推进整圈说明映射不再可信：置毒并停止提交。
+    if (Asc::RtsqSeqDistance(newCursor, cursor, ledger->wrapMax) >= ledger->wrapMax / 2U) {
+        // 半个展开域以上的单轮前向距离不可信；一次或多次硬件整圈在合法范围内。
         ledger->errorState.store(-1, std::memory_order_release);
         mark_poisoned(ledger->localDevId, ledger->sqId);
         ASCCOMM_ERROR(
@@ -581,7 +586,7 @@ Asc::RtsqTakeoverMode asccomm_rtsq_takeover_ensure(ThreadEntity& thread, Channel
         return RtsqTakeoverMode::LEGACY;
     }
     const uint64_t threadHandle = HandleOf(thread);
-    // 快路径：账本跨多次 preflight 复用，避免丢失 headBaseSeq/firstHcommHead 锚点和待消费门铃记录；
+    // 快路径：账本跨多次 preflight 复用，避免丢失已就绪绝对 head 域和待消费门铃记录；
     // 账本身份只取 (ThreadHandle, sqId)：同一 ThreadEntity/RTSQ 上切换 Channel 时复用账本，
     // 旧 Channel 的在途门铃记录与 per-jetty 状态全部保留。
     std::unique_ptr<RtsqTakeoverLedger> stale;
@@ -737,28 +742,31 @@ Asc::RtsqTakeoverMode asccomm_rtsq_takeover_ensure(ThreadEntity& thread, Channel
         ledger->sqId = rtsq.sqId;
         ledger->channel = &channel;
         ledger->rtsq = &thread.sqContextAddr->contextInfo.rtsqContext;
+        ledger->context = thread.sqContextAddr;
         ledger->dieId = channel.devInfo.dieId;
         ledger->funcId = channel.devInfo.funcId;
         ledger->localDevId = localDevId;
         ledger->sqBaseAddr = rtsq.sqBaseAddr;
         ledger->sqDepth = rtsq.sqDepth;
         ledger->wrapMax = WrapMaxOfDepth(rtsq.sqDepth);
-        // 以注册时的硬件 tail 作为 asc-comm 绝对域锚点；首次回调记录 firstHcommHead 后才映射
-        // hcomm 域，此前退休的非门铃区间被忽略，PRIMING 期间禁止提交。
-        ledger->headBaseSeq = hwTail;
-        ledger->firstHcommHead = 0;
-        ledger->headDomainReady.store(false, std::memory_order_release);
-        ledger->ascHeadCursor.store(hwTail, std::memory_order_release);
-        ledger->phaseSubmittedSeq.store(hwTail, std::memory_order_release);
         // 以注册时共享 tail 为序列锚点；若硬件还有在途 SQE，按前向距离回推实际 head。
-        // 展开序列必须与 hwHead 的槽位一致：hwTail 是锚点，hwHead 落后若干步即按同一步数回推。
+        // hcomm 回调传入的 head 与本锚点同属共享绝对域，任意一次回调都可直接从该 head 消费。
         uint32_t initialHeadSeq = hwTail;
         if (hwHead != hwTail) {
             const uint32_t inflight = (hwTail + rtsq.sqDepth - hwHead) % rtsq.sqDepth;
             initialHeadSeq = Asc::WrapAdd(hwTail, ledger->wrapMax - inflight, ledger->wrapMax);
         }
+        ledger->ascHeadCursor.store(initialHeadSeq, std::memory_order_release);
+        ledger->phaseSubmittedSeq.store(hwTail, std::memory_order_release);
         ledger->rtsqHeadSeq.store(initialHeadSeq, std::memory_order_release);
         ledger->submittedTailAbs = hwTail;
+        // 共享累计 tail 由 hcomm 播种、由发布路径推进；这里只在它与硬件槽位失配时
+        // 做一次非破坏性锚定，避免用槽位值覆盖已经有效的绝对域。
+        const uint32_t sharedTotal =
+            __atomic_load_n(&ledger->context->contextInfo.rtsqContext.sqTotalTail, __ATOMIC_ACQUIRE);
+        if (sharedTotal == UINT32_MAX || sharedTotal % rtsq.sqDepth != hwTail) {
+            __atomic_store_n(&ledger->context->contextInfo.rtsqContext.sqTotalTail, hwTail, __ATOMIC_RELEASE);
+        }
         ledger->dbSendDepth = rtsq.sqDepth * DB_SEND_DEPTH_MULTIPLE;
         ledger->dbSendSlots.assign(ledger->dbSendDepth, AscDbSendSlot{});
         ledger->dbSendHead.store(0, std::memory_order_release);
@@ -821,23 +829,6 @@ asccomm_result asccomm_rtsq_takeover_wait_space(ThreadEntity& thread, ChannelEnt
             ledger->errorState.load(std::memory_order_acquire), ledger->sqId);
         return ASCCOMM_E_UNAVAIL;
     }
-    if (!ledger->headDomainReady.load(std::memory_order_acquire)) {
-        // PRIMING：hcomm 注册后需一次轮询回调建立域映射，期间提交会让门铃落入被忽略的 gap。
-        // 上层 AICPU 调用方不会重试 E_AGAIN，故此处有界等待首个回调；超时视为终止性错误，置毒并拒绝提交。
-        const auto primeStart = std::chrono::steady_clock::now();
-        while (!ledger->headDomainReady.load(std::memory_order_acquire)) {
-            if (ledger->errorState.load(std::memory_order_acquire) != 0) {
-                return ASCCOMM_E_UNAVAIL;
-            }
-            if (std::chrono::steady_clock::now() - primeStart >= std::chrono::seconds(1)) {
-                ASCCOMM_ERROR("[RTSQ_TAKEOVER] head domain not ready after wait; sq[%u].", ledger->sqId);
-                ledger->errorState.store(-3, std::memory_order_release);
-                mark_poisoned(ledger->localDevId, ledger->sqId);
-                return ASCCOMM_E_TIMEOUT;
-            }
-            std::this_thread::yield();
-        }
-    }
     // 复核 entity：Jetty 层需 channel 的 UB JFS 上下文，RTSQ 层需 thread 的 RTSQ 上下文，
     // 防止用过期 channel 驱动账本。
     if (channel.sqNum == 0 || channel.sqContextAddr == nullptr ||
@@ -862,9 +853,6 @@ asccomm_result asccomm_rtsq_takeover_wait_space(ThreadEntity& thread, ChannelEnt
     while (true) {
         if (ledger->errorState.load(std::memory_order_acquire) != 0) {
             return ASCCOMM_E_UNAVAIL;
-        }
-        if (!ledger->headDomainReady.load(std::memory_order_acquire)) {
-            return ASCCOMM_E_AGAIN;
         }
         const bool jettyFull = jetty_sq_overflow(jfs, wqeCount);
         uint32_t availableSpace = rtsq_available_space(*ledger);
@@ -922,10 +910,6 @@ asccomm_result asccomm_rtsq_takeover_submitted(
         ASCCOMM_ERROR("[RTSQ_TAKEOVER] context poisoned; refuse doorbell record, sq[%u].", ledger->sqId);
         return ASCCOMM_E_UNAVAIL;
     }
-    if (!ledger->headDomainReady.load(std::memory_order_acquire)) {
-        // PRIMING 期间禁止提交；此时记账也没有消费者来映射。
-        return ASCCOMM_E_AGAIN;
-    }
     AscJettyCiLedger* jetty = find_jetty_ledger(*ledger, &jfs);
     if (jetty == nullptr) {
         ASCCOMM_ERROR(
@@ -933,8 +917,9 @@ asccomm_result asccomm_rtsq_takeover_submitted(
             ledger->sqId);
         return ASCCOMM_E_UNAVAIL;
     }
-    // 用共享 tail + pendingSqeCnt 预测门铃 SQE 的绝对环槽位（对齐 hcomm RecordDbSendSlot）；
+    // 用已发布绝对 tail + pendingSqeCnt 预测门铃 SQE 的绝对环槽位（对齐 hcomm RecordDbSendSlot）；
     // 必须在 SQE 被消费前记账，否则快速完成会被误判为他方槽位；槽位在环满等待前快照。
+    // 共享 sqTotalTail 由发布路径在 ConfigSqTail 成功后推进，此处只读不写，避免提前于硬件发布。
     resync_tail_total_from_shared(*ledger);
     const uint32_t pending = ledger->rtsq->pendingSqeCnt;
     const uint32_t slotAbs = Asc::WrapAdd(ledger->submittedTailAbs, pending, ledger->wrapMax);
@@ -971,6 +956,73 @@ asccomm_result asccomm_rtsq_takeover_submitted(
                 return ASCCOMM_E_TIMEOUT;
             }
             (void)asccomm_try_launch_registered_threads();
+            std::this_thread::yield();
+        }
+    }
+    AscDbSendSlot& slot = ledger->dbSendSlots[tail];
+    slot.wrapSlotIdx = slotAbs;
+    slot.seqIdx = jetty->dbSendSeq++;
+    slot.piValue = piValue;
+    slot.jfs = const_cast<HcommJfsContext*>(&jfs);
+    ledger->dbSendTail.store(nextTail, std::memory_order_release);
+    ledger->phaseSubmittedSeq.store(Asc::WrapAdd(slotAbs, 1U, ledger->wrapMax), std::memory_order_release);
+    return ASCCOMM_SUCCESS;
+}
+
+asccomm_result asccomm_rtsq_takeover_record_at(
+    ThreadEntity& thread, ChannelEntity& channel, const HcommJfsContext& jfs, uint16_t piValue, uint32_t slotOffset)
+{
+    RtsqTakeoverLedger* ledger = find_ledger_for_thread(thread);
+    if (ledger == nullptr || ledger->rtsq == nullptr) {
+        // 未接管：没有消费者，direct 回放沿用 legacy 路径。
+        return ASCCOMM_SUCCESS;
+    }
+    if (ledger->errorState.load(std::memory_order_acquire) != 0) {
+        ASCCOMM_ERROR("[RTSQ_TAKEOVER] context poisoned; refuse direct doorbell record, sq[%u].", ledger->sqId);
+        return ASCCOMM_E_UNAVAIL;
+    }
+    AscJettyCiLedger* jetty = find_jetty_ledger(*ledger, &jfs);
+    if (jetty == nullptr) {
+        // 同一 ThreadEntity 切换 Channel 时补登记新 jetty；登记只发布只读表项，无需等待回调。
+        std::lock_guard<std::mutex> lock(g_ledgerMutex);
+        auto it = g_ledgers.find(HandleOf(thread));
+        if (it == g_ledgers.end() || it->second.get() != ledger || !register_jetty_ledgers_locked(*ledger, channel)) {
+            ASCCOMM_ERROR(
+                "[RTSQ_TAKEOVER] no per-jetty sequence for direct jetty[%u]; refuse doorbell record, sq[%u].",
+                jfs.jfsID, ledger->sqId);
+            return ASCCOMM_E_UNAVAIL;
+        }
+        jetty = find_jetty_ledger(*ledger, &jfs);
+        if (jetty == nullptr) {
+            return ASCCOMM_E_UNAVAIL;
+        }
+    }
+    const uint32_t publishedTail = __atomic_load_n(&ledger->rtsq->sqTotalTail, __ATOMIC_ACQUIRE);
+    if (publishedTail == UINT32_MAX) {
+        ASCCOMM_ERROR("[RTSQ_TAKEOVER] invalid published tail; refuse direct doorbell record, sq[%u].", ledger->sqId);
+        return ASCCOMM_E_UNAVAIL;
+    }
+    const uint32_t slotAbs = Asc::WrapAdd(publishedTail, slotOffset, ledger->wrapMax);
+
+    uint32_t tail = ledger->dbSendTail.load(std::memory_order_acquire);
+    const uint32_t nextTail = (tail + 1U == ledger->dbSendDepth) ? 0U : (tail + 1U);
+    if (nextTail == ledger->dbSendHead.load(std::memory_order_acquire)) {
+        const auto startTime = std::chrono::steady_clock::now();
+        const uint32_t timeout = asccomm_get_sq_full_timeout();
+        while (nextTail == ledger->dbSendHead.load(std::memory_order_acquire)) {
+            if (ledger->errorState.load(std::memory_order_acquire) != 0) {
+                return ASCCOMM_E_UNAVAIL;
+            }
+            if (timeout != 0 && std::chrono::steady_clock::now() - startTime >= std::chrono::seconds(timeout)) {
+                ledger->errorState.store(-1, std::memory_order_release);
+                mark_poisoned(ledger->localDevId, ledger->sqId);
+                ASCCOMM_ERROR(
+                    "[RTSQ_TAKEOVER] direct dbSendSlots full timeout[%us], poison context; sq[%u] head[%u] tail[%u] "
+                    "depth[%u].",
+                    timeout, ledger->sqId, ledger->dbSendHead.load(std::memory_order_acquire), tail,
+                    ledger->dbSendDepth);
+                return ASCCOMM_E_TIMEOUT;
+            }
             std::this_thread::yield();
         }
     }

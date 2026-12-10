@@ -22,6 +22,7 @@
 #include "asccomm_thread_notify.h"
 #include "asccomm_shared_tail.h"
 #include "asccomm_transport.h"
+#include "rtsq_poll_takeover.h"
 #include "asccomm_launch.h"
 #include "asccomm_diag_internal.h"
 #include "asccomm_task_ledger.h"
@@ -458,6 +459,24 @@ asccomm_result launch_direct(ThreadEntity& thread, bool nonblocking, AsccommBina
         }
         CHK_RET(check_ub_slots(thread, device, copy, static_cast<UbLedger*>(plan->completionLedger)));
         CHK_RET(copy_pending_sqes(copy));
+        // Register this segment's UbEnd doorbells in the takeover ledger before the
+        // hardware tail is published; otherwise the completion callback skips them.
+        for (uint32_t i = plan->completionSubmitted;
+             i < plan->completionOffsets.size() && i < plan->completionDoorbells.size() &&
+             plan->completionOffsets[i] < plan->submitted + copy.pendingSqeCnt;
+             ++i) {
+            const auto& doorbell = plan->completionDoorbells[i];
+            if (doorbell.jfs == nullptr || doorbell.channel == nullptr) {
+                continue;
+            }
+            const uint32_t slotOffset = plan->completionOffsets[i] - plan->submitted;
+            const auto ret = asccomm_rtsq_takeover_record_at(
+                thread, *static_cast<ChannelEntity*>(doorbell.channel), *static_cast<HcommJfsContext*>(doorbell.jfs),
+                doorbell.pi, slotOffset);
+            if (ret != ASCCOMM_SUCCESS) {
+                return ret;
+            }
+        }
         const uint32_t next = (copy.sqTail + copy.pendingSqeCnt) % copy.sqDepth;
         const auto tailRet =
             AsccommSharedTail::Publish(live, next, [&]() { return config_sq_tail(device, copy, next); });
@@ -996,6 +1015,7 @@ bool CompileRtsq(Entry& entry)
             q.bytes.clear();
             q.completionTags.clear();
             q.completionOffsets.clear();
+            q.completionDoorbells.clear();
             q.completionSubmitted = 0;
         }
         size_t usedQueues = 0;
@@ -1125,6 +1145,7 @@ bool CompileRtsq(Entry& entry)
         entry.queues.resize(usedQueues);
         for (auto& q : entry.queues) {
             q.completionTags.resize(q.completionOffsets.size());
+            q.completionDoorbells.resize(q.completionOffsets.size());
             auto& t = *reinterpret_cast<ThreadEntity*>(q.thread);
             q.hostDevice = t.devInfo.devPhyId;
             if (!q.deviceResolved && resolve_submission_device(t, q.localDevice) != ASCCOMM_SUCCESS) {
@@ -1159,7 +1180,8 @@ bool CompileRtsq(Entry& entry)
         for (const auto& q : entry.queues) {
             entry.queueStorageBytes += q.bytes.capacity() +
                                        q.completionTags.capacity() * sizeof(AsccommUbCompletionTag) +
-                                       q.completionOffsets.capacity() * sizeof(uint32_t);
+                                       q.completionOffsets.capacity() * sizeof(uint32_t) +
+                                       q.completionDoorbells.capacity() * sizeof(AsccommBinaryCache::SqeDoorbellPlan);
         }
         if (entry.StorageBytes() > ASCCOMM_BINARY_ENTRY_BUDGET) {
             return false;
@@ -1252,6 +1274,12 @@ bool ApplyReplayInstruction(Entry& entry, const ReplayInstruction& e, uint32_t o
                 }
             }
             q.completionTags[compiled.completionIndex] = tag;
+            // Keep the live resource identity so launch_direct can record the takeover
+            // slot at the exact completion offset before publishing the hardware tail.
+            auto& doorbell = q.completionDoorbells[compiled.completionIndex];
+            doorbell.channel = const_cast<ChannelEntity*>(&channel);
+            doorbell.jfs = &channel.sqContextAddr[0].contextInfo.ubJfs;
+            doorbell.pi = pi;
         }
         ++q.cursor;
         if (q.cursor == 1) {
