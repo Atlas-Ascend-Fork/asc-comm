@@ -91,6 +91,8 @@ __aicore__ inline asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::asccomm_work_qu
     jetty_info->cq_doorbell_addr = cq_context->contextInfo.ubJfc.dbVa;
     // Initial ownership may follow a different kernel/AIV; load the persisted descriptor once.
     jetty_info->packed_head = ReadGmBypassDCache(reinterpret_cast<__gm__ uint64_t*>(jetty_info->sq_head_addr));
+    jetty_info->cq_tail = ReadGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(jetty_info->cq_tail_addr));
+    jetty_info->sq_tail = ReadGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(jetty_info->sq_tail_addr));
     jetty_info->num_wqebb_bytes = sq_context->contextInfo.ubJfs.wqeSize;
     jetty_info->num_cqe_bytes = cq_context->contextInfo.ubJfc.cqeSize;
     jetty_info->sq_depth = sq_context->contextInfo.ubJfs.sqDepth;
@@ -98,60 +100,78 @@ __aicore__ inline asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::asccomm_work_qu
     valid = true;
 }
 
-template <asccomm_urma_op_code op_code, auto const& config>
-__aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::fill_write_sqe_header(
-    const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR dst_addr, uint32_t inline_msg_len, uint32_t sge_num)
+template <asccomm_urma_op_code op_code, auto const& config, typename T>
+__aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::fill_sqe_header(
+    const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR remote_addr, uint32_t reduce_data_type,
+    uint32_t reduce_opcode, GM_ADDR notify_addr, T value)
 {
+    static_assert(config.cqe == 1, "asccomm_work_queue requires cqe=1");
     auto* info = peer.entity;
+    constexpr bool read_reduce = op_code == asccomm_urma_op_code::READ_WITH_REDUCE;
+    constexpr bool write_reduce = op_code == asccomm_urma_op_code::WRITE_WITH_REDUCE;
+    constexpr bool with_reduce = read_reduce || write_reduce;
+    constexpr auto wire_opcode = read_reduce  ? asccomm_urma_op_code::READ :
+                                 write_reduce ? asccomm_urma_op_code::WRITE :
+                                                op_code;
+    constexpr bool with_notify = op_code == asccomm_urma_op_code::WRITE_WITH_NOTIFY;
+    constexpr bool with_inline = asccomm_config_inline_en(config) != 0U;
+    const uint32_t inline_msg_len = with_inline ? sizeof(T) : 0U;
+    const uint32_t flag = with_reduce ? (asccomm_jetty_pack_sqe_flag(config) | ASCCOMM_JETTY_UDF_FLAG) :
+                                        asccomm_jetty_pack_sqe_flag(config);
+    // Both reductions use the base wire opcode and UDF reduction fields in word4.
     // Keep SQE owner (bit 31) zero, matching the SIMT header; SQ wrap does not toggle it.
     // CQE owner/phase checks in poll_cq remain required for detecting new completions.
-    // Fill asccomm_urma_sqe_ctx with one 64-bit store per word: word0/1 pack the bitfields, word5 is rmtAddr.
     __ubuf__ uint64_t* sqe_words = reinterpret_cast<__ubuf__ uint64_t*>(ubuf_wqe);
-    sqe_words[0] = (static_cast<uint64_t>(asccomm_jetty_pack_sqe_flag(config) & 0xFFU) << 16U) | (1U << 28U) |
-                   (1U << 29U) | (static_cast<uint64_t>(op_code) << 40U) |
-                   (static_cast<uint64_t>(inline_msg_len) << 54U);
+    sqe_words[0] = (static_cast<uint64_t>(flag & 0xFFU) << 16U) | (1U << 28U) | (1U << 29U) |
+                   (static_cast<uint64_t>(wire_opcode) << 40U) | (static_cast<uint64_t>(inline_msg_len) << 54U);
     // tpId and remoteTokenId already share one word in the peer descriptor, so a single load
     // covers both; numSges is not stored and is OR-ed in here.
-    sqe_words[1] = info->tp_id_num_sges_remote_token_id | (static_cast<uint64_t>(sge_num) << 24U);
+    sqe_words[1] = info->tp_id_num_sges_remote_token_id | (static_cast<uint64_t>(with_inline ? 0U : 1U) << 24U);
     sqe_words[2] = info->remote_eid[0];
     sqe_words[3] = info->remote_eid[1];
-    sqe_words[4] = info->remote_token_value_udf;
-    sqe_words[5] = reinterpret_cast<uint64_t>(dst_addr);
-}
-
-template <bool with_notify>
-__aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::build_write_sqe(
-    const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes,
-    GM_ADDR notify_addr, uint64_t notify_value)
-{
-    constexpr asccomm_urma_op_code op_code =
-        with_notify ? asccomm_urma_op_code::WRITE_WITH_NOTIFY : asccomm_urma_op_code::WRITE;
-    fill_write_sqe_header<op_code, URMA_DEFAULT_CFG>(peer, dst_addr, 0U, 1U);
-    __ubuf__ uint64_t* sge_words = reinterpret_cast<__ubuf__ uint64_t*>(ubuf_wqe + sizeof(asccomm_urma_sqe_ctx));
-    if constexpr (with_notify) {
-        // Fill asccomm_urma_notify_ctx with one 64-bit store per word: word1 is notify_addr, word2 is notifyData.
-        sge_words[0] = ((peer.entity->tp_id_num_sges_remote_token_id >> 32U) & 0xFFFFFU) |
-                       ((peer.entity->remote_token_value_udf & 0xFFFFFFFFULL) << 32U);
-        sge_words[1] = reinterpret_cast<uint64_t>(notify_addr);
-        sge_words[2] = notify_value;
-        sge_words[3] = 0U;
-        sge_words += 4U;
+    if constexpr (with_reduce) {
+        // udf_type stays 0 (inline reduce); reduce_data_type is bits [43:40], reduce_opcode bits [47:44].
+        sqe_words[4] = info->remote_token_value_udf | (static_cast<uint64_t>(reduce_data_type) << 40U) |
+                       (static_cast<uint64_t>(reduce_opcode) << 44U);
+    } else {
+        sqe_words[4] = info->remote_token_value_udf;
     }
-    // Fill asccomm_urma_sge_ctx with one 64-bit store per word: word1 is the source va.
-    sge_words[0] = static_cast<uint64_t>(static_cast<uint32_t>(num_bytes));
-    sge_words[1] = reinterpret_cast<uint64_t>(src_addr);
+    sqe_words[5] = reinterpret_cast<uint64_t>(remote_addr);
+    __ubuf__ uint64_t* payload_words = reinterpret_cast<__ubuf__ uint64_t*>(ubuf_wqe + sizeof(asccomm_urma_sqe_ctx));
+    if constexpr (with_notify) {
+        fill_notify_ctx(payload_words, peer, notify_addr, value);
+    } else if constexpr (with_inline) {
+        *reinterpret_cast<__ubuf__ T*>(payload_words) = value;
+    }
 }
 
-template <typename T>
-__aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::build_write_value_sqe(
-    const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR dst_addr, T value)
+__aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::fill_notify_ctx(
+    __ubuf__ uint64_t* ctx_words, const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR notify_addr,
+    uint64_t notify_value)
 {
-    fill_write_sqe_header<asccomm_urma_op_code::WRITE, URMA_INLINE_CFG>(
-        peer, dst_addr, static_cast<uint32_t>(sizeof(T)), 0U);
-    *reinterpret_cast<__ubuf__ T*>(ubuf_wqe + sizeof(asccomm_urma_sqe_ctx)) = value;
+    ctx_words[0] = ((peer.entity->tp_id_num_sges_remote_token_id >> 32U) & 0xFFFFFU) |
+                   ((peer.entity->remote_token_value_udf & 0xFFFFFFFFULL) << 32U);
+    ctx_words[1] = reinterpret_cast<uint64_t>(notify_addr);
+    ctx_words[2] = notify_value;
+    ctx_words[3] = 0U;
 }
 
-__aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::copy_wqe_to_sq(
+template <asccomm_urma_op_code op_code, auto const& config, typename T>
+__aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::build_sqe(
+    const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR remote_addr, GM_ADDR local_addr, uint64_t num_bytes,
+    GM_ADDR notify_addr, T value, uint32_t reduce_data_type, uint32_t reduce_opcode)
+{
+    fill_sqe_header<op_code, config, T>(peer, remote_addr, reduce_data_type, reduce_opcode, notify_addr, value);
+    if constexpr (asccomm_config_inline_en(config) == 0U) {
+        __ubuf__ uint64_t* sge_words = reinterpret_cast<__ubuf__ uint64_t*>(
+            ubuf_wqe + sizeof(asccomm_urma_sqe_ctx) +
+            (op_code == asccomm_urma_op_code::WRITE_WITH_NOTIFY ? sizeof(asccomm_urma_notify_ctx) : 0U));
+        sge_words[0] = static_cast<uint64_t>(static_cast<uint32_t>(num_bytes));
+        sge_words[1] = reinterpret_cast<uint64_t>(local_addr);
+    }
+}
+
+__aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::copy_wqe_to_sq_nbi(
     uint32_t current_head, uint32_t num_wqebbs)
 {
     uint32_t sq_idx = current_head & (jetty_info->sq_depth - 1U);
@@ -167,8 +187,6 @@ __aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::copy_wqe_t
             reinterpret_cast<__gm__ uint8_t*>(jetty_info->sq_base_addr), ubuf_wqe + jetty_info->num_wqebb_bytes * first,
             1, jetty_info->num_wqebb_bytes * (num_wqebbs - first), asc_store_l2_cache_mode::NOTALLOC_CLEAN, 0, 0);
     }
-    asc_sync_notify(PIPE_MTE3, PIPE_S, sync_event_id);
-    asc_sync_wait(PIPE_MTE3, PIPE_S, sync_event_id);
 }
 
 __aicore__ inline uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_sq_pi() const
@@ -178,7 +196,7 @@ __aicore__ inline uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_sq
 
 __aicore__ inline uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_sq_ci() const
 {
-    return *reinterpret_cast<__gm__ uint32_t*>(jetty_info->sq_tail_addr);
+    return jetty_info->sq_tail;
 }
 
 __aicore__ inline uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_sq_depth() const
@@ -193,7 +211,7 @@ __aicore__ inline uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_cq
 
 __aicore__ inline uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_cq_ci() const
 {
-    return *reinterpret_cast<__gm__ uint32_t*>(jetty_info->cq_tail_addr);
+    return jetty_info->cq_tail;
 }
 
 __aicore__ inline uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_cq_depth() const
@@ -209,7 +227,7 @@ __aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::advance_sq
     const uint32_t head = jetty_info->sq_head + num_wqebbs;
     const uint32_t expected_cqe_cnt = jetty_info->expected_cq_head + 1U;
     jetty_info->packed_head = static_cast<uint64_t>(head) | (static_cast<uint64_t>(expected_cqe_cnt) << 32U);
-    *reinterpret_cast<__gm__ uint64_t*>(jetty_info->sq_head_addr) = jetty_info->packed_head;
+    WriteGmBypassDCache(reinterpret_cast<__gm__ uint64_t*>(jetty_info->sq_head_addr), jetty_info->packed_head);
     asc_sync_data_barrier(mem_dsb_t::DSB_DDR);
 }
 
@@ -251,27 +269,25 @@ __aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::ring_doorb
 }
 
 template <uint64_t timeout_cycles>
-__aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::poll_cq_when_sq_overflow()
+__aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::poll_cq_when_sq_overflow()
 {
-    // Poll once the outstanding CQEs (expected minus completed) come within the threshold of
-    // cq_depth. Use >= instead of ==: multiple WQEs may be posted between two checks, so the
-    // distance can jump past an exact value and an equality test would never fire.
-    constexpr uint32_t near_full_threshold = 10U;
     constexpr uint32_t reclaim_batch = 100U;
     uint32_t completions = jetty_info->expected_cq_head;
-    const uint32_t tail = *reinterpret_cast<__gm__ uint32_t*>(jetty_info->cq_tail_addr);
+    const uint32_t tail = jetty_info->cq_tail;
     const uint32_t outstanding = completions - tail;
-    if (outstanding + near_full_threshold >= jetty_info->cq_depth) {
-        poll_cq<ASCCOMM_POLLCQ_CYCLES>(tail + (outstanding < reclaim_batch ? outstanding : reclaim_batch));
+    // Use the full documented CQ capacity: reclaim before posting when all cq_depth entries are outstanding.
+    if (outstanding >= jetty_info->cq_depth) {
+        return poll_cq<timeout_cycles>(tail + (outstanding < reclaim_batch ? outstanding : reclaim_batch));
     }
+    return ASCCOMM_SUCCESS;
 }
 
 template <uint64_t timeout_cycles>
 __aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::poll_cq(uint32_t expected_tail)
 {
-    // These are software cursors owned by this AIV, unlike the hardware-written CQEs below.
-    uint32_t current_tail = *reinterpret_cast<__gm__ uint32_t*>(jetty_info->cq_tail_addr);
-    uint32_t released = *reinterpret_cast<__gm__ uint32_t*>(jetty_info->sq_tail_addr);
+    // SIMD and SIMT share these consumer cursors in the same UB descriptor.
+    uint32_t current_tail = jetty_info->cq_tail;
+    uint32_t released = jetty_info->sq_tail;
     const uint32_t sq_mask = jetty_info->sq_depth - 1U;
     while (current_tail != expected_tail) {
         auto* cqe = reinterpret_cast<__gm__ uint32_t*>(
@@ -302,11 +318,13 @@ __aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::poll_cq
         released += ((completed - released) & sq_mask) + 1U;
         ++current_tail;
     }
-    *reinterpret_cast<__gm__ uint32_t*>(jetty_info->cq_tail_addr) = current_tail;
+    jetty_info->sq_tail = released;
+    jetty_info->cq_tail = current_tail;
+    WriteGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(jetty_info->cq_tail_addr), current_tail);
     WriteGmBypassDCache(
         reinterpret_cast<__gm__ uint32_t*>(jetty_info->cq_doorbell_addr),
         current_tail & ASCCOMM_JETTY_CQ_DOORBELL_MASK);
-    *reinterpret_cast<__gm__ uint32_t*>(jetty_info->sq_tail_addr) = released;
+    WriteGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(jetty_info->sq_tail_addr), released);
     asc_sync_data_barrier(mem_dsb_t::DSB_DDR);
     return ASCCOMM_SUCCESS;
 }
@@ -316,43 +334,43 @@ __aicore__ inline bool asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::ready()
     return valid && jetty_info != nullptr && jetty_info->sq_depth != 0U && jetty_info->cq_depth != 0U;
 }
 
-template <bool do_commit>
-__aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::post_sqe(uint32_t num_wqebbs)
+template <bool do_commit, asccomm_urma_op_code op_code, auto const& config, typename T>
+__aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::post_send(
+    const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR remote_addr, GM_ADDR local_addr, uint64_t num_bytes,
+    GM_ADDR notify_addr, T value, uint32_t reduce_data_type, uint32_t reduce_opcode)
 {
+    static_assert(!config.auto_poll_cq || do_commit, "auto_poll_cq requires do_commit=true");
+    constexpr bool with_notify = op_code == asccomm_urma_op_code::WRITE_WITH_NOTIFY;
+    constexpr uint32_t num_wqebbs = with_notify ? detail::num_wqebbs_extended : detail::num_wqebbs_standard;
+    ASCCOMM_DEBUG_TRAP_IF(!ready() || ubuf_wqe == nullptr, "asccomm_work_queue post on an unready work queue\n");
+    ASCCOMM_DEBUG_TRAP_IF(
+        num_bytes == 0U || num_bytes > ASCCOMM_URMA_MAX_TRANSFER_BYTES,
+        "asccomm_work_queue post num_bytes is 0 or larger than 256MB\n");
+    build_sqe<op_code, config, T>(
+        peer, remote_addr, local_addr, num_bytes, notify_addr, value, reduce_data_type, reduce_opcode);
     // The caller must finalize any deferred SIMT batch before returning producer
     // ownership to SIMD: that batch reserves from sq_head without advancing it.
     uint32_t head = jetty_info->sq_head;
-    poll_cq_when_sq_overflow<ASCCOMM_POLLCQ_CYCLES>();
+    // A failed completion leaves the CQ full. Do not publish another WQE against it.
+    if (poll_cq_when_sq_overflow<ASCCOMM_POLLCQ_CYCLES>() != ASCCOMM_SUCCESS) {
+        return ASCCOMM_FAILED;
+    }
+    copy_wqe_to_sq_nbi(head, num_wqebbs);
     advance_sq(num_wqebbs);
-    copy_wqe_to_sq(head, num_wqebbs);
+    asc_sync_notify(PIPE_MTE3, PIPE_S, sync_event_id);
+    asc_sync_wait(PIPE_MTE3, PIPE_S, sync_event_id);
     if constexpr (do_commit) {
         ring_doorbell();
     }
+    if constexpr (config.auto_poll_cq) {
+        if (poll_cq<ASCCOMM_POLLCQ_CYCLES>(jetty_info->expected_cq_head) != ASCCOMM_SUCCESS) {
+            ASCCOMM_KERNEL_LOG(
+                KERNEL_ERROR, "asccomm_work_queue auto_poll_cq: CQE error, expectedTail=%u\n",
+                jetty_info->expected_cq_head);
+            trap();
+        }
+    }
     return ASCCOMM_SUCCESS;
-}
-
-template <bool with_notify, bool do_commit>
-__aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::post_write(
-    const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes,
-    GM_ADDR notify_addr, uint64_t notify_value, uint32_t num_wqebbs)
-{
-    ASCCOMM_DEBUG_TRAP_IF(
-        !ready() || ubuf_wqe == nullptr, "asccomm_work_queue write requires initialized queue and WQE staging\n");
-    ASCCOMM_DEBUG_TRAP_IF(
-        num_bytes == 0U || num_bytes > ASCCOMM_URMA_MAX_TRANSFER_BYTES,
-        "asccomm_work_queue write num_bytes is 0 or larger than 256MB\n");
-    build_write_sqe<with_notify>(peer, dst_addr, src_addr, num_bytes, notify_addr, notify_value);
-    return post_sqe<do_commit>(num_wqebbs);
-}
-
-template <typename T, bool do_commit>
-__aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::post_write_value(
-    const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR dst_addr, T value, uint32_t num_wqebbs)
-{
-    ASCCOMM_DEBUG_TRAP_IF(
-        !ready() || ubuf_wqe == nullptr, "asccomm_work_queue write_value requires initialized queue and WQE staging\n");
-    build_write_value_sqe<T>(peer, dst_addr, value);
-    return post_sqe<do_commit>(num_wqebbs);
 }
 
 template <uint64_t timeout_cycles>

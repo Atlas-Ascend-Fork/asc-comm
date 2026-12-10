@@ -73,7 +73,7 @@ __aicore__ inline int32_t write_value_nbi(const peer_info& peer, GM_ADDR dst_add
 
 ## 调用示例
 
-write_value_nbi接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，完整样例参见[01_asccomm_work_queue_urma](https://gitcode.com/cann/asc-comm/blob/54f12a9a/examples/aicore/asccomm_work_queue/01_asccomm_work_queue_urma/README.md)。
+write_value_nbi接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，通道初始化和数据校验流程参见[01_hcomm_jetty_write](../../../../../examples/aicore/jetty/01_hcomm_jetty_write/README.md)。
 
 ```cpp
 // CQE轮询超时周期数，超时后触发Trap
@@ -89,7 +89,7 @@ using work_queue_info = work_queue::work_queue;
 extern "C" __vector__ __global__ __aicore__ void work_queue_write_value_kernel(
     GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR remote_buffer, uint32_t wqe_event_id)
 {
-    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符80字节、WQE暂存缓冲128字节
+    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符按类型大小分配、WQE暂存缓冲128字节
     __ubuf__ uint8_t peer_buf[sizeof(peer_entity)];
     __ubuf__ uint8_t wq_buf[sizeof(work_queue_info)];
     __ubuf__ uint8_t wqe_buf[128];

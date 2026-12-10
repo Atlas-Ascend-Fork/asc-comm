@@ -13,6 +13,16 @@
 
 namespace asc {
 
+namespace detail {
+
+// Number of WQEBBs occupied by a WQE whose payload fits the first WQEBB (write/write_value/read/read_reduce).
+constexpr uint32_t num_wqebbs_standard = 1U;
+// Number of WQEBBs occupied by a WQE carrying an extra payload WQEBB (e.g., the notify ctx of
+// write_with_notify, the operand of atomic ops).
+constexpr uint32_t num_wqebbs_extended = 2U;
+
+} // namespace detail
+
 template <CommProtocol comm_protocol>
 class asccomm_work_queue_impl;
 
@@ -37,14 +47,11 @@ public:
         sync_event_id = event_id;
     }
 
-    template <bool with_notify, bool do_commit>
-    __aicore__ inline int32_t post_write(
-        const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes,
-        GM_ADDR notify_addr, uint64_t notify_value, uint32_t num_wqebbs);
-
-    template <typename T, bool do_commit>
-    __aicore__ inline int32_t post_write_value(
-        const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR dst_addr, T value, uint32_t num_wqebbs);
+    // Submit the WQE already staged in ubuf_wqe: check CQ pressure, advance the head, copy, optionally publish and drain.
+    template <bool do_commit, asccomm_urma_op_code op_code, auto const& config, typename T = uint8_t>
+    __aicore__ inline int32_t post_send(
+        const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR remote_addr, GM_ADDR local_addr, uint64_t num_bytes,
+        GM_ADDR notify_addr = nullptr, T value = {}, uint32_t reduce_data_type = 0U, uint32_t reduce_opcode = 0U);
 
     template <uint64_t timeout_cycles>
     __aicore__ inline int32_t drain();
@@ -68,30 +75,27 @@ public:
 private:
     __aicore__ inline bool ready();
 
-    // Submit the WQE already staged in ubuf_wqe: poll for SQ space, copy, advance and ring the doorbell.
-    template <bool do_commit>
-    __aicore__ inline int32_t post_sqe(uint32_t num_wqebbs);
+    template <asccomm_urma_op_code op_code, auto const& config, typename T = uint8_t>
+    __aicore__ inline void build_sqe(
+        const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR remote_addr, GM_ADDR local_addr, uint64_t num_bytes,
+        GM_ADDR notify_addr = nullptr, T value = {}, uint32_t reduce_data_type = 0U, uint32_t reduce_opcode = 0U);
 
-    template <bool with_notify>
-    __aicore__ inline void build_write_sqe(
-        const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes,
-        GM_ADDR notify_addr, uint64_t notify_value);
+    template <asccomm_urma_op_code op_code, auto const& config, typename T>
+    __aicore__ inline void fill_sqe_header(
+        const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR remote_addr, uint32_t reduce_data_type,
+        uint32_t reduce_opcode, GM_ADDR notify_addr, T value);
 
-    template <typename T>
-    __aicore__ inline void build_write_value_sqe(
-        const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR dst_addr, T value);
+    __aicore__ inline void fill_notify_ctx(
+        __ubuf__ uint64_t* ctx_words, const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR notify_addr,
+        uint64_t notify_value);
 
-    template <asccomm_urma_op_code op_code, auto const& config>
-    __aicore__ inline void fill_write_sqe_header(
-        const asccomm_peer<COMM_PROTOCOL_UB_CTP>& peer, GM_ADDR dst_addr, uint32_t inline_msg_len, uint32_t sge_num);
-
-    __aicore__ inline void copy_wqe_to_sq(uint32_t current_head, uint32_t num_wqebbs);
+    __aicore__ inline void copy_wqe_to_sq_nbi(uint32_t current_head, uint32_t num_wqebbs);
 
     template <uint64_t timeout_cycles>
     __aicore__ inline int32_t poll_cq(uint32_t expected_tail);
 
     template <uint64_t timeout_cycles>
-    __aicore__ inline void poll_cq_when_sq_overflow();
+    __aicore__ inline int32_t poll_cq_when_sq_overflow();
 
     __ubuf__ work_queue* jetty_info = nullptr;
     __ubuf__ uint8_t* ubuf_wqe = nullptr;

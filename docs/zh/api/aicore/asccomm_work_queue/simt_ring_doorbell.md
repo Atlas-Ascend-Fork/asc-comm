@@ -64,7 +64,7 @@ __simt_callee__ __forceinline__ void ring_doorbell(
 
 ## 调用示例
 
-ring_doorbell接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，通道初始化和数据校验流程参见[02_simt_asccomm_work_queue_urma](https://gitcode.com/cann/asc-comm/blob/54f12a9a/examples/aicore/asccomm_work_queue/02_simt_asccomm_work_queue_urma/README.md)。
+ring_doorbell接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，通道初始化和数据校验流程参见[02_simt_hcomm_jetty](../../../../../examples/aicore/jetty/02_simt_hcomm_jetty/README.md)。
 
 Kernel侧先通过[asccomm_peer](./simt_asccomm_peer.md)解析对端元数据并构造[asccomm_work_queue](./simt_asccomm_work_queue.md)，在warp级协同线程组内以`do_commit`为`false`连续入队多笔写任务，再调用ring_doorbell一次性发布积攒的任务，最后调用[drain](./simt_drain.md)等待全部任务完成：
 

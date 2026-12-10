@@ -105,6 +105,7 @@ __simt_callee__ __forceinline__ int32_t write_nbi(
 
 - 调用前需通过[asccomm_peer](./simt_asccomm_peer.md)完成对端元数据解析，并通过[asccomm_work_queue](./simt_asccomm_work_queue.md)构造函数绑定工作队列。
 - `do_commit`模板参数设为`false`时任务延迟发布，后续需要由[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。
+- SQ和CQ须分别容纳本批所需的WQEBB和CQE；任一队列满时，须先回收再写入。
 - 单个普通写任务占用1个WQEBB（WQE Basic Block，WQE基本块）；延迟发布时，积攒的任务需在SQ耗尽前通过[ring_doorbell](./simt_ring_doorbell.md)发布，否则后续任务提交将因SQ溢出而失败。
 - `do_commit`为`true`时协同线程组规模不超过32线程，超过时接口返回`-1`。
 
@@ -114,7 +115,14 @@ __simt_callee__ __forceinline__ int32_t write_nbi(
 
 ### 指定SQ位置写的游标与容量
 
-带`sq_pi`的`write_nbi`由调用方分配SQ区间。两组游标配合该重载使用，分别核算SQ空间与CQ空间。普通`write_nbi`由队列内部预留SQ，调用方无需执行这一步。
+使用指定位置写时，调用方为每条WQE分配连续的SQ槽位，并按本批请求的CQE数预留CQ空间。同一批次不得混用指定位置写和普通写。
+
+本批WQE就绪后，按发布侧选择门铃：
+
+- SIMD发布：`ring_doorbell(end_sq_pi, num_cqe)`。
+- SIMT发布：`ring_doorbell(group, end_sq_pi, num_cqe)`。
+
+与SIMD或其他核交接游标时，见[SQ/CQ游标交接](./asccomm_work_queue.md#sqcq游标交接)。
 
 相关接口：[num_slots](./simt_num_slots.md)、[get_sq_pi](./simt_get_sq_pi.md)、[get_sq_ci](./simt_get_sq_ci.md)、[get_sq_depth](./simt_get_sq_depth.md)、[get_cq_pi](./simt_get_cq_pi.md)、[get_cq_ci](./simt_get_cq_ci.md)、[get_cq_depth](./simt_get_cq_depth.md)。
 
@@ -126,7 +134,7 @@ __simt_callee__ __forceinline__ int32_t write_nbi(
 
 ## 调用示例
 
-write_nbi接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，完整样例参见[02_simt_asccomm_work_queue_urma](https://gitcode.com/cann/asc-comm/blob/54f12a9a/examples/aicore/asccomm_work_queue/02_simt_asccomm_work_queue_urma/README.md)。
+write_nbi接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，通道初始化和数据校验流程参见[02_simt_hcomm_jetty](../../../../../examples/aicore/jetty/02_simt_hcomm_jetty/README.md)。
 
 普通接口：
 

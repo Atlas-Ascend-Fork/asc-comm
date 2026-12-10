@@ -50,7 +50,7 @@ __aicore__ inline void ring_doorbell(uint32_t end_sq_pi, uint32_t num_cqe);
 
 ## 调用示例
 
-ring_doorbell接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，通道初始化和数据校验流程参见[01_asccomm_work_queue_urma](https://gitcode.com/cann/asc-comm/blob/54f12a9a/examples/aicore/asccomm_work_queue/01_asccomm_work_queue_urma/README.md)。
+ring_doorbell接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，通道初始化和数据校验流程参见[01_hcomm_jetty_write](../../../../../examples/aicore/jetty/01_hcomm_jetty_write/README.md)。
 
 Kernel侧先通过[asccomm_peer](./asccomm_peer.md)解析对端元数据并构造[asccomm_work_queue](./asccomm_work_queue.md)，以`do_commit`为`false`连续入队多笔写任务，再调用ring_doorbell一次性发布积攒的任务，最后调用[drain](./drain.md)等待全部任务完成：
 
@@ -70,7 +70,7 @@ using work_queue_info = work_queue::work_queue;
 extern "C" __vector__ __global__ __aicore__ void work_queue_ring_doorbell_kernel(
     GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR local_buffer, GM_ADDR remote_buffer, uint32_t wqe_event_id)
 {
-    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符80字节、WQE暂存缓冲128字节
+    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符按类型大小分配、WQE暂存缓冲128字节
     __ubuf__ uint8_t peer_buf[sizeof(peer_entity)];
     __ubuf__ uint8_t wq_buf[sizeof(work_queue_info)];
     __ubuf__ uint8_t wqe_buf[128];

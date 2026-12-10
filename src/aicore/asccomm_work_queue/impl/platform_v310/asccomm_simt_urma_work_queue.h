@@ -217,7 +217,7 @@ __simt_callee__ __forceinline__ uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_U
 
 __simt_callee__ __forceinline__ uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_sq_ci() const
 {
-    return *reinterpret_cast<__gm__ uint32_t*>(wq_buff()->sq_tail_addr);
+    return wq_buff()->sq_tail;
 }
 
 __simt_callee__ __forceinline__ uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_sq_depth() const
@@ -232,7 +232,7 @@ __simt_callee__ __forceinline__ uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_U
 
 __simt_callee__ __forceinline__ uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_cq_ci() const
 {
-    return *reinterpret_cast<__gm__ uint32_t*>(wq_buff()->cq_tail_addr);
+    return wq_buff()->cq_tail;
 }
 
 __simt_callee__ __forceinline__ uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_cq_depth() const
@@ -460,18 +460,18 @@ __simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB
             info->num_cqe_bytes == 0U || info->sq_tail_addr == 0U || info->cq_doorbell_addr == 0U,
         "invalid SIMT asccomm_work_queue CQ state\n");
     const uint32_t expected = info->expected_cq_head;
-    auto* tail = reinterpret_cast<__gm__ uint32_t*>(info->cq_tail_addr);
-    auto* sq_tail = reinterpret_cast<__gm__ uint32_t*>(info->sq_tail_addr);
-    uint32_t current = *tail;
-    uint32_t released = *sq_tail;
+    uint32_t current = info->cq_tail;
+    uint32_t released = info->sq_tail;
     while (current != expected) {
         if (poll_cq_entry<timeout_cycles>(current, released) != poll_cq_success)
             return -1;
         ++current;
     }
-    *tail = current;
+    info->cq_tail = current;
+    info->sq_tail = released;
+    *reinterpret_cast<__gm__ uint32_t*>(info->cq_tail_addr) = current;
     *reinterpret_cast<__gm__ uint32_t*>(info->cq_doorbell_addr) = current & 0xFFFFFFU;
-    *sq_tail = released;
+    *reinterpret_cast<__gm__ uint32_t*>(info->sq_tail_addr) = released;
     return 0;
 }
 
@@ -533,6 +533,8 @@ __simt_callee__ __forceinline__ void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CT
     wq_buff->cq_depth = cq->contextInfo.ubJfc.cqDepth;
     ASCCOMM_SIMT_DEBUG_TRAP_IF(wq_buff->sq_head_addr == 0U, "invalid SIMT asccomm_work_queue SQ head\n");
     wq_buff->packed_head = *reinterpret_cast<__gm__ uint64_t*>(wq_buff->sq_head_addr);
+    wq_buff->cq_tail = *reinterpret_cast<__gm__ uint32_t*>(wq_buff->cq_tail_addr);
+    wq_buff->sq_tail = *reinterpret_cast<__gm__ uint32_t*>(wq_buff->sq_tail_addr);
 }
 
 __simt_callee__ __forceinline__ __ubuf__ asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::batch_state*
@@ -554,7 +556,6 @@ asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::reserve_implicit_sq(const uint32_
         return ASCCOMM_SIMT_INVALID_RESERVATION;
     auto* info = this->wq_buff();
     auto* sq_head = &info->sq_head;
-    auto* sq_tail = reinterpret_cast<__gm__ uint32_t*>(info->sq_tail_addr);
     const uint32_t depth = info->sq_depth;
     const uint32_t old_head = *sq_head;
     // Leave room for the two-BB publication DWQE.
@@ -564,9 +565,9 @@ asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::reserve_implicit_sq(const uint32_
     // WQEBBs stay within SQ depth (< 2^32), even when wrapped head < tail numerically.
     // Do not widen either operand before subtraction; uint64_t is only for the
     // reservation result/failure sentinel, not for computing this cursor distance.
-    uint32_t consumed = old_head - *sq_tail;
+    uint32_t consumed = old_head - info->sq_tail;
     while ((consumed > depth || required_free_wqebbs > depth - consumed) && pull_cq_one<timeout_cycles>()) {
-        consumed = old_head - *sq_tail;
+        consumed = old_head - info->sq_tail;
     }
     uint64_t head = ASCCOMM_SIMT_INVALID_RESERVATION;
     if (consumed <= depth && required_free_wqebbs <= depth - consumed) {
@@ -591,7 +592,7 @@ asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::reserve_batch_sq(const uint32_t r
     // Keep packed_head at the published base while warps claim batch offsets.
     const uint32_t offset = asc_atomic_add(&batch->wqebb_count, reserve_wqebbs);
     const uint32_t base = info->sq_head;
-    const uint32_t consumed = base - *reinterpret_cast<__gm__ uint32_t*>(info->sq_tail_addr);
+    const uint32_t consumed = base - info->sq_tail;
     const uint32_t required_free_wqebbs = reserve_wqebbs + ASCCOMM_URMA_DWQE_BB_CNT;
     if (consumed <= info->sq_depth && offset <= info->sq_depth - consumed &&
         required_free_wqebbs <= info->sq_depth - consumed - offset) {
@@ -762,19 +763,19 @@ __simt_callee__ __forceinline__ bool asccomm_work_queue_impl<COMM_PROTOCOL_UB_CT
 {
     auto* info = this->wq_buff();
     const uint32_t expected = info->expected_cq_head;
-    auto* cq_tail = reinterpret_cast<__gm__ uint32_t*>(info->cq_tail_addr);
-    auto* sq_tail = reinterpret_cast<__gm__ uint32_t*>(info->sq_tail_addr);
-    uint32_t current = *cq_tail;
+    uint32_t current = info->cq_tail;
     if (current == expected)
         return false;
-    uint32_t released = *sq_tail;
+    uint32_t released = info->sq_tail;
     if (poll_cq_entry<timeout_cycles>(current, released) != poll_cq_success) {
         return false;
     }
     ++current;
-    *cq_tail = current;
+    info->cq_tail = current;
+    info->sq_tail = released;
+    *reinterpret_cast<__gm__ uint32_t*>(info->cq_tail_addr) = current;
     *reinterpret_cast<__gm__ uint32_t*>(info->cq_doorbell_addr) = current & 0xFFFFFFU;
-    *sq_tail = released;
+    *reinterpret_cast<__gm__ uint32_t*>(info->sq_tail_addr) = released;
     return true;
 }
 

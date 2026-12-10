@@ -62,7 +62,7 @@ struct asccomm_peer<asc::COMM_PROTOCOL_UB_CTP> {
 
 ## 调用示例
 
-asccomm_peer接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，完整样例参见[01_asccomm_work_queue_urma](https://gitcode.com/cann/asc-comm/blob/54f12a9a/examples/aicore/asccomm_work_queue/01_asccomm_work_queue_urma/README.md)。
+asccomm_peer接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，通道初始化和数据校验流程参见[01_hcomm_jetty_write](../../../../../examples/aicore/jetty/01_hcomm_jetty_write/README.md)。
 
 Kernel侧从Host下发的通道列表channel_list中按下标channel_idx解析对端元数据，构造得到的peer供[asccomm_work_queue](./asccomm_work_queue.md)写接口提交写任务时引用：
 
@@ -80,7 +80,7 @@ using work_queue_info = work_queue::work_queue;
 extern "C" __vector__ __global__ __aicore__ void work_queue_peer_kernel(
     GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR local_buffer, GM_ADDR remote_buffer, uint32_t wqe_event_id)
 {
-    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符80字节、WQE暂存缓冲128字节
+    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符按类型大小分配、WQE暂存缓冲128字节
     __ubuf__ uint8_t peer_buf[sizeof(peer_entity)];
     __ubuf__ uint8_t wq_buf[sizeof(work_queue_info)];
     __ubuf__ uint8_t wqe_buf[128];

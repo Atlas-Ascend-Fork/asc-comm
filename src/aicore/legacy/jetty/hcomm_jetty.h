@@ -61,7 +61,7 @@ static_assert(
 struct alignas(8) HcommJettyInfo {
     uint64_t sqBaseAddr;         // SQ base address in device memory.
     uint64_t sqHeadAddr;         // Address of the packed 64-bit SQ head in GM.
-    uint64_t completionTailAddr; // Address of the 32-bit SQ completion tail published by the hardware.
+    uint64_t completionTailAddr; // Address of the 32-bit SQ completion tail published by CQ polling.
     uint64_t sqDoorbellAddr;     // SQ doorbell address.
     uint64_t cqBaseAddr;         // CQ base address in device memory.
     uint64_t cqTailAddr;         // Address of the 32-bit CQ tail.
@@ -73,11 +73,13 @@ struct alignas(8) HcommJettyInfo {
     uint32_t numCqeBytes;        // CQE size in bytes.
     uint32_t sqDepth;            // SQ depth in WQEBBs.
     uint32_t cqDepth;            // CQ depth in CQEs.
+    uint32_t sqTail;
+    uint32_t cqTail;
 };
 static_assert(
     sizeof(HcommJettyInfo) == sizeof(asc::asccomm_work_queue_info<asc::COMM_PROTOCOL_UB_CTP>),
     "mirror layout mismatch");
-static_assert(sizeof(HcommJettyInfo) == 80U, "HcommJettyInfo must be 80 bytes");
+static_assert(sizeof(HcommJettyInfo) == 88U, "HcommJettyInfo must be 88 bytes");
 static_assert(
     offsetof(HcommJettyInfo, packedHead) ==
         offsetof(asc::asccomm_work_queue_info<asc::COMM_PROTOCOL_UB_CTP>, packed_head),
@@ -133,9 +135,9 @@ public:
     }
 
     // Deprecated PascalCase spellings of the snake_case class constants.
-    static constexpr uint32_t kNumWriteWqebbs = asc::detail::num_write_wqebbs;
-    static constexpr uint32_t kNumWriteWithNotifyWqebbs = asc::detail::num_write_with_notify_wqebbs;
-    static constexpr uint32_t kNumMaxSqeBytes = asc::detail::num_write_with_notify_wqebbs * 64U;
+    static constexpr uint32_t kNumWriteWqebbs = asc::detail::num_wqebbs_standard;
+    static constexpr uint32_t kNumWriteWithNotifyWqebbs = asc::detail::num_wqebbs_extended;
+    static constexpr uint32_t kNumMaxSqeBytes = asc::detail::num_wqebbs_extended * 64U;
 
     /*!
      * @brief Deprecated PascalCase method accepting the mirrored HcommPeer descriptor.
@@ -143,9 +145,8 @@ public:
     template <int64_t timeoutCycles, bool doCommit = true>
     __aicore__ inline int32_t Write(const HcommPeer& peer, GM_ADDR dstAddr, GM_ADDR srcAddr, uint64_t numBytes)
     {
-        return impl.template post_write<false, doCommit>(
-            reinterpret_cast<const asc::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>&>(peer), dstAddr, srcAddr, numBytes,
-            nullptr, 0U, asc::detail::num_write_wqebbs);
+        return impl.template post_send<doCommit, asc::asccomm_urma_op_code::WRITE, asc::ASCCOMM_JETTY_DEFAULT_CFG>(
+            reinterpret_cast<const asc::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>&>(peer), dstAddr, srcAddr, numBytes);
     }
 
     /*!
@@ -154,9 +155,9 @@ public:
     template <int64_t timeoutCycles, typename T, bool doCommit = true>
     __aicore__ inline int32_t WriteValue(const HcommPeer& peer, GM_ADDR dstAddr, T value)
     {
-        return impl.template post_write_value<T, doCommit>(
-            reinterpret_cast<const asc::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>&>(peer), dstAddr, value,
-            asc::detail::num_write_wqebbs);
+        return impl.template post_send<doCommit, asc::asccomm_urma_op_code::WRITE, asc::ASCCOMM_JETTY_INLINE_CFG, T>(
+            reinterpret_cast<const asc::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>&>(peer), dstAddr, dstAddr, sizeof(T),
+            nullptr, value);
     }
 
     /*!
@@ -167,9 +168,11 @@ public:
         const HcommPeer& peer, GM_ADDR dstAddr, GM_ADDR srcAddr, uint64_t numBytes, GM_ADDR notifyAddr,
         uint64_t notifyValue)
     {
-        return impl.template post_write<true, true>(
+        return impl.template post_send<
+            true, asc::asccomm_urma_op_code::WRITE_WITH_NOTIFY, asc::ASCCOMM_JETTY_DEFAULT_CFG, uint64_t>(
+
             reinterpret_cast<const asc::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>&>(peer), dstAddr, srcAddr, numBytes,
-            notifyAddr, notifyValue, asc::detail::num_write_with_notify_wqebbs);
+            notifyAddr, notifyValue);
     }
 
     /*!

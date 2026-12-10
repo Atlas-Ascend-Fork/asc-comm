@@ -65,7 +65,7 @@ struct asccomm_peer<asc::COMM_PROTOCOL_UB_CTP> {
 
 ## 调用示例
 
-asccomm_peer接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，完整样例参见[02_simt_asccomm_work_queue_urma](https://gitcode.com/cann/asc-comm/blob/54f12a9a/examples/aicore/asccomm_work_queue/02_simt_asccomm_work_queue_urma/README.md)。
+asccomm_peer接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，通道初始化和数据校验流程参见[02_simt_hcomm_jetty](../../../../../examples/aicore/jetty/02_simt_hcomm_jetty/README.md)。
 
 Kernel侧从Host下发的通道列表channel_list中按下标channel_idx解析对端元数据，构造得到的peer供[asccomm_work_queue](./simt_asccomm_work_queue.md)写接口提交写任务时引用：
 

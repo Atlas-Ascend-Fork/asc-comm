@@ -80,7 +80,7 @@ __simt_callee__ __forceinline__ int32_t write_with_notify_nbi(
 
 ## 调用示例
 
-write_with_notify_nbi接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，通道初始化和数据校验流程参见[02_simt_asccomm_work_queue_urma](https://gitcode.com/cann/asc-comm/blob/54f12a9a/examples/aicore/asccomm_work_queue/02_simt_asccomm_work_queue_urma/README.md)。
+write_with_notify_nbi接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，通道初始化和数据校验流程参见[02_simt_hcomm_jetty](../../../../../examples/aicore/jetty/02_simt_hcomm_jetty/README.md)。
 
 ```cpp
 // 每个CQE的最大轮询重试次数

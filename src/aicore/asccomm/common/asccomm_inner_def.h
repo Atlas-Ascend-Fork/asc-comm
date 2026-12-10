@@ -579,6 +579,33 @@ typedef struct {
 // URMA struct
 constexpr uint32_t ASCCOMM_URMA_DEFAULT_QP_IDX = 0U;
 
+// The SQE flag byte's UDF bit marks a WQE whose reduce parameters ride inline in the SQE header
+// (udf_type = 0) instead of an out-of-band UDF program.
+constexpr uint32_t ASCCOMM_JETTY_UDF_FLAG = 0x80U;
+
+constexpr uint32_t ASCCOMM_JETTY_INVALID_REDUCE_DATA_TYPE = 0xFFFFFFFFU;
+template <typename T>
+__aicore__ constexpr uint32_t asccomm_urma_reduce_data_type()
+{
+    if constexpr (std::is_same<T, int8_t>::value) {
+        return 0x0U;
+    } else if constexpr (std::is_same<T, int16_t>::value) {
+        return 0x1U;
+    } else if constexpr (std::is_same<T, int32_t>::value) {
+        return 0x2U;
+    } else if constexpr (std::is_same<T, uint32_t>::value) {
+        return 0x5U;
+    } else if constexpr (std::is_same<T, half>::value) {
+        return 0x6U;
+    } else if constexpr (std::is_same<T, float>::value) {
+        return 0x7U;
+    } else if constexpr (std::is_same<T, bfloat16_t>::value) {
+        return 0x8U;
+    } else {
+        return ASCCOMM_JETTY_INVALID_REDUCE_DATA_TYPE;
+    }
+}
+
 enum class asccomm_urma_op_code : uint32_t {
     SEND = 0U,
     SEND_WITH_IMM,
@@ -592,8 +619,10 @@ enum class asccomm_urma_op_code : uint32_t {
     ATOMIC_STORE,
     ATOMIC_LOAD,
     FAA = 0xBU,
-    WRITE_WITH_REDUCE = 0x10U,
     NOP = 0x11U,
+    // Software tags for WRITE/READ with inline reduction fields.
+    WRITE_WITH_REDUCE = 0x12U,
+    READ_WITH_REDUCE = 0x13U,
 };
 
 // ===================== legacy URMA wire dual view (remove after 2027/12/31) =====================

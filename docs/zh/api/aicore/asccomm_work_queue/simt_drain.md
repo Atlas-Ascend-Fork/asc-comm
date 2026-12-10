@@ -70,7 +70,7 @@ __simt_callee__ __forceinline__ int32_t drain(const coop_group& group) const;
 
 ## 调用示例
 
-drain接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，完整样例参见[02_simt_asccomm_work_queue_urma](https://gitcode.com/cann/asc-comm/blob/54f12a9a/examples/aicore/asccomm_work_queue/02_simt_asccomm_work_queue_urma/README.md)。
+drain接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，通道初始化和数据校验流程参见[02_simt_hcomm_jetty](../../../../../examples/aicore/jetty/02_simt_hcomm_jetty/README.md)。
 
 Kernel侧先通过[asccomm_peer](./simt_asccomm_peer.md)解析对端元数据并构造[asccomm_work_queue](./simt_asccomm_work_queue.md)，调用write_nbi提交写任务后调用drain阻塞等待全部任务完成，完成结果广播给warp内全部线程：
 

@@ -67,11 +67,11 @@ __aicore__ inline int32_t write_nbi(const peer_info& peer, GM_ADDR dst_addr, GM_
 - `num_bytes`为传输长度，单位为字节，不超过256MB（256 * 1024 * 1024字节）。
 - 调用前需通过[asccomm_peer](./asccomm_peer.md)完成对端元数据解析，并通过[asccomm_work_queue](./asccomm_work_queue.md)构造函数绑定工作队列；工作队列未就绪时调试模式下触发Trap。
 - `dst_addr`需落在对端注册内存范围内，`src_addr`为本端源地址。
-- 单个`write_nbi`任务占用1个WQEBB（WQE Basic Block，WQE基本块）；`do_commit`模板参数设为`false`时延迟发布，积攒的任务需在SQ耗尽前通过后续`do_commit`为`true`的写接口或[ring_doorbell](./ring_doorbell.md)发布。调用方须按 WQEBB 数控制未回收的 SQ 占用。
+- 每次写入需要1个空闲WQEBB和1个空闲CQE。延迟提交的WQE须在队列满前发布；SQ或CQ满时，须先回收再写入。
 
 ## 调用示例
 
-write_nbi接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，完整样例参见[01_asccomm_work_queue_urma](https://gitcode.com/cann/asc-comm/blob/54f12a9a/examples/aicore/asccomm_work_queue/01_asccomm_work_queue_urma/README.md)。
+write_nbi接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，通道初始化和数据校验流程参见[01_hcomm_jetty_write](../../../../../examples/aicore/jetty/01_hcomm_jetty_write/README.md)。
 
 ```cpp
 // CQE轮询超时周期数，超时后触发Trap
@@ -87,7 +87,7 @@ using work_queue_info = work_queue::work_queue;
 extern "C" __vector__ __global__ __aicore__ void work_queue_write_kernel(
     GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR local_buffer, GM_ADDR remote_buffer, uint32_t wqe_event_id)
 {
-    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符80字节、WQE暂存缓冲128字节
+    // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符按类型大小分配、WQE暂存缓冲128字节
     __ubuf__ uint8_t peer_buf[sizeof(peer_entity)];
     __ubuf__ uint8_t wq_buf[sizeof(work_queue_info)];
     __ubuf__ uint8_t wqe_buf[128];
