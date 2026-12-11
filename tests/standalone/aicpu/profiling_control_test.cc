@@ -13,6 +13,30 @@ static uint32_t features;
 static int32_t Query(uint64_t f) { return (features & f) ? 1 : 0; }
 int main()
 {
+    Asc::ProfilingControl queried;
+    MsprofCommandHandle start{};
+    start.type = PROF_COMMANDHANDLE_TYPE_START;
+    start.profSwitch = ADPROF_TASK_TIME_L0;
+    queried.Command(start);
+    features = ADPROF_TASK_TIME_L1;
+    assert(queried.Refresh(true, Query) == Asc::ProfilingControl::L1);
+    assert(queried.Mask() == Asc::ProfilingControl::L0);
+    auto unavailable = [](uint64_t) -> int32_t { return -1; };
+    assert(queried.Refresh(true, unavailable) == Asc::ProfilingControl::L0);
+    assert(queried.Refresh(false, unavailable) == 0);
+
+    auto onlyL1 = [](uint64_t f) -> int32_t { return f == ADPROF_TASK_TIME_L1 ? 1 : -1; };
+    auto onlyL0 = [](uint64_t f) -> int32_t { return f == ADPROF_TASK_TIME_L0 ? 1 : -1; };
+    assert(queried.Refresh(true, onlyL1) == (Asc::ProfilingControl::L0 | Asc::ProfilingControl::L1));
+    assert(queried.Refresh(false, onlyL1) == Asc::ProfilingControl::L1);
+    start.profSwitch = ADPROF_TASK_TIME_L1;
+    queried.Command(start);
+    assert(queried.Refresh(true, onlyL0) == (Asc::ProfilingControl::L0 | Asc::ProfilingControl::L1));
+    assert(queried.Refresh(false, onlyL0) == Asc::ProfilingControl::L0);
+    auto disabledL0 = [](uint64_t f) -> int32_t { return f == ADPROF_TASK_TIME_L0 ? 0 : -1; };
+    assert(queried.Refresh(true, disabledL0) == Asc::ProfilingControl::L1);
+    assert(queried.Refresh(false, disabledL0) == 0);
+
     // Exhaust all six-event sequences, including repeated START and STOP.
     for (unsigned seq = 0; seq < 46656; ++seq) {
         Asc::ProfilingControl state;

@@ -413,4 +413,38 @@ int main()
     assert(asccomm_prof_begin(&op) == 0);
     assert(names.algorithmId != algorithmHash);
     assert(asccomm_prof_end(0) == 0);
+
+    // Runtime features can open before the channel delivers its first START.
+    Stop();
+    static uint32_t features = ADPROF_TASK_TIME_L0 | ADPROF_TASK_TIME_L1;
+    backend.query = [](uint64_t feature) -> int32_t { return (features & feature) != 0; };
+    const auto initialTasks = reported.size();
+    const auto initialOps = reportedOps.size();
+    assert(asccomm_prof_begin(&op) == 0 && AscProf::Enabled());
+    AscProf::Submitted(13, &sqe, 1);
+    assert(Callback(0, &both, sizeof(both)) == 0);
+    assert(asccomm_prof_end(0) == 0);
+    assert(reported.size() == initialTasks + 1 && reportedOps.size() == initialOps + 1);
+
+    // A stale START must not keep a closed device window enabled.
+    features = 0;
+    assert(asccomm_prof_begin(&op) == 0 && !AscProf::Enabled());
+    assert(asccomm_prof_end(0) == 0);
+
+    // Closing the device window before flush also discards the pending batch.
+    features = ADPROF_TASK_TIME_L1;
+    assert(asccomm_prof_begin(&op) == 0 && AscProf::Enabled());
+    AscProf::Submitted(13, &sqe, 1);
+    features = 0;
+    assert(asccomm_prof_end(0) == 0);
+    assert(reported.size() == initialTasks + 1);
+
+    // STOP invalidates buffered records even without a preceding START callback.
+    Stop();
+    features = ADPROF_TASK_TIME_L1;
+    assert(asccomm_prof_begin(&op) == 0 && AscProf::Enabled());
+    AscProf::Submitted(13, &sqe, 1);
+    Stop();
+    assert(asccomm_prof_end(0) == 0);
+    assert(reported.size() == initialTasks + 1);
 }
