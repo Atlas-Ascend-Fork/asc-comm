@@ -20,25 +20,36 @@
 #include "ccu_api/common/ccu_device_context.h"
 
 #include "ccu_api/resource/kernel/ccu_kernel_mgr.h"
+#include "ccu_api/resource/microcode/ccu_assist_v1.h"
 
 namespace asc {
 
 // 校验带版本头的 cfg POD：magic / version(1..max) / size 三元组均须匹配。
-static ccu_result validate_ccu_cfg_header(const ccu_cfg_header* header, uint32_t expect_size, uint32_t max_version)
+static ccu_result validate_ccu_cfg_header(
+    const ccu_cfg_header* header, uint32_t expect_size, uint32_t max_version, const char* caller)
 {
     if (header == nullptr) {
         return ccu_result::CCU_E_PTR;
     }
     if (header->magic != CCU_CFG_MAGIC_WORD) {
-        HCCL_ERROR("[validate_ccu_cfg_header] bad magic 0x%x", header->magic);
+        HCCL_ERROR(
+            "[validate_ccu_cfg_header] %s: bad magic 0x%x (expect 0x%x), cfg version header is not initialized; "
+            "C ABI callers must call ccu_loop_config_init()/ccu_loop_group_config_init() before passing the config",
+            caller, header->magic, CCU_CFG_MAGIC_WORD);
         return ccu_result::CCU_E_PARA;
     }
     if (header->version == 0 || header->version > max_version) {
-        HCCL_ERROR("[validate_ccu_cfg_header] bad version %u (max %u)", header->version, max_version);
+        HCCL_ERROR(
+            "[validate_ccu_cfg_header] %s: bad version %u (max %u), re-initialize the cfg with "
+            "ccu_loop_config_init()/ccu_loop_group_config_init()",
+            caller, header->version, max_version);
         return ccu_result::CCU_E_PARA;
     }
     if (header->size != expect_size) {
-        HCCL_ERROR("[validate_ccu_cfg_header] bad size %u (expect %u)", header->size, expect_size);
+        HCCL_ERROR(
+            "[validate_ccu_cfg_header] %s: bad size %u (expect %u), caller and library use different "
+            "ccu_loop_config/ccu_loop_group_config layouts",
+            caller, header->size, expect_size);
         return ccu_result::CCU_E_PARA;
     }
     return ccu_result::CCU_SUCCESS;
@@ -414,6 +425,9 @@ ccu_result ccu_local_mem_reduce(
     ccu_local_addr_handle dst, ccu_local_addr_handle src, ccu_variable_handle len, HcclDataType data_type,
     HcclReduceOp op_type, ccu_event_handle event, uint16_t mask)
 {
+    // C ABI独立调用边界的前端校验（与ccu_primitives_api.cc同规则）：绕过C++便捷层直调本接口
+    // 时，非法类型/算子仍以CCU_E_NOT_SUPPORT拦截，避免穿透到深层映射报CCU_E_INTERNAL。
+    ccu_rep::check_ub_reduce_types("local_reduce", data_type, op_type);
     const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
     auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
     CCU_CHK_PTR_NULL_ASC(kernel);
@@ -429,11 +443,16 @@ ccu_result ccu_local_buffer_reduce(
         HCCL_ERROR("[ccu_local_buffer_reduce] invalid args, buffers[%p] count[%u]", buffers, count);
         return ccu_result::CCU_E_PARA;
     }
+    // C ABI独立调用边界的前端校验（与ccu_primitives_api.cc同规则）：类型集/组合非法抛
+    // CCU_E_NOT_SUPPORT、count超上限抛CCU_E_PARA，在kernel读取句柄之前拦截。
+    uint32_t ms_slot = 0; // 本层不收集句柄（kernel层自行按槽位数收集），仅承接校验出参
+    ccu_rep::check_buf_reduce_types("local_reduce", count, data_type, output_data_type, op_type, &ms_slot);
+    (void)ms_slot;
     // 契约：buffers数组须提供max(count, 膨胀比例)个有效句柄。
     // buffers 同时作为输入和输出，作为输入要求数组长度 >= count；作为输出时要求数组长度 >=
     // 膨胀比例（升精度SUM场景膨胀比例 = 输出/输入元素大小比）。
     // kernel层按该槽位数读取以填充指令ms_id列表；count仍为输入路数。
-    // 公共C++ API（ccu_primitives_api.cc）已按同规则收集，直接调用本C接口须自行保证。
+    // 公共C++ API（ccu_primitives_api.cc）已按同规则收集。
     const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
     auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
     CCU_CHK_PTR_NULL_ASC(kernel);
@@ -469,6 +488,8 @@ ccu_result ccu_read_mem_to_mem_reduce(
     ChannelHandle channel, ccu_local_addr_handle local_handle, ccu_remote_addr_handle remote_handle,
     ccu_variable_handle len, HcclDataType data_type, HcclReduceOp op_type, ccu_event_handle event, uint16_t mask)
 {
+    // C ABI独立调用边界的前端校验（与ccu_primitives_api.cc同规则）
+    ccu_rep::check_ub_reduce_types("read_reduce", data_type, op_type);
     const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
     auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
     CCU_CHK_PTR_NULL_ASC(kernel);
@@ -503,6 +524,8 @@ ccu_result ccu_write_mem_to_mem_reduce(
     ChannelHandle channel, ccu_remote_addr_handle remote, ccu_local_addr_handle local, ccu_variable_handle len,
     HcclDataType data_type, HcclReduceOp op_type, ccu_event_handle event, uint16_t mask)
 {
+    // C ABI独立调用边界的前端校验（与ccu_primitives_api.cc同规则）
+    ccu_rep::check_ub_reduce_types("write_reduce", data_type, op_type);
     const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
     auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
     CCU_CHK_PTR_NULL_ASC(kernel);
@@ -703,28 +726,12 @@ ccu_result ccu_loop_group_create(ccu_loop_group* group, uint32_t max_loop_num, c
     if (config == nullptr) {
         return ccu_result::CCU_E_PTR;
     }
-    // 旧 config 无 var_offset，在边界归一化为 cfg（var_offset=0），kernel 只认 cfg。
-    ccu_loop_group_cfg cfg{};
-    ccu_loop_group_cfg_init(&cfg);
-    cfg.clone_num = config->clone_num;
-    cfg.clone_loop_offset = config->clone_loop_offset;
-    cfg.addr_offset = config->addr_offset;
-    cfg.ccu_buffer_offset = config->ccu_buffer_offset;
-    cfg.event_offset = config->event_offset;
-    cfg.var_offset = 0;
-    return ccu_loop_group_create_cfg(group, max_loop_num, &cfg);
-}
-
-ccu_result ccu_loop_group_create_cfg(ccu_loop_group* group, uint32_t max_loop_num, const ccu_loop_group_cfg* cfg)
-{
-    if (cfg == nullptr) {
-        return ccu_result::CCU_E_PTR;
-    }
-    CCU_CHK_RET_ASC(validate_ccu_cfg_header(&cfg->header, sizeof(ccu_loop_group_cfg), CCU_LOOPGROUP_CFG_VERSION));
+    CCU_CHK_RET_ASC(validate_ccu_cfg_header(
+        &config->header, sizeof(ccu_loop_group_config), CCU_LOOPGROUP_CFG_VERSION, "ccu_loop_group_create"));
     const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
     auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
     CCU_CHK_PTR_NULL_ASC(kernel);
-    CCU_CHK_RET_ASC(kernel->loop_group_create(group, max_loop_num, cfg));
+    CCU_CHK_RET_ASC(kernel->loop_group_create(group, max_loop_num, config));
     return ccu_result::CCU_SUCCESS;
 }
 
@@ -743,23 +750,12 @@ ccu_result ccu_loop_group_add_loop(ccu_loop_group group, ccu_loop loop, const cc
     if (config == nullptr) {
         return ccu_result::CCU_E_PTR;
     }
-    ccu_loop_cfg cfg{};
-    ccu_loop_cfg_init(&cfg);
-    cfg.addr_offset = config->addr_offset;
-    cfg.iter_num = config->iter_num;
-    return ccu_loop_group_add_loop_cfg(group, loop, &cfg);
-}
-
-ccu_result ccu_loop_group_add_loop_cfg(ccu_loop_group group, ccu_loop loop, const ccu_loop_cfg* cfg)
-{
-    if (cfg == nullptr) {
-        return ccu_result::CCU_E_PTR;
-    }
-    CCU_CHK_RET_ASC(validate_ccu_cfg_header(&cfg->header, sizeof(ccu_loop_cfg), CCU_LOOP_CFG_VERSION));
+    CCU_CHK_RET_ASC(validate_ccu_cfg_header(
+        &config->header, sizeof(ccu_loop_config), CCU_LOOP_CFG_VERSION, "ccu_loop_group_add_loop"));
     const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
     auto kernel = asc::ccu_kernel_mgr::get_instance(dev_logic_id).get_current_kernel();
     CCU_CHK_PTR_NULL_ASC(kernel);
-    CCU_CHK_RET_ASC(kernel->loop_group_add_loop(group, loop, cfg));
+    CCU_CHK_RET_ASC(kernel->loop_group_add_loop(group, loop, config));
     return ccu_result::CCU_SUCCESS;
 }
 

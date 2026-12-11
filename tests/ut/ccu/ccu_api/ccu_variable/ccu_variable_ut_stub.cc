@@ -620,7 +620,7 @@ ccu_result ccu_kernel::loop_body_exit(ccu_loop loop)
     return static_cast<ccu_result>(ut::take_result());
 }
 
-ccu_result ccu_kernel::loop_group_create(ccu_loop_group* group, uint32_t max_loop_num, const ccu_loop_group_cfg* cfg)
+ccu_result ccu_kernel::loop_group_create(ccu_loop_group* group, uint32_t max_loop_num, const ccu_loop_group_config* cfg)
 {
     ut::record("loop_group_create", {max_loop_num});
     if (group != nullptr) {
@@ -640,7 +640,7 @@ ccu_result ccu_kernel::loop_group_create_from_var(
     return static_cast<ccu_result>(ut::take_result());
 }
 
-ccu_result ccu_kernel::loop_group_add_loop(ccu_loop_group group, ccu_loop loop, const ccu_loop_cfg* cfg)
+ccu_result ccu_kernel::loop_group_add_loop(ccu_loop_group group, ccu_loop loop, const ccu_loop_config* cfg)
 {
     ut::record("loop_group_add_loop", {group, loop});
     return static_cast<ccu_result>(ut::take_result());

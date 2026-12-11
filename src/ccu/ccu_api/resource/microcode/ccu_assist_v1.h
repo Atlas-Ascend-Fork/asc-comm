@@ -13,6 +13,7 @@
 
 #include <string>
 
+#include "ccu_api/common/ccu_exception.h"
 #include "ccu_api/resource/microcode/ccu_assist_pub.h"
 // 微码辅助层用到的公共类型统一来自 HCCL 公共类型定义（ABI 边界约束）
 #include "hccl/hccl_types.h"
@@ -31,46 +32,160 @@ uint16_t get_ccu_data_type(HcclDataType data_type, HcclReduceOp reduce_op);
 uint16_t get_ub_reduce_type(HcclReduceOp reduce_op);
 uint16_t get_ub_data_type(HcclDataType data_type);
 
-// 随路reduce（read_reduce/write_reduce/local_reduce mem→mem通路）的编译期（合成期）参数校验：
-// 在 rep 构造前显式拦截非法 data_type / op_type，抛出携带 CCU_E_NOT_SUPPORT 的 ccu_exception。
-// 随路reduce硬件类型集为 INT8/INT16/INT32/UINT32/FP16/BFP16/FP32（fp16_sat未对外暴露）；
-// 算子集为 SUM/MAX/MIN。
-void check_ub_reduce_types(const char* api_name, HcclDataType data_type, HcclReduceOp op_type);
+// ==================== reduce前端校验：支持类型表（表驱动单一事实源） ====================
 
-// local_reduce N-buffer通路：校验类型组合并推导REDUCE.ADD指令ms_id列表须携带的槽位数。
-// 组合规则（与kernel层local_reduce_nb一致）：升精度输出仅SUM支持（低精度输入→FP16/BFP16/
-// FP32）；非SUM及非低精度输入的SUM均要求输入输出同精度。非法组合返回0，调用方须在读缓冲区
-// 句柄前拒绝（返回CCU_E_NOT_SUPPORT），避免按升精度SUM的预留约束读取count之外的元素。
-// 合法组合返回max(count, 膨胀比例)：硬件输出区{ms_id[K-1]..ms_id[0]}仅由数据类型膨胀比
-// 决定、与count无关（1字节低精度输入升FP32为4，升FP16/BFP16为2，同精度为1）。
+// 随路reduce（read_reduce/write_reduce/local_reduce mem→mem通路）数据类型集（fp16_sat未对外暴露）
+constexpr HcclDataType ubReduceDataTypes[] = {
+    HCCL_DATA_TYPE_INT8, HCCL_DATA_TYPE_INT16, HCCL_DATA_TYPE_INT32, HCCL_DATA_TYPE_UINT32,
+    HCCL_DATA_TYPE_FP16, HCCL_DATA_TYPE_BFP16, HCCL_DATA_TYPE_FP32,
+};
+
+// N-buffer归约SUM数据类型集（HIF8/FP8E4M3/FP8E5M2仅作升精度输入），与buf_reduce指令映射表一致
+constexpr HcclDataType bufReduceSumTypes[] = {
+    HCCL_DATA_TYPE_INT8,  HCCL_DATA_TYPE_UINT8, HCCL_DATA_TYPE_INT16, HCCL_DATA_TYPE_INT32,   HCCL_DATA_TYPE_FP16,
+    HCCL_DATA_TYPE_BFP16, HCCL_DATA_TYPE_FP32,  HCCL_DATA_TYPE_HIF8,  HCCL_DATA_TYPE_FP8E4M3, HCCL_DATA_TYPE_FP8E5M2,
+};
+
+// N-buffer归约MAX/MIN数据类型集
+constexpr HcclDataType bufReduceMaxMinTypes[] = {
+    HCCL_DATA_TYPE_INT8, HCCL_DATA_TYPE_UINT8, HCCL_DATA_TYPE_INT16, HCCL_DATA_TYPE_INT32,
+    HCCL_DATA_TYPE_FP16, HCCL_DATA_TYPE_BFP16, HCCL_DATA_TYPE_FP32,
+};
+
+// 低精度输入类型集（仅SUM升精度输入）；升精度合法输出类型集
+constexpr HcclDataType lowPrecisionInTypes[] = {
+    HCCL_DATA_TYPE_INT8,
+    HCCL_DATA_TYPE_HIF8,
+    HCCL_DATA_TYPE_FP8E4M3,
+    HCCL_DATA_TYPE_FP8E5M2,
+};
+constexpr HcclDataType lowPrecisionOutTypes[] = {
+    HCCL_DATA_TYPE_FP16,
+    HCCL_DATA_TYPE_BFP16,
+    HCCL_DATA_TYPE_FP32,
+};
+
+// SUM升精度输出的膨胀比例表（输出类型→输出/输入元素大小比，未列出者按同精度1处理）
+struct PromotedOutputRatio {
+    HcclDataType type;
+    uint32_t ratio;
+};
+constexpr PromotedOutputRatio promotedOutputRatios[] = {
+    {HCCL_DATA_TYPE_FP32, 4},
+    {HCCL_DATA_TYPE_FP16, 2},
+    {HCCL_DATA_TYPE_BFP16, 2},
+};
+
+// 类型集成员判定
+template <uint32_t n>
+inline bool is_type_in_set(const HcclDataType (&types)[n], HcclDataType type)
+{
+    for (const HcclDataType t : types) {
+        if (t == type) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 归约算子合法性判定（随路reduce与N-buffer归约共用：SUM/MAX/MIN）
+inline bool is_reduce_op_supported(HcclReduceOp op_type)
+{
+    return op_type == HCCL_REDUCE_SUM || op_type == HCCL_REDUCE_MAX || op_type == HCCL_REDUCE_MIN;
+}
+
+// ==================== 前端校验函数 ====================
+
+// 随路reduce（read_reduce/write_reduce/local_reduce mem→mem通路）的统一前端类型校验：
+// 由公共API（ccu_primitives_api.cc）在接口实际处理的最前端调用，非法取值抛出携带
+// CCU_E_NOT_SUPPORT的ccu_exception（由<<<>>>注册入口统一接住，不通过返回值表达），
+// 在读缓冲区句柄与rep构造之前拦截。
+inline void check_ub_reduce_types(const char* api_name, HcclDataType data_type, HcclReduceOp op_type)
+{
+    if (!is_type_in_set(ubReduceDataTypes, data_type)) {
+        asc::throw_ccu_not_support(
+            "[check_ub_reduce_types] %s: unsupported data_type[%d] for inline reduce; supported set: "
+            "INT8/INT16/INT32/UINT32/FP16/BFP16/FP32",
+            api_name, static_cast<int>(data_type));
+    }
+    if (!is_reduce_op_supported(op_type)) {
+        asc::throw_ccu_not_support(
+            "[check_ub_reduce_types] %s: unsupported reduce op[%d]; supported set: SUM/MAX/MIN", api_name,
+            static_cast<int>(op_type));
+    }
+}
+
+// local_reduce N-buffer通路：组合校验与REDUCE.ADD指令ms_id列表槽位数推导（纯计算）。
+// 组合规则：升精度输出仅SUM支持（低精度输入→FP16/BFP16/FP32）；非SUM及非低精度输入的SUM
+// 均要求输入输出同精度，非法组合返回0。合法组合返回max(count, 膨胀比例)：硬件输出区
+// {ms_id[K-1]..ms_id[0]}仅由数据类型膨胀比决定、与count无关（1字节低精度输入升FP32为4，
+// 升FP16/BFP16为2，同精度为1）。前端校验由check_buf_reduce_types承担；kernel层以0为
+// 越界防护信号（非法组合按count收集，避免按膨胀槽位数读取调用方未预留的句柄）。
 inline uint32_t get_buf_reduce_ms_slot_count(
     uint32_t count, HcclDataType data_type, HcclDataType output_data_type, HcclReduceOp op_type)
 {
-    const bool low_precision_in = data_type == HCCL_DATA_TYPE_INT8 || data_type == HCCL_DATA_TYPE_HIF8 ||
-                                  data_type == HCCL_DATA_TYPE_FP8E4M3 || data_type == HCCL_DATA_TYPE_FP8E5M2;
-    const bool low_precision_out = output_data_type == HCCL_DATA_TYPE_FP16 ||
-                                   output_data_type == HCCL_DATA_TYPE_BFP16 || output_data_type == HCCL_DATA_TYPE_FP32;
+    const bool lowPrecisionIn = is_type_in_set(lowPrecisionInTypes, data_type);
+    const bool lowPrecisionOut = is_type_in_set(lowPrecisionOutTypes, output_data_type);
     const bool sum = (op_type == HCCL_REDUCE_SUM);
-    if ((sum && low_precision_in && !low_precision_out) ||
-        (sum && !low_precision_in && data_type != output_data_type) || (!sum && data_type != output_data_type)) {
+    if ((sum && lowPrecisionIn && !lowPrecisionOut) || (sum && !lowPrecisionIn && data_type != output_data_type) ||
+        (!sum && data_type != output_data_type)) {
         return 0;
     }
     uint32_t expansion = 1;
-    if (low_precision_in) {
-        switch (output_data_type) {
-            case HCCL_DATA_TYPE_FP32:
-                expansion = 4;
+    if (lowPrecisionIn) {
+        for (const PromotedOutputRatio& entry : promotedOutputRatios) {
+            if (entry.type == output_data_type) {
+                expansion = entry.ratio;
                 break;
-            case HCCL_DATA_TYPE_FP16:
-            case HCCL_DATA_TYPE_BFP16:
-                expansion = 2;
-                break;
-            default:
-                expansion = 1;
-                break;
+            }
         }
     }
     return (count > expansion) ? count : expansion;
+}
+
+// local_reduce N-buffer通路的统一前端校验：类型集/组合/count上限一并校验，合法时经ms_slot
+// 输出指令ms_id列表须携带的槽位数。由公共API（ccu_primitives_api.cc）在读缓冲区句柄前调用。
+// 类型/组合非法抛CCU_E_NOT_SUPPORT，count超上限抛CCU_E_PARA，均由<<<>>>注册入口统一接住。
+inline void check_buf_reduce_types(
+    const char* api_name, uint32_t count, HcclDataType data_type, HcclDataType output_data_type, HcclReduceOp op_type,
+    uint32_t* ms_slot)
+{
+    const bool maxMin = (op_type == HCCL_REDUCE_MAX || op_type == HCCL_REDUCE_MIN);
+    if (op_type == HCCL_REDUCE_SUM) {
+        if (!is_type_in_set(bufReduceSumTypes, data_type)) {
+            asc::throw_ccu_not_support(
+                "[check_buf_reduce_types] %s: unsupported data_type[%d] for SUM; supported set: "
+                "INT8/UINT8/INT16/INT32/FP16/BFP16/FP32/HIF8/FP8E4M3/FP8E5M2",
+                api_name, static_cast<int>(data_type));
+        }
+    } else if (maxMin) {
+        if (!is_type_in_set(bufReduceMaxMinTypes, data_type)) {
+            asc::throw_ccu_not_support(
+                "[check_buf_reduce_types] %s: unsupported data_type[%d] for MAX/MIN; supported set: "
+                "INT8/UINT8/INT16/INT32/FP16/BFP16/FP32",
+                api_name, static_cast<int>(data_type));
+        }
+    } else {
+        asc::throw_ccu_not_support(
+            "[check_buf_reduce_types] %s: unsupported reduce op[%d]; supported set: SUM/MAX/MIN", api_name,
+            static_cast<int>(op_type));
+    }
+
+    constexpr uint32_t maxMs = 8; // ccu_reduce_max_ms
+    if (count > maxMs) {
+        asc::throw_ccu(
+            ccu_result::CCU_E_PARA, "[check_buf_reduce_types] %s: count[%u] exceeds upper limit[%u]", api_name, count,
+            maxMs);
+    }
+
+    const uint32_t slot = get_buf_reduce_ms_slot_count(count, data_type, output_data_type, op_type);
+    if (slot == 0) {
+        asc::throw_ccu_not_support(
+            "[check_buf_reduce_types] %s: unsupported data_type/output_data_type combination (input[%d], output[%d], "
+            "op[%d]); promoted output only for SUM with low-precision input, otherwise same precision required",
+            api_name, static_cast<int>(data_type), static_cast<int>(output_data_type), static_cast<int>(op_type));
+    }
+    *ms_slot = slot;
 }
 
 uint64_t get_loop_param(uint64_t loop_ctx_id, uint64_t gsa_offset, uint64_t loop_iter_num);

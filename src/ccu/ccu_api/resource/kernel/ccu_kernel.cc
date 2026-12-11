@@ -893,13 +893,14 @@ ccu_result ccu_kernel::local_buffer_reduce(
     ccu_rep::completed_event* event{nullptr};
     CCU_CHK_RET(get_event_by_handle(event_handle, &event));
     // 指令ms_id列表须携带max(输入路数, 输出膨胀比例)个条目：硬件输出区{ms_id[K-1]..ms_id[0]}仅由
-    // 数据类型膨胀比K决定、与count无关。历史实现只收集count个句柄，K>count时膨胀输出区的MSId
-    // 无法进指令（ms_id[K-1..count]为0，即die0的0号MS），升精度大len场景输出会写坏——此为修复。
-    // 调用方已按文档预留max(count, K)个物理连续buffer（ccu_primitives_api层按同规则收集句柄）。
-    // 非法组合（升精度非SUM、非同精度等）返回0：须在读句柄前拒绝，避免读取count之外的元素。
-    const uint32_t ms_slot = ccu_rep::get_buf_reduce_ms_slot_count(count, data_type, output_data_type, op_type);
+    // 数据类型膨胀比K决定、与count无关。类型/组合校验已统一前移至公共API前端
+    // （ccu_primitives_api.cc的check_buf_reduce_types，非法抛CCU_E_NOT_SUPPORT），本层不再校验，
+    // 仅保留越界防护：绕过公共API直调本接口且组合非法时（get_buf_reduce_ms_slot_count返回0），
+    // 按count收集，避免按膨胀槽位数读取调用方未预留的句柄，由深层映射对非法类型兜底报错。
+    // 槽位数只在此处计算一次，显式传给local_reduce_nb（禁止下游重算，否则非法组合的count回退失效）。
+    uint32_t ms_slot = ccu_rep::get_buf_reduce_ms_slot_count(count, data_type, output_data_type, op_type);
     if (ms_slot == 0) {
-        return HCCL_TO_CCU_RET(HCCL_E_NOT_SUPPORT);
+        ms_slot = count;
     }
     std::vector<ccu_rep::ccu_buf> bufs(ms_slot);
     for (uint32_t i = 0; i < ms_slot; i++) {
@@ -907,7 +908,7 @@ ccu_result ccu_kernel::local_buffer_reduce(
         CCU_CHK_RET(get_buffer_by_handle(buf_handles[i], &buf));
         bufs[i] = *buf;
     }
-    auto ret = local_reduce_nb(bufs.data(), count, data_type, output_data_type, op_type, *len, *event, mask);
+    auto ret = local_reduce_nb(bufs.data(), ms_slot, count, data_type, output_data_type, op_type, *len, *event, mask);
     return HCCL_TO_CCU_RET(ret);
 }
 
@@ -1786,31 +1787,16 @@ HcclResult ccu_kernel::write_nb(
     return HCCL_SUCCESS;
 }
 
-static bool is_low_precision_in(HcclDataType data_type)
-{
-    return data_type == HCCL_DATA_TYPE_INT8 || data_type == HCCL_DATA_TYPE_HIF8 ||
-           data_type == HCCL_DATA_TYPE_FP8E4M3 || data_type == HCCL_DATA_TYPE_FP8E5M2;
-}
-
-static bool is_low_precision_out(HcclDataType data_type)
-{
-    return data_type == HCCL_DATA_TYPE_FP16 || data_type == HCCL_DATA_TYPE_BFP16 || data_type == HCCL_DATA_TYPE_FP32;
-}
-
 HcclResult ccu_kernel::local_reduce_nb(
-    const ccu_rep::ccu_buf* bufs, uint32_t count, HcclDataType data_type, HcclDataType output_data_type,
-    HcclReduceOp op_type, const ccu_rep::variable& len, ccu_rep::completed_event event, uint32_t mask)
+    const ccu_rep::ccu_buf* bufs, uint32_t ms_slot, uint32_t count, HcclDataType data_type,
+    HcclDataType output_data_type, HcclReduceOp op_type, const ccu_rep::variable& len, ccu_rep::completed_event event,
+    uint32_t mask)
 {
-    if ((op_type == HCCL_REDUCE_SUM && is_low_precision_in(data_type) && !is_low_precision_out(output_data_type)) ||
-        (op_type == HCCL_REDUCE_SUM && !is_low_precision_in(data_type) && data_type != output_data_type) ||
-        (op_type != HCCL_REDUCE_SUM && data_type != output_data_type)) {
-        return HCCL_E_NOT_SUPPORT;
-    }
-
-    // bufs由local_buffer_reduce按max(count, 膨胀比例)收集（膨胀输出区MSId须进指令ms_id列表）；
+    // 类型/组合校验已统一前移至公共API前端（check_buf_reduce_types），本层不再校验。
+    // ms_slot由调用方（local_buffer_reduce）一次计算并传入：bufs前ms_slot个为已收集的有效槽位
+    //（非法组合已回退为count），本层须原样使用、不得重算——重算会在非法组合下得到0，
+    // 丢弃已收集的句柄并产出mem_为空、count_非0的畸形rep。
     // rep的mem_承载全部槽位、count_保持输入路数（编码为指令count字段N-2），两者可不相等。
-    // 组合合法性已在入口校验（get_buf_reduce_ms_slot_count），此处组合必然合法。
-    const uint32_t ms_slot = ccu_rep::get_buf_reduce_ms_slot_count(count, data_type, output_data_type, op_type);
     std::vector<ccu_rep::ccu_buf> ccu_bufs(ms_slot);
     for (uint32_t i = 0; i < ms_slot; i++) {
         ccu_bufs[i] = bufs[i];
@@ -1842,7 +1828,6 @@ HcclResult ccu_kernel::read_reduce_nb(
     const ccu_rep::variable& len, HcclDataType data_type, HcclReduceOp op_type, ccu_rep::completed_event event,
     uint32_t mask)
 {
-    ccu_rep::check_ub_reduce_types("read_reduce", data_type, op_type);
     channels_.insert(channel);
     auto rep = std::make_shared<ccu_rep::ccu_rep_read>(
         ins_generator_, channel, loc, rem, len, ccu_rep::get_ub_data_type(data_type),
@@ -1869,7 +1854,6 @@ HcclResult ccu_kernel::write_reduce_nb(
     const ccu_rep::variable& len, HcclDataType data_type, HcclReduceOp op_type, ccu_rep::completed_event event,
     uint32_t mask)
 {
-    ccu_rep::check_ub_reduce_types("write_reduce", data_type, op_type);
     channels_.insert(channel);
     auto rep = std::make_shared<ccu_rep::ccu_rep_write>(
         ins_generator_, channel, rem, loc, len, ccu_rep::get_ub_data_type(data_type),
@@ -1918,7 +1902,6 @@ HcclResult ccu_kernel::local_reduce_nb(
     const ccu_rep::local_addr& dst, const ccu_rep::local_addr& src, const ccu_rep::variable& len,
     HcclDataType data_type, HcclReduceOp op_type, ccu_rep::completed_event event, uint32_t mask)
 {
-    ccu_rep::check_ub_reduce_types("local_reduce", data_type, op_type);
     auto rep = std::make_shared<ccu_rep::ccu_rep_loc_cpy>(
         ins_generator_, dst, src, len, ccu_rep::get_ub_data_type(data_type), ccu_rep::get_ub_reduce_type(op_type),
         event, mask);
@@ -2169,7 +2152,7 @@ ccu_result ccu_kernel::ensure_loop_engine_pool(uint32_t max_loop_num)
     return ccu_result::CCU_SUCCESS;
 }
 
-ccu_result ccu_kernel::loop_group_create(ccu_loop_group* group, uint32_t max_loop_num, const ccu_loop_group_cfg* cfg)
+ccu_result ccu_kernel::loop_group_create(ccu_loop_group* group, uint32_t max_loop_num, const ccu_loop_group_config* cfg)
 {
     HCCL_INFO("[loop_group_create] max_loop_num=%u", max_loop_num);
     if (group == nullptr || cfg == nullptr) {
@@ -2345,7 +2328,7 @@ ccu_result ccu_kernel::lookup_loop_group_and_loop(
     return ccu_result::CCU_SUCCESS;
 }
 
-ccu_result ccu_kernel::loop_group_add_loop(ccu_loop_group group, ccu_loop loop, const ccu_loop_cfg* cfg)
+ccu_result ccu_kernel::loop_group_add_loop(ccu_loop_group group, ccu_loop loop, const ccu_loop_config* cfg)
 {
     HCCL_INFO("[loop_group_add_loop] group=%llu, loop=%llu", group, loop);
     if (cfg == nullptr) {

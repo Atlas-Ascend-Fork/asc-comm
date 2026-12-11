@@ -19,6 +19,8 @@
 
 #include "ccu/ccu_api/ccu_address.h"
 #include "ccu/ccu_api/ccu_control_flow_macro.h"
+#include "ccu/ccu_api/ccu_func.h"
+#include "ccu/ccu_api/ccu_loop.h"
 #include "ccu/ccu_api/ccu_variable.h"
 
 #include <gtest/gtest.h>
@@ -179,6 +181,49 @@ TEST_F(CcuVariableOperatorTest, KernelFailure_ThrowsCcUException)
 }
 
 // ==================== 无 current kernel：构造/接口错误路径 ====================
+
+// C ABI独立调用边界校验：绕过C++便捷层直调C接口（ccu_primitives_impl.cc），
+// 非法类型/组合同样以CCU_E_NOT_SUPPORT前置拦截（先于kernel句柄解析，无需current kernel），
+// 不再穿透到深层映射报CCU_E_INTERNAL。
+TEST_F(CcuVariableOperatorTest, CAbiDirectCall_IllegalType_ThrowsNotSupport)
+{
+    try {
+        (void)::asc::ccu_local_mem_reduce(1, 2, 3, HCCL_DATA_TYPE_UINT8, HCCL_REDUCE_SUM, 4, 1);
+        FAIL() << "should throw for UINT8";
+    } catch (const ccu::detail::ccu_exception& e) {
+        EXPECT_EQ(e.code(), ccu_result::CCU_E_NOT_SUPPORT);
+        EXPECT_NE(std::string(e.what()).find("local_reduce"), std::string::npos);
+    }
+    try {
+        (void)::asc::ccu_read_mem_to_mem_reduce(0, 1, 2, 3, HCCL_DATA_TYPE_UINT16, HCCL_REDUCE_SUM, 4, 1);
+        FAIL() << "should throw for UINT16";
+    } catch (const ccu::detail::ccu_exception& e) {
+        EXPECT_EQ(e.code(), ccu_result::CCU_E_NOT_SUPPORT);
+        EXPECT_NE(std::string(e.what()).find("read_reduce"), std::string::npos);
+    }
+    try {
+        (void)::asc::ccu_write_mem_to_mem_reduce(0, 1, 2, 3, HCCL_DATA_TYPE_FP8E4M3, HCCL_REDUCE_PROD, 4, 1);
+        FAIL() << "should throw for FP8E4M3/PROD";
+    } catch (const ccu::detail::ccu_exception& e) {
+        EXPECT_EQ(e.code(), ccu_result::CCU_E_NOT_SUPPORT);
+    }
+    ccu_buffer_handle bufs[2] = {1, 2};
+    try {
+        (void)::asc::ccu_local_buffer_reduce(
+            bufs, 2, HCCL_DATA_TYPE_UINT16, HCCL_DATA_TYPE_UINT16, HCCL_REDUCE_SUM, 3, 4, 1);
+        FAIL() << "should throw for UINT16 same-precision";
+    } catch (const ccu::detail::ccu_exception& e) {
+        EXPECT_EQ(e.code(), ccu_result::CCU_E_NOT_SUPPORT);
+    }
+    try {
+        ccu_buffer_handle bufs9[9] = {0};
+        (void)::asc::ccu_local_buffer_reduce(
+            bufs9, 9, HCCL_DATA_TYPE_FP16, HCCL_DATA_TYPE_FP16, HCCL_REDUCE_SUM, 3, 4, 1);
+        FAIL() << "should throw for count>8";
+    } catch (const ccu::detail::ccu_exception& e) {
+        EXPECT_EQ(e.code(), ccu_result::CCU_E_PARA);
+    }
+}
 
 TEST_F(CcuVariableOperatorTest, NoCurrentKernel_ErrorPaths)
 {
@@ -365,6 +410,68 @@ TEST_F(CcuVariableOperatorTest, Assign_BasicImmediateAndVariable)
     res = varA;
     ASSERT_NE(asc::ut::last_call("variable_assign_var"), nullptr);
     EXPECT_ARGS(asc::ut::last_call("variable_assign_var"), res.handle, varA.handle);
+}
+
+// ==================== loop / loop_group DSL：版本化 config 构造 ====================
+// 覆盖 loop(const ccu_loop_config&, func) 与 loop_group(const ccu_loop_group_config&, max, loops)；
+// 断言 DSL -> C ABI -> 录制桩 kernel 的全链路实参传递，以及未初始化版本头在
+// C ABI 边界的拒绝行为。
+
+TEST_F(CcuVariableOperatorTest, Loop_CfgConstructor_ComposesBodyWithoutExtraVar)
+{
+    ccu::func body([&]() {});
+    ccu_loop_config cfg{};
+    asc::ut::clear_calls();
+
+    ccu::loop cfg_loop(cfg, body);
+
+    EXPECT_EQ(asc::ut::count_of("loop_create"), 1U);
+    EXPECT_EQ(asc::ut::count_of("loop_body_enter"), 1U);
+    EXPECT_EQ(asc::ut::count_of("loop_body_exit"), 1U);
+    // config 路径不创建三变量
+    EXPECT_EQ(asc::ut::count_of("variable_alloc"), 0U);
+    EXPECT_FALSE(cfg_loop.is_var_based());
+    EXPECT_NE(cfg_loop.handle(), 0U);
+}
+
+TEST_F(CcuVariableOperatorTest, LoopGroup_CfgConstructor_WalksCfgChannel)
+{
+    ccu::func body([&]() {});
+    ccu_loop_config loop_cfg{};
+    ccu::loop cfg_loop(loop_cfg, body);
+
+    ccu_loop_group_config group_cfg{};
+    asc::ut::clear_calls();
+    ccu::loop_group group(group_cfg, /*max_loop_num=*/1, {cfg_loop});
+
+    // 版本化 config 经 header 校验后走 kernel::loop_group_create（stub 记录 max_loop_num）
+    auto* create = asc::ut::last_call("loop_group_create");
+    ASSERT_NE(create, nullptr);
+    EXPECT_EQ(create->args[0], uint64_t(1));
+    EXPECT_NE(group.handle(), 0U);
+
+    // config 版 loop 走 add_loop -> kernel::loop_group_add_loop
+    auto* add = asc::ut::last_call("loop_group_add_loop");
+    ASSERT_NE(add, nullptr);
+    EXPECT_EQ(add->args[0], group.handle());
+    EXPECT_EQ(add->args[1], cfg_loop.handle());
+}
+
+TEST_F(CcuVariableOperatorTest, LoopGroup_CfgHeaderUninitialized_RejectedAtCAbiBoundary)
+{
+    ccu_loop_group_config group_cfg{};
+    group_cfg.clone_num = 1;
+    ccu_loop_group group = 0;
+    asc::ut::clear_calls();
+    EXPECT_EQ(::asc::ccu_loop_group_create(&group, 1, &group_cfg), ccu_result::CCU_E_PARA);
+
+    ccu_loop_config loop_cfg{};
+    loop_cfg.iter_num = 2;
+    ccu_loop loop_handle = 0;
+    EXPECT_EQ(::asc::ccu_loop_group_add_loop(group, loop_handle, &loop_cfg), ccu_result::CCU_E_PARA);
+
+    EXPECT_EQ(asc::ut::count_of("loop_group_create"), 0U);
+    EXPECT_EQ(asc::ut::count_of("loop_group_add_loop"), 0U);
 }
 
 } // namespace

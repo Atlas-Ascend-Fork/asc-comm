@@ -288,6 +288,79 @@ TEST_F(CcuAssistTest, CcuCombineTokenInfo_ZeroValid)
     EXPECT_EQ(combined, get_token(3, 0x10, 0));
 }
 
+TEST_F(CcuAssistTest, CheckBufReduceTypes_LegalSet_PassesAndOutputsSlot)
+{
+    // 合法组合通过校验并输出槽位数=max(count, 膨胀比例)
+    uint32_t slot = 0;
+    EXPECT_NO_THROW(check_buf_reduce_types("ut", 2, HCCL_DATA_TYPE_INT8, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_SUM, &slot));
+    EXPECT_EQ(slot, 4U);
+    EXPECT_NO_THROW(check_buf_reduce_types("ut", 4, HCCL_DATA_TYPE_FP16, HCCL_DATA_TYPE_FP16, HCCL_REDUCE_MAX, &slot));
+    EXPECT_EQ(slot, 4U);
+    EXPECT_NO_THROW(
+        check_buf_reduce_types("ut", 4, HCCL_DATA_TYPE_UINT8, HCCL_DATA_TYPE_UINT8, HCCL_REDUCE_MIN, &slot));
+    EXPECT_EQ(slot, 4U);
+}
+
+TEST_F(CcuAssistTest, CheckBufReduceTypes_IllegalType_ThrowsNotSupport)
+{
+    // 类型不在buf_reduce指令类型集：UINT16/UINT32对任意算子、低精度类型对MAX/MIN均拒绝
+    uint32_t slot = 0;
+    for (int op : {HCCL_REDUCE_SUM, HCCL_REDUCE_MAX, HCCL_REDUCE_MIN}) {
+        try {
+            check_buf_reduce_types(
+                "ut", 2, HCCL_DATA_TYPE_UINT16, HCCL_DATA_TYPE_UINT16, static_cast<HcclReduceOp>(op), &slot);
+            FAIL() << "should throw for UINT16, op=" << op;
+        } catch (const CcuUtException& e) {
+            EXPECT_EQ(e.code(), ccu_result::CCU_E_NOT_SUPPORT);
+            EXPECT_NE(std::string(e.what()).find("ut"), std::string::npos);
+        }
+    }
+    try {
+        check_buf_reduce_types("ut", 2, HCCL_DATA_TYPE_HIF8, HCCL_DATA_TYPE_HIF8, HCCL_REDUCE_MAX, &slot);
+        FAIL() << "should throw for HIF8 MAX";
+    } catch (const CcuUtException& e) {
+        EXPECT_EQ(e.code(), ccu_result::CCU_E_NOT_SUPPORT);
+    }
+    // 非法算子
+    try {
+        check_buf_reduce_types("ut", 2, HCCL_DATA_TYPE_FP16, HCCL_DATA_TYPE_FP16, HCCL_REDUCE_PROD, &slot);
+        FAIL() << "should throw for PROD";
+    } catch (const CcuUtException& e) {
+        EXPECT_EQ(e.code(), ccu_result::CCU_E_NOT_SUPPORT);
+    }
+}
+
+TEST_F(CcuAssistTest, CheckBufReduceTypes_IllegalComboOrCount_Throws)
+{
+    uint32_t slot = 0;
+    // 非法组合：升精度非SUM / 低精度输入未搭配升精度输出 / 非同精度
+    try {
+        check_buf_reduce_types("ut", 2, HCCL_DATA_TYPE_INT8, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_MAX, &slot);
+        FAIL() << "should throw for INT8->FP32 MAX";
+    } catch (const CcuUtException& e) {
+        EXPECT_EQ(e.code(), ccu_result::CCU_E_NOT_SUPPORT);
+    }
+    try {
+        check_buf_reduce_types("ut", 2, HCCL_DATA_TYPE_INT8, HCCL_DATA_TYPE_INT8, HCCL_REDUCE_SUM, &slot);
+        FAIL() << "should throw for INT8->INT8 SUM";
+    } catch (const CcuUtException& e) {
+        EXPECT_EQ(e.code(), ccu_result::CCU_E_NOT_SUPPORT);
+    }
+    try {
+        check_buf_reduce_types("ut", 4, HCCL_DATA_TYPE_FP16, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_SUM, &slot);
+        FAIL() << "should throw for FP16->FP32 SUM";
+    } catch (const CcuUtException& e) {
+        EXPECT_EQ(e.code(), ccu_result::CCU_E_NOT_SUPPORT);
+    }
+    // count超上限：CCU_E_PARA
+    try {
+        check_buf_reduce_types("ut", 9, HCCL_DATA_TYPE_FP16, HCCL_DATA_TYPE_FP16, HCCL_REDUCE_SUM, &slot);
+        FAIL() << "should throw for count>8";
+    } catch (const CcuUtException& e) {
+        EXPECT_EQ(e.code(), ccu_result::CCU_E_PARA);
+    }
+}
+
 } // namespace
 } // namespace ccu_rep
 } // namespace asc

@@ -32,6 +32,7 @@ class loop {
 public:
     loop(variable& loop_cfg, const func& func);
 
+    // config-based 构造（版本化 POD）：header 由封装统一盖版本头，用户无需关心。
     loop(const ccu_loop_config& loop_cfg, const func& func);
 
     ccu_loop handle() const { return handle_; }
@@ -40,7 +41,7 @@ public:
 
     variable* loop_param_var() const { return loop_param_var_; }
 
-    const ccu_loop_config* config() const { return &config_; }
+    const ccu_loop_config* config() const { return &cfg_; }
 
 private:
     void compose_loop_body(const func& func);
@@ -48,22 +49,19 @@ private:
     ccu_loop handle_{0};
     bool is_var_based_{false};
     variable* loop_param_var_{nullptr};
-    ccu_loop_config config_{};
+    ccu_loop_config cfg_{};
 };
 
 class loop_group {
 public:
     loop_group(variable& parallel_cfg, variable& offset_cfg, uint32_t max_loop_num, const std::vector<loop>& loops);
 
+    // config-based 构造（版本化 POD）：header 由封装统一盖版本头，用户无需关心。
     loop_group(const ccu_loop_group_config& loop_group_cfg, uint32_t max_loop_num, const std::vector<loop>& loops);
 
     ccu_loop_group handle() const { return handle_; }
 
 private:
-    static ccu_loop_cfg to_cfg(const ccu_loop_config& config);
-
-    static ccu_loop_group_cfg to_cfg(const ccu_loop_group_config& config);
-
     void add_loops(const std::vector<loop>& loops);
 
     ccu_loop_group handle_{0};

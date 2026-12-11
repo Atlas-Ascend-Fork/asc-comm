@@ -38,11 +38,11 @@ namespace ccu {
 class loop_group {
 public:
     // config-based：Group参数在翻译期固化
-    loop_group(const ccu_loop_group_config &loopGroupCfg, uint32_t max_loop_num,
+    loop_group(const ccu_loop_group_config &loop_group_cfg, uint32_t max_loop_num,
               const std::vector<loop> &loops);
 
     // var-based：Group参数在执行期由variable值决定
-    loop_group(variable &parallelCfg, variable &offsetCfg, uint32_t max_loop_num,
+    loop_group(variable &parallel_cfg, variable &offset_cfg, uint32_t max_loop_num,
               const std::vector<loop> &loops);
 };
 
@@ -54,9 +54,9 @@ public:
 
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
-| loopGroupCfg | 输入 | config-based的Group配置，类型为[`ccu_loop_group_config`](#loop-group-cfg-config-based)。 |
-| parallelCfg | 输入 | var-based的并行配置`variable`，执行期决定并行参数，位段定义见[var-based：`parallel_cfg`与`offset_cfg`](#var-based-parallel-offset)。 |
-| offsetCfg | 输入 | var-based的偏移配置`variable`，执行期决定各实例使用的资源偏移，位段定义见[var-based：`parallel_cfg`与`offset_cfg`](#var-based-parallel-offset)。 |
+| loop_group_cfg | 输入 | config-based的Group配置，类型为[`ccu_loop_group_config`](#loop-group-cfg-config-based)。 |
+| parallel_cfg | 输入 | var-based的并行配置`variable`，执行期决定并行参数，位段定义见[var-based：`parallel_cfg`与`offset_cfg`](#var-based-parallel-offset)。 |
+| offset_cfg | 输入 | var-based的偏移配置`variable`，执行期决定各实例使用的资源偏移，位段定义见[var-based：`parallel_cfg`与`offset_cfg`](#var-based-parallel-offset)。 |
 | max_loop_num | 输入 | 本Group最多容纳的Loop数量，框架据此预留LoopEngine资源池容量。 |
 | loops | 输入 | 要加入本Group的`ccu::loop`对象列表。列表中每个Loop会在`loop_group`构造函数内自动被加入Group。 |
 
@@ -66,11 +66,14 @@ config-based构造的`ccu_loop_group_config`类型，字段如下：
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
+| `header` | `ccu_cfg_header` | ccu_cfg_header为带版本信息的POD结构体。由框架统一填写与校验，无需用户填写。 |
 | `clone_num` | `uint32_t` | 复制份数，指定Group内并发执行的实例数。 |
 | `clone_loop_offset` | `uint32_t` | 克隆实例间Loop的偏移量。 |
 | `addr_offset` | `uint32_t` | 克隆实例间`address`的偏移字节数。 |
 | `ccu_buffer_offset` | `uint32_t` | 克隆实例间`ccu_buffer`切片的偏移片数。 |
 | `event_offset` | `uint32_t` | 克隆实例间`event`槽位的偏移数量。 |
+| `var_offset` | `uint32_t` | 预留字段。无需用户填写。 |
+| `reserved` | `uint32_t[8]` | 预留字段。无需用户填写。 |
 
 ### var-based：`parallel_cfg`与`offset_cfg`<a id="var-based-parallel-offset"></a>
 

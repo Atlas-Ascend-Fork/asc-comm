@@ -10,7 +10,7 @@
 
 /**
  * @file ccu_types.h
- * @brief CCU 对外基础类型、条件枚举、带版本头的 loop 配置与状态码 ccu_result 的定义。
+ * @brief CCU 对外基础类型、带版本头的 loop 配置与状态码 ccu_result 的定义；版本头 ccu_cfg_header 的定义见 ccu_cfg_header_detail.h。
  */
 
 #ifndef CCU_API_TYPES_H
@@ -23,15 +23,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-typedef enum {
-    ccu_condition_eq = 0,
-    ccu_condition_ne = 1,
-    ccu_condition_lt = 2,
-    ccu_condition_le = 3,
-    ccu_condition_gt = 4,
-    ccu_condition_ge = 5,
-} ccu_condition_type;
 
 // CCU 统一状态码：对外唯一错误类型，值与命名与 hcomm 侧 CcuResult 完全一致。
 typedef enum class ccu_result : int32_t {
@@ -50,34 +41,14 @@ typedef enum class ccu_result : int32_t {
     CCU_E_RESERVED = 9216
 } ccu_result;
 
-typedef struct {
-    uint64_t addr_offset;
-    uint64_t iter_num;
-} ccu_loop_config;
-
-typedef struct {
-    uint32_t clone_num;
-    uint32_t clone_loop_offset;
-    uint32_t addr_offset;
-    uint32_t ccu_buffer_offset;
-    uint32_t event_offset;
-} ccu_loop_group_config;
-
-// 带版本头的 loop 配置 POD：header 校验通过后，version + size 决定尾部哪些字段有效；
-// 新字段仅可在尾部追加（reserved 区）以保持 ABI 兼容。布局与 CANN 包的 CcuLoopCfg / CcuLoopGroupCfg 对齐。
-typedef struct {
-    uint32_t magic;
-    uint32_t version;
-    uint32_t size;
-    uint32_t reserved;
-} ccu_cfg_header;
-
+// 版本头 ccu_cfg_header 属于内部实现细节，下沉到 detail 头；ccu_loop_config / ccu_loop_group_config 仍为公开类型。
+#include "ccu/ccu_api/ccu_cfg_header_detail.h"
 typedef struct {
     ccu_cfg_header header;
     uint64_t addr_offset;
     uint64_t iter_num;
     uint64_t reserved[4];
-} ccu_loop_cfg;
+} ccu_loop_config;
 
 typedef struct {
     ccu_cfg_header header;
@@ -86,9 +57,9 @@ typedef struct {
     uint32_t addr_offset;
     uint32_t ccu_buffer_offset;
     uint32_t event_offset;
-    uint32_t var_offset; // A6 专属，旧 ccu_loop_group_config 不含此字段
+    uint32_t var_offset; // V2 专属，V1 不消费该字段
     uint32_t reserved[8];
-} ccu_loop_group_cfg;
+} ccu_loop_group_config;
 
 typedef uint64_t ccu_variable_handle;
 typedef uint64_t ccu_address_handle;
@@ -103,7 +74,7 @@ typedef void* ccu_kernel_arg;
 #endif
 
 #ifdef __cplusplus
-// 未文档化的 loop 句柄与版本化 loop 配置初始化 helper。
+// 未文档化的条件比较枚举、loop 句柄与版本化 loop 配置初始化 helper。
 #include "ccu/ccu_api/ccu_types_detail.h"
 #endif
 
