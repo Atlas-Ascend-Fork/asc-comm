@@ -54,13 +54,23 @@ inline int Prepare(Queue& work, Queue& live, bool nonblocking, bool& ready, int 
         return 0;
     }
 }
-// Update the shared cursor only after the doorbell succeeds.
+// Update the shared cursors only after the doorbell succeeds. The absolute tail is the
+// single published-boundary ledger shared with hcomm; it must advance at the same time
+// as the hardware tail so completion heads can be derived without a private anchor.
 template <class Queue, class Doorbell>
 inline auto Publish(Queue& live, uint32_t next, Doorbell doorbell) -> decltype(doorbell())
 {
     auto result = doorbell();
     if (result == 0) {
+        const uint32_t depth = live.sqDepth;
+        const uint32_t prev = live.sqTail;
+        const uint32_t total = live.sqTotalTail;
         live.sqTail = next;
+        if (depth >= 2U && total != UINT32_MAX) {
+            const uint32_t delta = (next + depth - prev) % depth;
+            const uint32_t limit = (UINT32_MAX / depth - 1U) * depth;
+            live.sqTotalTail = (delta >= limit - total) ? (delta - (limit - total)) : (total + delta);
+        }
     }
     return result;
 }

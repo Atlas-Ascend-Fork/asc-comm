@@ -28,6 +28,7 @@
 // 驱动类型先于实现 include（桩签名依赖；halSqCqQueryInfo/drvError_t 来源）
 #include "ascend_hal.h"
 #include "asccomm_runtime.h"
+#include "asccomm_shared_tail.h"
 
 // 方案A：跨仓回调契约不再落 asc-comm pkg_inc；测试与实现各自本地声明同一 C ABI。
 // 第一参数是共享 HcommThreadEntity 地址（即 asc-comm ThreadHandle），用于选账本。
@@ -688,13 +689,12 @@ protected:
         jfs.sqTail = 0;
     }
 
-    // 让账本跳过 PRIMING（模拟 hcomm 已送过首回调），保持 anchor 在 headBaseSeq=0。
+    // 使用共享绝对 head 域 0。
     Asc::RtsqTakeoverLedger& PrepareDomain()
     {
         auto* ledger = ledger_for_test(thread_);
         EXPECT_NE(ledger, nullptr);
-        ledger->firstHcommHead = 0;
-        ledger->headDomainReady.store(true, std::memory_order_release);
+        ledger->ascHeadCursor.store(0, std::memory_order_release);
         return *ledger;
     }
 
@@ -1043,8 +1043,7 @@ TEST_F(AsccommTakeoverTest, SiblingLedgerDoorbellOnSharedSqIsOwned)
     ASSERT_NE(ledger2, nullptr);
     ASSERT_NE(ledger1, ledger2);
     (void)PrepareDomain();
-    ledger2->headDomainReady.store(true, std::memory_order_release);
-    ledger2->firstHcommHead = 0;
+    ledger2->ascHeadCursor.store(0, std::memory_order_release);
 
     // 兄弟账本（ledger2）登记一条门铃，落在共享 SQ 的槽 0；主账本（ledger1）槽位表为空。
     auto& jfs2 = sibling.sq.contextInfo.ubJfs;
@@ -1065,8 +1064,8 @@ TEST_F(AsccommTakeoverTest, SiblingLedgerDoorbellOnSharedSqIsOwned)
     EXPECT_EQ(alone.unknown, 1U);
 }
 
-// ===== 1. 首回调只建域：记录 firstHcommHead，不消费、不写 CI；下一轮回调才推进 =====
-TEST_F(AsccommTakeoverTest, FirstCallbackBuildsDomainWithoutConsuming)
+// ===== 1. 首回调直接消费共享绝对 head：注册后、回调前提交的门铃不会被丢弃 =====
+TEST_F(AsccommTakeoverTest, FirstCallbackConsumesAbsoluteHead)
 {
     if (!BackpressureEnabled()) {
         GTEST_SKIP() << "Jetty backpressure is disabled";
@@ -1075,20 +1074,20 @@ TEST_F(AsccommTakeoverTest, FirstCallbackBuildsDomainWithoutConsuming)
     ASSERT_NE(g_stubCapturedCallback, nullptr);
     auto* ledger = ledger_for_test(thread_);
     auto& jfs = sq_.contextInfo.ubJfs;
-    AppendRecord(*ledger, 0, 0, 3, jfs);
-
-    g_stubCapturedCallback(ThreadHandleOf(thread_), 100); // 建域
-    EXPECT_TRUE(ledger->headDomainReady.load());
-    EXPECT_EQ(ledger->firstHcommHead, 100U);
+    // 注册后、首回调前记录一条已完成门铃（落位 99，head=100 时已消费）。
+    AppendRecord(*ledger, 99, 0, 3, jfs);
     EXPECT_EQ(ledger->ascHeadCursor.load(), 0U);
-    EXPECT_EQ(ledger->dbSendHead.load(), 0U);
-    EXPECT_EQ(jfs.sqTail, 0U); // 未消费
 
-    g_stubCapturedCallback(ThreadHandleOf(thread_), 101); // 增量推进 1
-    EXPECT_EQ(ledger->ascHeadCursor.load(), 1U);
+    g_stubCapturedCallback(ThreadHandleOf(thread_), 100); // 首次回调直接消费 [0,100)
+    EXPECT_EQ(ledger->ascHeadCursor.load(), 100U);
     EXPECT_EQ(ledger->dbSendHead.load(), 1U);
     EXPECT_EQ(jfs.sqTail, 3U);
-    EXPECT_EQ(rtsq_.contextInfo.rtsqContext.sqHead, 1U);
+
+    g_stubCapturedCallback(ThreadHandleOf(thread_), 101); // 后续回调继续前向推进
+    EXPECT_EQ(ledger->ascHeadCursor.load(), 101U);
+    EXPECT_EQ(ledger->dbSendHead.load(), 1U);
+    EXPECT_EQ(jfs.sqTail, 3U);
+    EXPECT_EQ(rtsq_.contextInfo.rtsqContext.sqHead, 101U % kTakeoverSqDepth);
 }
 
 // ===== 2. 增量映射 + 跳过他方槽位：只消费 wrapSlotIdx == ascHeadCursor 的自有记录 =====
@@ -1102,32 +1101,147 @@ TEST_F(AsccommTakeoverTest, IncrementalAdvanceSkipsForeignSlots)
     auto& jfs = sq_.contextInfo.ubJfs;
     AppendRecord(*ledger, 2, 0, 3, jfs); // 槽 0/1 属于共享 SQ 上的他方 SQE
     AppendRecord(*ledger, 4, 1, 5, jfs);
-    g_stubCapturedCallback(ThreadHandleOf(thread_), 200); // 建域
-    g_stubCapturedCallback(ThreadHandleOf(thread_), 203); // 推进到槽 3
+    g_stubCapturedCallback(ThreadHandleOf(thread_), 0); // 建域，使用共享绝对 head
+    g_stubCapturedCallback(ThreadHandleOf(thread_), 3); // 直接推进到绝对槽 3
     EXPECT_EQ(jfs.sqTail, 3U);
     EXPECT_EQ(ledger->dbSendHead.load(), 1U);
     EXPECT_EQ(ledger->ascHeadCursor.load(), 3U);
 
-    g_stubCapturedCallback(ThreadHandleOf(thread_), 205); // 推进到槽 5
+    g_stubCapturedCallback(ThreadHandleOf(thread_), 5); // 直接推进到绝对槽 5
     EXPECT_EQ(jfs.sqTail, 5U);
     EXPECT_EQ(ledger->dbSendHead.load(), 2U);
     EXPECT_EQ(ledger->ascHeadCursor.load(), 5U);
 }
 
-// ===== 3. 一整圈推进不可安全消费：置 sticky error 并停止提交 =====
-TEST_F(AsccommTakeoverTest, FullLapSetsStickyError)
+// ===== 3. 一次推进一整圈合法：不置毒，head mirror 更新 =====
+TEST_F(AsccommTakeoverTest, FullLapAdvanceIsLegal)
 {
     if (!BackpressureEnabled()) {
         GTEST_SKIP() << "Jetty backpressure is disabled";
     }
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
-    g_stubCapturedCallback(ThreadHandleOf(thread_), 100);                    // 建域
-    g_stubCapturedCallback(ThreadHandleOf(thread_), 100 + kTakeoverSqDepth); // 单轮增量 == depth
     auto* ledger = ledger_for_test(thread_);
     ASSERT_NE(ledger, nullptr);
+    g_stubCapturedCallback(ThreadHandleOf(thread_), 100);
+
+    g_stubCapturedCallback(ThreadHandleOf(thread_), 100 + kTakeoverSqDepth);
+    EXPECT_EQ(ledger->errorState.load(), 0);
+    EXPECT_EQ(ledger->ascHeadCursor.load(), 100U + kTakeoverSqDepth);
+    EXPECT_EQ(ledger->rtsqHeadSeq.load(), 100U + kTakeoverSqDepth);
+    EXPECT_EQ(rtsq_.contextInfo.rtsqContext.sqHead, 4U);
+    EXPECT_EQ(asccomm_rtsq_takeover_wait_space(thread_, channel_, 1), ASCCOMM_SUCCESS);
+}
+
+// ===== 3a. 多圈一次性推进仍低于半展开域：合法且不置毒 =====
+TEST_F(AsccommTakeoverTest, MultipleLapsAdvanceIsLegal)
+{
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    auto* ledger = ledger_for_test(thread_);
+    ASSERT_NE(ledger, nullptr);
+    g_stubCapturedCallback(ThreadHandleOf(thread_), 100);
+    const uint32_t laps = 3U;
+    const uint32_t target = 100U + laps * kTakeoverSqDepth;
+
+    g_stubCapturedCallback(ThreadHandleOf(thread_), target);
+    EXPECT_EQ(ledger->errorState.load(), 0);
+    EXPECT_EQ(ledger->ascHeadCursor.load(), target);
+    EXPECT_EQ(ledger->rtsqHeadSeq.load(), target);
+    EXPECT_EQ(rtsq_.contextInfo.rtsqContext.sqHead, target % kTakeoverSqDepth);
+}
+
+// ===== 3z. 超过半展开域的单轮前向距离仍置毒 =====
+TEST_F(AsccommTakeoverTest, HalfDomainAdvanceSetsStickyError)
+{
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    auto* ledger = ledger_for_test(thread_);
+    ASSERT_NE(ledger, nullptr);
+    g_stubCapturedCallback(ThreadHandleOf(thread_), 100);
+    const uint32_t target = Asc::WrapAdd(100U, ledger->wrapMax / 2U, ledger->wrapMax);
+
+    g_stubCapturedCallback(ThreadHandleOf(thread_), target);
     EXPECT_EQ(ledger->errorState.load(), -1);
     EXPECT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::NOT_RESOLVED);
     EXPECT_EQ(asccomm_rtsq_takeover_wait_space(thread_, channel_, 1), ASCCOMM_E_UNAVAIL);
+}
+
+// ===== 3b. 绝对 head 跨多圈（k*depth+delta）可完整消费 =====
+// 前提是每次回调仍传递展开后的绝对 head：单轮增量小于 depth，累计值可以越过 depth。
+TEST_F(AsccommTakeoverTest, AbsoluteHeadAcrossLapsConsumesAllDoorbellRecords)
+{
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    auto* ledger = ledger_for_test(thread_);
+    ASSERT_NE(ledger, nullptr);
+    auto& jfs = sq_.contextInfo.ubJfs;
+
+    constexpr uint32_t kLaps = 2U;
+    constexpr uint32_t kDelta = 3U;
+    const uint32_t recordCount = kLaps * kTakeoverSqDepth + kDelta;
+    for (uint32_t index = 0; index < recordCount; ++index) {
+        AppendRecord(*ledger, index, static_cast<uint16_t>(index), static_cast<uint16_t>(index + 1U), jfs);
+    }
+
+    g_stubCapturedCallback(ThreadHandleOf(thread_), 0); // 建域
+    for (uint32_t head = 1U; head <= recordCount; ++head) {
+        g_stubCapturedCallback(ThreadHandleOf(thread_), head);
+    }
+
+    EXPECT_EQ(ledger->ascHeadCursor.load(), recordCount);
+    EXPECT_EQ(ledger->dbSendHead.load(), recordCount);
+    EXPECT_EQ(ledger->dbSendTail.load(), recordCount);
+    EXPECT_EQ(jfs.sqTail, recordCount);
+    EXPECT_EQ(ledger->rtsqHeadSeq.load(), recordCount);
+    EXPECT_EQ(rtsq_.contextInfo.rtsqContext.sqHead, kDelta);
+}
+
+// ===== 3c. hcomm 少算一圈时，asc-comm 只能消费 delta，硬件槽位也无法补足整圈 =====
+// 这是根因定向复现：actual head=16（槽 0），callback curHead=8（槽 0）。
+// 两者槽位相同，refresh/ensure 无法判断 head 是停在 8 还是已经前进一圈到 16。
+TEST_F(AsccommTakeoverTest, UnderReportedFullLapLeavesDoorbellRecordsUnconsumed)
+{
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    auto* ledger = ledger_for_test(thread_);
+    ASSERT_NE(ledger, nullptr);
+    auto& jfs = sq_.contextInfo.ubJfs;
+
+    constexpr uint32_t recordCount = 2U * kTakeoverSqDepth;
+    for (uint32_t index = 0; index < recordCount; ++index) {
+        AppendRecord(*ledger, index, static_cast<uint16_t>(index), static_cast<uint16_t>(index + 1U), jfs);
+    }
+    rtsq_.contextInfo.rtsqContext.sqTail = 0; // actual tail 已回到槽 0
+
+    // hcomm 解包少算一圈：actual=8 时报 0；actual=9..16 时报 1..8。
+    g_stubCapturedCallback(ThreadHandleOf(thread_), 0);
+    for (uint32_t actual = kTakeoverSqDepth + 1U; actual <= recordCount; ++actual) {
+        g_stubCapturedCallback(ThreadHandleOf(thread_), actual - kTakeoverSqDepth);
+    }
+
+    EXPECT_EQ(ledger->ascHeadCursor.load(), kTakeoverSqDepth);
+    EXPECT_EQ(ledger->dbSendHead.load(), kTakeoverSqDepth);
+    EXPECT_EQ(ledger->dbSendTail.load(), recordCount);
+    EXPECT_EQ(ledger->rtsqHeadSeq.load(), kTakeoverSqDepth);
+    EXPECT_EQ(rtsq_.contextInfo.rtsqContext.sqHead, 0U);
+    EXPECT_EQ(jfs.sqTail, kTakeoverSqDepth);
+
+    // 硬件只提供槽 0，与当前镜像槽 0 相同；ensure 的校正路径无法补足缺失的一圈。
+    g_injectedHeads.clear();
+    g_headQueryCount = 0;
+    g_injectedSharedHead.store(0, std::memory_order_release);
+    g_useSharedHead = true;
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    EXPECT_EQ(ledger->ascHeadCursor.load(), kTakeoverSqDepth);
+    EXPECT_EQ(ledger->dbSendHead.load(), kTakeoverSqDepth);
 }
 
 // ===== 4. CI 只前进：候选 PI 落后或越过 PI 都不得回退/越界写 sqTail =====
@@ -1176,8 +1290,8 @@ TEST_F(AsccommTakeoverTest, CiAppliesInSeqIndexOrder)
     EXPECT_EQ(jetty->outOfOrderCis.size(), 0U);
 }
 
-// ===== 5. PRIMING（首回调前）有界等待：首回调一到即放行，不把 E_AGAIN 抛给不重试的调用方 =====
-TEST_F(AsccommTakeoverTest, PrimingWaitsForFirstCallback)
+// ===== 5. 首回调前也可提交：head 域在注册时已由共享 tail 建立，不需要 PRIMING 等待 =====
+TEST_F(AsccommTakeoverTest, WaitSpaceDoesNotWaitForFirstCallback)
 {
     if (!BackpressureEnabled()) {
         GTEST_SKIP() << "Jetty backpressure is disabled";
@@ -1185,39 +1299,11 @@ TEST_F(AsccommTakeoverTest, PrimingWaitsForFirstCallback)
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     auto* ledger = ledger_for_test(thread_);
     ASSERT_NE(ledger, nullptr);
-    EXPECT_FALSE(ledger->headDomainReady.load());
-    ASSERT_NE(g_stubCapturedCallback, nullptr);
-
-    const auto callback = g_stubCapturedCallback;
-    const uint64_t handle = ThreadHandleOf(thread_);
-    std::thread primer([callback, handle]() {
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        callback(handle, 0); // 首回调只建域，不消费
-    });
     const auto start = std::chrono::steady_clock::now();
     EXPECT_EQ(asccomm_rtsq_takeover_wait_space(thread_, channel_, 1), ASCCOMM_SUCCESS);
     const auto elapsed = std::chrono::steady_clock::now() - start;
-    primer.join();
-    EXPECT_GE(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count(), 50);
-    EXPECT_TRUE(ledger->headDomainReady.load());
+    EXPECT_LT(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count(), 1000);
     EXPECT_EQ(ledger->errorState.load(), 0);
-}
-
-// ===== 5b. PRIMING 等不到首回调 → 1s 有界超时：置毒(-3)、返回 E_TIMEOUT，后续 ensure 不得复活 =====
-TEST_F(AsccommTakeoverTest, PrimingWaitTimesOutAndPoisons)
-{
-    if (!BackpressureEnabled()) {
-        GTEST_SKIP() << "Jetty backpressure is disabled";
-    }
-    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
-    auto* ledger = ledger_for_test(thread_);
-    ASSERT_NE(ledger, nullptr);
-    const auto start = std::chrono::steady_clock::now();
-    EXPECT_EQ(asccomm_rtsq_takeover_wait_space(thread_, channel_, 1), ASCCOMM_E_TIMEOUT);
-    const auto elapsed = std::chrono::steady_clock::now() - start;
-    EXPECT_GE(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count(), 1000);
-    EXPECT_EQ(ledger->errorState.load(), -3);
-    EXPECT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::NOT_RESOLVED);
 }
 
 // ===== 6. Jetty 层满等待：PI-CI + wqeCount > jfs.sqDepth 时提交侧等待，回调推进 CI 后放行 =====
@@ -1293,7 +1379,7 @@ TEST_F(AsccommTakeoverTest, WaitSpaceAcceptsRtsqHeadWrapAcrossDepth)
     (void)PrepareDomain();
     auto& rtsq = rtsq_.contextInfo.rtsqContext;
     auto& jfs = sq_.contextInfo.ubJfs;
-    // 注册门禁读到 head=0/tail=0，PRIMING 后账本 head 序列从 0 开始。
+    // 注册门禁读到 head=0/tail=0，账本 head 序列从 0 开始。
     // Jetty 层不忙；RTSQ 层 head=7、tail=0、pending=7，先进入满队列等待。
     ledger->rtsqHeadSeq.store(7, std::memory_order_release);
     ledger->ascHeadCursor.store(7, std::memory_order_release);
@@ -1396,6 +1482,52 @@ TEST_F(AsccommTakeoverTest, SubmittedRingFullTimesOutAndPoisons)
     EXPECT_EQ(ledger->dbSendTail.load(), ledger->dbSendDepth - 1U);
 }
 
+// ===== 7c. 线上形态：depth=2049，dbSendDepth=16392；head 停摆时持续提交逼近满环 =====
+// 每次提交前模拟批次已发射：pending=0、tail 逐槽前进，RTSQ 层保持空。CI 因无回调
+// 停在 0，PI 只要不触发 Jetty 判满即可；记录环在 depth*8-1 条后进入满等待。
+TEST_F(AsccommTakeoverTest, SubmittedFillsDepthMultipleRingBeforeTimeoutWhenHeadStalls)
+{
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
+    rtsq_.contextInfo.rtsqContext.sqDepth = 2049U;
+    rtsq_.contextInfo.rtsqContext.sqHead = 0;
+    rtsq_.contextInfo.rtsqContext.sqTail = 0;
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    auto* ledger = ledger_for_test(thread_);
+    ASSERT_NE(ledger, nullptr);
+    auto& rtsq = rtsq_.contextInfo.rtsqContext;
+    auto& jfs = sq_.contextInfo.ubJfs;
+    g_stubCapturedCallback(ThreadHandleOf(thread_), 0); // 建域
+
+    const uint32_t dbSendDepth = rtsq.sqDepth * 8U;
+    ASSERT_EQ(ledger->dbSendDepth, dbSendDepth);
+    SqFullTimeoutGuard timeoutGuard(1);
+    const uint32_t submittedBeforeFull = dbSendDepth - 1U;
+    for (uint32_t index = 0; index < submittedBeforeFull; ++index) {
+        rtsq.pendingSqeCnt = 0;
+        rtsq.sqTail = index % rtsq.sqDepth;
+        jfs.sqHead = static_cast<uint16_t>(index);
+        ASSERT_EQ(
+            asccomm_rtsq_takeover_submitted(thread_, channel_, jfs, static_cast<uint16_t>(index)), ASCCOMM_SUCCESS)
+            << index;
+    }
+    EXPECT_EQ(ledger->dbSendTail.load(), submittedBeforeFull);
+    EXPECT_EQ(ledger->dbSendHead.load(), 0U);
+
+    rtsq.pendingSqeCnt = 0;
+    rtsq.sqTail = submittedBeforeFull % rtsq.sqDepth;
+    jfs.sqHead = static_cast<uint16_t>(submittedBeforeFull);
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_EQ(
+        asccomm_rtsq_takeover_submitted(thread_, channel_, jfs, static_cast<uint16_t>(submittedBeforeFull)),
+        ASCCOMM_E_TIMEOUT);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    EXPECT_GE(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count(), 900);
+    EXPECT_EQ(ledger->dbSendTail.load(), submittedBeforeFull);
+    EXPECT_EQ(ledger->errorState.load(), -1);
+}
+
 // ===== 8. 错误粘性：置错后 ensure 不得重建复活上下文 =====
 TEST_F(AsccommTakeoverTest, ErrorStateIsStickyAcrossEnsure)
 {
@@ -1404,9 +1536,10 @@ TEST_F(AsccommTakeoverTest, ErrorStateIsStickyAcrossEnsure)
     }
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     g_stubCapturedCallback(ThreadHandleOf(thread_), 100);
-    g_stubCapturedCallback(ThreadHandleOf(thread_), 100 + kTakeoverSqDepth); // 整圈 → 置毒
     auto* ledger = ledger_for_test(thread_);
     ASSERT_NE(ledger, nullptr);
+    g_stubCapturedCallback(
+        ThreadHandleOf(thread_), Asc::WrapAdd(100U, ledger->wrapMax / 2U, ledger->wrapMax)); // 半域 → 置毒
     EXPECT_EQ(ledger->errorState.load(), -1);
 
     const uint32_t registerCallsBefore = g_stubRegisterCalls;
@@ -1505,8 +1638,6 @@ TEST_F(AsccommTakeoverTest, EnsureAllowsStagedSqeWhenHardwareQuiescent)
     EXPECT_EQ(g_stubRegisterCalls, 1U);
     auto* ledger = ledger_for_test(thread_);
     ASSERT_NE(ledger, nullptr);
-    EXPECT_EQ(ledger->headBaseSeq, 0U);
-    EXPECT_FALSE(ledger->headDomainReady.load());
     EXPECT_EQ(ledger->ascHeadCursor.load(), 0U);
     EXPECT_EQ(ledger->phaseSubmittedSeq.load(), 0U);
 }
@@ -1528,8 +1659,7 @@ TEST_F(AsccommTakeoverTest, EnsureAllowsInflightWaitGridSqe)
     EXPECT_EQ(g_stubRegisterCalls, 1U);
     auto* ledger = ledger_for_test(thread_);
     ASSERT_NE(ledger, nullptr);
-    EXPECT_EQ(ledger->headBaseSeq, 1U);
-    EXPECT_EQ(ledger->ascHeadCursor.load(), 1U);
+    EXPECT_EQ(ledger->ascHeadCursor.load(), 0U); // 绝对 head = tail(1) - inflight(1)
     EXPECT_EQ(ledger->phaseSubmittedSeq.load(), 1U);
     EXPECT_EQ(ledger->submittedTailAbs, 1U);
 }
@@ -1548,12 +1678,109 @@ TEST_F(AsccommTakeoverTest, EnsureRegistersWhenHardwareQueueEmpty)
     ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     auto* ledger = ledger_for_test(thread_);
     ASSERT_NE(ledger, nullptr);
-    EXPECT_EQ(ledger->headBaseSeq, 1U);
     EXPECT_EQ(ledger->ascHeadCursor.load(), 1U);
     EXPECT_EQ(ledger->phaseSubmittedSeq.load(), 1U);
 }
 
+// ===== 13b. 直接共享绝对 head：注册后的首个回调建立任意绝对域，多域互不重算 =====
+TEST_F(AsccommTakeoverTest, SharedAbsoluteHeadUsesForeignDomainWithoutTranslation)
+{
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
+    TakeoverPeer peer(g_injectedBase, 79, 0x6789);
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(peer.thread, peer.channel), Asc::RtsqTakeoverMode::ACTIVE);
+    auto* ledger1 = ledger_for_test(thread_);
+    auto* ledger2 = ledger_for_test(peer.thread);
+    ASSERT_NE(ledger1, nullptr);
+    ASSERT_NE(ledger2, nullptr);
+    auto& jfs1 = sq_.contextInfo.ubJfs;
+    auto& jfs2 = peer.sq.contextInfo.ubJfs;
+
+    // 两个进程内账本落在不同绝对域，不再映射到注册时 tail。
+    const uint32_t domain1 = 12345U;
+    const uint32_t domain2 = 54321U;
+    ASSERT_TRUE(InvokeStubCallback(ThreadHandleOf(thread_), domain1));
+    ASSERT_TRUE(InvokeStubCallback(ThreadHandleOf(peer.thread), domain2));
+    AppendRecord(*ledger1, domain1 + 1, 0, 3, jfs1);
+    AppendRecord(*ledger2, domain2 + 1, 0, 9, jfs2);
+
+    ASSERT_TRUE(InvokeStubCallback(ThreadHandleOf(thread_), domain1 + 2));
+    ASSERT_TRUE(InvokeStubCallback(ThreadHandleOf(peer.thread), domain2 + 2));
+    EXPECT_EQ(ledger1->ascHeadCursor.load(), domain1 + 2U);
+    EXPECT_EQ(ledger2->ascHeadCursor.load(), domain2 + 2U);
+    EXPECT_EQ(jfs1.sqTail, 3U);
+    EXPECT_EQ(jfs2.sqTail, 9U);
+}
+
+// ===== 13c. 万轮消费：跨 wrapMax 回绕仍不丢圈，CI 与本地 head 镜像保持同步 =====
+TEST_F(AsccommTakeoverTest, TenThousandRoundsAcrossWrapDomain)
+{
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
+    const uint32_t depth = kTakeoverSqDepth;
+    const uint32_t wrapMax = (UINT32_MAX / depth) * depth - depth;
+    // 共享绝对 head 已经处于 wrapMax 附近的公共域；注册门禁只看到槽位。
+    uint32_t head = wrapMax - 3U;
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    auto* ledger = ledger_for_test(thread_);
+    ASSERT_NE(ledger, nullptr);
+    auto& jfs = sq_.contextInfo.ubJfs;
+
+    // 注册时已由共享 tail 建立绝对域（测试中直接置于 wrapMax 附近）；回调不再重锚。
+    ledger->ascHeadCursor.store(head, std::memory_order_release);
+    ledger->rtsqHeadSeq.store(head, std::memory_order_release);
+    ASSERT_TRUE(InvokeStubCallback(ThreadHandleOf(thread_), head));
+    uint16_t seq = 0;
+    uint16_t ci = 0;
+    for (uint32_t round = 0; round < 10000U; ++round) {
+        const uint32_t recordHead = Asc::WrapAdd(head, 1U, wrapMax);
+        jfs.sqHead = static_cast<uint16_t>(ci + 1U);
+        AppendRecord(*ledger, recordHead, seq, static_cast<uint16_t>(ci + 1U), jfs);
+        ++seq;
+        ++ci;
+        head = recordHead;
+        ASSERT_TRUE(InvokeStubCallback(ThreadHandleOf(thread_), head));
+        ASSERT_EQ(ledger->ascHeadCursor.load(), head);
+    }
+    EXPECT_EQ(jfs.sqTail, 9999U);
+    EXPECT_EQ(ledger->dbSendTail.load(), 10000U % ledger->dbSendDepth);
+    // dbSendDepth=64：万轮跨过记录环三次，head/tail 回到相同位置且 15 条在途。
+    EXPECT_EQ(rtsq_.contextInfo.rtsqContext.sqHead, head % depth);
+}
+
 // ===== 14. ensure 复用现有账本：不得重建导致建域状态/在途记录丢失 =====
+// ===== 13d. 注册时保留与硬件槽位一致的共享绝对 tail =====
+TEST_F(AsccommTakeoverTest, EnsureKeepsConsistentSharedTotal)
+{
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
+    const uint32_t total = 1000U;
+    rtsq_.contextInfo.rtsqContext.sqTotalTail = total;
+    g_injectedHeads = {total % kTakeoverSqDepth};
+    g_injectedTails = {total % kTakeoverSqDepth};
+
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    EXPECT_EQ(rtsq_.contextInfo.rtsqContext.sqTotalTail, total);
+}
+
+// ===== 13e. 注册时共享 tail 与硬件槽位失配才做非破坏性锚定 =====
+TEST_F(AsccommTakeoverTest, EnsureAnchorsInconsistentSharedTotal)
+{
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
+    rtsq_.contextInfo.rtsqContext.sqTotalTail = 1000U; // 环位 0，与硬件槽位 3 失配
+    g_injectedHeads = {3U};
+    g_injectedTails = {3U};
+
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    EXPECT_EQ(rtsq_.contextInfo.rtsqContext.sqTotalTail, 3U);
+}
+
 TEST_F(AsccommTakeoverTest, EnsureReusesLedgerAndKeepsDomain)
 {
     if (!BackpressureEnabled()) {
@@ -1567,8 +1794,7 @@ TEST_F(AsccommTakeoverTest, EnsureReusesLedgerAndKeepsDomain)
 
     EXPECT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
     EXPECT_EQ(ledger_for_test(thread_), ledger);
-    EXPECT_TRUE(ledger->headDomainReady.load());
-    EXPECT_EQ(ledger->firstHcommHead, 300U);
+    EXPECT_EQ(ledger->ascHeadCursor.load(), 300U);
     EXPECT_EQ(g_stubRegisterCalls, registerCalls);
 }
 
@@ -1583,21 +1809,24 @@ TEST_F(AsccommTakeoverTest, SubmitRecordsDoorbellSlot)
     auto& jfs = sq_.contextInfo.ubJfs;
     g_stubCapturedCallback(ThreadHandleOf(thread_), 100); // 建域
 
-    // 门铃发射前记账：tail=0、pending=0 → 该门铃落位 slot 0；随后模拟发射完成
-    rtsq_.contextInfo.rtsqContext.sqTail = 0;
+    // 门铃发射前记账：tail=0、pending=0 → 该门铃落位 slot 0；随后模拟发射完成。
+    // 提交域必须与首个回调建立的共享绝对域一致，不能从 0 重新构造。
+    rtsq_.contextInfo.rtsqContext.sqTail = 100 % kTakeoverSqDepth;
+    rtsq_.contextInfo.rtsqContext.sqTotalTail = 100; // published tail owned by the publish path
     rtsq_.contextInfo.rtsqContext.pendingSqeCnt = 0;
     asccomm_rtsq_takeover_submitted(thread_, channel_, jfs, 3);
     jfs.sqHead = 3;
-    rtsq_.contextInfo.rtsqContext.sqTail = 1;
+    rtsq_.contextInfo.rtsqContext.sqTail = 101 % kTakeoverSqDepth;
 
     ASSERT_EQ(ledger->dbSendTail.load(), 1U);
-    EXPECT_EQ(ledger->dbSendSlots[0].wrapSlotIdx, 0U);
+    EXPECT_EQ(ledger->dbSendSlots[0].wrapSlotIdx, 100U);
     EXPECT_EQ(ledger->dbSendSlots[0].seqIdx, 0U);
     EXPECT_EQ(ledger->dbSendSlots[0].piValue, 3U);
     EXPECT_EQ(ledger->dbSendSlots[0].jfs, &jfs);
-    EXPECT_EQ(ledger->phaseSubmittedSeq.load(), 1U);
+    EXPECT_EQ(ledger->phaseSubmittedSeq.load(), 101U);
+    EXPECT_EQ(rtsq_.contextInfo.rtsqContext.sqTotalTail, 100U);
 
-    g_stubCapturedCallback(ThreadHandleOf(thread_), 101); // 增量推进到 1
+    g_stubCapturedCallback(ThreadHandleOf(thread_), 101); // 共享绝对 head 推进到 101
     EXPECT_EQ(jfs.sqTail, 3U);
     EXPECT_EQ(ledger->dbSendHead.load(), 1U);
 }
@@ -1613,21 +1842,78 @@ TEST_F(AsccommTakeoverTest, SubmitRecordsBatchedDoorbellSlots)
     auto& jfs = sq_.contextInfo.ubJfs;
     g_stubCapturedCallback(ThreadHandleOf(thread_), 100); // 建域
 
-    // 同一批两条门铃：记账发生在各自入批之前，pending=0/1 给出 index 0/1
+    // 同一批两条门铃：首个回调已建立绝对域 100，pending=0/1 预测落位 100/101。
+    rtsq_.contextInfo.rtsqContext.sqTail = 100 % kTakeoverSqDepth;
+    rtsq_.contextInfo.rtsqContext.sqTotalTail = 100; // published tail owned by the publish path
     rtsq_.contextInfo.rtsqContext.pendingSqeCnt = 0;
     asccomm_rtsq_takeover_submitted(thread_, channel_, jfs, 3);
     rtsq_.contextInfo.rtsqContext.pendingSqeCnt = 1;
     asccomm_rtsq_takeover_submitted(thread_, channel_, jfs, 5);
     ASSERT_EQ(ledger->dbSendTail.load(), 2U);
-    EXPECT_EQ(ledger->dbSendSlots[0].wrapSlotIdx, 0U);
-    EXPECT_EQ(ledger->dbSendSlots[1].wrapSlotIdx, 1U);
+    EXPECT_EQ(ledger->dbSendSlots[0].wrapSlotIdx, 100U);
+    EXPECT_EQ(ledger->dbSendSlots[1].wrapSlotIdx, 101U);
 
-    // 批次发射后 tail=2，第三条门铃记账落位 slot 2
-    rtsq_.contextInfo.rtsqContext.sqTail = 2;
+    // 批次发射后 tail=2（绝对 102），第三条门铃落位绝对 102。
+    rtsq_.contextInfo.rtsqContext.sqTail = 102 % kTakeoverSqDepth;
+    rtsq_.contextInfo.rtsqContext.sqTotalTail = 102;
     rtsq_.contextInfo.rtsqContext.pendingSqeCnt = 0;
     asccomm_rtsq_takeover_submitted(thread_, channel_, jfs, 7);
     ASSERT_EQ(ledger->dbSendTail.load(), 3U);
-    EXPECT_EQ(ledger->dbSendSlots[2].wrapSlotIdx, 2U);
+    EXPECT_EQ(ledger->dbSendSlots[2].wrapSlotIdx, 102U);
+    EXPECT_EQ(rtsq_.contextInfo.rtsqContext.sqTotalTail, 102U);
+}
+
+// ===== 16b. direct 编译回放按已发布 tail + 槽位偏移显式记账 =====
+TEST_F(AsccommTakeoverTest, RecordAtUsesPublishedTailAndOffset)
+{
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    auto* ledger = ledger_for_test(thread_);
+    ASSERT_NE(ledger, nullptr);
+    auto& jfs = sq_.contextInfo.ubJfs;
+    auto& rtsq = rtsq_.contextInfo.rtsqContext;
+    g_stubCapturedCallback(ThreadHandleOf(thread_), 100); // 建域
+    rtsq.sqTail = 100 % kTakeoverSqDepth;
+    rtsq.sqTotalTail = 100;
+
+    ASSERT_EQ(asccomm_rtsq_takeover_record_at(thread_, channel_, jfs, 9, 3U), ASCCOMM_SUCCESS);
+    ASSERT_EQ(ledger->dbSendTail.load(), 1U);
+    EXPECT_EQ(ledger->dbSendSlots[0].wrapSlotIdx, 103U);
+    EXPECT_EQ(ledger->dbSendSlots[0].piValue, 9U);
+    EXPECT_EQ(ledger->dbSendSlots[0].jfs, &jfs);
+    EXPECT_EQ(rtsq.sqTotalTail, 100U); // publish path owns the absolute tail
+}
+
+// ===== 16c. direct 回放首个回调前也可记账：head 域在注册时已建立，无需 PRIMING =====
+TEST_F(AsccommTakeoverTest, RecordAtWorksBeforeFirstCallback)
+{
+    if (!BackpressureEnabled()) {
+        GTEST_SKIP() << "Jetty backpressure is disabled";
+    }
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    auto* ledger = ledger_for_test(thread_);
+    ASSERT_NE(ledger, nullptr);
+    auto& jfs = sq_.contextInfo.ubJfs;
+    EXPECT_EQ(asccomm_rtsq_takeover_record_at(thread_, channel_, jfs, 1, 0U), ASCCOMM_SUCCESS);
+    EXPECT_EQ(ledger->dbSendTail.load(), 1U);
+    EXPECT_EQ(ledger->dbSendSlots[0].wrapSlotIdx, 0U);
+}
+
+// ===== 16d. 已完成 watermark 落后于 PI 时仍可前向推进 CI =====
+TEST_F(AsccommTakeoverTest, CompletedWatermarkRecoversFullQueue)
+{
+    Asc::SharedUbQueueBudget budget;
+    budget.depth = 32768;
+    ASSERT_TRUE(budget.Refresh(32778, 12));
+    EXPECT_EQ(budget.used, 32766U);
+    EXPECT_FALSE(budget.HasSpace(3));
+
+    ASSERT_TRUE(budget.AdvanceCiForward(32772));
+    EXPECT_EQ(budget.ci, 32772U);
+    EXPECT_EQ(budget.used, 6U);
+    EXPECT_TRUE(budget.HasSpace(3));
 }
 
 // ===== 17. 反向保护：硬件在途区间存在 UBDMA doorbell SQE（他方旧路径）时拒绝注册 =====
@@ -1695,12 +1981,12 @@ TEST_F(AsccommTakeoverTest, CallbackProcessesOnlyCurrentContext)
 
     auto& jfs = sq_.contextInfo.ubJfs;
     g_stubCapturedCallback(ThreadHandleOf(thread_), 100); // 建域
-    AppendRecord(*currentLedger, 0, 0, 3, jfs);
-    g_stubCapturedCallback(ThreadHandleOf(thread_), 101); // 消费
+    AppendRecord(*currentLedger, 100, 0, 3, jfs);
+    g_stubCapturedCallback(ThreadHandleOf(thread_), 101); // 消费绝对槽 101
 
     EXPECT_EQ(jfs.sqTail, 3U);
     EXPECT_EQ(staleJfs.sqTail, 0U);
-    EXPECT_EQ(currentLedger->ascHeadCursor.load(), 1U);
+    EXPECT_EQ(currentLedger->ascHeadCursor.load(), 101U);
 }
 
 // ===== 18. 未注册 handle 的回调被忽略：map 查不到，不建域、不消费 =====
@@ -1716,7 +2002,6 @@ TEST_F(AsccommTakeoverTest, UnregisteredHandleCallbackIgnored)
     AppendRecord(*ledger, 0, 0, 3, jfs);
 
     asccomm_rtsq_takeover_poll_callback(0xDEADBEEFULL, 100); // 从未注册的 handle
-    EXPECT_FALSE(ledger->headDomainReady.load());
     EXPECT_EQ(ledger->ascHeadCursor.load(), 0U);
     EXPECT_EQ(ledger->dbSendHead.load(), 0U);
     EXPECT_EQ(jfs.sqTail, 0U);
@@ -1745,20 +2030,20 @@ TEST_F(AsccommTakeoverTest, TwoHandlesKeepIndependentLedgers)
     const uint64_t handle2 = ThreadHandleOf(peer.thread);
     ASSERT_TRUE(InvokeStubCallback(handle1, 1000)); // 建域
     ASSERT_TRUE(InvokeStubCallback(handle2, 5000)); // 建域
-    AppendRecord(*ledger1, 0, 0, 3, jfs1);
-    AppendRecord(*ledger2, 0, 0, 9, jfs2);
+    AppendRecord(*ledger1, 1000, 0, 3, jfs1);
+    AppendRecord(*ledger2, 5000, 0, 9, jfs2);
 
     asccomm_rtsq_takeover_poll_callback(handle1, 1001); // 只推进 T1
-    EXPECT_EQ(ledger1->ascHeadCursor.load(), 1U);
+    EXPECT_EQ(ledger1->ascHeadCursor.load(), 1001U);
     EXPECT_EQ(jfs1.sqTail, 3U);
-    EXPECT_EQ(ledger2->ascHeadCursor.load(), 0U);
-    EXPECT_EQ(ledger2->firstHcommHead, 5000U);
+    EXPECT_EQ(ledger2->ascHeadCursor.load(), 5000U);
+    EXPECT_EQ(ledger2->ascHeadCursor.load(), 5000U);
     EXPECT_EQ(jfs2.sqTail, 0U);
 
     asccomm_rtsq_takeover_poll_callback(handle2, 5001); // 再推进 T2
-    EXPECT_EQ(ledger2->ascHeadCursor.load(), 1U);
+    EXPECT_EQ(ledger2->ascHeadCursor.load(), 5001U);
     EXPECT_EQ(jfs2.sqTail, 9U);
-    EXPECT_EQ(ledger1->ascHeadCursor.load(), 1U);
+    EXPECT_EQ(ledger1->ascHeadCursor.load(), 1001U);
     EXPECT_EQ(jfs1.sqTail, 3U);
 }
 
@@ -1933,4 +2218,22 @@ TEST_F(AsccommTakeoverTest, PerJettyOutOfOrderDoesNotBlockOtherJetty)
     EXPECT_EQ(jfs0.sqTail, 7U);
     EXPECT_EQ(jetty0->outOfOrderCis.size(), 0U);
     EXPECT_EQ(jetty0->dbDoneSeq, 2U);
+}
+
+TEST(SharedTail, PublishAdvancesAbsoluteTailOnlyOnSuccess)
+{
+    struct Queue {
+        uint32_t sqTail;
+        uint32_t sqTotalTail;
+        uint32_t sqDepth;
+    };
+    Queue ok{5, 13, 8};
+    EXPECT_EQ(AsccommSharedTail::Publish(ok, 7, []() { return 0; }), 0);
+    EXPECT_EQ(ok.sqTail, 7U);
+    EXPECT_EQ(ok.sqTotalTail, 15U); // published tail advanced by the same forward delta
+
+    Queue failed{5, 13, 8};
+    EXPECT_EQ(AsccommSharedTail::Publish(failed, 7, []() { return -1; }), -1);
+    EXPECT_EQ(failed.sqTail, 5U);
+    EXPECT_EQ(failed.sqTotalTail, 13U);
 }

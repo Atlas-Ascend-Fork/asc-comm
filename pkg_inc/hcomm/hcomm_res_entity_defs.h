@@ -231,6 +231,7 @@ typedef struct {
             uint64_t localSqAddr;
             uint32_t localSqDepth;
             uint32_t pendingSqeCnt;
+            uint32_t sqTotalTail;
         } rtsqContext;
         uint8_t raws[120];
     } contextInfo;

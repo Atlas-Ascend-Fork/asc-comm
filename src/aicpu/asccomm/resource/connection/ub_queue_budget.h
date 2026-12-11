@@ -76,6 +76,23 @@ struct SharedUbQueueBudget : UbQueueBudget {
         UbQueueBudget::Completed(pi);
         needsCompletion = false;
     }
+    // Move CI forward to a completed (but possibly lagging) watermark. Only forward and
+    // never beyond the current PI. Outstanding WQEBBs stay charged.
+    bool AdvanceCiForward(uint16_t target)
+    {
+        if (!initialized || failed) {
+            return false;
+        }
+        const uint16_t forward = static_cast<uint16_t>(target - ci);
+        const uint16_t toPi = static_cast<uint16_t>(expectedPi - ci);
+        if (forward == 0 || forward >= 0x8000U || toPi >= 0x8000U || forward > toPi) {
+            return false;
+        }
+        ci = target;
+        used = static_cast<uint16_t>(expectedPi - ci);
+        needsCompletion = false;
+        return true;
+    }
 };
 
 // A single-context operator starts after its predecessor has completed. Keep every WQEBB

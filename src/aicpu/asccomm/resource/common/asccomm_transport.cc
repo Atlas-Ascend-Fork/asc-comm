@@ -2111,9 +2111,21 @@ asccomm_result WaitForReplaySpace(UbFlow& flow, uint32_t count, AdmissionWait& w
             attempt.stage = "pi_changed";
             continue;
         }
+        // A trusted writer watermark may lag the current PI. Advance CI forward to it,
+        // keeping the unconfirmed tail charged, instead of demanding watermark == PI.
+        if (flow.doorbellSeen && !flow.budget.needsCompletion && flow.budget.AdvanceCiForward(flow.doorbellPi)) {
+            StoreUbCi(*flow.queue, flow.doorbellPi);
+            ASCCOMM_INFO(
+                "[MC2_REPLAY_SPACE] recovered via completed watermark jetty[%u] watermark[%u] pi[%u]", flow.jetty,
+                flow.doorbellPi, pi);
+            return ASCCOMM_SUCCESS;
+        }
         // After an ambiguous import, an old doorbell at the same 16-bit PI is not proof.
-        // Drain previous writers first, then track a fresh checkpoint on this Jetty.
-        if (flow.budget.needsCompletion && (!checkpointSubmitted || flow.doorbellPi != pi)) {
+        // Drain previous writers first, then track a fresh checkpoint on this Jetty. When
+        // no doorbell watermark is known at all, a fresh checkpoint is the only safe proof.
+        const bool needCheckpoint = (flow.budget.needsCompletion && (!checkpointSubmitted || flow.doorbellPi != pi)) ||
+                                    (!flow.doorbellSeen && !checkpointSubmitted);
+        if (needCheckpoint) {
             auto& sq = flow.writer->thread->sqContextAddr->contextInfo.rtsqContext;
             // A checkpoint uses one native RTSQ slot. Leave the outer deadline in
             // control if a previous launch or a full ring still prevents submission.

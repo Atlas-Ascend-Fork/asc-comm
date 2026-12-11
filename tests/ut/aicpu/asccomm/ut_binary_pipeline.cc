@@ -1068,6 +1068,234 @@ TEST_F(BinaryPipeline, BoundLaunchOnlyThreadRejectsPendingWorkBeforePublication)
     EXPECT_EQ(tailCalls, 0U);
 }
 
+// 双通信域和双 writer 的长程回放压力。
+TEST_F(BinaryPipeline, TwoDomainsTenThousandPublishReplayCompleteCyclesStayHealthy)
+{
+    struct DomainPipeline {
+        ThreadEntity thread{};
+        ChannelEntity channel{};
+        HcommThreadSqContext rtsq{};
+        std::array<uint8_t, 512 * 64> queue{};
+        std::array<uint8_t, HCOMM_RESOURCE_RTSQ_BATCH_SIZE * 64> local{};
+        std::array<uint8_t, 8 * 64> wq{};
+        SqContext cq{};
+        HcommRegedBufferEntity buffers[2]{};
+        void* handle = nullptr;
+        uint64_t domain = 0;
+
+        void Setup(uint64_t id)
+        {
+            domain = id;
+            thread.abiHeader = {HCOMM_THREAD_ENTITY_VERSION, HCOMM_THREAD_ENTITY_MAGIC_WORD, sizeof(thread), 0};
+            channel.abiHeader = {HCOMM_CHANNEL_ENTITY_VERSION, HCOMM_CHANNEL_ENTITY_MAGIC_WORD, sizeof(channel), 0};
+            thread.sqContextAddr = &rtsq;
+            rtsq.type = HCOMM_THREAD_SQ_CONTEXT_TYPE_RTSQ;
+            auto& q = rtsq.contextInfo.rtsqContext;
+            q.localSqAddr = reinterpret_cast<uint64_t>(local.data());
+            q.sqBaseAddr = reinterpret_cast<uint64_t>(queue.data());
+            q.sqDepth = 512;
+            q.taskIdEnd = 100;
+            channel.protocol = COMM_PROTOCOL_UB_MEM;
+            channel.sqContextAddr = &cq;
+            channel.sqNum = 1;
+            cq.type = HCOMM_SQ_CONTEXT_TYPE_UB_JFS;
+            auto& j = cq.contextInfo.ubJfs;
+            j.sqVa = reinterpret_cast<uint64_t>(wq.data());
+            j.sqDepth = 8;
+            j.maxReadSize = 128;
+            j.maxWriteSize = 128;
+            for (uint32_t i = 0; i < 2; ++i) {
+                buffers[i].type = HCOMM_REGED_BUFFER_RMA;
+                auto& b = buffers[i].bufferInfo.rma;
+                b.addr = 0x10000;
+                b.size = 0x10000;
+                b.protectionInfo.type = HCOMM_PROTECTION_TYPE_URMA;
+                b.protectionInfo.memInfo.ub.tokenId = 17 + i;
+                b.protectionInfo.memInfo.ub.tokenValue = 23 + i;
+            }
+            channel.localBufferAddr = buffers;
+            channel.localBufferNum = 2;
+            channel.remoteBufferAddr = buffers;
+            channel.remoteBufferNum = 2;
+        }
+
+        int Native()
+        {
+            const auto t = reinterpret_cast<ThreadHandle>(&thread);
+            const auto c = reinterpret_cast<ChannelHandle>(&channel);
+            if (asccomm_local_copy_on_thread(
+                    t, reinterpret_cast<void*>(0x12000), reinterpret_cast<void*>(0x11000), 64)) {
+                return -1;
+            }
+            if (asccomm_channel_fence_on_thread(t, c)) {
+                return -1;
+            }
+            return asccomm_write_on_thread(
+                t, c, reinterpret_cast<void*>(0x14000), reinterpret_cast<void*>(0x13000), 256);
+        }
+
+        void Capture()
+        {
+            asccomm_ub_domain_exchange_v1(domain);
+            ASSERT_EQ(asccomm_ub_current_domain(), domain);
+            hardwareHead = 0;
+            tail = 0;
+            ASSERT_EQ(asccomm_binary_replay_v1(ASCCOMM_REPLAY_CREATE, &handle, nullptr, nullptr), 0);
+            ASSERT_EQ(asccomm_batch_mode_start(nullptr), 0);
+            ASSERT_EQ(asccomm_binary_replay_v1(ASCCOMM_REPLAY_BEGIN, &handle, nullptr, nullptr), 0);
+            ASSERT_EQ(Native(), 0);
+            ASSERT_EQ(asccomm_batch_mode_end(nullptr), 0);
+            AsccommReplayInfoV1 info{};
+            ASSERT_EQ(asccomm_binary_replay_v1(ASCCOMM_REPLAY_END, &handle, &info, nullptr), 0);
+            ASSERT_EQ(info.ready, 1U);
+            ASSERT_EQ(info.reserved, ASCCOMM_BINARY_READY);
+        }
+
+        void Replay()
+        {
+            asccomm_ub_domain_exchange_v1(domain);
+            ASSERT_EQ(asccomm_ub_current_domain(), domain);
+            hardwareHead = 0;
+            tail = 0;
+            rtsq.contextInfo.rtsqContext.sqHead = 0;
+            rtsq.contextInfo.rtsqContext.sqTail = 0;
+            rtsq.contextInfo.rtsqContext.pendingSqeCnt = 0;
+            rtsq.contextInfo.rtsqContext.taskId = 5;
+            rtsq.contextInfo.rtsqContext.taskIdEnd = 100;
+            cq.contextInfo.ubJfs.sqHead = 7;
+            cq.contextInfo.ubJfs.sqTail = 7;
+            cq.fence = 0;
+            AsccommReplayInfoV1 info{};
+            ASSERT_EQ(asccomm_batch_mode_start(nullptr), 0);
+            ASSERT_EQ(asccomm_binary_replay_v1(ASCCOMM_REPLAY_EXECUTE, &handle, &info, nullptr), 0);
+            ASSERT_EQ(info.reserved, ASCCOMM_BINARY_READY);
+            // “完成”由模拟硬件消费提交门铃实现；共享 tail 保持单写者语义。
+            hardwareHead = tail;
+            ASSERT_EQ(rtsq.contextInfo.rtsqContext.pendingSqeCnt, 0U);
+            ASSERT_EQ(rtsq.contextInfo.rtsqContext.sqTail, tail);
+            ASSERT_EQ(asccomm_ub_current_domain(), domain);
+        }
+
+        void Destroy()
+        {
+            if (handle != nullptr) {
+                ASSERT_EQ(asccomm_binary_replay_v1(ASCCOMM_REPLAY_DESTROY, &handle, nullptr, nullptr), 0);
+                ASSERT_EQ(handle, nullptr);
+            }
+        }
+    };
+
+    ScopedOperatorEntry operatorScope;
+    constexpr uint32_t kIterations = 12000;
+    DomainPipeline first;
+    DomainPipeline second;
+    first.Setup(0x10001);
+    second.Setup(0x20001);
+    first.Capture();
+    second.Capture();
+
+    for (uint32_t iteration = 0; iteration < kIterations; ++iteration) {
+        DomainPipeline& active = (iteration % 2U == 0U) ? first : second;
+        active.Replay();
+        if (iteration == 6999U || iteration == 7000U) {
+            EXPECT_EQ(active.rtsq.contextInfo.rtsqContext.sqHead, 0U);
+            EXPECT_EQ(active.rtsq.contextInfo.rtsqContext.sqTail, 2U);
+            EXPECT_EQ(active.cq.contextInfo.ubJfs.sqHead, 9U);
+            EXPECT_EQ(active.cq.contextInfo.ubJfs.sqTail, 7U);
+        }
+        if (iteration % 1000U == 999U) {
+            active.Destroy();
+            active.Capture();
+        }
+    }
+
+    first.Destroy();
+    second.Destroy();
+    asccomm_ub_domain_exchange_v1(0);
+}
+
+TEST_F(BinaryPipeline, TwoWritersAndQueuesRotatePublicationAcrossTenThousandReplays)
+{
+    struct Writer {
+        ThreadEntity thread{};
+        HcommThreadSqContext context{};
+        std::array<uint8_t, 512 * 64> queue{};
+        std::array<uint8_t, HCOMM_RESOURCE_RTSQ_BATCH_SIZE * 64> local{};
+    };
+
+    ScopedOperatorEntry operatorScope;
+    constexpr uint32_t kIterations = 10000;
+    Writer first;
+    Writer second;
+    for (Writer* writer : {&first, &second}) {
+        writer->thread.abiHeader = {
+            HCOMM_THREAD_ENTITY_VERSION, HCOMM_THREAD_ENTITY_MAGIC_WORD, sizeof(Writer::thread), 0};
+        writer->thread.sqContextAddr = &writer->context;
+        auto& q = writer->context.contextInfo.rtsqContext;
+        q.localSqAddr = reinterpret_cast<uint64_t>(writer->local.data());
+        q.sqBaseAddr = reinterpret_cast<uint64_t>(writer->queue.data());
+        q.sqDepth = 512;
+        q.taskIdEnd = 100;
+    }
+
+    const auto t = reinterpret_cast<ThreadHandle>(&thread);
+    const auto c = reinterpret_cast<ChannelHandle>(&channel);
+    asccomm_ub_domain_exchange_v1(0x30001);
+    ASSERT_EQ(asccomm_ub_current_domain(), 0x30001U);
+
+    ASSERT_EQ(asccomm_binary_replay_v1(ASCCOMM_REPLAY_CREATE, &handle, nullptr, nullptr), 0);
+    ASSERT_EQ(asccomm_batch_mode_start(nullptr), 0);
+    ASSERT_EQ(asccomm_binary_replay_v1(ASCCOMM_REPLAY_BEGIN, &handle, nullptr, nullptr), 0);
+    ASSERT_EQ(
+        asccomm_local_copy_on_thread(t, reinterpret_cast<void*>(0x12000), reinterpret_cast<void*>(0x11000), 64), 0);
+    ASSERT_EQ(
+        asccomm_write_on_thread(t, c, reinterpret_cast<void*>(0x14000), reinterpret_cast<void*>(0x13000), 256), 0);
+    ASSERT_EQ(asccomm_batch_mode_end(nullptr), 0);
+    AsccommReplayInfoV1 info{};
+    ASSERT_EQ(asccomm_binary_replay_v1(ASCCOMM_REPLAY_END, &handle, &info, nullptr), 0);
+    ASSERT_EQ(info.reserved, ASCCOMM_BINARY_READY);
+
+    for (uint32_t iteration = 0; iteration < kIterations; ++iteration) {
+        Writer& active = (iteration % 2U == 0U) ? first : second;
+        Writer& idle = (iteration % 2U == 0U) ? second : first;
+        thread.sqContextAddr = &active.context;
+        hardwareHead = 0;
+        tail = 0;
+        auto& q = active.context.contextInfo.rtsqContext;
+        q.sqHead = 0;
+        q.sqTail = 0;
+        q.pendingSqeCnt = 0;
+        q.taskId = 5;
+        q.taskIdEnd = 100;
+        cq.contextInfo.ubJfs.sqHead = 7;
+        cq.contextInfo.ubJfs.sqTail = 7;
+        cq.fence = 0;
+        AsccommReplayInfoV1 replayInfo{};
+        ASSERT_EQ(asccomm_batch_mode_start(nullptr), 0);
+        // 绑定校验要求 live Thread 与 captured Thread 地址一致；跨 writer 复用模板时
+        // 返回 pre-publication fallback，且无任何发布副作用。
+        const auto replayResult = asccomm_binary_replay_v1(ASCCOMM_REPLAY_EXECUTE, &handle, &replayInfo, nullptr);
+        ASSERT_EQ(replayResult, 0);
+        ASSERT_EQ(replayInfo.reserved, ASCCOMM_BINARY_FALLBACK);
+        ASSERT_EQ(q.sqTail, 0U);
+        ASSERT_EQ(q.pendingSqeCnt, 0U);
+        ASSERT_EQ(tailCalls, 1U);
+        hardwareHead = tail;
+        ASSERT_EQ(q.pendingSqeCnt, 0U);
+        ASSERT_EQ(q.sqTail, tail);
+        if (iteration == 6999U || iteration == 7000U) {
+            EXPECT_EQ(q.sqHead, 0U);
+            EXPECT_EQ(q.sqTail, 0U);
+            EXPECT_EQ(idle.context.contextInfo.rtsqContext.sqTail, 0U);
+            EXPECT_EQ(cq.contextInfo.ubJfs.sqHead, 7U);
+            EXPECT_EQ(cq.contextInfo.ubJfs.sqTail, 7U);
+        }
+    }
+
+    thread.sqContextAddr = &rtsq;
+    asccomm_ub_domain_exchange_v1(0);
+}
+
 // Recycled compile storage must not retain old event kinds, queue fields or tokens.
 TEST_F(BinaryPipeline, RecycledEntryRecompilesDifferentShape)
 {

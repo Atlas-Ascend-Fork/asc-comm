@@ -11,7 +11,7 @@
 #include <cassert>
 #include <cstdint>
 struct Queue {
-    uint32_t sqTail, sqHead, sqDepth, pendingSqeCnt;
+    uint32_t sqTail, sqHead, sqDepth, pendingSqeCnt, sqTotalTail;
 };
 uint32_t Space(const Queue& q) { return q.sqTail >= q.sqHead ? q.sqDepth - q.sqTail + q.sqHead : q.sqHead - q.sqTail; }
 int main()
@@ -36,6 +36,7 @@ int main()
                return 0;
            }) == 0);
     assert(live.sqTail == 1);
+    assert(live.sqTotalTail == 3); // published absolute tail follows the same forward delta
     assert((submitted.sqTail + 2) % submitted.sqDepth == 0);
     // A nested submission during space wait changes shared tail: repeat validation.
     live = {6, 0, 8, 0};
@@ -76,4 +77,5 @@ int main()
                return -8;
            }) == -8);
     assert(bells == 1 && live.sqTail == 6);
+    assert(live.sqTotalTail == 0); // failed publication leaves the absolute tail untouched
 }

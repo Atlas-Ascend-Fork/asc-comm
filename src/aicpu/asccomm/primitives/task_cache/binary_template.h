@@ -105,6 +105,13 @@ struct ReplayPlan {
     bool ready = false;
 };
 
+// Direct replay owns its publication boundary, so each UbEnd doorbell needs the exact
+// resource identity used to record its takeover slot before ConfigSqTail.
+struct SqeDoorbellPlan {
+    void* channel = nullptr;
+    void* jfs = nullptr;
+    uint16_t pi = 0;
+};
 struct SqePlan {
     uint64_t thread = 0;
     uint64_t context = 0, local = 0, base = 0;
@@ -113,6 +120,7 @@ struct SqePlan {
     std::vector<uint8_t> bytes;
     std::vector<AsccommUbCompletionTag> completionTags;
     std::vector<uint32_t> completionOffsets;
+    std::vector<SqeDoorbellPlan> completionDoorbells;
     uint32_t completionSubmitted = 0;
     uint32_t cursor = 0, submitted = 0;
     bool submitting = false;

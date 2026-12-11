@@ -115,17 +115,15 @@ struct RtsqTakeoverLedger {
 
     HcommRtsqContext* rtsq{nullptr};
 
-    // 域映射锚点：headBaseSeq（注册时硬件 tail）对齐 firstHcommHead（首次 curHead），
-    // asc-comm 域只跟踪注册后的进度；被忽略的 gap 内没有 asc-comm 门铃。
-    uint32_t headBaseSeq{0};
-    uint32_t firstHcommHead{0};
-    std::atomic<bool> headDomainReady{false};
+    // hcomm 回调传入的 head 始终是共享绝对域；账本在注册时已用共享 tail 建立同域锚点，
+    // 因此任意一次回调（含首次）都直接按绝对 head 消费，无需等待首轮回调。
     std::atomic<uint32_t> ascHeadCursor{0};
     std::atomic<uint32_t> phaseSubmittedSeq{0};
     // RTSQ head 的展开序列镜像。硬件只提供 depth 内槽位，流控必须在展开域校验前进，
     // 再映射回槽位；直接比较槽位会把 7->0 的正常回绕误判为回退。
     std::atomic<uint32_t> rtsqHeadSeq{0};
-    uint32_t submittedTailAbs{0}; // 仅生产者：共享 tail 的绝对镜像
+    uint32_t submittedTailAbs{0};           // 仅生产者：共享 tail 的绝对镜像
+    HcommThreadSqContext* context{nullptr}; // 公共 sqTotalTail 所在共享实体
 
     // 门铃账本：dbSendTail 归生产者、dbSendHead 归消费者，以原子量做 SPSC 交接，无需持有 g_ledgerMutex。
     std::vector<AscDbSendSlot> dbSendSlots;
@@ -154,6 +152,10 @@ Asc::RtsqTakeoverMode asccomm_rtsq_takeover_ensure(ThreadEntity& thread, Channel
 asccomm_result asccomm_rtsq_takeover_wait_space(ThreadEntity& thread, ChannelEntity& channel, uint32_t wqeCount);
 asccomm_result asccomm_rtsq_takeover_submitted(
     ThreadEntity& thread, ChannelEntity& channel, const HcommJfsContext& jfs, uint16_t piValue);
+// Record a compiled-replay UbEnd doorbell at an explicit absolute slot. The slot is
+// published tail + slotOffset and must be registered before the hardware tail advances.
+asccomm_result asccomm_rtsq_takeover_record_at(
+    ThreadEntity& thread, ChannelEntity& channel, const HcommJfsContext& jfs, uint16_t piValue, uint32_t slotOffset);
 
 void asccomm_rtsq_takeover_poll_callback(uint64_t threadHandle, uint32_t curHead);
 void asccomm_rtsq_takeover_reset_for_test(void);
