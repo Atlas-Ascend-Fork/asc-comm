@@ -64,7 +64,6 @@ cann-asc-comm_9.3.0_linux-<arch>.run
 | 仓库扫描目录 | CANN安装目录 |
 | --- | --- |
 | `src/aicore/legacy/hcomm/` | `asc/include/adv_api/hcomm/` |
-| `src/aicore/legacy/jetty/` | `asc/include/comm_api/aicore/jetty/` |
 | `include/`中的其他目录 | `asc/include/comm_api/`，保留相对路径 |
 | `src/`中的其他目录 | `asc/impl/comm_api/`，保留相对路径 |
 | 构建产物`libasccomm_ccu.so` | `lib64/libasccomm_ccu.so` |

@@ -64,7 +64,6 @@ cann-asc-comm_9.3.0_linux-<arch>.run
 | Repository scan directory | CANN installation directory |
 | --- | --- |
 | `src/aicore/legacy/hcomm/` | `asc/include/adv_api/hcomm/` |
-| `src/aicore/legacy/jetty/` | `asc/include/comm_api/aicore/jetty/` |
 | Other directories under `include/` | `asc/include/comm_api/`, preserving relative paths |
 | Other directories under `src/` | `asc/impl/comm_api/`, preserving relative paths |
 | Build output `libasccomm_ccu.so` | `lib64/libasccomm_ccu.so` |

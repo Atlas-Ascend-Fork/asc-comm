@@ -175,15 +175,13 @@ run_package --uninstall --install-path="${INTERNAL_LINK_CANN}"
 
 HCOMM_PUBLIC_HEADER_COUNT=$(find "${PROJECT_ROOT}/src/aicore/legacy/hcomm" -type f \
     \( -name '*.h' -o -name '*.hpp' \) | wc -l)
-JETTY_LEGACY_PUBLIC_HEADER_COUNT=$(find "${PROJECT_ROOT}/src/aicore/legacy/jetty" -type f \
-    \( -name '*.h' -o -name '*.hpp' \) | wc -l)
 COMM_API_PUBLIC_HEADER_COUNT=$(find "${PROJECT_ROOT}/include" -type f \
     \( -name '*.h' -o -name '*.hpp' \) | wc -l)
 COMM_API_IMPL_HEADER_COUNT=$(find "${PROJECT_ROOT}/src" -type f \
     \( -name '*.h' -o -name '*.hpp' \) \
     ! -path "${PROJECT_ROOT}/src/aicore/legacy/*" | wc -l)
 EXPECTED_FILE_COUNT=$((HCOMM_PUBLIC_HEADER_COUNT + \
-    JETTY_LEGACY_PUBLIC_HEADER_COUNT + COMM_API_PUBLIC_HEADER_COUNT + COMM_API_IMPL_HEADER_COUNT + 4))
+    COMM_API_PUBLIC_HEADER_COUNT + COMM_API_IMPL_HEADER_COUNT + 4))
 AICPU_LIBRARY="${EXTRACT_DIR}/payload/${PACKAGE_ARCH_DIR}/devlib/device/libasccomm_aicpu.so"
 AICPU_ARCHIVE="${EXTRACT_DIR}/payload/opp/built-in/op_impl/aicpu/kernel/asccomm_aicpu.tar.gz"
 if [[ -f "${AICPU_LIBRARY}" ]]; then
@@ -220,12 +218,6 @@ while IFS= read -r -d '' source_file; do
     relative_path=${source_file#"${PROJECT_ROOT}/src/aicore/legacy/hcomm/"}
     cmp "${source_file}" "${EXTRACT_DIR}/payload/asc/include/adv_api/hcomm/${relative_path}"
 done < <(find "${PROJECT_ROOT}/src/aicore/legacy/hcomm" -type f \
-    \( -name '*.h' -o -name '*.hpp' \) -print0 | sort -z)
-
-while IFS= read -r -d '' source_file; do
-    relative_path=${source_file#"${PROJECT_ROOT}/src/aicore/legacy/jetty/"}
-    cmp "${source_file}" "${EXTRACT_DIR}/payload/asc/include/comm_api/aicore/jetty/${relative_path}"
-done < <(find "${PROJECT_ROOT}/src/aicore/legacy/jetty" -type f \
     \( -name '*.h' -o -name '*.hpp' \) -print0 | sort -z)
 
 while IFS= read -r -d '' source_file; do
