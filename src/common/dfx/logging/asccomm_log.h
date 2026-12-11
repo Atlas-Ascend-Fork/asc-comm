@@ -26,32 +26,37 @@ void DlogRecord(int32_t moduleId, int32_t level, const char* fmt, ...) __attribu
 bool HcclCheckLogLevel(int logType, int moduleId = HCCL);
 bool IsErrorToWarn();
 
+// Dedicated dlog module id for asc-comm host logs. Slot 16 is a reserved id in
+// the CANN log module table; the runtime registers its name as "ASCCOMM".
+enum {
+    ASCCOMM_LOG_MODULE_ID = 16,
+};
+
 #define ASCCOMM_LOG_PRINT(moduleId, logType, format, ...) \
     DlogRecord(moduleId, logType, "[%s:%d] [%ld]" format, __FILE__, __LINE__, syscall(SYS_gettid), ##__VA_ARGS__)
 
-#define ASCCOMM_INFO(format, ...)                                      \
-    do {                                                               \
-        if (UNLIKELY(HcclCheckLogLevel(DLOG_INFO))) {                  \
-            ASCCOMM_LOG_PRINT(HCCL, DLOG_INFO, format, ##__VA_ARGS__); \
-        }                                                              \
+#define ASCCOMM_INFO(format, ...)                                                       \
+    do {                                                                                \
+        if (UNLIKELY(HcclCheckLogLevel(DLOG_INFO, ASCCOMM_LOG_MODULE_ID))) {            \
+            ASCCOMM_LOG_PRINT(ASCCOMM_LOG_MODULE_ID, DLOG_INFO, format, ##__VA_ARGS__); \
+        }                                                                               \
     } while (0)
 
-#define ASCCOMM_WARNING(format, ...)                                   \
-    do {                                                               \
-        if (UNLIKELY(HcclCheckLogLevel(DLOG_WARN))) {                  \
-            ASCCOMM_LOG_PRINT(HCCL, DLOG_WARN, format, ##__VA_ARGS__); \
-        }                                                              \
+#define ASCCOMM_WARNING(format, ...)                                                    \
+    do {                                                                                \
+        if (UNLIKELY(HcclCheckLogLevel(DLOG_WARN, ASCCOMM_LOG_MODULE_ID))) {            \
+            ASCCOMM_LOG_PRINT(ASCCOMM_LOG_MODULE_ID, DLOG_WARN, format, ##__VA_ARGS__); \
+        }                                                                               \
     } while (0)
 
-#define ASCCOMM_ERROR(format, ...)                                                                      \
-    do {                                                                                                \
-        if (LIKELY(HcclCheckLogLevel(DLOG_ERROR))) {                                                    \
-            const bool errorToWarn = IsErrorToWarn();                                                   \
-            const int32_t module =                                                                      \
-                errorToWarn ? (static_cast<int32_t>(HCCL) | static_cast<int32_t>(RUN_LOG_MASK)) : HCCL; \
-            const int32_t level = errorToWarn ? DLOG_WARN : DLOG_ERROR;                                 \
-            ASCCOMM_LOG_PRINT(module, level, format, ##__VA_ARGS__);                                    \
-        }                                                                                               \
+#define ASCCOMM_ERROR(format, ...)                                                                               \
+    do {                                                                                                         \
+        if (LIKELY(HcclCheckLogLevel(DLOG_ERROR, ASCCOMM_LOG_MODULE_ID))) {                                      \
+            const bool errorToWarn = IsErrorToWarn();                                                            \
+            const int32_t module = errorToWarn ? (ASCCOMM_LOG_MODULE_ID | RUN_LOG_MASK) : ASCCOMM_LOG_MODULE_ID; \
+            const int32_t level = errorToWarn ? DLOG_WARN : DLOG_ERROR;                                          \
+            ASCCOMM_LOG_PRINT(module, level, format, ##__VA_ARGS__);                                             \
+        }                                                                                                        \
     } while (0)
 
 #define CHK_PTR_NULL(ptr)                                               \
