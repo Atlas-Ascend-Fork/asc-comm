@@ -15,3 +15,12 @@
 | asccomm_ccu_variable_get_addr | 查询Variable预约句柄名下第index个标量寄存器的进程可访问虚拟地址；地址在预约阶段已映射并缓存，本接口为纯查表，可重复调用。 |
 | asccomm_ccu_event_reserved | 在指定CCU实例上预约一段连续的Event（完成事件单元）资源，参数与生命周期约束同asccomm_ccu_variable_reserved。 |
 | asccomm_ccu_event_get_addr | 查询Event预约句柄名下第index个完成事件单元的进程可访问虚拟地址，错误码与约束同asccomm_ccu_variable_get_addr。 |
+
+## AICPU_TS Asccomm API
+
+### 远端操作
+
+| 接口名 | 描述 |
+| ---- | ---- |
+| asccomm_send_on_thread | 在指定Channel上发起双边消息发送，将本端src指向的len字节数据发送至对端，实际接收位置由接收端预先投递的recv决定；仅支持UB类协议。接口层统一校验单次发送长度不超过65536字节（64KB），超过时返回ASCCOMM_E_PARA；该上限为接口层校验值，数据面不校验Channel协议对应的单消息有效上限，超过协议有效上限时发送行为未定义。 |
+| asccomm_send_with_imm_on_thread | 在asccomm_send_on_thread基础上发起携带64位立即数immData的双边消息发送；立即数不占用消息数据载荷，随recv完成事件传递至接收端。长度上限及约束同asccomm_send_on_thread。 |
