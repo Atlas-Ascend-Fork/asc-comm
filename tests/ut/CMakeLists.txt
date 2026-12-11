@@ -193,9 +193,6 @@ add_custom_command(
         "${ASCCOMM_ROOT}/src/aicore/legacy/hcomm"
         "${ASCCOMM_UT_STAGE_INCLUDE_DIR}/hcomm"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${ASCCOMM_ROOT}/src/aicore/legacy/jetty"
-        "${ASCCOMM_UT_STAGE_INCLUDE_DIR}/jetty"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${ASCCOMM_ROOT}/include/aicore/ain"
         "${ASCCOMM_UT_STAGE_INCLUDE_DIR}/ain"
     COMMAND ${CMAKE_COMMAND} -E copy_directory

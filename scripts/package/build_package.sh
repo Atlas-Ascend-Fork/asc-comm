@@ -364,10 +364,6 @@ build_package()
     [[ -f "${STAGING_DIR}/payload/asc/include/adv_api/hcomm/hcomm_host.h" ]] || \
         fail "shared Jetty Host API was not staged: hcomm_host.h"
     copy_headers \
-        "${PROJECT_ROOT}/src/aicore/legacy/jetty" \
-        "${STAGING_DIR}/payload/asc/include/comm_api/aicore/jetty" \
-        550
-    copy_headers \
         "${PROJECT_ROOT}/include" \
         "${STAGING_DIR}/payload/asc/include/comm_api" \
         550 \
