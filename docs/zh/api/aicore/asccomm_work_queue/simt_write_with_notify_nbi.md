@@ -30,7 +30,7 @@
 ## 函数原型
 
 ```cpp
-template <int64_t timeout_cycles, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+template <bool do_commit = true, typename coop_group = asccomm_coop_thread>
 __simt_callee__ __forceinline__ int32_t write_with_notify_nbi(
     const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes,
     GM_ADDR notify_addr, uint64_t notify_value) const;
@@ -42,7 +42,6 @@ __simt_callee__ __forceinline__ int32_t write_with_notify_nbi(
 
 | 参数名 | 描述 |
 | --- | --- |
-| `timeout_cycles` | 轮询CQE等待完成的超时周期数，超过该周期数仍未等到CQE时返回`-1`。 |
 | `do_commit` | 是否随本次调用发布表项。`false`表示延迟发布，后续由`do_commit`为`true`的写接口或[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。默认`true`。 |
 | `coop_group` | SIMT协同线程组类型，默认值为`asccomm_coop_thread`。 |
 
@@ -112,7 +111,7 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_write_notify_vf(
     warp.sync();
 
     // 本端local_buffer数据写入远端remote_buffer，任务完成后向远端notify_addr写入通知值
-    queue.write_with_notify_nbi<TIMEOUT_CYCLES>(
+    queue.write_with_notify_nbi(
         warp, peer, remote_buffer, local_buffer, BYTES, remote_notify_addr, NOTIFY_VAL);
 
     // 阻塞等待写任务完成

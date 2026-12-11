@@ -119,7 +119,7 @@ extern "C" __vector__ __global__ __aicore__ void work_queue_write_kernel(
     work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), wqe_buf, channels, channel_idx);
 
     // 本端local_buffer数据写入远端remote_buffer
-    queue.write_nbi<TIMEOUT_CYCLES>(peer, remote_buffer, local_buffer, BYTES);
+    queue.write_nbi(peer, remote_buffer, local_buffer, BYTES);
 
     // 阻塞等待写任务完成
     queue.drain<TIMEOUT_CYCLES>();

@@ -32,7 +32,7 @@
 普通接口：
 
 ```cpp
-template <int64_t timeout_cycles, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+template <bool do_commit = true, typename coop_group = asccomm_coop_thread>
 __simt_callee__ __forceinline__ int32_t write_nbi(
     const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes) const;
 ```
@@ -40,7 +40,7 @@ __simt_callee__ __forceinline__ int32_t write_nbi(
 多SGE接口：
 
 ```cpp
-template <int64_t timeout_cycles, uint32_t sge_num, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+template <uint32_t sge_num, bool do_commit = true, typename coop_group = asccomm_coop_thread>
 __simt_callee__ __forceinline__ int32_t
 write_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, const asccomm_sge* sges) const;
 ```
@@ -51,7 +51,6 @@ write_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, cons
 
 | 参数名 | 描述 |
 | --- | --- |
-| `timeout_cycles` | 轮询CQE等待完成的超时周期数，超过该周期数仍未等到CQE时返回`-1`。 |
 | `sge_num` | 多SGE接口的源段（SGE，Scatter-Gather Element，离散内存段描述）个数，取值范围[1, 12]。 |
 | `do_commit` | 是否随本次调用发布表项。`false`表示延迟发布，后续由`do_commit`为`true`的写接口或[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。默认`true`。 |
 | `coop_group` | SIMT协同线程组类型，默认值为`asccomm_coop_thread`；多SGE接口要求warp级线程组（如`asccomm_coop_warp`）。 |
@@ -128,7 +127,7 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_write_vf(
     warp.sync();
 
     // 本端local_buffer数据写入远端remote_buffer
-    queue.write_nbi<TIMEOUT_CYCLES>(warp, peer, remote_buffer, local_buffer, BYTES);
+    queue.write_nbi(warp, peer, remote_buffer, local_buffer, BYTES);
 
     // 阻塞等待写任务完成
     queue.drain<TIMEOUT_CYCLES>(warp);
@@ -168,7 +167,7 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_write_sge_vf(
         {reinterpret_cast<uint64_t>(local_buffer), BYTES / 2},
         {reinterpret_cast<uint64_t>(local_buffer) + BYTES / 2, BYTES / 2},
     };
-    queue.write_nbi<TIMEOUT_CYCLES, 2>(warp, peer, remote_buffer, sges);
+    queue.write_nbi<2>(warp, peer, remote_buffer, sges);
 
     // 阻塞等待写任务完成
     queue.drain<TIMEOUT_CYCLES>(warp);

@@ -57,7 +57,7 @@ __aicore__ inline HcommMemHandle get_peer_pointer(uint32_t peer, HcclCommSymWind
 
 ## 调用示例
 
-GetPeerPointer接口的调用示例如下。
+get_peer_pointer接口的调用示例如下。
 
 ```cpp
 extern "C" __vector__ __global__ __aicore__ void ain_get_peer_pointer_kernel(
@@ -67,7 +67,7 @@ extern "C" __vector__ __global__ __aicore__ void ain_get_peer_pointer_kernel(
     // 对端rank_id
     uint32_t peer = (rank_id + 1) % rank_num;
     // 获取对端在对称window中偏移0处的内存地址
-    HcommMemHandle peer_ptr = get_peer_pointer(peer, src_win, 0U);
+    asc::HcommMemHandle peer_ptr = asc::get_peer_pointer(peer, src_win, 0U);
     // peer_ptr为对端window内存的GM（Global Memory，全局内存）地址，可直接访问
     *reinterpret_cast<__gm__ uint64_t*>(peer_ptr) = rank_id;
 }

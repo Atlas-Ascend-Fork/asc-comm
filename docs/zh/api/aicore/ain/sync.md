@@ -89,7 +89,7 @@ __aicore__ inline int32_t sync(
 
 ## 调用示例
 
-Sync接口的调用示例如下，完整样例参见[01_basic_ring](../../../../../examples/aicore/ain/01_basic_ring/README.md)。
+sync接口的调用示例如下，完整样例参见[01_basic_ring](../../../../../examples/aicore/ain/01_basic_ring/README.md)。
 
 ```cpp
 // 单次通信数据传输大小
@@ -106,7 +106,7 @@ extern "C" __vector__ __global__ __aicore__ void ain_sync_kernel(
     asc::ain_descriptor_ubuf ubuf{asccomm_local, ASCCOMM_BUF_SIZE, 0U};
     // barrier资源索引
     uint32_t index = 0U;
-    // 创建Ain对象
+    // 创建ain对象
     asc::ain ain(index);
     asc::ain_barrier_session barrier_session(&ain, team, index);
     // 带超时barrier同步
@@ -116,7 +116,7 @@ extern "C" __vector__ __global__ __aicore__ void ain_sync_kernel(
     }
     // 对端rank_id
     uint32_t peer = (rank_id + 1) % rank_num;
-    // 单边写：本端srcWin数据写入对端dstWin
+    // 单边写：本端src_win数据写入对端dst_win
     ain.put(team, peer, dst_win, rank_id * BYTES, src_win, 0U, BYTES,
             asc::ain_remote_none{}, ubuf);
     // 无超时barrier同步

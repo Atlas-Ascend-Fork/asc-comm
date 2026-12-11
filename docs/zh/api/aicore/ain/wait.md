@@ -55,7 +55,7 @@ __aicore__ inline void wait(ChannelHandle& channel_handle);
 
 ## 调用示例
 
-Wait接口的调用示例如下。
+wait接口的调用示例如下。
 
 ```cpp
 // 单次通信数据传输大小
@@ -70,7 +70,7 @@ extern "C" __vector__ __global__ __aicore__ void ain_wait_kernel(
     // 准备UBuf工作区；alignas(32)保证起始地址按32字节对齐
     alignas(32) __ubuf__ uint8_t asccomm_local[ASCCOMM_BUF_SIZE];
     asc::ain_descriptor_ubuf ubuf{asccomm_local, ASCCOMM_BUF_SIZE, 0U};
-    // 创建Ain对象
+    // 创建ain对象
     asc::ain ain;
     // 对端rank_id
     uint32_t peer = (rank_id + 1) % rank_num;
@@ -78,7 +78,7 @@ extern "C" __vector__ __global__ __aicore__ void ain_wait_kernel(
     ain.put(team, peer, dst_win, rank_id * BYTES, src_win, 0U, BYTES,
             asc::ain_remote_none{}, ubuf);
     ChannelHandle channel_handle{0U};
-    // FlushAsync获取指定peer对应的通信通道句柄
+    // flush_async获取指定peer对应的通信通道句柄
     ain.flush_async(team, peer, &channel_handle);
     // 阻塞等待该通道上的通信任务完成
     ain.wait(channel_handle);

@@ -91,7 +91,7 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_ring_doorbell_vf
 
     // 以do_commit为false连续入队TASK_NUM笔写任务，任务先驻留在SQ中，尚未发布
     for (uint32_t i = 0; i < TASK_NUM; ++i) {
-        queue.write_nbi<TIMEOUT_CYCLES, false>(warp, peer, remote_buffer + i * BYTES, local_buffer, BYTES);
+        queue.write_nbi<false>(warp, peer, remote_buffer + i * BYTES, local_buffer, BYTES);
     }
 
     // 一次发布当前已入队的全部表项

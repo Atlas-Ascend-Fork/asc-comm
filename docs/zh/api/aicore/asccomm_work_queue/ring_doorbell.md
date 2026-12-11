@@ -35,6 +35,10 @@
 __aicore__ inline void ring_doorbell();
 ```
 
+## 参数说明
+
+无。
+
 ## 返回值说明
 
 无。
@@ -79,7 +83,7 @@ extern "C" __vector__ __global__ __aicore__ void work_queue_ring_doorbell_kernel
 
     // 以do_commit为false连续入队TASK_NUM笔写任务，任务先积攒在SQ中，尚未发布
     for (uint32_t i = 0; i < TASK_NUM; ++i) {
-        queue.write_nbi<TIMEOUT_CYCLES, false>(peer, remote_buffer + i * BYTES, local_buffer, BYTES);
+        queue.write_nbi<false>(peer, remote_buffer + i * BYTES, local_buffer, BYTES);
     }
 
     // 一次发布当前已入队的全部表项

@@ -103,7 +103,7 @@ __aicore__ inline void put_value(
 
 ## 调用示例
 
-PutValue接口的调用示例如下。
+put_value接口的调用示例如下。
 
 ```cpp
 // 单次通信数据传输大小
@@ -118,13 +118,13 @@ extern "C" __vector__ __global__ __aicore__ void ain_put_value_kernel(
     // 准备UBuf工作区；alignas(32)保证起始地址按32字节对齐
     alignas(32) __ubuf__ uint8_t asccomm_local[ASCCOMM_BUF_SIZE];
     asc::ain_descriptor_ubuf ubuf{asccomm_local, ASCCOMM_BUF_SIZE, 0U};
-    // 创建Ain对象
+    // 创建ain对象
     asc::ain ain;
     // 对端rank_id
     uint32_t peer = (rank_id + 1) % rank_num;
     // 待写入对端的立即数
     uint32_t value = 42U;
-    // 立即数写：将value写入对端dstWin，写完成后对远端signal原子加1
+    // 立即数写：将value写入对端dst_win，写完成后对远端signal原子加1
     ain.put_value(team, peer, dst_win, rank_id * BYTES, value,
                  asc::ain_signal_inc{signal_window, 0U}, ubuf);
     // 等待team内所有peer通道通信任务完成

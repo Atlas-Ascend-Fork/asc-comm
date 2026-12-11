@@ -30,7 +30,7 @@
 ## 函数原型
 
 ```cpp
-template <int64_t timeout_cycles, typename T, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+template <typename T, bool do_commit = true, typename coop_group = asccomm_coop_thread>
 __simt_callee__ __forceinline__ int32_t
 write_value_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, T value) const;
 ```
@@ -41,7 +41,6 @@ write_value_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr
 
 | 参数名 | 描述 |
 | --- | --- |
-| `timeout_cycles` | 轮询CQE等待完成的超时周期数，超过该周期数仍未等到CQE时返回`-1`。 |
 | `T` | 立即数`value`的类型，`sizeof(T)`即写入宽度，需不超过16字节（编译期校验），否则编译失败。 |
 | `do_commit` | 是否随本次调用发布表项。`false`表示延迟发布，后续由`do_commit`为`true`的写接口或[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。默认`true`。 |
 | `coop_group` | SIMT协同线程组类型，默认值为`asccomm_coop_thread`。 |
@@ -107,7 +106,7 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_write_value_vf(
     warp.sync();
 
     // 将立即数VALUE内联写入远端remote_buffer起始地址
-    queue.write_value_nbi<TIMEOUT_CYCLES>(warp, peer, remote_buffer, VALUE);
+    queue.write_value_nbi(warp, peer, remote_buffer, VALUE);
 
     // 阻塞等待写任务完成
     queue.drain<TIMEOUT_CYCLES>(warp);

@@ -65,6 +65,7 @@ __aicore__ inline void wait_signal(
 - `signal_offset`对应地址需要落在本rank的signal所在对称window注册内存范围内。
 - signal地址应按`uint64_t`访问要求准备。
 - `bits`用于生成低位掩码；取值范围为1-64，当`bits`为64时比较完整64位signal值。
+- `least`必须能由低`bits`位表示：`bits < 64`时，`least`不得大于`2^bits - 1`。
 - 当前仅支持`AIN_MEMORY_ORDER_RELAX`。该内存序只保证signal原子读写及阈值检查，不保证signal操作前后普通数据访问的内存序。
 - `wait_signal`会持续轮询直到条件满足，调用方需要确保远端会更新该signal，避免Kernel永久等待。
 - 当前只支持UB_CTP协议。
@@ -83,7 +84,7 @@ extern "C" __vector__ __global__ __aicore__ void ain_wait_signal_kernel(
     // 准备UBuf工作区；alignas(32)保证起始地址按32字节对齐
     alignas(32) __ubuf__ uint8_t asccomm_local[ASCCOMM_BUF_SIZE];
     asc::ain_descriptor_ubuf ubuf{asccomm_local, ASCCOMM_BUF_SIZE, 0U};
-    // 创建Ain对象
+    // 创建ain对象
     asc::ain ain;
     // 对端rank_id
     uint32_t peer = (rank_id + 1) % rank_num;

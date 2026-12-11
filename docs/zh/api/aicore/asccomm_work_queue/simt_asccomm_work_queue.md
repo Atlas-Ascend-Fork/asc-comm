@@ -134,7 +134,7 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_write_vf(
     warp.sync();
 
     // 本端local_buffer数据写入远端remote_buffer
-    queue.write_nbi<TIMEOUT_CYCLES>(warp, peer, remote_buffer, local_buffer, BYTES);
+    queue.write_nbi(warp, peer, remote_buffer, local_buffer, BYTES);
 
     // 阻塞等待写任务完成，结果广播给warp内全部线程
     queue.drain<TIMEOUT_CYCLES>(warp);

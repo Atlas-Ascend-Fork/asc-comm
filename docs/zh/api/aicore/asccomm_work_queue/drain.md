@@ -88,7 +88,7 @@ extern "C" __vector__ __global__ __aicore__ void work_queue_drain_kernel(
     work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), wqe_buf, channel_list, channel_idx);
 
     // 提交写任务后阻塞等待其完成
-    queue.write_nbi<TIMEOUT_CYCLES>(peer, remote_buffer, local_buffer, BYTES);
+    queue.write_nbi(peer, remote_buffer, local_buffer, BYTES);
     queue.drain<TIMEOUT_CYCLES>();
 }
 ```

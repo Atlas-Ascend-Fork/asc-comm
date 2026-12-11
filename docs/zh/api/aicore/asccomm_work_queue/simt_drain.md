@@ -100,7 +100,7 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_drain_vf(
     warp.sync();
 
     // 提交写任务后阻塞等待其完成，结果广播给warp内全部线程
-    queue.write_nbi<TIMEOUT_CYCLES>(warp, peer, remote_buffer, local_buffer, BYTES);
+    queue.write_nbi(warp, peer, remote_buffer, local_buffer, BYTES);
     queue.drain<TIMEOUT_CYCLES>(warp);
 }
 ```

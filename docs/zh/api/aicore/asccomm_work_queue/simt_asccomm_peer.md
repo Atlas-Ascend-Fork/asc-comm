@@ -95,7 +95,7 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_peer_vf(
     warp.sync();
 
     // 通过写接口引用peer提交写任务，最后阻塞等待写任务完成
-    queue.write_nbi<TIMEOUT_CYCLES>(warp, peer, remote_buffer, local_buffer, BYTES);
+    queue.write_nbi(warp, peer, remote_buffer, local_buffer, BYTES);
     queue.drain<TIMEOUT_CYCLES>(warp);
 }
 ```

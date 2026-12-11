@@ -56,7 +56,7 @@ __aicore__ inline void flush(HcommTeamHandle team);
 
 ## 调用示例
 
-Flush接口的调用示例如下，完整样例参见[01_basic_ring](../../../../../examples/aicore/ain/01_basic_ring/README.md)。
+flush接口的调用示例如下，完整样例参见[01_basic_ring](../../../../../examples/aicore/ain/01_basic_ring/README.md)。
 
 ```cpp
 // 单次通信数据传输大小
@@ -71,7 +71,7 @@ extern "C" __vector__ __global__ __aicore__ void ain_flush_kernel(
     // 准备UBuf工作区；alignas(32)保证起始地址按32字节对齐
     alignas(32) __ubuf__ uint8_t asccomm_local[ASCCOMM_BUF_SIZE];
     asc::ain_descriptor_ubuf ubuf{asccomm_local, ASCCOMM_BUF_SIZE, 0U};
-    // 创建Ain对象
+    // 创建ain对象
     asc::ain ain;
     // 对端rank_id
     uint32_t peer = (rank_id + 1) % rank_num;
