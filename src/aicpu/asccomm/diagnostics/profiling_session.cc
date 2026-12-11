@@ -58,10 +58,14 @@ int32_t Callback(uint32_t, void* data, uint32_t len)
                                   0U :
                                   old | ((c.profSwitch & ADPROF_TASK_TIME_L0) ? Asc::ProfilingControl::L0 : 0U) |
                                       ((c.profSwitch & ADPROF_TASK_TIME_L1) ? Asc::ProfilingControl::L1 : 0U);
-        // A late duplicate START is not a new profiling segment.
-        if (next != old) {
+        // A queried window can already be active when its START arrives. STOP
+        // must invalidate it even if START never populated the callback mask.
+        const bool boundary = c.type == PROF_COMMANDHANDLE_TYPE_STOP || (!backend.query && next != old);
+        if (boundary) {
             epoch.fetch_add(1, std::memory_order_acq_rel);
-            control.Command(c);
+        }
+        control.Command(c);
+        if (boundary) {
             epoch.fetch_add(1, std::memory_order_release);
         }
     }
@@ -89,15 +93,6 @@ void Init()
 #endif
     if (backend.ms && (!reg || reg(AICPU, Callback) != 0)) {
         backend.report = nullptr;
-    }
-    // Some deployed runtimes replay an existing START asynchronously on late registration.
-    // Bootstrap from the public Device feature query, not from HCOMM private state.
-    // The lock prevents a concurrent callback from being overwritten by the bootstrap.
-    if (backend.ms && backend.query) {
-        std::lock_guard<std::mutex> lock(callbackMutex);
-        if (epoch.load(std::memory_order_acquire) == 0) {
-            control.Refresh(false, backend.query);
-        }
     }
     // Callback lifetime is the Device kernel DSO lifetime; no unregister API is assumed.
 }

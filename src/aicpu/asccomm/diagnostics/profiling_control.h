@@ -34,21 +34,19 @@ public:
             mask_.store(0, std::memory_order_release);
         }
     }
-    uint32_t Refresh(bool hasMsprofBatch, FeatureQuery query)
+    uint32_t Refresh(bool hasMsprofBatch, FeatureQuery query) const
     {
-        if (!hasMsprofBatch) {
-            uint32_t bits = 0;
-            if (query != nullptr) {
-                if (query(ADPROF_TASK_TIME_L0) > 0) {
-                    bits |= L0;
-                }
-                if (query(ADPROF_TASK_TIME_L1) > 0) {
-                    bits |= L1;
-                }
+        if (query != nullptr) {
+            const int32_t l0 = query(ADPROF_TASK_TIME_L0);
+            const int32_t l1 = query(ADPROF_TASK_TIME_L1);
+            uint32_t mask = (l0 > 0 ? L0 : 0U) | (l1 > 0 ? L1 : 0U);
+            if (hasMsprofBatch && (l0 < 0 || l1 < 0)) {
+                const uint32_t unavailable = (l0 < 0 ? L0 : 0U) | (l1 < 0 ? L1 : 0U);
+                mask |= Mask() & unavailable;
             }
-            mask_.store(bits, std::memory_order_release);
+            return mask;
         }
-        return Mask();
+        return hasMsprofBatch ? Mask() : 0U;
     }
     uint32_t Mask() const { return mask_.load(std::memory_order_acquire); }
 
