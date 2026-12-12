@@ -13,6 +13,6 @@
 #ifndef CCU_RUNTIME_EXTERNAL_H
 #define CCU_RUNTIME_EXTERNAL_H
 
-enum ccu_external_arg_kind_t { CCU_EXTERNAL_ARG_EVENT = 1, CCU_EXTERNAL_ARG_XN = 2 };
+enum ccu_external_arg_kind_t { CCU_EXTERNAL_ARG_EVENT = 1, CCU_EXTERNAL_ARG_VAR = 2 };
 
 #endif // CCU_RUNTIME_EXTERNAL_H

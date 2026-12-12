@@ -45,6 +45,11 @@
 #include "detail/jit_patch.h"
 #include "ccu_runtime_external.h"
 
+// 外部 XN/CKE 句柄由资源管理器维护；AOT 同时用它为 kernel 内部资源切分不重叠的区间。
+#include "ccu_api/common/ccu_device_context.h"
+#include "ccu_api/resource/common/ccu_var_event_res_mgr.h"
+#include "ccu_api/resource/kernel/ccu_kernel_registry_mgr.h"
+
 // ACL
 #include "acl/acl_rt.h"
 
@@ -283,6 +288,8 @@ struct CcuAotResourceBase {
     uint32_t mission = 0;
     uint32_t instr = 0;
     int32_t die = -1;
+    uint64_t xnLeaseHandle = 0;
+    uint64_t ckeLeaseHandle = 0;
 };
 
 // Kernel registration state is an implementation detail of the AOT adapter.
@@ -579,7 +586,8 @@ static bool fillResBaseFromPod(
 }
 
 static bool materializeAotResourceBase(
-    CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed, uint32_t dieId, CcuAotResourceBase& out);
+    CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed, uint32_t dieId, bool hasExternalResources,
+    CcuAotResourceBase& out);
 
 // die index of the first non-empty segment (-1 if none). The kernel/mission
 // runs on the die where hcomm allocated its resources; microcode must be
@@ -741,14 +749,16 @@ static uint16_t externalId(void* ctx, uint32_t kind, uint16_t slot)
         return slot;
     for (uint32_t i = 0; i < external->count; ++i) {
         const ExternalRelocCtx::ResolvedArg& arg = external->args[i];
-        if (arg.kind != kind || slot >= arg.ids.size())
+        if (arg.kind != kind)
             continue;
-        return static_cast<uint16_t>(arg.ids[slot]);
+        if (slot < arg.ids.size())
+            return static_cast<uint16_t>(arg.ids[slot]);
+        slot = static_cast<uint16_t>(slot - arg.ids.size());
     }
     return slot;
 }
 
-static uint16_t externalXn(void* ctx, uint16_t slot) { return externalId(ctx, CCU_EXTERNAL_ARG_XN, slot); }
+static uint16_t externalXn(void* ctx, uint16_t slot) { return externalId(ctx, CCU_EXTERNAL_ARG_VAR, slot); }
 
 static uint16_t externalCke(void* ctx, uint16_t slot) { return externalId(ctx, CCU_EXTERNAL_ARG_EVENT, slot); }
 
@@ -1068,6 +1078,7 @@ static int chooseChannelResourceDie(CcuAotContext* ctx, uint32_t rank)
     return -1;
 }
 
+// 查询该 rank 已绑定 channel 的 die，并拒绝同一组 channel 跨 die 的情况。
 static CcuAotError queryBoundChannelsDie(CcuAotContext* ctx, uint32_t rank, uint32_t& dieId)
 {
     if (!ctx || rank >= ctx->peerChannels.size())
@@ -1089,6 +1100,7 @@ static CcuAotError queryBoundChannelsDie(CcuAotContext* ctx, uint32_t rank, uint
     return foundDie ? CCU_AOT_SUCCESS : CCU_AOT_E_PARAM;
 }
 
+// 绑定调用方提供的 channel，并返回这些 channel 所属的 die，供后续资源校验使用。
 extern "C" CcuAotError ccu_aot_bind_channels(
     CcuAotContext* ctx, const uint64_t* channels, uint32_t channelCount, uint32_t* dieId)
 {
@@ -1116,8 +1128,10 @@ extern "C" CcuAotError ccu_aot_bind_channels(
     return queryBoundChannelsDie(ctx, 0, *dieId);
 }
 
+// 根据 POD 上的实际资源区间生成本次 kernel 的资源基址，不自行申请或修改 POD 资源。
 static bool materializeAotResourceBase(
-    CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed, uint32_t dieId, CcuAotResourceBase& out)
+    CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed, uint32_t dieId, bool hasExternalResources,
+    CcuAotResourceBase& out)
 {
     if (!ctx || rank >= ctx->ndev)
         return false;
@@ -1131,6 +1145,78 @@ static bool materializeAotResourceBase(
     ResBase materialized;
     if (!fillResBaseFromPod(pod, parsed, materialized, static_cast<int>(dieId)))
         return false;
+
+    // 外部 XN/CKE 和 kernel 内部 XN/CKE 共用 HComm 的 block 资源池。
+    // 先前只读 POD 原始范围起点，会让内部资源覆盖已经通过句柄预约的外部资源。
+    // 通过同一个资源管理器切出内部连续区间，确保两类资源使用同一份余量账本。
+    if (hasExternalResources) {
+        const int32_t deviceLogicId = asc::get_current_ccu_device_logic_id();
+        if (deviceLogicId < 0)
+            return false;
+
+        HcommCcuInstanceEntity instanceHandle{};
+        instanceHandle.ccuInsKey = pod->instanceHandle;
+        auto* registry = asc::ccu_kernel_registry_mgr::get_instance(deviceLogicId).get(instanceHandle);
+        if (!registry || !registry->get_res_snapshot()) {
+            CCU_AOT_LOGE(
+                "rank=%u kernel[%u] cannot find resource snapshot for external resource allocation\n",
+                ccuAotGlobalRank(ctx, rank), parsed.kernelIndex);
+            return false;
+        }
+
+        auto& resourceManager = asc::ccu_var_event_res_mgr::get_instance(deviceLogicId);
+        auto& resourceRepo = registry->get_res_snapshot()->get_ccu_res_repo();
+        const uint32_t xnDemand =
+            parsed.varCount + parsed.localAddrCount + parsed.remoteAddrCount + parsed.taskArgCount;
+        const uint32_t ckeDemand = parsed.eventCount;
+        uint64_t xnHandle = 0;
+        uint64_t ckeHandle = 0;
+
+        if (xnDemand != 0 && resourceManager.acquire(
+                                 instanceHandle, resourceRepo, asc::ccu_var_event_type::variable,
+                                 static_cast<uint8_t>(dieId), xnDemand, xnHandle) != ccu_result::CCU_SUCCESS) {
+            CCU_AOT_LOGE(
+                "rank=%u kernel[%u] cannot reserve internal XN count=%u\n", ccuAotGlobalRank(ctx, rank),
+                parsed.kernelIndex, xnDemand);
+            return false;
+        }
+        if (ckeDemand != 0 && resourceManager.acquire(
+                                  instanceHandle, resourceRepo, asc::ccu_var_event_type::event,
+                                  static_cast<uint8_t>(dieId), ckeDemand, ckeHandle) != ccu_result::CCU_SUCCESS) {
+            if (xnHandle != 0)
+                (void)resourceManager.release_by_handle(xnHandle);
+            CCU_AOT_LOGE(
+                "rank=%u kernel[%u] cannot reserve internal CKE count=%u\n", ccuAotGlobalRank(ctx, rank),
+                parsed.kernelIndex, ckeDemand);
+            return false;
+        }
+
+        uint8_t resourceDie = 0;
+        if (xnHandle != 0 &&
+            (resourceManager.get_variable_xn_id(xnHandle, 0, resourceDie, materialized.xn) != ccu_result::CCU_SUCCESS ||
+             resourceDie != dieId)) {
+            (void)resourceManager.release_by_handle(xnHandle);
+            if (ckeHandle != 0)
+                (void)resourceManager.release_by_handle(ckeHandle);
+            CCU_AOT_LOGE(
+                "rank=%u kernel[%u] internal XN allocation returned an invalid base\n", ccuAotGlobalRank(ctx, rank),
+                parsed.kernelIndex);
+            return false;
+        }
+        if (ckeHandle != 0 &&
+            (resourceManager.get_event_cke_id(ckeHandle, 0, resourceDie, materialized.cke) != ccu_result::CCU_SUCCESS ||
+             resourceDie != dieId)) {
+            (void)resourceManager.release_by_handle(ckeHandle);
+            if (xnHandle != 0)
+                (void)resourceManager.release_by_handle(xnHandle);
+            CCU_AOT_LOGE(
+                "rank=%u kernel[%u] internal CKE allocation returned an invalid base\n", ccuAotGlobalRank(ctx, rank),
+                parsed.kernelIndex);
+            return false;
+        }
+        materialized.xnLeaseHandle = xnHandle;
+        materialized.ckeLeaseHandle = ckeHandle;
+    }
 
     uint32_t missionStart = 0;
     uint32_t missionCount = 0;
@@ -1147,8 +1233,10 @@ static bool materializeAotResourceBase(
     // The snapshot only supplies the allocator callback.
     out.instr = 0;
     out.die = materialized.die;
+    out.xnLeaseHandle = materialized.xnLeaseHandle;
+    out.ckeLeaseHandle = materialized.ckeLeaseHandle;
     CCU_AOT_LOGI(
-        "rank=%u kernel[%u] AOT resource base from HComm POD: die=%d "
+        "rank=%u kernel[%u] AOT resource base: die=%d "
         "xn=%u gsa=%u cke=%u ms=%u mission=%u instr=%u\n",
         ccuAotGlobalRank(ctx, rank), parsed.kernelIndex, out.die, out.xn, out.gsa, out.cke, out.ms, out.mission,
         out.instr);
@@ -1471,9 +1559,10 @@ static void logChannelRelocs(const std::vector<uint8_t>& instrBytes, const Ccuob
     }
 }
 
+// 把 external 参数中的集合下标解析为物理 XN/CKE ID，写入本次注册的指令副本。
 static bool applyExternalRelocPhase(
     std::vector<uint8_t>& instrBytes, const CcuobjParsed& parsed, const ExternalRelocCtx::ResolvedArg* externalArgs,
-    uint32_t externalArgCount)
+    uint32_t externalArgCount, uint32_t rank)
 {
     if (externalArgCount == 0)
         return true;
@@ -1481,6 +1570,27 @@ static bool applyExternalRelocPhase(
     ccu::ccuobj::ExternalLookups lookups{externalXn, externalCke, &externalCtx};
     ccu::ccuobj::applyExternalRelocs(
         instrBytes.data(), parsed.relocs.data(), parsed.relocs.size(), lookups, parsed.instrCount);
+    if (getenv("CCU_AOT_TRACE_EXTERNAL_RELOCS")) {
+        for (const auto& reloc : parsed.relocs) {
+            const auto pool = static_cast<ccu::ccuobj::RelocPool>(reloc.pool);
+            if ((pool != ccu::ccuobj::RelocPool::ExternalXn && pool != ccu::ccuobj::RelocPool::ExternalCke) ||
+                reloc.instrIdx >= parsed.instrCount || reloc.byteOff > kMaxU16FieldOffset)
+                continue;
+            uint16_t logical = 0;
+            uint16_t physical = 0;
+            const size_t offset = static_cast<size_t>(reloc.instrIdx) * kCcuInstrBytes + reloc.byteOff;
+            std::copy(
+                parsed.microcode + offset, parsed.microcode + offset + sizeof(logical),
+                reinterpret_cast<uint8_t*>(&logical));
+            std::copy(
+                instrBytes.data() + offset, instrBytes.data() + offset + sizeof(physical),
+                reinterpret_cast<uint8_t*>(&physical));
+            CCU_AOT_LOGI(
+                "rank=%u kernel[%u] external-reloc pool=%u instr=%u byte=%u "
+                "logical=%u physical=%u\n",
+                rank, parsed.kernelIndex, reloc.pool, reloc.instrIdx, reloc.byteOff, logical, physical);
+        }
+    }
     return true;
 }
 
@@ -1495,7 +1605,7 @@ static bool applyRelocPhases(
         return false;
     if (getenv("CCU_AOT_TRACE_CHANNEL_RELOCS"))
         logChannelRelocs(instrBytes, parsed, rank);
-    if (!applyExternalRelocPhase(instrBytes, parsed, externalArgs, externalArgCount))
+    if (!applyExternalRelocPhase(instrBytes, parsed, externalArgs, externalArgCount, rank))
         return false;
     if (!applyLoopChannelRelocs(instrBytes, parsed, resBase, rank))
         return false;
@@ -1846,6 +1956,7 @@ static CcuAotKernelState::RegisteredKernel* lookupRegisteredKernel(CcuAotContext
     return rk.active ? &rk : nullptr;
 }
 
+// 注销 kernel 时归还注册阶段为其单独申请的内部资源，并清除注册记录。
 static CcuAotError releaseRegisteredKernel(CcuAotContext* ctx, uint32_t kernelId)
 {
     if (!ctx || kernelId >= ctx->kernelState->registeredKernels.size())
@@ -1854,6 +1965,35 @@ static CcuAotError releaseRegisteredKernel(CcuAotContext* ctx, uint32_t kernelId
 
     for (uint32_t rank = 0; rank < rk.rankRecords.size(); ++rank) {
         auto& rankRecord = rk.rankRecords[rank];
+        auto& base = rankRecord.resources.base;
+        if (base.xnLeaseHandle != 0 || base.ckeLeaseHandle != 0) {
+            if (aclrtSetDevice(ctx->devices[rank]) != ACL_SUCCESS) {
+                CCU_AOT_LOGE("rank=%u failed to select device while releasing internal resources\n", rank);
+                return CCU_AOT_E_REGISTER;
+            }
+            const int32_t deviceLogicId = asc::get_current_ccu_device_logic_id();
+            if (deviceLogicId < 0)
+                return CCU_AOT_E_REGISTER;
+            auto& resourceManager = asc::ccu_var_event_res_mgr::get_instance(deviceLogicId);
+            if (base.xnLeaseHandle != 0) {
+                const ccu_result releaseRc = resourceManager.release_by_handle(base.xnLeaseHandle);
+                if (releaseRc != ccu_result::CCU_SUCCESS) {
+                    CCU_AOT_LOGW(
+                        "rank=%u internal XN release reported rc=%d; handle was consumed\n", rank,
+                        static_cast<int>(releaseRc));
+                }
+                base.xnLeaseHandle = 0;
+            }
+            if (base.ckeLeaseHandle != 0) {
+                const ccu_result releaseRc = resourceManager.release_by_handle(base.ckeLeaseHandle);
+                if (releaseRc != ccu_result::CCU_SUCCESS) {
+                    CCU_AOT_LOGW(
+                        "rank=%u internal CKE release reported rc=%d; handle was consumed\n", rank,
+                        static_cast<int>(releaseRc));
+                }
+                base.ckeLeaseHandle = 0;
+            }
+        }
         if (rankRecord.handle == 0 && !rankRecord.resources.instructionLeased)
             continue;
         if (rankRecord.resources.instructionLeased) {
@@ -1887,8 +2027,56 @@ static bool validExternalRegistrationArgs(const CcuAotExternalArg* externalArgs,
 {
     for (uint32_t i = 0; i < externalArgCount; ++i) {
         if (externalArgs[i].count == 0 || externalArgs[i].acquire_handle == 0 ||
-            (externalArgs[i].kind != CCU_EXTERNAL_ARG_EVENT && externalArgs[i].kind != CCU_EXTERNAL_ARG_XN))
+            (externalArgs[i].kind != CCU_EXTERNAL_ARG_EVENT && externalArgs[i].kind != CCU_EXTERNAL_ARG_VAR))
             return false;
+    }
+    return true;
+}
+
+// 按 launch die 逐项解析外部集合句柄；跨 die 或超出设备字段宽度时拒绝注册。
+static bool resolveExternalRegistrationArgs(
+    const CcuAotExternalArg* externalArgs, uint32_t externalArgCount, uint32_t dieId,
+    std::vector<ExternalRelocCtx::ResolvedArg>& resolvedArgs)
+{
+    resolvedArgs.clear();
+    if (externalArgCount == 0)
+        return true;
+    if (externalArgCount != 0 && !externalArgs)
+        return false;
+    const int32_t deviceLogicId = asc::get_current_ccu_device_logic_id();
+    if (deviceLogicId < 0)
+        return false;
+
+    resolvedArgs.reserve(externalArgCount);
+    auto& resourceManager = asc::ccu_var_event_res_mgr::get_instance(deviceLogicId);
+    for (uint32_t argIndex = 0; argIndex < externalArgCount; ++argIndex) {
+        const CcuAotExternalArg& source = externalArgs[argIndex];
+        ExternalRelocCtx::ResolvedArg resolved;
+        resolved.kind = source.kind;
+        resolved.ids.reserve(source.count);
+        for (uint32_t resourceIndex = 0; resourceIndex < source.count; ++resourceIndex) {
+            uint8_t resourceDie = 0;
+            uint32_t physicalId = 0;
+            const ccu_result result =
+                source.kind == CCU_EXTERNAL_ARG_VAR ?
+                    resourceManager.get_variable_xn_id(source.acquire_handle, resourceIndex, resourceDie, physicalId) :
+                    resourceManager.get_event_cke_id(source.acquire_handle, resourceIndex, resourceDie, physicalId);
+            if (result != ccu_result::CCU_SUCCESS || resourceDie != dieId || physicalId > UINT16_MAX) {
+                CCU_AOT_LOGE(
+                    "external resource resolution failed arg=%u index=%u kind=%u die=%u id=%u rc=%d\n", argIndex,
+                    resourceIndex, source.kind, static_cast<uint32_t>(resourceDie), physicalId,
+                    static_cast<int>(result));
+                return false;
+            }
+            resolved.ids.push_back(physicalId);
+            if (getenv("CCU_AOT_TRACE_EXTERNAL_RELOCS")) {
+                CCU_AOT_LOGI(
+                    "die=%u external-arg=%u kind=%u index=%u resource-die=%u "
+                    "physical-id=%u\n",
+                    dieId, argIndex, source.kind, resourceIndex, static_cast<uint32_t>(resourceDie), physicalId);
+            }
+        }
+        resolvedArgs.push_back(std::move(resolved));
     }
     return true;
 }
@@ -1910,6 +2098,7 @@ static bool parseRegisteredKernelBlob(
     return true;
 }
 
+// 校验 ELF entry 与 payload 中 kernel 的基础字段一致后，复制指令并切换解析视图。
 static bool validateAndAdoptElfKernel(
     CcuAotKernelState::RegisteredKernel& entry, const ccu_elf_kernel_entry_t& elfKernel,
     const std::vector<ccu_jit_action_t>& jitActions, uint32_t kernelIndex)
@@ -1940,16 +2129,37 @@ static bool validateAndAdoptElfKernel(
     return true;
 }
 
-static bool registrationSupportsExternalArgs(const CcuobjParsed& parsed)
+static bool registrationSupportsExternalArgs(
+    const CcuobjParsed& parsed, const CcuAotExternalArg* externalArgs, uint32_t externalArgCount)
 {
-    // 外部参数可能随调用传入，但只有真正引用外部资源的 relocation 才需要
-    // 物理编号。当前 C 接口只传句柄，不能从句柄可靠取得编号；这种对象必须
-    // 在申请指令空间之前拒绝，避免把逻辑槽号当物理编号下发。
-    const bool needsExternal = relocsNeedPool(parsed.relocs, ccu::ccuobj::RelocPool::ExternalXn) ||
-                               relocsNeedPool(parsed.relocs, ccu::ccuobj::RelocPool::ExternalCke);
-    if (needsExternal)
-        CCU_AOT_LOGE("kernel[%u] external resource relocation requires physical IDs\n", parsed.kernelIndex);
-    return !needsExternal;
+    uint32_t xnCount = 0;
+    uint32_t ckeCount = 0;
+    for (uint32_t index = 0; index < externalArgCount; ++index) {
+        if (externalArgs[index].kind == CCU_EXTERNAL_ARG_VAR)
+            xnCount += externalArgs[index].count;
+        else if (externalArgs[index].kind == CCU_EXTERNAL_ARG_EVENT)
+            ckeCount += externalArgs[index].count;
+    }
+
+    for (const auto& reloc : parsed.relocs) {
+        const auto pool = static_cast<ccu::ccuobj::RelocPool>(reloc.pool);
+        if (pool != ccu::ccuobj::RelocPool::ExternalXn && pool != ccu::ccuobj::RelocPool::ExternalCke)
+            continue;
+        if (reloc.instrIdx >= parsed.instrCount || reloc.byteOff > kMaxU16FieldOffset)
+            return false;
+        uint16_t slot = 0;
+        const size_t offset = static_cast<size_t>(reloc.instrIdx) * kCcuInstrBytes + reloc.byteOff;
+        std::copy(
+            parsed.microcode + offset, parsed.microcode + offset + sizeof(slot), reinterpret_cast<uint8_t*>(&slot));
+        const uint32_t available = pool == ccu::ccuobj::RelocPool::ExternalXn ? xnCount : ckeCount;
+        if (slot >= available) {
+            CCU_AOT_LOGE(
+                "kernel[%u] external relocation slot=%u pool=%u exceeds supplied resource count=%u\n",
+                parsed.kernelIndex, slot, reloc.pool, available);
+            return false;
+        }
+    }
+    return true;
 }
 
 static bool registrationHasRequiredChannels(CcuAotContext* ctx, const CcuobjParsed& parsed)
@@ -1980,11 +2190,12 @@ static void logRegisteredKernel(uint32_t kernelId, const CcuAotKernelState::Regi
         kernel.parsed.eventCount, kernel.parsed.localAddrCount, kernel.parsed.remoteAddrCount, kernel.parsed.msCount);
 }
 
+// 单 rank 的注册顺序：解析 external handle、划分内部资源、应用 relocation，再提交指令。
 static void registerRankKernel(
     CcuAotContext* ctx, uint32_t rank, uint32_t newKernelId, CcuAotKernelState::RegisteredKernel& kernel,
     CcuAotKernelState::RegisteredKernel::RankKernelRecord& rankRecord, CcuAotError& status,
     const ccu_jit_action_t* jitActions, uint32_t jitActionCount, const uint64_t* taskArgs, uint32_t taskArgCount,
-    uint32_t dieId)
+    const CcuAotExternalArg* externalArgs, uint32_t externalArgCount, uint32_t dieId)
 {
     aclrtSetDevice(ctx->devices[rank]);
     rankRecord.handle = static_cast<CcuKernelHandle>(newKernelId + 1);
@@ -1999,8 +2210,17 @@ static void registerRankKernel(
         return;
     }
 
+    std::vector<ExternalRelocCtx::ResolvedArg> resolvedExternalArgs;
+    if (!resolveExternalRegistrationArgs(externalArgs, externalArgCount, dieId, resolvedExternalArgs)) {
+        CCU_AOT_LOGE(
+            "rank=%u kernel[%u] AOT registration stage=external-resource-resolution failed\n",
+            ccuAotGlobalRank(ctx, rank), kernel.parsed.kernelIndex);
+        status = CCU_AOT_E_REGISTER;
+        return;
+    }
+
     CcuAotResourceBase materializedBase{};
-    if (!materializeAotResourceBase(ctx, rank, kernel.parsed, dieId, materializedBase)) {
+    if (!materializeAotResourceBase(ctx, rank, kernel.parsed, dieId, !resolvedExternalArgs.empty(), materializedBase)) {
         CCU_AOT_LOGE(
             "rank=%u kernel[%u] AOT registration "
             "stage=resource-materialization failed\n",
@@ -2011,7 +2231,9 @@ static void registerRankKernel(
     rankRecord.resources.base = materializedBase;
 
     status = overrideOneKernel(
-        ctx, rank, kernel.parsed, rankRecord.handle, nullptr, 0, &rankRecord.resources.base, jitActions, jitActionCount,
+        ctx, rank, kernel.parsed, rankRecord.handle,
+        resolvedExternalArgs.empty() ? nullptr : resolvedExternalArgs.data(),
+        static_cast<uint32_t>(resolvedExternalArgs.size()), &rankRecord.resources.base, jitActions, jitActionCount,
         taskArgs, taskArgCount);
     if (status != CCU_AOT_SUCCESS) {
         CCU_AOT_LOGE(
@@ -2038,7 +2260,7 @@ static CcuAotError rollbackRegisteredKernel(CcuAotContext* ctx, uint32_t kernelI
 static CcuAotError registerRanksInParallel(
     CcuAotContext* ctx, uint32_t newKernelId, CcuAotKernelState::RegisteredKernel& kernel,
     const ccu_jit_action_t* jitActions, uint32_t jitActionCount, const uint64_t* taskArgs, uint32_t taskArgCount,
-    uint32_t dieId)
+    const CcuAotExternalArg* externalArgs, uint32_t externalArgCount, uint32_t dieId)
 {
     std::vector<CcuAotError> statuses(ctx->ndev, CCU_AOT_SUCCESS);
     std::vector<std::thread> threads;
@@ -2047,7 +2269,7 @@ static CcuAotError registerRanksInParallel(
         threads.emplace_back([&, rank]() {
             registerRankKernel(
                 ctx, rank, newKernelId, kernel, kernel.rankRecords[rank], statuses[rank], jitActions, jitActionCount,
-                taskArgs, taskArgCount, dieId);
+                taskArgs, taskArgCount, externalArgs, externalArgCount, dieId);
         });
     }
     for (auto& thread : threads)
@@ -2113,7 +2335,7 @@ CcuAotError ccu_aot_register_kernel_with_elf(
         if (jitActionCount != 0 && taskArgCount != entry.parsed.taskArgCount)
             return CCU_AOT_E_PARAM;
     }
-    if (!registrationSupportsExternalArgs(entry.parsed))
+    if (!registrationSupportsExternalArgs(entry.parsed, externalArgs, externalArgCount))
         return CCU_AOT_E_REGISTER;
     if (!registrationHasRequiredChannels(ctx, entry.parsed))
         return CCU_AOT_E_REGISTER;
@@ -2123,8 +2345,9 @@ CcuAotError ccu_aot_register_kernel_with_elf(
     auto& kernel = ctx->kernelState->registeredKernels.back();
     logRegisteredKernel(newKernelId, kernel, elfKernel != nullptr);
 
-    const CcuAotError status =
-        registerRanksInParallel(ctx, newKernelId, kernel, jitActions, jitActionCount, taskArgs, taskArgCount, dieId);
+    const CcuAotError status = registerRanksInParallel(
+        ctx, newKernelId, kernel, jitActions, jitActionCount, taskArgs, taskArgCount, externalArgs, externalArgCount,
+        dieId);
     if (status != CCU_AOT_SUCCESS)
         return status;
 
@@ -2172,7 +2395,7 @@ CcuAotError ccu_aot_launch_registered_on_stream(
         return CCU_AOT_E_PARAM;
     for (uint32_t i = 0; i < externalArgCount; ++i) {
         if (externalArgs[i].count == 0 || externalArgs[i].acquire_handle == 0 ||
-            (externalArgs[i].kind != CCU_EXTERNAL_ARG_EVENT && externalArgs[i].kind != CCU_EXTERNAL_ARG_XN))
+            (externalArgs[i].kind != CCU_EXTERNAL_ARG_EVENT && externalArgs[i].kind != CCU_EXTERNAL_ARG_VAR))
             return CCU_AOT_E_PARAM;
     }
     auto* rk = lookupRegisteredKernel(ctx, kernelId);
@@ -2543,11 +2766,11 @@ extern "C" CcuAotError ccu_aot_bind_instance(CcuAotContext* ctx, uint32_t rank, 
     return CCU_AOT_SUCCESS;
 }
 
-extern "C" CcuAotError ccu_aot_select_enabled_die(CcuAotContext* ctx, uint32_t rank, uint32_t* dieId)
+extern "C" CcuAotError ccu_aot_select_enabled_die(CcuAotContext* ctx, uint32_t* dieId)
 {
-    if (!ctx || !dieId || rank >= ctx->pods.size())
+    if (!ctx || !dieId || ctx->pods.empty())
         return CCU_AOT_E_PARAM;
-    const CcuAotPod& pod = ctx->pods[rank];
+    const CcuAotPod& pod = ctx->pods.front();
     if (!validPod(&pod))
         return CCU_AOT_E_REGISTER;
     const uint32_t selectedDie = choosePodDie(&pod, -1);

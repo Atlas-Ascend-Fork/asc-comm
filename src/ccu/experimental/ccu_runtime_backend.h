@@ -31,6 +31,8 @@ extern "C" ccu_status_t ccu_context_bind_instance(ccu_context_t* context, ccu_in
 
 namespace ccu::runtime {
 
+inline constexpr uint32_t kDefaultCcuDieId = 0;
+
 // Internal result metadata for runtime timeout/abort handling. Not part of the
 // compiler-facing public C ABI.
 enum ccu_abort_action_t : uint32_t { CCU_ABORT_NONE = 0, CCU_ABORT_STREAM_ONLY = 1, CCU_ABORT_DEVICE = 2 };
@@ -68,11 +70,15 @@ public:
         (void)schd;
         if (!dieId)
             return CCU_STATUS_INVALID_ARGUMENT;
-        *dieId = 0;
+        *dieId = kDefaultCcuDieId;
         return CCU_STATUS_SUCCESS;
     }
-    virtual ccu_status_t externalEventVa(void* context, uint32_t count, void** eventSet, uint64_t* vas) noexcept = 0;
-    virtual ccu_status_t externalXnVa(void* context, uint32_t count, void** xnSet, uint64_t* vas) noexcept = 0;
+    virtual ccu_status_t externalEventVa(
+        void* context, uint32_t dieId, uint32_t count, void** eventSet, uint64_t* vas) noexcept = 0;
+    virtual ccu_status_t externalXnVa(
+        void* context, uint32_t dieId, uint32_t count, void** varSet, uint64_t* vas) noexcept = 0;
+    virtual ccu_status_t externalEventRelease(void* context, void* eventSet) noexcept = 0;
+    virtual ccu_status_t externalXnRelease(void* context, void* varSet) noexcept = 0;
     virtual ccu_status_t launch(
         void* context, const ccu_kernel_descriptor_t* descriptor, uint32_t kernelIndex, void* stream, HcomCcuSchd schd,
         uint32_t dieId, const uint64_t* arguments, uint32_t argumentCount, const BackendExternalArg* externalArguments,

@@ -67,7 +67,7 @@ static_assert(
 typedef struct ccu_external_arg_t {
     uint32_t kind;
     uint32_t count;
-    void* set;
+    void* resource;
     uint64_t reserved[2];
 } ccu_external_arg_t;
 

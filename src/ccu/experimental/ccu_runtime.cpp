@@ -14,8 +14,10 @@
 #include "ccu_runtime_backend.h"
 #include "ccu_runtime_external.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -34,9 +36,7 @@ using rt::CCU_ABORT_DEVICE;
 using rt::CCU_ABORT_NONE;
 
 struct ccu_external_event_set;
-struct ccu_external_xn_set;
-using ccu_external_event_set_t = ccu_external_event_set;
-using ccu_external_xn_set_t = ccu_external_xn_set;
+struct ccu_external_var_set;
 
 namespace {
 
@@ -374,7 +374,7 @@ rt::BackendSyncResult normalizeSyncResult(rt::BackendSyncResult result)
 struct ccu_kernel;
 struct ccu_launch;
 struct ccu_external_event_set;
-struct ccu_external_xn_set;
+struct ccu_external_var_set;
 
 struct ccu_context {
     std::mutex mutex;
@@ -390,7 +390,7 @@ struct ccu_context {
     bool poisoned = false;
     ccu_launch* pendingLaunch = nullptr;
     std::unordered_set<ccu_external_event_set*> externalEventSets;
-    std::unordered_set<ccu_external_xn_set*> externalXnSets;
+    std::unordered_set<ccu_external_var_set*> externalXnSets;
 };
 
 /* The generated launcher carries the public instance value, while the
@@ -424,12 +424,81 @@ struct ccu_external_event_set {
     ccu_context* context = nullptr;
     void* backendSet = nullptr;
     uint32_t count = 0;
+    std::vector<uint64_t> vas;
+    std::vector<uint64_t> tokens;
 };
 
-struct ccu_external_xn_set {
+struct ccu_external_var_set {
     ccu_context* context = nullptr;
     void* backendSet = nullptr;
     uint32_t count = 0;
+    std::vector<uint64_t> vas;
+    std::vector<uint64_t> tokens;
+};
+
+struct ExternalTokenValue {
+    uint64_t va = 0;
+    bool isEvent = false;
+};
+
+std::mutex externalTokenMutex;
+std::unordered_map<uint64_t, ExternalTokenValue> externalTokenValues;
+std::atomic<uint64_t> nextExternalToken{1};
+
+void createExternalTokens(
+    const std::vector<uint64_t>& vas, bool isEvent, std::vector<uint64_t>& tokens, uint64_t* output)
+{
+    tokens.reserve(vas.size());
+    std::lock_guard<std::mutex> lock(externalTokenMutex);
+    try {
+        for (uint64_t va : vas) {
+            uint64_t token = nextExternalToken.fetch_add(1);
+            while (token == 0 || externalTokenValues.find(token) != externalTokenValues.end())
+                token = nextExternalToken.fetch_add(1);
+            externalTokenValues.emplace(token, ExternalTokenValue{va, isEvent});
+            tokens.push_back(token);
+        }
+    } catch (...) {
+        for (uint64_t token : tokens)
+            externalTokenValues.erase(token);
+        throw;
+    }
+    std::copy(tokens.begin(), tokens.end(), output);
+}
+
+void removeExternalTokens(const std::vector<uint64_t>& tokens)
+{
+    std::lock_guard<std::mutex> lock(externalTokenMutex);
+    for (uint64_t token : tokens)
+        externalTokenValues.erase(token);
+}
+
+ccu_status_t getExternalTokenVa(uint64_t token, bool isEvent, uint64_t* va)
+{
+    if (token == 0 || !va)
+        return CCU_STATUS_INVALID_ARGUMENT;
+    std::lock_guard<std::mutex> lock(externalTokenMutex);
+    const auto it = externalTokenValues.find(token);
+    if (it == externalTokenValues.end() || it->second.isEvent != isEvent)
+        return CCU_STATUS_INVALID_ARGUMENT;
+    *va = it->second.va;
+    return CCU_STATUS_SUCCESS;
+}
+
+struct BackendExternalSetRollback {
+    ccu_context* context = nullptr;
+    void* backendSet = nullptr;
+    bool isEvent = false;
+
+    ~BackendExternalSetRollback()
+    {
+        if (!context || !backendSet)
+            return;
+        if (isEvent)
+            (void)context->backend->externalEventRelease(context->backendContext, backendSet);
+        else
+            (void)context->backend->externalXnRelease(context->backendContext, backendSet);
+    }
 };
 
 namespace {
@@ -444,23 +513,53 @@ ccu_status_t buildBackendExternalArgs(
     backendExternalArguments.reserve(externalArgumentCount);
     for (uint32_t i = 0; i < externalArgumentCount; ++i) {
         const ccu_external_arg_t& argument = externalArguments[i];
-        if (argument.count == 0 || !argument.set || !allZero(argument.reserved))
+        if (argument.count == 0 || !argument.resource || !allZero(argument.reserved))
             return CCU_STATUS_INVALID_ARGUMENT;
         rt::BackendExternalArg backendArgument{};
         backendArgument.kind = argument.kind;
         backendArgument.count = argument.count;
         if (argument.kind == CCU_EXTERNAL_ARG_EVENT) {
-            auto* set = static_cast<ccu_external_event_set*>(argument.set);
-            if (!set || set->context != context || set->count != argument.count ||
-                context->externalEventSets.find(set) == context->externalEventSets.end())
+            const auto* values = static_cast<const uint64_t*>(argument.resource);
+            ccu_external_event_set* matchingSet = nullptr;
+            for (ccu_external_event_set* candidate : context->externalEventSets) {
+                if (candidate->count != argument.count)
+                    continue;
+                bool matches = true;
+                for (uint32_t valueIndex = 0; valueIndex < argument.count; ++valueIndex) {
+                    if (candidate->tokens[valueIndex] != values[valueIndex]) {
+                        matches = false;
+                        break;
+                    }
+                }
+                if (matches) {
+                    matchingSet = candidate;
+                    break;
+                }
+            }
+            if (!matchingSet || matchingSet->context != context)
                 return CCU_STATUS_INVALID_ARGUMENT;
-            backendArgument.set = set->backendSet;
-        } else if (argument.kind == CCU_EXTERNAL_ARG_XN) {
-            auto* set = static_cast<ccu_external_xn_set*>(argument.set);
-            if (!set || set->context != context || set->count != argument.count ||
-                context->externalXnSets.find(set) == context->externalXnSets.end())
+            backendArgument.set = matchingSet->backendSet;
+        } else if (argument.kind == CCU_EXTERNAL_ARG_VAR) {
+            const auto* values = static_cast<const uint64_t*>(argument.resource);
+            ccu_external_var_set* matchingSet = nullptr;
+            for (ccu_external_var_set* candidate : context->externalXnSets) {
+                if (candidate->count != argument.count)
+                    continue;
+                bool matches = true;
+                for (uint32_t valueIndex = 0; valueIndex < argument.count; ++valueIndex) {
+                    if (candidate->tokens[valueIndex] != values[valueIndex]) {
+                        matches = false;
+                        break;
+                    }
+                }
+                if (matches) {
+                    matchingSet = candidate;
+                    break;
+                }
+            }
+            if (!matchingSet || matchingSet->context != context)
                 return CCU_STATUS_INVALID_ARGUMENT;
-            backendArgument.set = set->backendSet;
+            backendArgument.set = matchingSet->backendSet;
         } else {
             return CCU_STATUS_INVALID_ARGUMENT;
         }
@@ -616,6 +715,7 @@ void deleteExternalEventSets(ccu_context* context)
     while (!context->externalEventSets.empty()) {
         ccu_external_event_set* set = *context->externalEventSets.begin();
         context->externalEventSets.erase(set);
+        removeExternalTokens(set->tokens);
         delete set;
     }
 }
@@ -623,8 +723,9 @@ void deleteExternalEventSets(ccu_context* context)
 void deleteExternalXnSets(ccu_context* context)
 {
     while (!context->externalXnSets.empty()) {
-        ccu_external_xn_set* set = *context->externalXnSets.begin();
+        ccu_external_var_set* set = *context->externalXnSets.begin();
         context->externalXnSets.erase(set);
+        removeExternalTokens(set->tokens);
         delete set;
     }
 }
@@ -644,12 +745,12 @@ void unregisterContextInstance(ccu_context* context)
 
 ccu_status_t destroyContextLocked(ccu_context* context, std::unique_lock<std::mutex>& lock, ccu_status_t cleanupStatus)
 {
-    deleteExternalEventSets(context);
-    deleteExternalXnSets(context);
-
     const ccu_status_t destroyStatus = normalizeStatus(context->backend->contextDestroy(context->backendContext));
     if (destroyStatus != CCU_STATUS_SUCCESS)
         return destroyStatus;
+
+    deleteExternalEventSets(context);
+    deleteExternalXnSets(context);
 
     unregisterContextInstance(context);
     lock.unlock();
@@ -677,11 +778,13 @@ ccu_status_t ccu_context_destroy(ccu_context_t** contextPointer)
     }
 }
 
+// 通过 backend 申请 CKE，同时缓存集合内 VA；失败时由 rollback guard 归还已申请的句柄。
 ccu_status_t ccu_context_external_event_va(
-    ccu_context_t* context, uint32_t count, ccu_external_event_set_t** eventSet, uint64_t* vas)
+    ccu_context_t* context, uint32_t dieId, uint32_t count, ccu_external_event_set** eventSet, uint64_t* vas)
 {
+    BackendExternalSetRollback rollback{context, nullptr, true};
     try {
-        if (!context || count == 0 || !eventSet || *eventSet || !vas)
+        if (!context || dieId >= kCcuPhysicalDieCount || count == 0 || !eventSet || *eventSet || !vas)
             return CCU_STATUS_INVALID_ARGUMENT;
         auto created = std::make_unique<ccu_external_event_set>();
         created->context = context;
@@ -692,16 +795,24 @@ ccu_status_t ccu_context_external_event_va(
             return CCU_STATUS_CONTEXT_POISONED;
         void* backendSet = nullptr;
         const ccu_status_t status = normalizeStatus(
-            context->backend->externalEventVa(context->backendContext, count, &backendSet, allocatedVas.data()));
+            context->backend->externalEventVa(context->backendContext, dieId, count, &backendSet, allocatedVas.data()));
         if (status != CCU_STATUS_SUCCESS || !backendSet)
             return status == CCU_STATUS_SUCCESS ? CCU_STATUS_RUNTIME_ERROR : status;
+        rollback.backendSet = backendSet;
         for (uint32_t i = 0; i < count; ++i)
             if (allocatedVas[i] == 0)
                 return CCU_STATUS_RUNTIME_ERROR;
         created->backendSet = backendSet;
-        std::copy(allocatedVas.begin(), allocatedVas.end(), vas);
-        context->externalEventSets.insert(created.get());
+        created->vas = allocatedVas;
+        createExternalTokens(allocatedVas, true, created->tokens, vas);
+        try {
+            context->externalEventSets.insert(created.get());
+        } catch (...) {
+            removeExternalTokens(created->tokens);
+            throw;
+        }
         *eventSet = created.release();
+        rollback.backendSet = nullptr;
         return CCU_STATUS_SUCCESS;
     } catch (const std::bad_alloc&) {
         return CCU_STATUS_RESOURCE_EXHAUSTED;
@@ -710,13 +821,15 @@ ccu_status_t ccu_context_external_event_va(
     }
 }
 
+// 通过 backend 申请 XN，并与 CKE 路径保持相同的句柄登记和失败回滚规则。
 ccu_status_t ccu_context_external_xn_va(
-    ccu_context_t* context, uint32_t count, ccu_external_xn_set_t** xnSet, uint64_t* vas)
+    ccu_context_t* context, uint32_t dieId, uint32_t count, ccu_external_var_set** varSet, uint64_t* vas)
 {
+    BackendExternalSetRollback rollback{context, nullptr, false};
     try {
-        if (!context || count == 0 || !xnSet || *xnSet || !vas)
+        if (!context || dieId >= kCcuPhysicalDieCount || count == 0 || !varSet || *varSet || !vas)
             return CCU_STATUS_INVALID_ARGUMENT;
-        auto created = std::make_unique<ccu_external_xn_set>();
+        auto created = std::make_unique<ccu_external_var_set>();
         created->context = context;
         created->count = count;
         std::vector<uint64_t> allocatedVas(count);
@@ -725,16 +838,24 @@ ccu_status_t ccu_context_external_xn_va(
             return CCU_STATUS_CONTEXT_POISONED;
         void* backendSet = nullptr;
         const ccu_status_t status = normalizeStatus(
-            context->backend->externalXnVa(context->backendContext, count, &backendSet, allocatedVas.data()));
+            context->backend->externalXnVa(context->backendContext, dieId, count, &backendSet, allocatedVas.data()));
         if (status != CCU_STATUS_SUCCESS || !backendSet)
             return status == CCU_STATUS_SUCCESS ? CCU_STATUS_RUNTIME_ERROR : status;
+        rollback.backendSet = backendSet;
         for (uint32_t i = 0; i < count; ++i)
             if (allocatedVas[i] == 0)
                 return CCU_STATUS_RUNTIME_ERROR;
         created->backendSet = backendSet;
-        std::copy(allocatedVas.begin(), allocatedVas.end(), vas);
-        context->externalXnSets.insert(created.get());
-        *xnSet = created.release();
+        created->vas = allocatedVas;
+        createExternalTokens(allocatedVas, false, created->tokens, vas);
+        try {
+            context->externalXnSets.insert(created.get());
+        } catch (...) {
+            removeExternalTokens(created->tokens);
+            throw;
+        }
+        *varSet = created.release();
+        rollback.backendSet = nullptr;
         return CCU_STATUS_SUCCESS;
     } catch (const std::bad_alloc&) {
         return CCU_STATUS_RESOURCE_EXHAUSTED;
@@ -742,6 +863,48 @@ ccu_status_t ccu_context_external_xn_va(
         return CCU_STATUS_RUNTIME_ERROR;
     }
 }
+
+// 按 instance 找到或创建 runtime context，再把 XN 集合登记到该 context。
+ccu_status_t ccu_reserve_external_var(ccu_instance_t instance, uint32_t dieId, uint32_t count, uint64_t* values)
+{
+    if (dieId >= kCcuPhysicalDieCount || !values || count == 0)
+        return CCU_STATUS_INVALID_ARGUMENT;
+    ccu_context_t* context = nullptr;
+    const ccu_status_t status = getOrCreateInstanceContext(instance, &context);
+    if (status != CCU_STATUS_SUCCESS)
+        return status;
+    try {
+        ccu_external_var_set* internalSet = nullptr;
+        return ccu_context_external_xn_va(context, dieId, count, &internalSet, values);
+    } catch (const std::bad_alloc&) {
+        return CCU_STATUS_RESOURCE_EXHAUSTED;
+    } catch (...) {
+        return CCU_STATUS_RUNTIME_ERROR;
+    }
+}
+
+// 按 instance 找到或创建 runtime context，再把 CKE 集合登记到该 context。
+ccu_status_t ccu_reserve_external_event(ccu_instance_t instance, uint32_t dieId, uint32_t count, uint64_t* values)
+{
+    if (dieId >= kCcuPhysicalDieCount || !values || count == 0)
+        return CCU_STATUS_INVALID_ARGUMENT;
+    ccu_context_t* context = nullptr;
+    const ccu_status_t status = getOrCreateInstanceContext(instance, &context);
+    if (status != CCU_STATUS_SUCCESS)
+        return status;
+    try {
+        ccu_external_event_set* internalSet = nullptr;
+        return ccu_context_external_event_va(context, dieId, count, &internalSet, values);
+    } catch (const std::bad_alloc&) {
+        return CCU_STATUS_RESOURCE_EXHAUSTED;
+    } catch (...) {
+        return CCU_STATUS_RUNTIME_ERROR;
+    }
+}
+
+ccu_status_t ccu_get_external_var_va(uint64_t value, uint64_t* va) { return getExternalTokenVa(value, false, va); }
+
+ccu_status_t ccu_get_external_event_va(uint64_t value, uint64_t* va) { return getExternalTokenVa(value, true, va); }
 
 ccu_status_t ccu_compiler_submit_with_schedule(
     ccu_context_t* context, const ccu_kernel_descriptor_t* descriptor, HcomCcuSchd schd, void* stream,

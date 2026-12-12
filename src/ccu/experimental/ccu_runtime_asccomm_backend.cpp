@@ -12,8 +12,14 @@
 
 #include "ccu_aot_adapter.h"
 #include "ccu_aot_log.h"
+#include "ccu/experimental/ccu_resource_api.h"
 #include "ccu_runtime_external.h"
 
+#include "ccu_api/common/ccu_device_context.h"
+#include "ccu_api/resource/common/ccu_var_event_res_mgr.h"
+
+#include <algorithm>
+#include <cstdint>
 #include <memory>
 #include <new>
 #include <unordered_map>
@@ -28,12 +34,16 @@ struct ExternalEventSet {
     HcommContext* context = nullptr;
     uint64_t handle = 0;
     uint32_t count = 0;
+    uint32_t dieId = 0;
+    int32_t deviceLogicId = -1;
 };
 
 struct ExternalXnSet {
     HcommContext* context = nullptr;
     uint64_t handle = 0;
     uint32_t count = 0;
+    uint32_t dieId = 0;
+    int32_t deviceLogicId = -1;
 };
 
 struct HcommLaunch {
@@ -50,6 +60,7 @@ struct HcommLaunch {
 
 struct HcommContext {
     CcuAotContext* runtime = nullptr;
+    ccu_instance_t instance = 0;
     HcommLaunch* activeLaunch = nullptr;
     uint32_t rank = 0;
     uint32_t rankSize = 1;
@@ -66,12 +77,40 @@ struct HcommContext {
         uint32_t rankSize = 0;
         uint32_t dieId = 0;
         std::vector<uint64_t> channels;
+        std::vector<void*> externalSets;
         uint32_t kernelId = UINT32_MAX;
     };
     std::unordered_map<uint64_t, CachedKernel> kernelCache;
     std::vector<ExternalEventSet*> externalEventSets;
     std::vector<ExternalXnSet*> externalXnSets;
 };
+
+ccu_status_t mapResourceError(ccu_result result)
+{
+    if (result == ccu_result::CCU_SUCCESS)
+        return CCU_STATUS_SUCCESS;
+    if (result == ccu_result::CCU_E_UNAVAIL)
+        return CCU_STATUS_RESOURCE_EXHAUSTED;
+    if (result == ccu_result::CCU_E_PARA || result == ccu_result::CCU_E_PTR || result == ccu_result::CCU_E_NOT_FOUND)
+        return CCU_STATUS_INVALID_ARGUMENT;
+    return CCU_STATUS_RUNTIME_ERROR;
+}
+
+void rollbackExternalReservation(int32_t deviceLogicId, uint64_t handle)
+{
+    if (deviceLogicId < 0 || handle == 0)
+        return;
+    (void)asc::ccu_var_event_res_mgr::get_instance(deviceLogicId).release_by_handle(handle);
+}
+
+std::vector<void*> externalSetIdentities(const BackendExternalArg* arguments, uint32_t count)
+{
+    std::vector<void*> identities;
+    identities.reserve(count);
+    for (uint32_t index = 0; index < count; ++index)
+        identities.push_back(arguments[index].set);
+    return identities;
+}
 
 ccu_status_t mapCoreError(CcuAotError error)
 {
@@ -90,6 +129,24 @@ ccu_status_t mapCoreError(CcuAotError error)
     return CCU_STATUS_RUNTIME_ERROR;
 }
 
+// 释放集合前先注销引用它的缓存 kernel，防止后续命中缓存时复用过期物理资源。
+ccu_status_t unregisterCachedKernelsUsing(HcommContext* context, void* externalSet)
+{
+    for (auto it = context->kernelCache.begin(); it != context->kernelCache.end();) {
+        const auto& sets = it->second.externalSets;
+        if (std::find(sets.begin(), sets.end(), externalSet) == sets.end()) {
+            ++it;
+            continue;
+        }
+        const CcuAotError error = ccu_aot_unregister_kernel(context->runtime, it->second.kernelId);
+        if (error != CCU_AOT_SUCCESS)
+            return mapCoreError(error);
+        it = context->kernelCache.erase(it);
+    }
+    return CCU_STATUS_SUCCESS;
+}
+
+// 在进入 HComm 注册路径前检查 launch 必需指针、参数数组和单 mission 状态。
 ccu_status_t validateLaunchArguments(
     HcommContext* context, const ccu_kernel_descriptor_t* descriptor, uint32_t kernelIndex, void* stream,
     void** launchHandle, const uint64_t* arguments, uint32_t argumentCount, const BackendExternalArg* externalArguments,
@@ -103,6 +160,7 @@ ccu_status_t validateLaunchArguments(
     return CCU_STATUS_SUCCESS;
 }
 
+// 绑定调用方的 channel；后续 external 资源必须与这些 channel 所属 die 一致。
 ccu_status_t bindLaunchChannels(HcommContext* context, HcomCcuSchd schd, uint32_t* dieId)
 {
     if (!dieId)
@@ -122,11 +180,19 @@ ccu_status_t bindLaunchChannels(HcommContext* context, HcomCcuSchd schd, uint32_
     }
     if (context->channelsBound && context->boundChannels != channels)
         return CCU_STATUS_INVALID_ARGUMENT;
-    if (channels.empty())
-        return mapCoreError(ccu_aot_select_enabled_die(context->runtime, 0, dieId));
+    if (channels.empty()) {
+        const CcuAotError selectError = ccu_aot_select_enabled_die(context->runtime, dieId);
+        return mapCoreError(selectError);
+    }
 
-    const ccu_status_t status = mapCoreError(
-        ccu_aot_bind_channels(context->runtime, channels.data(), static_cast<uint32_t>(channels.size()), dieId));
+    const CcuAotError bindError =
+        ccu_aot_bind_channels(context->runtime, channels.data(), static_cast<uint32_t>(channels.size()), dieId);
+    const ccu_status_t status = mapCoreError(bindError);
+    if (status != CCU_STATUS_SUCCESS) {
+        CCU_AOT_LOGE(
+            "caller channel binding failed rank=%u rankSize=%u channelCount=%zu aotRc=%d status=%d\n", context->rank,
+            context->rankSize, channels.size(), static_cast<int>(bindError), static_cast<int>(status));
+    }
     if (status == CCU_STATUS_SUCCESS) {
         context->boundChannels = std::move(channels);
         context->channelsBound = true;
@@ -143,8 +209,10 @@ std::vector<uint64_t> collectTaskArguments(const uint64_t* arguments, uint32_t a
     return taskArguments;
 }
 
-ccu_status_t convertExternalArgument(HcommContext* context, const BackendExternalArg& arg, CcuAotExternalArg& converted)
+ccu_status_t convertExternalArgument(
+    HcommContext* context, uint32_t dieId, const BackendExternalArg& arg, CcuAotExternalArg& converted)
 {
+    // launch 传入的是集合句柄；验证其 context、kind、数量和 die 后才提取底层资源句柄。
     if (arg.count == 0 || !arg.set)
         return CCU_STATUS_INVALID_ARGUMENT;
 
@@ -152,30 +220,43 @@ ccu_status_t convertExternalArgument(HcommContext* context, const BackendExterna
     converted.count = arg.count;
     if (arg.kind == CCU_EXTERNAL_ARG_EVENT) {
         auto* set = static_cast<ExternalEventSet*>(arg.set);
-        if (!set || set->context != context || set->count != arg.count)
+        if (!set || set->context != context || set->count != arg.count) {
+            CCU_AOT_LOGE("external CKE set validation failed launchDie=%u count=%u\n", dieId, arg.count);
             return CCU_STATUS_INVALID_ARGUMENT;
+        }
+        if (set->dieId != dieId) {
+            CCU_AOT_LOGE("external CKE set die mismatch reservedDie=%u launchDie=%u\n", set->dieId, dieId);
+            return CCU_STATUS_INVALID_ARGUMENT;
+        }
         converted.acquire_handle = set->handle;
         return CCU_STATUS_SUCCESS;
     }
 
-    if (arg.kind == CCU_EXTERNAL_ARG_XN) {
+    if (arg.kind == CCU_EXTERNAL_ARG_VAR) {
         auto* set = static_cast<ExternalXnSet*>(arg.set);
-        if (!set || set->context != context || set->count != arg.count)
+        if (!set || set->context != context || set->count != arg.count) {
+            CCU_AOT_LOGE("external XN set validation failed launchDie=%u count=%u\n", dieId, arg.count);
             return CCU_STATUS_INVALID_ARGUMENT;
+        }
+        if (set->dieId != dieId) {
+            CCU_AOT_LOGE("external XN set die mismatch reservedDie=%u launchDie=%u\n", set->dieId, dieId);
+            return CCU_STATUS_INVALID_ARGUMENT;
+        }
         converted.acquire_handle = set->handle;
         return CCU_STATUS_SUCCESS;
     }
     return CCU_STATUS_INVALID_ARGUMENT;
 }
 
+// 将每个 runtime 集合句柄转换为 AOT adapter 使用的参数，并逐项校验 die 与资源数量。
 ccu_status_t convertExternalArguments(
-    HcommContext* context, const BackendExternalArg* arguments, uint32_t argumentCount,
+    HcommContext* context, uint32_t dieId, const BackendExternalArg* arguments, uint32_t argumentCount,
     std::vector<CcuAotExternalArg>& converted)
 {
     converted.reserve(argumentCount);
     for (uint32_t index = 0; index < argumentCount; ++index) {
         CcuAotExternalArg aotArgument{};
-        const ccu_status_t status = convertExternalArgument(context, arguments[index], aotArgument);
+        const ccu_status_t status = convertExternalArgument(context, dieId, arguments[index], aotArgument);
         if (status != CCU_STATUS_SUCCESS)
             return status;
         converted.push_back(aotArgument);
@@ -183,6 +264,7 @@ ccu_status_t convertExternalArguments(
     return CCU_STATUS_SUCCESS;
 }
 
+// 从 Host ELF descriptor 中选出当前 kernel/die 的数据，应用资源 relocation 并注册 kernel。
 ccu_status_t registerKernel(
     HcommContext* context, const ccu_kernel_descriptor_t* descriptor, uint32_t kernelIndex,
     const std::vector<CcuAotExternalArg>& externalArguments, const std::vector<uint64_t>& taskArguments,
@@ -217,6 +299,7 @@ ccu_status_t registerKernel(
     return mapCoreError(error);
 }
 
+// 提交已注册 kernel；若提交尚未发生就失败，立即注销本次新建的注册记录。
 ccu_status_t submitRegisteredKernel(
     HcommContext* context, uint32_t kernelId, const std::vector<uint64_t>& taskArguments, uint32_t argumentCount,
     const std::vector<CcuAotExternalArg>& externalArguments, void* stream, bool cachedKernel, bool& submitFailed)
@@ -261,18 +344,42 @@ public:
         }
     }
 
+    // 先注销缓存 kernel，再释放 context 持有的外部资源，最后 finalize AOT adapter。
     ccu_status_t contextDestroy(void* context) noexcept override
     {
         auto* hcommContext = static_cast<HcommContext*>(context);
         if (!hcommContext || hcommContext->activeLaunch)
             return hcommContext ? CCU_STATUS_BUSY : CCU_STATUS_INVALID_ARGUMENT;
+
+        for (auto it = hcommContext->kernelCache.begin(); it != hcommContext->kernelCache.end();) {
+            const CcuAotError error = ccu_aot_unregister_kernel(hcommContext->runtime, it->second.kernelId);
+            if (error != CCU_AOT_SUCCESS)
+                return mapCoreError(error);
+            it = hcommContext->kernelCache.erase(it);
+        }
+
+        while (!hcommContext->externalEventSets.empty()) {
+            ExternalEventSet* set = hcommContext->externalEventSets.back();
+            const ccu_result result =
+                asc::ccu_var_event_res_mgr::get_instance(set->deviceLogicId).release_by_handle(set->handle);
+            if (result != ccu_result::CCU_SUCCESS)
+                return mapResourceError(result);
+            hcommContext->externalEventSets.pop_back();
+            delete set;
+        }
+        while (!hcommContext->externalXnSets.empty()) {
+            ExternalXnSet* set = hcommContext->externalXnSets.back();
+            const ccu_result result =
+                asc::ccu_var_event_res_mgr::get_instance(set->deviceLogicId).release_by_handle(set->handle);
+            if (result != ccu_result::CCU_SUCCESS)
+                return mapResourceError(result);
+            hcommContext->externalXnSets.pop_back();
+            delete set;
+        }
+
         CcuAotError error = ccu_aot_finalize(hcommContext->runtime);
         if (error != CCU_AOT_SUCCESS)
             return mapCoreError(error);
-        for (ExternalEventSet* set : hcommContext->externalEventSets)
-            delete set;
-        for (ExternalXnSet* set : hcommContext->externalXnSets)
-            delete set;
         delete hcommContext;
         return CCU_STATUS_SUCCESS;
     }
@@ -282,25 +389,175 @@ public:
         auto* hcommContext = static_cast<HcommContext*>(context);
         if (!hcommContext || instance == 0)
             return CCU_STATUS_INVALID_ARGUMENT;
-        return mapCoreError(ccu_aot_bind_instance(hcommContext->runtime, 0, static_cast<uint64_t>(instance)));
+        const ccu_status_t status =
+            mapCoreError(ccu_aot_bind_instance(hcommContext->runtime, 0, static_cast<uint64_t>(instance)));
+        if (status == CCU_STATUS_SUCCESS)
+            hcommContext->instance = instance;
+        return status;
     }
 
-    ccu_status_t externalEventVa(void* context, uint32_t count, void** eventSet, uint64_t* vas) noexcept override
+    // 从 HComm 申请指定 die 的 CKE，并把句柄、die 和每项 VA 一起登记到 context。
+    ccu_status_t externalEventVa(
+        void* context, uint32_t dieId, uint32_t count, void** eventSet, uint64_t* vas) noexcept override
     {
-        (void)context;
-        (void)count;
-        (void)eventSet;
-        (void)vas;
-        return CCU_STATUS_INVALID_ARGUMENT;
+        auto* hcommContext = static_cast<HcommContext*>(context);
+        if (!hcommContext || hcommContext->instance == 0 || dieId > UINT8_MAX || count == 0 || !eventSet || *eventSet ||
+            !vas)
+            return CCU_STATUS_INVALID_ARGUMENT;
+
+        const int32_t deviceLogicId = asc::get_current_ccu_device_logic_id();
+        if (deviceLogicId < 0)
+            return CCU_STATUS_RUNTIME_ERROR;
+
+        ccu_event_handle handle = 0;
+        ccu_result result = asccomm_ccu_event_reserved(
+            reinterpret_cast<void*>(static_cast<uintptr_t>(hcommContext->instance)), static_cast<uint8_t>(dieId), count,
+            &handle);
+        if (result != ccu_result::CCU_SUCCESS)
+            return mapResourceError(result);
+
+        std::vector<uint64_t> allocatedVas;
+        try {
+            allocatedVas.resize(count);
+            for (uint32_t index = 0; index < count; ++index) {
+                result = asccomm_ccu_event_get_addr(handle, index, &allocatedVas[index]);
+                if (result != ccu_result::CCU_SUCCESS || allocatedVas[index] == 0) {
+                    rollbackExternalReservation(deviceLogicId, handle);
+                    return result == ccu_result::CCU_SUCCESS ? CCU_STATUS_RUNTIME_ERROR : mapResourceError(result);
+                }
+            }
+            auto* created = new (std::nothrow) ExternalEventSet;
+            if (!created) {
+                rollbackExternalReservation(deviceLogicId, handle);
+                return CCU_STATUS_RESOURCE_EXHAUSTED;
+            }
+            created->context = hcommContext;
+            created->handle = handle;
+            created->count = count;
+            created->dieId = dieId;
+            created->deviceLogicId = deviceLogicId;
+            try {
+                hcommContext->externalEventSets.push_back(created);
+            } catch (...) {
+                delete created;
+                rollbackExternalReservation(deviceLogicId, handle);
+                return CCU_STATUS_RESOURCE_EXHAUSTED;
+            }
+            std::copy(allocatedVas.begin(), allocatedVas.end(), vas);
+            *eventSet = created;
+            return CCU_STATUS_SUCCESS;
+        } catch (const std::bad_alloc&) {
+            rollbackExternalReservation(deviceLogicId, handle);
+            return CCU_STATUS_RESOURCE_EXHAUSTED;
+        } catch (...) {
+            rollbackExternalReservation(deviceLogicId, handle);
+            return CCU_STATUS_RUNTIME_ERROR;
+        }
     }
 
-    ccu_status_t externalXnVa(void* context, uint32_t count, void** xnSet, uint64_t* vas) noexcept override
+    // 从 HComm 申请指定 die 的 XN；部分 VA 查询或句柄登记失败时立即回滚申请。
+    ccu_status_t externalXnVa(
+        void* context, uint32_t dieId, uint32_t count, void** varSet, uint64_t* vas) noexcept override
     {
-        (void)context;
-        (void)count;
-        (void)xnSet;
-        (void)vas;
-        return CCU_STATUS_INVALID_ARGUMENT;
+        auto* hcommContext = static_cast<HcommContext*>(context);
+        if (!hcommContext || hcommContext->instance == 0 || dieId > UINT8_MAX || count == 0 || !varSet || *varSet ||
+            !vas)
+            return CCU_STATUS_INVALID_ARGUMENT;
+
+        const int32_t deviceLogicId = asc::get_current_ccu_device_logic_id();
+        if (deviceLogicId < 0)
+            return CCU_STATUS_RUNTIME_ERROR;
+
+        ccu_variable_handle handle = 0;
+        ccu_result result = asccomm_ccu_variable_reserved(
+            reinterpret_cast<void*>(static_cast<uintptr_t>(hcommContext->instance)), static_cast<uint8_t>(dieId), count,
+            &handle);
+        if (result != ccu_result::CCU_SUCCESS)
+            return mapResourceError(result);
+
+        std::vector<uint64_t> allocatedVas;
+        try {
+            allocatedVas.resize(count);
+            for (uint32_t index = 0; index < count; ++index) {
+                result = asccomm_ccu_variable_get_addr(handle, index, &allocatedVas[index]);
+                if (result != ccu_result::CCU_SUCCESS || allocatedVas[index] == 0) {
+                    rollbackExternalReservation(deviceLogicId, handle);
+                    return result == ccu_result::CCU_SUCCESS ? CCU_STATUS_RUNTIME_ERROR : mapResourceError(result);
+                }
+            }
+            auto* created = new (std::nothrow) ExternalXnSet;
+            if (!created) {
+                rollbackExternalReservation(deviceLogicId, handle);
+                return CCU_STATUS_RESOURCE_EXHAUSTED;
+            }
+            created->context = hcommContext;
+            created->handle = handle;
+            created->count = count;
+            created->dieId = dieId;
+            created->deviceLogicId = deviceLogicId;
+            try {
+                hcommContext->externalXnSets.push_back(created);
+            } catch (...) {
+                delete created;
+                rollbackExternalReservation(deviceLogicId, handle);
+                return CCU_STATUS_RESOURCE_EXHAUSTED;
+            }
+            std::copy(allocatedVas.begin(), allocatedVas.end(), vas);
+            *varSet = created;
+            return CCU_STATUS_SUCCESS;
+        } catch (const std::bad_alloc&) {
+            rollbackExternalReservation(deviceLogicId, handle);
+            return CCU_STATUS_RESOURCE_EXHAUSTED;
+        } catch (...) {
+            rollbackExternalReservation(deviceLogicId, handle);
+            return CCU_STATUS_RUNTIME_ERROR;
+        }
+    }
+
+    // 资源释放前先注销引用该集合的缓存 kernel，避免缓存指令继续使用旧物理 ID。
+    ccu_status_t externalEventRelease(void* context, void* eventSet) noexcept override
+    {
+        auto* hcommContext = static_cast<HcommContext*>(context);
+        auto* set = static_cast<ExternalEventSet*>(eventSet);
+        if (!hcommContext || !set || set->context != hcommContext)
+            return CCU_STATUS_INVALID_ARGUMENT;
+        auto it = std::find(hcommContext->externalEventSets.begin(), hcommContext->externalEventSets.end(), set);
+        if (it == hcommContext->externalEventSets.end())
+            return CCU_STATUS_INVALID_ARGUMENT;
+
+        const ccu_status_t cacheStatus = unregisterCachedKernelsUsing(hcommContext, set);
+        if (cacheStatus != CCU_STATUS_SUCCESS)
+            return cacheStatus;
+        const ccu_result result =
+            asc::ccu_var_event_res_mgr::get_instance(set->deviceLogicId).release_by_handle(set->handle);
+        if (result != ccu_result::CCU_SUCCESS)
+            return mapResourceError(result);
+        hcommContext->externalEventSets.erase(it);
+        delete set;
+        return CCU_STATUS_SUCCESS;
+    }
+
+    // XN 释放与 CKE 一样需要先清除引用该集合的缓存 kernel。
+    ccu_status_t externalXnRelease(void* context, void* varSet) noexcept override
+    {
+        auto* hcommContext = static_cast<HcommContext*>(context);
+        auto* set = static_cast<ExternalXnSet*>(varSet);
+        if (!hcommContext || !set || set->context != hcommContext)
+            return CCU_STATUS_INVALID_ARGUMENT;
+        auto it = std::find(hcommContext->externalXnSets.begin(), hcommContext->externalXnSets.end(), set);
+        if (it == hcommContext->externalXnSets.end())
+            return CCU_STATUS_INVALID_ARGUMENT;
+
+        const ccu_status_t cacheStatus = unregisterCachedKernelsUsing(hcommContext, set);
+        if (cacheStatus != CCU_STATUS_SUCCESS)
+            return cacheStatus;
+        const ccu_result result =
+            asc::ccu_var_event_res_mgr::get_instance(set->deviceLogicId).release_by_handle(set->handle);
+        if (result != ccu_result::CCU_SUCCESS)
+            return mapResourceError(result);
+        hcommContext->externalXnSets.erase(it);
+        delete set;
+        return CCU_STATUS_SUCCESS;
     }
 
     ccu_status_t selectDie(void* context, HcomCcuSchd schd, uint32_t* dieId) noexcept override
@@ -356,8 +613,12 @@ public:
         const ccu_status_t bindStatus = bindLaunchChannels(hcommContext, schd, &boundDieId);
         if (bindStatus != CCU_STATUS_SUCCESS)
             return bindStatus;
-        if (boundDieId != dieId)
+        if (boundDieId != dieId) {
+            CCU_AOT_LOGE(
+                "launch channel die changed between dispatch and registration: selected=%u bound=%u\n", dieId,
+                boundDieId);
             return CCU_STATUS_INVALID_ARGUMENT;
+        }
 
         try {
             auto created = std::make_unique<HcommLaunch>();
@@ -372,10 +633,11 @@ public:
             if (!selectedJitActions.empty() && schd.cacheTag != 0)
                 return CCU_STATUS_INVALID_ARGUMENT;
             std::vector<CcuAotExternalArg> externalAotArguments;
-            const ccu_status_t externalStatus =
-                convertExternalArguments(hcommContext, externalArguments, externalArgumentCount, externalAotArguments);
+            const ccu_status_t externalStatus = convertExternalArguments(
+                hcommContext, dieId, externalArguments, externalArgumentCount, externalAotArguments);
             if (externalStatus != CCU_STATUS_SUCCESS)
                 return externalStatus;
+            const std::vector<void*> externalSets = externalSetIdentities(externalArguments, externalArgumentCount);
 
             auto cache = hcommContext->kernelCache.end();
             if (schd.cacheTag != 0)
@@ -387,7 +649,8 @@ public:
                     entry.kernelDataCount != descriptor->jit_plan_count ||
                     entry.descriptorFlags != descriptor->descriptor_flags || entry.kernelIndex != kernelIndex ||
                     entry.rank != hcommContext->rank || entry.rankSize != hcommContext->rankSize ||
-                    entry.dieId != dieId || entry.channels != hcommContext->boundChannels)
+                    entry.dieId != dieId || entry.channels != hcommContext->boundChannels ||
+                    entry.externalSets != externalSets)
                     return CCU_STATUS_INVALID_ARGUMENT;
                 created->kernelId = entry.kernelId;
                 created->cachedKernel = true;
@@ -410,6 +673,7 @@ public:
                         entry.rankSize = hcommContext->rankSize;
                         entry.dieId = dieId;
                         entry.channels = hcommContext->boundChannels;
+                        entry.externalSets = externalSets;
                         entry.kernelId = created->kernelId;
                         hcommContext->kernelCache.emplace(schd.cacheTag, std::move(entry));
                     } catch (...) {

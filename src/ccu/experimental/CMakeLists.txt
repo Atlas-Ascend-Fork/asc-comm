@@ -22,7 +22,9 @@ target_compile_features(ccu_runtime PRIVATE cxx_std_17)
 target_compile_options(ccu_runtime PRIVATE -Wall -Wextra -Werror)
 target_include_directories(ccu_runtime PRIVATE
     ${ASCCOMM_ROOT}/include
+    ${ASCCOMM_ROOT}/src
     ${ASCCOMM_ROOT}/pkg_inc
+    ${ASCCOMM_CCU_ROOT}
     ${ASCCOMM_CCU_RUNTIME_ROOT}
 )
 target_include_directories(ccu_runtime SYSTEM PRIVATE

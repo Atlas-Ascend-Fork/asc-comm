@@ -75,6 +75,17 @@ typedef enum ccu_status_t {
 /* Synchronize the mission submitted for this HComm instance on stream. */
 ccu_status_t ccu_synchronize(ccu_instance_t instance, void* stream, uint64_t timeout_ms);
 
+/* 按指定 instance 和 die 申请 count 个 var，并把 external 值写入 values。
+ * 资源由 runtime context 持有，在 context 销毁时统一归还。 */
+ccu_status_t ccu_reserve_external_var(ccu_instance_t instance, uint32_t dieId, uint32_t count, uint64_t* values);
+/* 将一个 external var 值解析为 AICore 使用的设备地址。 */
+ccu_status_t ccu_get_external_var_va(uint64_t value, uint64_t* va);
+/* 按指定 instance 和 die 申请 count 个 event，并把 external 值写入 values。
+ * dieId 必须与 launch 绑定的 die 一致；资源由 runtime context 持有。 */
+ccu_status_t ccu_reserve_external_event(ccu_instance_t instance, uint32_t dieId, uint32_t count, uint64_t* values);
+/* 将一个 external event 值解析为 AICore 使用的设备地址。 */
+ccu_status_t ccu_get_external_event_va(uint64_t value, uint64_t* va);
+
 const char* ccu_status_string(ccu_status_t status);
 
 #ifdef __cplusplus
