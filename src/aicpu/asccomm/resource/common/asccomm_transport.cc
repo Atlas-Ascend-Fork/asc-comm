@@ -112,9 +112,9 @@ thread_local OperatorQueues operatorQueues;
 
 void FlowError(UbFlow& flow, const char* reason)
 {
-    if (flow.queue && DlogRecord && HcclCheckLogLevel(DLOG_ERROR, HCCL)) {
+    if (flow.queue && DlogRecord && HcclCheckLogLevel(DLOG_ERROR, ASCCOMM_LOG_MODULE_ID)) {
         ASCCOMM_LOG_PRINT(
-            HCCL, DLOG_ERROR,
+            ASCCOMM_LOG_MODULE_ID, DLOG_ERROR,
             "[MC2_REPLAY_SPACE] flow_error reason[%s] domain[%llu] jetty[%u] pi[%u] ci[%u] "
             "expected[%u] lastDb[%u] dbSeen[%u] depth[%u] used[%u]",
             reason, static_cast<unsigned long long>(ubDomainId), flow.jetty, LoadUbPi(*flow.queue),
@@ -1963,7 +1963,8 @@ struct AdmissionWait {
         const UbFlow& flow, uint32_t count, const AdmissionAttempt& attempt, const char* event, asccomm_result rc,
         bool error, AdmissionClock::time_point now) const
     {
-        const int module = error ? static_cast<int>(HCCL) : (static_cast<int>(HCCL) | RUN_LOG_MASK);
+        const int module =
+            error ? static_cast<int>(ASCCOMM_LOG_MODULE_ID) : (static_cast<int>(ASCCOMM_LOG_MODULE_ID) | RUN_LOG_MASK);
         const auto level = error ? DLOG_ERROR : DLOG_INFO;
         if (DlogRecord == nullptr || !HcclCheckLogLevel(level, module)) {
             return;
