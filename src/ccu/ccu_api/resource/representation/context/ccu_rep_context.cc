@@ -95,7 +95,7 @@ void ccu_rep_context::dump_represtation()
 {
     HCCL_INFO("Rep Count: %lu", get_rep_sequence().size());
     for (uint32_t index = 0; index < get_rep_sequence().size(); index++) {
-        HCCL_INFO("index[%u]: %s", index, get_rep_sequence()[index]->describe().c_str());
+        HCCL_DEBUG("index[%u]: %s", index, get_rep_sequence()[index]->describe().c_str());
     }
 }
 
@@ -137,7 +137,7 @@ void ccu_rep_context::add_sqe_profiling(const std::string& kernel_name)
     ccu_profiling_info_cache.name = kernel_name.c_str();
     ccu_profiling_info_cache.die_id = default_die_id;
     HCCL_DEBUG(
-        "[%s]type[%d], name[%s], deafultDieId[0]", __func__, ccu_profiling_info_cache.type,
+        "[%s] type[%d], name[%s], defaultDieId[%u]", __func__, ccu_profiling_info_cache.type,
         ccu_profiling_info_cache.name.c_str(), ccu_profiling_info_cache.die_id);
     profiling_info.push_back(ccu_profiling_info_cache);
 }
@@ -222,8 +222,8 @@ int32_t ccu_rep_context::add_profiling(const ChannelHandle* channels, uint32_t c
         CHK_RET(channel_impl.get_result());
         ccu_profiling_info_cache.channel_id[i] = channel_impl->get_channel_id();
         ccu_profiling_info_cache.channel_handle[i] = channels[i];
-        HCCL_INFO(
-            "[%s]type[%d], name[%s], missionId[%u], channelHandle[0x%llx], channelId[%u]", __func__,
+        HCCL_DEBUG(
+            "[%s] type[%d], name[%s], missionId[%u], channelHandle[0x%llx], channelId[%u]", __func__,
             ccu_profiling_info_cache.type, ccu_profiling_info_cache.name.c_str(), ccu_profiling_info_cache.mission_id,
             ccu_profiling_info_cache.channel_handle[i], ccu_profiling_info_cache.channel_id[i]);
     }
@@ -259,8 +259,8 @@ int32_t ccu_rep_context::add_profiling(
         CHK_RET(channel_impl.get_result());
         ccu_profiling_info_cache.channel_id[i] = channel_impl->get_channel_id();
         ccu_profiling_info_cache.channel_handle[i] = channels[i];
-        HCCL_INFO(
-            "[%s]type[%d], name[%s], opType[%d], dataType[%d], outputDataType[%d], missionId[%u], "
+        HCCL_DEBUG(
+            "[%s] type[%d], name[%s], opType[%d], dataType[%d], outputDataType[%d], missionId[%u], "
             "channelHandle[0x%llx], channelId[%u]",
             __func__, ccu_profiling_info_cache.type, ccu_profiling_info_cache.name.c_str(), op_type, data_type,
             output_data_type, ccu_profiling_info_cache.mission_id, ccu_profiling_info_cache.channel_handle[i],

@@ -39,8 +39,8 @@ ccu_kernel_registry_mgr& ccu_kernel_registry_mgr::get_instance(const int32_t dev
     int32_t dev_logic_id = device_logic_id;
     if (dev_logic_id < 0 || static_cast<uint32_t>(dev_logic_id) >= ccu_max_device_num) {
         HCCL_WARNING(
-            "[CcuKernelRegistryMgr][%s] use the backup device, devLogicId[%d] should be "
-            "less than %u.",
+            "[CcuKernelRegistryMgr][%s] use the backup device, devLogicId[%d] "
+            "validRange[0, %u).",
             __func__, dev_logic_id, ccu_max_device_num);
         dev_logic_id = ccu_max_device_num; // 使用备份设备
     }
@@ -99,7 +99,7 @@ ccu_kernel_registry* ccu_kernel_registry_mgr::get(HcommCcuInstanceEntity ins_han
     auto it = ins_map_.find(ins_handle.ccuInsKey);
     if (it == ins_map_.end()) {
         HCCL_ERROR(
-            "[CcuKernelRegistryMgr][%s] handle key[%llx] is not existed.", __func__,
+            "[CcuKernelRegistryMgr][%s] handle key[%llx] does not exist.", __func__,
             static_cast<unsigned long long>(ins_handle.ccuInsKey));
         return nullptr;
     }

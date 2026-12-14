@@ -42,6 +42,13 @@ constexpr int32_t CCU_LOG_MODULE_ID = 5;
         }                                               \
     } while (0)
 
+#define ASCCOMM_CCU_LOG_WARNING(...)                               \
+    do {                                                           \
+        if (DlogRecord != nullptr) {                               \
+            DlogRecord(CCU_LOG_MODULE_ID, DLOG_WARN, __VA_ARGS__); \
+        }                                                          \
+    } while (0)
+
 bool is_supported_single_die_mask(uint64_t phy_die_mask)
 {
     return phy_die_mask == CCU_DIE0_MASK || phy_die_mask == CCU_DIE1_MASK;
@@ -60,8 +67,10 @@ bool is_valid_instance_entity(const HcommCcuInstanceEntity* entity)
         entity->header.magicWord != HCOMM_CCU_INSTANCE_ENTITY_MAGIC_WORD ||
         entity->header.size != sizeof(HcommCcuInstanceEntity)) {
         ASCCOMM_CCU_LOG_ERROR(
-            "[%s] invalid ccu_ins entity, version[%u], magicWord[0x%x], size[%u], expected[size %zu].", __func__,
-            entity->header.version, entity->header.magicWord, entity->header.size, sizeof(HcommCcuInstanceEntity));
+            "[%s] invalid ccu_ins entity, version[%u], expected[%u], magicWord[0x%x], expected[0x%x], "
+            "size[%u], expected[%zu].",
+            __func__, entity->header.version, HCOMM_CCU_INSTANCE_ENTITY_ABI_VERSION, entity->header.magicWord,
+            HCOMM_CCU_INSTANCE_ENTITY_MAGIC_WORD, entity->header.size, sizeof(HcommCcuInstanceEntity));
         return false;
     }
     return true;
@@ -304,8 +313,10 @@ extern "C" ccu_result asccomm_ccu_host_kernel_launch(
         const ccu_result detail_ret = static_cast<ccu_result>(
             asc::ccu_profiling::get_ccu_profiling_details(kernel_handle, args, task_args_num, profiling_details));
         if (detail_ret != ccu_result::CCU_SUCCESS) {
-            ASCCOMM_CCU_LOG_ERROR(
-                "[%s] get_ccu_profiling_details failed, ret[%d], profiling report skipped.", __func__, detail_ret);
+            ASCCOMM_CCU_LOG_WARNING(
+                "[%s] get_ccu_profiling_details failed, ret[%d], kernel_handle[0x%llx], task_args_num[%u], "
+                "profiling report skipped.",
+                __func__, detail_ret, static_cast<unsigned long long>(kernel_handle), task_args_num);
         } else {
             asc::ccu_profiling::report_ccu_data_plane_after_launch(prof_ctx, profiling_details);
         }

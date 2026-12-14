@@ -105,7 +105,10 @@ static HcclResult get_die_id_by_channels(
         uint32_t next_die_id = 0;
         CHK_RET(get_die_id_by_channel(channel, next_die_id));
         if (first_die_id != next_die_id) {
-            HCCL_ERROR("[%s] failed, the dies of channels are not same.", __func__);
+            HCCL_ERROR(
+                "[%s] failed, the dies of channels are not same, first_die_id[%u] next_die_id[%u] "
+                "channel[0x%llx].",
+                __func__, first_die_id, next_die_id, channel);
             return HcclResult::HCCL_E_PARA;
         }
     }
@@ -165,7 +168,9 @@ HcclResult ccu_kernel::setup_profiling_info(const char* kernel_func_name)
     const auto name_len = strlen(kernel_func_name);
     name_ = std::string(kernel_func_name, std::min(name_len, max_kernel_func_name_len));
     if (name_len > max_kernel_func_name_len) {
-        HCCL_WARNING("[ccu_kernel][%s] kernel_func_name is too long, reset to %s.", __func__, name_.c_str());
+        HCCL_WARNING(
+            "[ccu_kernel][%s] kernel_func_name is too long, length[%zu] max[%zu], reset to %s.", __func__, name_len,
+            max_kernel_func_name_len, name_.c_str());
     }
 
     // 生成SQE粒度profiling信息，此时未选择die，默认die 0
@@ -259,7 +264,7 @@ ccu_result ccu_kernel::validate_task_args(const uint64_t* task_args, uint32_t ar
     if (instr_info_.mission_instr_count == 0 || instr_info_.instr_vec.empty()) {
         HCCL_ERROR(
             "[ccu_kernel][%s] failed, mission instructions are empty, "
-            "the kernel is not been translated yet.",
+            "the kernel has not been translated yet.",
             __func__);
         return ccu_result::CCU_E_INTERNAL;
     }
@@ -387,45 +392,44 @@ ccu_result ccu_kernel::get_variable_by_handle(ccu_variable_handle var_handle, cc
 // Alloc 相关接口
 ccu_result ccu_kernel::variable_alloc(ccu_variable_handle* var_handle)
 {
-    HCCL_INFO("[variable_alloc]");
     const auto& var = create_res_assist(res_.continuous_variable);
     ccu_variable_handle handle = ccu_var_map_.size();
     ccu_var_map_.emplace(handle, var);
 
     *var_handle = handle;
+    HCCL_DEBUG("[variable_alloc] var_handle[%llu]", handle);
     return ccu_result::CCU_SUCCESS;
 }
 ccu_result ccu_kernel::address_alloc(ccu_address_handle* addr_handle)
 {
-    HCCL_INFO("[address_alloc]");
     const auto addr = create_address();
     ccu_address_handle handle = ccu_addr_map_.size();
     ccu_addr_map_.emplace(handle, addr);
     *addr_handle = handle;
+    HCCL_DEBUG("[address_alloc] addr_handle[%llu]", handle);
     return ccu_result::CCU_SUCCESS;
 }
 ccu_result ccu_kernel::event_alloc(ccu_event_handle* event_handle)
 {
-    HCCL_INFO("[event_alloc]");
     const auto& event = create_res_assist(res_.block_completed_event);
     ccu_event_handle handle = ccu_event_map_.size();
     ccu_event_map_.emplace(handle, event);
     *event_handle = handle;
+    HCCL_DEBUG("[event_alloc] event_handle[%llu]", handle);
     return ccu_result::CCU_SUCCESS;
 }
 ccu_result ccu_kernel::buffer_alloc(ccu_buffer_handle* buf_handle)
 {
-    HCCL_INFO("[buffer_alloc]");
     const auto& buf = create_res_assist(res_.block_ccubufs);
     ccu_buffer_handle handle = ccu_buffer_map_.size();
     ccu_buffer_map_.emplace(handle, buf);
     *buf_handle = handle;
+    HCCL_DEBUG("[buffer_alloc] buf_handle[%llu]", handle);
     return ccu_result::CCU_SUCCESS;
 }
 ccu_result ccu_kernel::local_addr_alloc(
     ccu_local_addr_handle* local_addr_handle, ccu_address_handle* addr_handle, ccu_variable_handle* token_handle)
 {
-    HCCL_INFO("[local_addr_alloc]");
     auto local_addr = create_local_addr();
 
     ccu_address_handle a_handle = ccu_addr_map_.size();
@@ -440,12 +444,14 @@ ccu_result ccu_kernel::local_addr_alloc(
     *local_addr_handle = la_handle;
     *addr_handle = a_handle;
     *token_handle = t_handle;
+    HCCL_DEBUG(
+        "[local_addr_alloc] local_addr_handle[%llu], addr_handle[%llu], token_handle[%llu]", la_handle, a_handle,
+        t_handle);
     return ccu_result::CCU_SUCCESS;
 }
 ccu_result ccu_kernel::remote_addr_alloc(
     ccu_remote_addr_handle* remote_addr_handle, ccu_address_handle* addr_handle, ccu_variable_handle* token_handle)
 {
-    HCCL_INFO("[remote_addr_alloc]");
     auto remote_addr = create_remote_addr();
 
     ccu_address_handle a_handle = ccu_addr_map_.size();
@@ -460,6 +466,9 @@ ccu_result ccu_kernel::remote_addr_alloc(
     *remote_addr_handle = ra_handle;
     *addr_handle = a_handle;
     *token_handle = t_handle;
+    HCCL_DEBUG(
+        "[remote_addr_alloc] remote_addr_handle[%llu], addr_handle[%llu], token_handle[%llu]", ra_handle, a_handle,
+        t_handle);
     return ccu_result::CCU_SUCCESS;
 }
 
@@ -1334,7 +1343,9 @@ std::shared_ptr<ccu_rep::ccu_rep_jump_base> make_inverted_cond_jump_imm(
             return std::make_shared<ccu_rep::ccu_rep_jump_eq>(
                 ins_generator, dest_label_str, target_var, expect_var, variable, immediate);
         default:
-            HCCL_ERROR("[%s] unsupported condition type: %d", func_name, cond_type);
+            HCCL_ERROR(
+                "[%s] unsupported condition type[%d], valid range[%d, %d]", func_name, cond_type,
+                static_cast<int>(ccu_condition_eq), static_cast<int>(ccu_condition_ge));
             return nullptr;
     }
 }
@@ -1353,7 +1364,9 @@ std::shared_ptr<ccu_rep::ccu_rep_jump_base> make_inverted_cond_jump_var(
             return std::make_shared<ccu_rep::ccu_rep_jump_eq>(
                 ins_generator, dest_label_str, target_var, lhs_var, rhs_var);
         default:
-            HCCL_ERROR("[%s] unsupported condition type: %d", func_name, cond_type);
+            HCCL_ERROR(
+                "[%s] unsupported condition type[%d], valid range[%d, %d]", func_name, cond_type,
+                static_cast<int>(ccu_condition_eq), static_cast<int>(ccu_condition_ge));
             return nullptr;
     }
 }
@@ -1689,7 +1702,9 @@ ccu_result ccu_kernel::do_while_end(
         jump = std::make_shared<ccu_rep::ccu_rep_jump_ne>(
             ins_generator_, begin_label_str, target_var, expect_var, *variable, immediate);
     } else {
-        HCCL_ERROR("[%s] unsupported condition type: %d", __func__, cond_type);
+        HCCL_ERROR(
+            "[%s] unsupported condition type[%d], valid range[%d, %d]", __func__, cond_type,
+            static_cast<int>(ccu_condition_eq), static_cast<int>(ccu_condition_ge));
         return ccu_result::CCU_E_PARA;
     }
 
@@ -1727,7 +1742,9 @@ ccu_result ccu_kernel::do_while_end_var(
         jump =
             std::make_shared<ccu_rep::ccu_rep_jump_ne>(ins_generator_, begin_label_str, target_var, *lhs_var, *rhs_var);
     } else {
-        HCCL_ERROR("[%s] unsupported condition type: %d", __func__, cond_type);
+        HCCL_ERROR(
+            "[%s] unsupported condition type[%d], valid range[%d, %d]", __func__, cond_type,
+            static_cast<int>(ccu_condition_eq), static_cast<int>(ccu_condition_ge));
         return ccu_result::CCU_E_PARA;
     }
 
@@ -2151,7 +2168,6 @@ ccu_rep::loop_call ccu_kernel::loop(const std::string& label) { return ccu_rep::
 
 ccu_result ccu_kernel::loop_create(ccu_loop* loop)
 {
-    HCCL_INFO("[loop_create]");
     if (loop == nullptr) {
         HCCL_ERROR("[ccu_kernel::loop_create] null pointer");
         return ccu_result::CCU_E_PTR;
@@ -2174,6 +2190,7 @@ ccu_result ccu_kernel::loop_create(ccu_loop* loop)
 
     loop_map_[handle] = std::move(desc);
     *loop = handle;
+    HCCL_DEBUG("[loop_create] loop_handle[%llu]", handle);
     return ccu_result::CCU_SUCCESS;
 }
 
@@ -2237,11 +2254,14 @@ ccu_result ccu_kernel::func_block_lookup(const void* func_ptr, uint64_t* out_han
 {
     HCCL_INFO("[func_block_lookup] func_ptr=%p", func_ptr);
     if (func_ptr == nullptr || out_handle == nullptr) {
-        HCCL_ERROR("[ccu_kernel::func_block_lookup] null pointer");
+        HCCL_ERROR("[ccu_kernel::func_block_lookup] null pointer, func_ptr[%p], out_handle[%p]", func_ptr, out_handle);
         return ccu_result::CCU_E_PTR;
     }
     if (current_block()->type() == ccu_rep::ccu_rep_type::loop_block || in_func_body_) {
-        HCCL_ERROR("[ccu_kernel::func_block_lookup] ccu::call_func only allowed at top level");
+        HCCL_ERROR(
+            "[ccu_kernel::func_block_lookup] ccu::call_func only allowed at top level, in_func_body[%d], "
+            "loop_body_depth[%u], func_ptr[%p]",
+            static_cast<int>(in_func_body_), loop_body_depth_, func_ptr);
         return latch_body_error(ccu_result::CCU_E_INTERNAL);
     }
 
@@ -2254,11 +2274,14 @@ ccu_result ccu_kernel::func_block_begin(const void* func_ptr, uint64_t* out_hand
 {
     HCCL_INFO("[func_block_begin] func_ptr=%p", func_ptr);
     if (func_ptr == nullptr || out_handle == nullptr) {
-        HCCL_ERROR("[ccu_kernel::func_block_begin] null pointer");
+        HCCL_ERROR("[ccu_kernel::func_block_begin] null pointer, func_ptr[%p], out_handle[%p]", func_ptr, out_handle);
         return ccu_result::CCU_E_PTR;
     }
     if (current_block()->type() == ccu_rep::ccu_rep_type::loop_block || in_func_body_) {
-        HCCL_ERROR("[ccu_kernel::func_block_begin] ccu::call_func only allowed at top level");
+        HCCL_ERROR(
+            "[ccu_kernel::func_block_begin] ccu::call_func only allowed at top level, in_func_body[%d], "
+            "loop_body_depth[%u], func_ptr[%p]",
+            static_cast<int>(in_func_body_), loop_body_depth_, func_ptr);
         return latch_body_error(ccu_result::CCU_E_INTERNAL);
     }
 
@@ -2335,7 +2358,7 @@ ccu_result ccu_kernel::func_call(uint64_t handle, const ccu_variable_handle* in_
         return latch_body_error(ccu_result::CCU_E_INTERNAL);
     }
     if (num_in > 0 && in_args == nullptr) {
-        HCCL_ERROR("[ccu_kernel::func_call] null input args");
+        HCCL_ERROR("[ccu_kernel::func_call] null input args, handle[%llu], num_in[%u]", handle, num_in);
         return ccu_result::CCU_E_PTR;
     }
 
@@ -2363,7 +2386,7 @@ ccu_result ccu_kernel::func_call(uint64_t handle, const ccu_variable_handle* in_
 ccu_result ccu_kernel::ensure_loop_engine_pool(uint32_t max_loop_num)
 {
     if (max_loop_num == 0) {
-        HCCL_ERROR("[ccu_kernel::ensure_loop_engine_pool] max_loop_num must be > 0");
+        HCCL_ERROR("[ccu_kernel::ensure_loop_engine_pool] max_loop_num[%u] must be greater than 0", max_loop_num);
         return ccu_result::CCU_E_PARA;
     }
     const uint32_t max_pool_size =
@@ -2389,15 +2412,21 @@ ccu_result ccu_kernel::loop_group_create(ccu_loop_group* group, uint32_t max_loo
 {
     HCCL_INFO("[loop_group_create] max_loop_num=%u", max_loop_num);
     if (group == nullptr || cfg == nullptr) {
-        HCCL_ERROR("[ccu_kernel::loop_group_create] null pointer");
+        HCCL_ERROR("[ccu_kernel::loop_group_create] null pointer, group[%p], cfg[%p]", group, cfg);
         return ccu_result::CCU_E_PTR;
     }
     if (current_block()->type() == ccu_rep::ccu_rep_type::loop_block) {
-        HCCL_ERROR("[ccu_kernel::loop_group_create] cannot create loop group inside a loop body");
+        HCCL_ERROR(
+            "[ccu_kernel::loop_group_create] cannot create loop group inside a loop body, max_loop_num[%u], "
+            "loop_body_depth[%u]",
+            max_loop_num, loop_body_depth_);
         return latch_body_error(ccu_result::CCU_E_INTERNAL);
     }
     if (in_func_body_) {
-        HCCL_ERROR("[ccu_kernel::loop_group_create] cannot create loop group inside a func body");
+        HCCL_ERROR(
+            "[ccu_kernel::loop_group_create] cannot create loop group inside a func body, max_loop_num[%u], "
+            "in_func_body[%d]",
+            max_loop_num, static_cast<int>(in_func_body_));
         return latch_body_error(ccu_result::CCU_E_INTERNAL);
     }
 
@@ -2434,15 +2463,21 @@ ccu_result ccu_kernel::loop_group_create_from_var(
         "[loop_group_create_from_var] max_loop_num=%u, parallel_var_handle=%llu, offset_var_handle=%llu", max_loop_num,
         parallel_var_handle, offset_var_handle);
     if (group == nullptr) {
-        HCCL_ERROR("[ccu_kernel::loop_group_create_from_var] null pointer for group");
+        HCCL_ERROR("[ccu_kernel::loop_group_create_from_var] null pointer, group is nullptr");
         return ccu_result::CCU_E_PTR;
     }
     if (current_block()->type() == ccu_rep::ccu_rep_type::loop_block) {
-        HCCL_ERROR("[ccu_kernel::loop_group_create_from_var] cannot create loop group inside a loop body");
+        HCCL_ERROR(
+            "[ccu_kernel::loop_group_create_from_var] cannot create loop group inside a loop body, max_loop_num[%u], "
+            "loop_body_depth[%u]",
+            max_loop_num, loop_body_depth_);
         return latch_body_error(ccu_result::CCU_E_INTERNAL);
     }
     if (in_func_body_) {
-        HCCL_ERROR("[ccu_kernel::loop_group_create_from_var] cannot create loop group inside a func body");
+        HCCL_ERROR(
+            "[ccu_kernel::loop_group_create_from_var] cannot create loop group inside a func body, max_loop_num[%u], "
+            "in_func_body[%d]",
+            max_loop_num, static_cast<int>(in_func_body_));
         return latch_body_error(ccu_result::CCU_E_INTERNAL);
     }
 
@@ -2479,19 +2514,27 @@ ccu_result ccu_kernel::loop_group_create_from_var_v2(
     ccu_variable_handle offset_var_v2_handle, ccu_variable_handle var_offset_var_handle)
 {
     if (ccu_version_ != HCOMM_CCU_VERSION_V2) {
-        HCCL_ERROR("[ccu_kernel::loop_group_create_from_var_v2] only supported on V2");
+        HCCL_ERROR(
+            "[ccu_kernel::loop_group_create_from_var_v2] only supported on V2, current version[%d]",
+            static_cast<int>(ccu_version_));
         return ccu_result::CCU_E_NOT_SUPPORT;
     }
     if (group == nullptr) {
-        HCCL_ERROR("[ccu_kernel::loop_group_create_from_var_v2] null pointer for group");
+        HCCL_ERROR("[ccu_kernel::loop_group_create_from_var_v2] null pointer, group is nullptr");
         return ccu_result::CCU_E_PTR;
     }
     if (current_block()->type() == ccu_rep::ccu_rep_type::loop_block) {
-        HCCL_ERROR("[ccu_kernel::loop_group_create_from_var_v2] cannot create loop group inside a loop body");
+        HCCL_ERROR(
+            "[ccu_kernel::loop_group_create_from_var_v2] cannot create loop group inside a loop body, "
+            "max_loop_num[%u], loop_body_depth[%u]",
+            max_loop_num, loop_body_depth_);
         return ccu_result::CCU_E_INTERNAL;
     }
     if (in_func_body_) {
-        HCCL_ERROR("[ccu_kernel::loop_group_create_from_var] cannot create loop group inside a func body");
+        HCCL_ERROR(
+            "[ccu_kernel::loop_group_create_from_var_v2] cannot create loop group inside a func body, "
+            "max_loop_num[%u], in_func_body[%d]",
+            max_loop_num, static_cast<int>(in_func_body_));
         return latch_body_error(ccu_result::CCU_E_INTERNAL);
     }
 
@@ -2909,11 +2952,11 @@ static HcclResult get_arg_index(
     }
     HCCL_INFO("[get_arg_index] find end");
     if (item->second >= arg_size) {
-        HCCL_ERROR("invalid go_size variable index(%u).", item->second);
+        HCCL_ERROR("[%s] invalid go_size variable index[%u], valid range[0, %u)", __func__, item->second, arg_size);
         return HCCL_E_PARA;
     }
     HCCL_INFO(
-        "get_arg_index success: var_id(%u) var_id_to_var_id_map_size(%u) var_id_to_arg_index_map_size(%u) "
+        "get_arg_index success: var_id(%u) var_id_to_var_id_map_size(%zu) var_id_to_arg_index_map_size(%zu) "
         "task_args_size(%u)",
         var_id, var_id2_var_id_map.size(), var_id2_arg_index_map.size(), arg_size);
     arg_index = task_args[item->second];
@@ -2927,29 +2970,29 @@ void dump_ccu_profiling_info(const std::vector<ccu_profiling_info>& profiling_in
             if (info.channel_id[i] == invalid_value_channelid) {
                 continue;
             }
-            HCCL_INFO("channel_id(%u), remote_rank_id(%u).", info.channel_id[i], info.remote_rank_id[i]);
+            HCCL_DEBUG("channel_id(%u), remote_rank_id(%u)", info.channel_id[i], info.remote_rank_id[i]);
         }
     };
 
     for (const auto& prof_info : profiling_infos) {
         if (prof_info.type == static_cast<uint8_t>(ccu_profilin_type::ccu_task_profiling)) {
-            HCCL_INFO(
+            HCCL_DEBUG(
                 "Dump CCU Profiling Info:SQE Profiling Info: ctx_signature(%s), "
                 "die_id(%d), mission_id(%d), instr_id(%d).",
                 prof_info.name.c_str(), static_cast<int>(prof_info.die_id), static_cast<int>(prof_info.mission_id),
                 static_cast<int>(prof_info.instr_id));
         } else if (prof_info.type == static_cast<uint8_t>(ccu_profilin_type::ccu_waitcke_profiling)) {
-            HCCL_INFO(
+            HCCL_DEBUG(
                 "Microcode wait_cke Profiling Info: name(%s), "
                 "die_id(%d), mission_id(%d), instr_id(%d), cke_id(%u), mask(%u).",
                 prof_info.name.c_str(), static_cast<int>(prof_info.die_id), static_cast<int>(prof_info.mission_id),
                 static_cast<int>(prof_info.instr_id), prof_info.cke_id, prof_info.mask);
             dump_link_info(prof_info);
         } else if (prof_info.type == static_cast<uint8_t>(ccu_profilin_type::ccu_loopgroup_profiling)) {
-            HCCL_INFO(
+            HCCL_DEBUG(
                 "Microcode loop_group profiling Info: name(%s), "
                 "die_id(%d), mission_id(%d), instr_id(%d), reduce_op_type(%d), input_data_type(%d), "
-                "output_data_type(%d), data_size(%llu).",
+                "output_data_type(%d), data_size(%llu)(B)",
                 prof_info.name.c_str(), static_cast<int>(prof_info.die_id), static_cast<int>(prof_info.mission_id),
                 static_cast<int>(prof_info.instr_id), static_cast<int>(prof_info.reduce_op_type),
                 static_cast<int>(prof_info.input_data_type), static_cast<int>(prof_info.output_data_type),
@@ -2982,7 +3025,7 @@ HcclResult ccu_kernel::collect_sqe_and_wait_cke_profiling_info()
         }
         if (count >= get_waite_cke_profiling_reps().size()) {
             HCCL_ERROR(
-                "count[%u] out of range[0, %u], cache size(%u).", count, get_waite_cke_profiling_reps().size(),
+                "count[%u] out of range[0, %zu], cache size(%zu)", count, get_waite_cke_profiling_reps().size(),
                 ccu_profiling_cache.size());
             return HCCL_E_INTERNAL;
         }
@@ -2994,7 +3037,7 @@ HcclResult ccu_kernel::collect_sqe_and_wait_cke_profiling_info()
                 return HCCL_E_PTR;
             }
             prof_info.cke_id = wait_cke_rep->get_id();
-            HCCL_INFO("[ccu_kernel][get_ccu_profiling_info] waitcke[%u]", prof_info.cke_id);
+            HCCL_DEBUG("[ccu_kernel][get_ccu_profiling_info] waitcke[%u]", prof_info.cke_id);
         }
         all_ccu_profiling_infos_.push_back(prof_info);
         count++;
@@ -3089,8 +3132,8 @@ HcclResult ccu_kernel::collect_loop_group_profiling_info(
         CHK_RET(get_arg_index(
             var_id2_var_id_map, var_id2_arg_index_map, task_args, arg_size, group_op_size_info_[i].parallel_param_id,
             parallel_param));
-        HCCL_INFO(
-            "Collect loopgroup profiling info: rep_size[%u], index[%u],"
+        HCCL_DEBUG(
+            "Collect loopgroup profiling info: rep_size[%zu], index[%u], "
             "loop_param[%llu], parallel_param[%llu].",
             lg_prof_info.lg_profiling_reps.size(), i, loop_param, parallel_param);
 
@@ -3109,7 +3152,7 @@ HcclResult ccu_kernel::collect_loop_group_profiling_info(
                     i, safe_size);
                 continue;
             }
-            HCCL_INFO("[get_ccu_profiling_info] collect lg, residual start i=%lu", i);
+            HCCL_DEBUG("[get_ccu_profiling_info] collect lg, residual start i=%u", i);
             uint64_t residual{0};
             CHK_RET(get_arg_index(
                 var_id2_var_id_map, var_id2_arg_index_map, task_args, arg_size, group_op_size_info_[i].residual_id,
@@ -3220,8 +3263,8 @@ HcclResult ccu_kernel::add_profiling_info(
         CHK_RET(channel_impl.get_result());
         ccu_profiling_info_cache.channel_id[i] = channel_impl->get_channel_id();
         ccu_profiling_info_cache.channel_handle[i] = channels[i];
-        HCCL_INFO(
-            "[%s]type[%d], name[%s], op_type[%d], data_type[%d], output_data_type[%d], mission_id[%u], "
+        HCCL_DEBUG(
+            "[%s] type[%d], name[%s], op_type[%d], data_type[%d], output_data_type[%d], mission_id[%u], "
             "channel_handle[0x%llx], channel_id[%u]",
             __func__, ccu_profiling_info_cache.type, ccu_profiling_info_cache.name.c_str(), op_type, data_type,
             output_data_type, ccu_profiling_info_cache.mission_id, ccu_profiling_info_cache.channel_handle[i],

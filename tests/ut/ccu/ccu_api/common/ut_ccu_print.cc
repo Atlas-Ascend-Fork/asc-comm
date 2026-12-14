@@ -185,7 +185,7 @@ ccu_result ccu_if_begin_var(
     ccu_variable_handle a, ccu_variable_handle b, ccu_condition_type condition, const char* label)
 {
     if (!variableComparison) {
-        ADD_FAILURE() << "printf emitted an V1-unsupported variable comparison";
+        ADD_FAILURE() << "printf emitted a V1-unsupported variable comparison";
         return ccu_result::CCU_E_NOT_SUPPORT;
     }
     const auto result = ccu_if_begin(a, b, condition, label);
@@ -357,7 +357,7 @@ TEST_P(CcuPrintTest, BuildsBeforeExecutingAndPrintsRuntimeValue)
     EXPECT_EQ(RecordCount(), 1U);
 }
 
-TEST_P(CcuPrintTest, PrintsToStdoutAndDebugLogWithoutAddingNewlines)
+TEST_P(CcuPrintTest, PrintsToDebugLogWithoutAddingNewlines)
 {
     auto* handle = Allocate("first=%u\nsecond=%%", 1);
     ASSERT_NE(handle, nullptr);
@@ -367,10 +367,10 @@ TEST_P(CcuPrintTest, PrintsToStdoutAndDebugLogWithoutAddingNewlines)
     Execute();
     testing::internal::CaptureStdout();
     stream->Flush();
-    const std::string output = testing::internal::GetCapturedStdout();
-    EXPECT_EQ(output, "[CCU_PRINTF] sample.cc:42 first=42\nsecond=%");
+    // Print records go through the unified debug log only; nothing is written to stdout.
+    EXPECT_EQ(testing::internal::GetCapturedStdout(), "");
     ASSERT_EQ(logs.size(), 1U);
-    EXPECT_EQ(logs.front(), output);
+    EXPECT_EQ(logs.front(), "[CCU_PRINTF] sample.cc:42 first=42\nsecond=%");
     EXPECT_EQ(logLevels.front(), DLOG_INFO);
 }
 

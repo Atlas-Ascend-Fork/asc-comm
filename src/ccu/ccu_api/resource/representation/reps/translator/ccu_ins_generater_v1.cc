@@ -33,7 +33,7 @@ HcclResult load_addr_list_arg(
     ccu_instr*& instr, const std::vector<t>& dst, const std::vector<t>& src, const trans_dep& dep)
 {
     if (src.size() != dst.size()) {
-        HCCL_ERROR("Mismatched Arg Size: srcSize[%u], dstSize[%u]", src.size(), dst.size());
+        HCCL_ERROR("Mismatched Arg Size: srcSize[%zu], dstSize[%zu]", src.size(), dst.size());
         return HCCL_E_PARA;
     }
     for (uint32_t j = 0; j < src.size(); j++) {
@@ -206,7 +206,7 @@ HcclResult ccu_ins_generater_v1::ccu_rep_buf_reduce_translate(
     if (ccu_rep_buf_reduce->get_count() > ccu_reduce_max_ms ||
         ccu_rep_buf_reduce->get_mem().size() > ccu_reduce_max_ms) {
         HCCL_ERROR(
-            "count[%u] and mem size[%zu] must less than %u", ccu_rep_buf_reduce->get_count(),
+            "count[%u] and mem size[%zu] must be less than %u", ccu_rep_buf_reduce->get_count(),
             ccu_rep_buf_reduce->get_mem().size(), ccu_reduce_max_ms);
         return HCCL_E_PARA;
     }
@@ -344,8 +344,8 @@ HcclResult ccu_ins_generater_v1::ccu_rep_rem_post_var_translate(
         channel_impl->get_rmt_xn_by_index(ccu_rep_rem_post_var->get_param_index(), rmt_xn_id) !=
             HcclResult::HCCL_SUCCESS,
         HCCL_ERROR(
-            "[CcuRepRemPostSem][%s] failed to get remote xn id, channelHandle[0x%llx].", __func__,
-            ccu_rep_rem_post_var->get_channel()),
+            "[CcuRepRemPostSem][%s] failed to get remote xn id, channelHandle[0x%llx], paramIndex[%u].", __func__,
+            ccu_rep_rem_post_var->get_channel(), ccu_rep_rem_post_var->get_param_index()),
         HCCL_E_UNAVAIL);
 
     uint32_t rmt_cke_id{0};
@@ -353,8 +353,8 @@ HcclResult ccu_ins_generater_v1::ccu_rep_rem_post_var_translate(
         channel_impl->get_rmt_cke_by_index(ccu_rep_rem_post_var->get_sem_index(), rmt_cke_id) !=
             HcclResult::HCCL_SUCCESS,
         HCCL_ERROR(
-            "[CcuRepRemPostSem][%s] failed to get remote cke id, channelHandle[0x%llx].", __func__,
-            ccu_rep_rem_post_var->get_channel()),
+            "[CcuRepRemPostSem][%s] failed to get remote cke id, channelHandle[0x%llx], semIndex[%u].", __func__,
+            ccu_rep_rem_post_var->get_channel(), ccu_rep_rem_post_var->get_sem_index()),
         HCCL_E_UNAVAIL);
 
     sync_xn_instr(
@@ -378,8 +378,8 @@ HcclResult ccu_ins_generater_v1::ccu_rep_rem_post_sem_translate(
         channel_impl->get_rmt_cke_by_index(ccu_rep_rem_post_sem->get_sem_index(), rmt_cke_id) !=
             HcclResult::HCCL_SUCCESS,
         HCCL_ERROR(
-            "[CcuRepRemPostSem][%s] failed to get remote cke id, channelHandle[0x%llx].", __func__,
-            ccu_rep_rem_post_sem->get_channel()),
+            "[CcuRepRemPostSem][%s] failed to get remote cke id, channelHandle[0x%llx], semIndex[%u].", __func__,
+            ccu_rep_rem_post_sem->get_channel(), ccu_rep_rem_post_sem->get_sem_index()),
         HCCL_E_UNAVAIL);
 
     sync_cke_instr(

@@ -284,7 +284,10 @@ ccu_result asccomm_ccu_kernel_launch(
     std::vector<asc::ccu_task_param> task_params{};
     auto ret = kernel->gene_task_params(static_cast<const uint64_t*>(task_args), arg_num, task_params);
     CHK_PRT_RET(
-        ret != ccu_result::CCU_SUCCESS, HCCL_ERROR("[%s] failed, kernel_handle[0x%llx].", __func__, kernel_handle),
+        ret != ccu_result::CCU_SUCCESS,
+        HCCL_ERROR(
+            "[%s] failed to generate task params, kernel_handle[0x%llx], ret[%d].", __func__, kernel_handle,
+            static_cast<int>(ret)),
         static_cast<ccu_result>(ret));
 
     if (task_params.empty()) {

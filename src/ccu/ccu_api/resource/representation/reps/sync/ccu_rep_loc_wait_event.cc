@@ -57,9 +57,9 @@ bool ccu_rep_loc_wait_event::translate(
     CHK_PRT_THROW(
         (instr_id > UINT16_MAX - instr_count_),
         HCCL_ERROR(
-            "[CcuRepLocWaitEvent::translate]uint16 integer overflow occurs, "
-            "instrId = [%hu], instrCount = [%hu]",
-            instr_id, instr_count_),
+            "[CcuRepLocWaitEvent::translate] uint16 integer overflow occurs, "
+            "instrId = [%hu], instrCount = [%hu], totalInstrId = [%u], validRange = [0, %hu]",
+            instr_id, instr_count_, static_cast<uint32_t>(instr_id) + instr_count_, UINT16_MAX),
         ccu_result::CCU_E_INTERNAL, "integer overflow");
     instr_id += instr_count_;
     return translated_;

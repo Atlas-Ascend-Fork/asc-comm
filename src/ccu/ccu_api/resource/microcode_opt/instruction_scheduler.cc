@@ -345,9 +345,9 @@ void fix_plain_jump_offset(
     if (orig_target_idx >= orig_to_out.size() || orig_to_out[orig_target_idx] < 0) {
         HCCL_WARNING(
             "[instruction_scheduler] jmp@%zu old offset %llu points outside sequence (target idx %llu); "
-            "skip relative-offset fix.",
-            jmp_orig_idx, static_cast<unsigned long long>(old_offset),
-            static_cast<unsigned long long>(orig_target_idx));
+            "validRange[0,%zu), skip relative-offset fix.",
+            jmp_orig_idx, static_cast<unsigned long long>(old_offset), static_cast<unsigned long long>(orig_target_idx),
+            orig_to_out.size());
         return;
     }
 
@@ -388,7 +388,7 @@ void remap_rel_jmp_target_immediate(
     if (raw_target >= k_instr_id_space) {
         HCCL_WARNING(
             "[instruction_scheduler] rel_jmp@%zu: target absolute id %llu exceeds instr_id space; "
-            "skip target remap.",
+            "validRange[0,0x10000), skip target remap.",
             match.inner_jmp, static_cast<unsigned long long>(raw_target));
         return;
     }
@@ -396,7 +396,7 @@ void remap_rel_jmp_target_immediate(
     if (new_target >= k_instr_id_space) {
         HCCL_WARNING(
             "[instruction_scheduler] rel_jmp@%zu: remapped target absolute id %llu exceeds instr_id space "
-            "after NOP insertion; skip target remap.",
+            "after NOP insertion; validRange[0,0x10000), skip target remap.",
             match.inner_jmp, static_cast<unsigned long long>(new_target));
         return;
     }
@@ -426,7 +426,8 @@ void fix_rel_jmp_func(
         // jmp_instr_id 是主 jump 的绝对 instr_id (< 0x10000). 强指纹已确保这是 rel_jmp, 正常不会越界;
         // 越界则说明数据异常, 放弃并告警, 不做可能截断的改写.
         HCCL_WARNING(
-            "[instruction_scheduler] rel_jmp@%zu: base absolute id %llu exceeds instr_id space; skip fix.",
+            "[instruction_scheduler] rel_jmp@%zu: base absolute id %llu exceeds instr_id space; "
+            "validRange[0,0x10000), skip fix.",
             match.inner_jmp, static_cast<unsigned long long>(raw_jmp_instr_id));
         return;
     }
@@ -436,7 +437,7 @@ void fix_rel_jmp_func(
     if (new_jmp_instr_id >= k_instr_id_space) {
         HCCL_WARNING(
             "[instruction_scheduler] rel_jmp@%zu: remapped base absolute id %llu exceeds instr_id space "
-            "after NOP insertion; skip fix.",
+            "after NOP insertion; validRange[0,0x10000), skip fix.",
             match.inner_jmp, static_cast<unsigned long long>(new_jmp_instr_id));
         return;
     }

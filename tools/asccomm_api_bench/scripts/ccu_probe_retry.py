@@ -305,7 +305,7 @@ def retry_missing_probes(args, summary, backend_args, run_child):
     if not targets:
         return None
     print(
-        "CCU探针补采：{}项，达到50%或达到25%且至少10个完整样本后停止；记录={}".format(
+        "CCU probe resampling: {} items, stop at 50% or at 25% with at least 10 complete samples; record={}".format(
             len(targets), history_path
         ),
         flush=True,
@@ -354,7 +354,7 @@ def retry_missing_probes(args, summary, backend_args, run_child):
             history["attempts"].append(item)
             _write(history_path, history)
             print(
-                "CCU探针补采：bytes={} algorithm={} attempt={}/{}".format(
+                "CCU probe resampling: bytes={} algorithm={} attempt={}/{}".format(
                     entry["requested_bytes"], entry["algorithm"], attempt, MAX_ATTEMPTS
                 ),
                 flush=True,
@@ -449,7 +449,7 @@ def retry_missing_probes(args, summary, backend_args, run_child):
             _write(history_path, history)
             if item["status"] == "recovered":
                 print(
-                    "CCU探针补采达标：bytes={} algorithm={} complete_samples={}/{}".format(
+                    "CCU probe resampling reached target: bytes={} algorithm={} complete_samples={}/{}".format(
                         entry["requested_bytes"],
                         entry["algorithm"],
                         best_count,
@@ -460,8 +460,14 @@ def retry_missing_probes(args, summary, backend_args, run_child):
                 break
         else:
             print(
-                "CCU探针补采覆盖仍不足：bytes={} algorithm={}，保留常规性能和最佳原始探针（{}个），五段不展示".format(
-                    entry["requested_bytes"], entry["algorithm"], best_count
+                "CCU probe resampling coverage still insufficient: bytes={} algorithm={} "
+                "complete_samples={}/{}, keep regular performance and the best raw probes ({}), "
+                "five stages not shown".format(
+                    entry["requested_bytes"],
+                    entry["algorithm"],
+                    best_count,
+                    original_coverage["expected_samples"],
+                    best_count,
                 ),
                 flush=True,
             )
@@ -565,7 +571,7 @@ def retry_missing_probes(args, summary, backend_args, run_child):
     _write(report_dir / "summary.json", report_summary)
     from console_report import print_native_report
 
-    print("CCU探针补采后最终报告：", flush=True)
+    print("final report after CCU probe resampling: ", flush=True)
     print_native_report(report_dir, report_summary)
     print("Report: " + str(report_dir / "report.csv"), flush=True)
     return {

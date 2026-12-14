@@ -39,7 +39,7 @@ ccu_dev_mem::ccu_dev_mem(std::size_t size)
     aclError ret =
         aclrtMallocWithCfg(&dev_ptr, size, static_cast<aclrtMemMallocPolicy>(ACL_MEM_TYPE_HIGH_BAND_WIDTH), &cfg);
     if (ret != ACL_SUCCESS || dev_ptr == nullptr) {
-        HCCL_ERROR("[CcuDevMem] aclrtMallocWithCfg failed, ret[%d] size[%zu].", ret, size);
+        HCCL_ERROR("[CcuDevMem] aclrtMallocWithCfg failed, ret[%d] size[%zu](B)", ret, size);
         return;
     }
 

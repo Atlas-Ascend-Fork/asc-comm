@@ -50,7 +50,7 @@ template <typename T>
 HcclResult load_addr_list_arg(ccu_instr*& instr, const std::vector<T>& dst, const std::vector<T>& src)
 {
     if (src.size() != dst.size()) {
-        HCCL_ERROR("Mismatched Arg Size: srcSize[%u], dstSize[%u]", src.size(), dst.size());
+        HCCL_ERROR("Mismatched Arg Size: srcSize[%zu], dstSize[%zu]", src.size(), dst.size());
         return HCCL_E_PARA;
     }
     for (uint32_t j = 0; j < src.size(); j++) {
@@ -161,7 +161,10 @@ HcclResult ccu_ins_generater_v2::ccu_rep_write_translate(
     uint32_t rmt_size{0};
     CHK_PRT_RET(
         channel_impl->get_rmt_buffer(rmt_addr, rmt_size, rmt_token_id, rmt_token_value) != HcclResult::HCCL_SUCCESS,
-        HCCL_ERROR("failed to get remote ccu res buffer"), HCCL_E_UNAVAIL);
+        HCCL_ERROR(
+            "[ccu_ins_generater_v2][%s] failed to get remote ccu res buffer, channelHandle[0x%llx]", __func__,
+            rep_write->get_channel()),
+        HCCL_E_UNAVAIL);
     rmt_ccu_res_token = ccu_rep::get_token(rmt_token_id, rmt_token_value, 1);
     notify.xnt_id = const_value2_var_map.at(rmt_ccu_res_token).id();
     ccu_v2::trans_mem(
@@ -294,7 +297,10 @@ HcclResult ccu_ins_generater_v2::ccu_rep_buf_write_translate(
     uint32_t rmt_size{0};
     CHK_PRT_RET(
         channel_impl->get_rmt_buffer(rmt_addr, rmt_size, rmt_token_id, rmt_token_value) != HcclResult::HCCL_SUCCESS,
-        HCCL_ERROR("failed to get remote ccu res buffer"), HCCL_E_UNAVAIL);
+        HCCL_ERROR(
+            "[ccu_ins_generater_v2][%s] failed to get remote ccu res buffer, channelHandle[0x%llx]", __func__,
+            ccuRepBufWrite->get_channel()),
+        HCCL_E_UNAVAIL);
     rmt_ccu_res_token = ccu_rep::get_token(rmt_token_id, rmt_token_value, 1);
     notify.xnt_id = const_value2_var_map.at(rmt_ccu_res_token).id();
     HCCL_INFO(
@@ -452,15 +458,15 @@ HcclResult ccu_ins_generater_v2::ccu_rep_rem_post_var_translate(
         channel_impl->get_rmt_cke_addr_by_index(ccu_rep_rem_post_var->get_sem_index(), rmt_signal_addr) !=
             HcclResult::HCCL_SUCCESS,
         HCCL_ERROR(
-            "[ccu_ins_generater_v2][%s] failed to get remote signal addr, channelHandle[0x%llx].", __func__,
-            ccu_rep_rem_post_var->get_channel()),
+            "[ccu_ins_generater_v2][%s] failed to get remote signal addr, channelHandle[0x%llx], semIndex[%u].",
+            __func__, ccu_rep_rem_post_var->get_channel(), ccu_rep_rem_post_var->get_sem_index()),
         HCCL_E_INTERNAL);
     CHK_PRT_RET(
         channel_impl->get_rmt_var_addr_by_index(ccu_rep_rem_post_var->get_param_index(), rmt_var_addr) !=
             HcclResult::HCCL_SUCCESS,
         HCCL_ERROR(
-            "[ccu_ins_generater_v2][%s] failed to get remote var addr, channelHandle[0x%llx].", __func__,
-            ccu_rep_rem_post_var->get_channel()),
+            "[ccu_ins_generater_v2][%s] failed to get remote var addr, channelHandle[0x%llx], paramIndex[%u].",
+            __func__, ccu_rep_rem_post_var->get_channel(), ccu_rep_rem_post_var->get_param_index()),
         HCCL_E_INTERNAL);
     uint64_t rmt_token{};
     uint32_t rmt_token_id{0};
@@ -469,7 +475,10 @@ HcclResult ccu_ins_generater_v2::ccu_rep_rem_post_var_translate(
     uint32_t rmt_size{0};
     CHK_PRT_RET(
         channel_impl->get_rmt_buffer(rmt_addr, rmt_size, rmt_token_id, rmt_token_value) != HcclResult::HCCL_SUCCESS,
-        HCCL_ERROR("failed to get remote ccu res buffer"), HCCL_E_UNAVAIL);
+        HCCL_ERROR(
+            "[ccu_ins_generater_v2][%s] failed to get remote ccu res buffer, channelHandle[0x%llx]", __func__,
+            ccu_rep_rem_post_var->get_channel()),
+        HCCL_E_UNAVAIL);
     rmt_token = ccu_rep::get_token(rmt_token_id, rmt_token_value, 1);
 
     const auto& const_value2_var_map = ccu_kernel->get_const_value2_var_map();
@@ -503,8 +512,8 @@ HcclResult ccu_ins_generater_v2::ccu_rep_rem_post_sem_translate(
         channel_impl->get_rmt_cke_addr_by_index(ccu_rep_rem_post_sem->get_sem_index(), rmt_signal_addr) !=
             HcclResult::HCCL_SUCCESS,
         HCCL_ERROR(
-            "[ccu_ins_generater_v2][%s] failed to get remote signal addr, channelHandle[0x%llx].", __func__,
-            ccu_rep_rem_post_sem->get_channel()),
+            "[ccu_ins_generater_v2][%s] failed to get remote signal addr, channelHandle[0x%llx], semIndex[%u].",
+            __func__, ccu_rep_rem_post_sem->get_channel(), ccu_rep_rem_post_sem->get_sem_index()),
         HCCL_E_INTERNAL);
     uint64_t rmt_token{};
     uint32_t rmt_token_id{0};
@@ -513,7 +522,10 @@ HcclResult ccu_ins_generater_v2::ccu_rep_rem_post_sem_translate(
     uint32_t rmt_size{0};
     CHK_PRT_RET(
         channel_impl->get_rmt_buffer(rmt_addr, rmt_size, rmt_token_id, rmt_token_value) != HcclResult::HCCL_SUCCESS,
-        HCCL_ERROR("failed to get remote ccu res buffer"), HCCL_E_UNAVAIL);
+        HCCL_ERROR(
+            "[ccu_ins_generater_v2][%s] failed to get remote ccu res buffer, channelHandle[0x%llx]", __func__,
+            ccu_rep_rem_post_sem->get_channel()),
+        HCCL_E_UNAVAIL);
     rmt_token = ccu_rep::get_token(rmt_token_id, rmt_token_value, 1);
 
     const auto& const_value2_var_map = ccu_kernel->get_const_value2_var_map();
@@ -563,7 +575,7 @@ HcclResult ccu_ins_generater_v2::ccu_rep_record_shared_notify_translate(
 HcclResult ccu_ins_generater_v2::ccu_rep_add_translate(
     [[maybe_unused]] ccu_kernel* ccu_kernel, ccu_instr*& instr, ccu_rep_add* ccu_rep_add, const trans_dep& dep)
 {
-    HCCL_INFO("Use table-driven translate for add");
+    HCCL_DEBUG("Use table-driven translate for add");
     UNUSED(dep);
     CHK_PTR_NULL(ccu_rep_add);
 
@@ -593,7 +605,9 @@ HcclResult ccu_ins_generater_v2::ccu_rep_add_translate(
 
     auto idx = static_cast<size_t>(ccu_rep_add->get_sub_type());
     if (idx == 0 || idx >= sizeof(table) / sizeof(table[0])) {
-        HCCL_ERROR("Invalid add_sub_type[%d]", idx);
+        HCCL_ERROR(
+            "[ccu_ins_generater_v2][%s] invalid add_sub_type[%zu], valid range[1, %zu]", __func__, idx,
+            sizeof(table) / sizeof(table[0]) - 1);
         return HCCL_E_PARA;
     }
     const auto& info = table[idx];
@@ -676,7 +690,9 @@ HcclResult ccu_ins_generater_v2::ccu_rep_mul_translate(
 
     auto idx = static_cast<size_t>(ccu_rep_mul->get_sub_type());
     if (idx == 0 || idx >= sizeof(table) / sizeof(table[0])) {
-        HCCL_ERROR("Invalid Mul, subType[%d]", static_cast<int>(ccu_rep_mul->get_sub_type()));
+        HCCL_ERROR(
+            "Invalid Mul, subType[%d], valid range[1, %zu]", static_cast<int>(ccu_rep_mul->get_sub_type()),
+            sizeof(table) / sizeof(table[0]) - 1);
         return HCCL_E_PARA;
     }
     const auto& info = table[idx];
@@ -723,7 +739,9 @@ HcclResult ccu_ins_generater_v2::ccu_rep_sub_translate(
 
     auto idx = static_cast<size_t>(ccu_rep_sub->get_sub_type());
     if (idx == 0 || idx >= sizeof(table) / sizeof(table[0])) {
-        HCCL_ERROR("Invalid Sub, subType[%d]", static_cast<int>(ccu_rep_sub->get_sub_type()));
+        HCCL_ERROR(
+            "Invalid Sub, subType[%d], valid range[1, %zu]", static_cast<int>(ccu_rep_sub->get_sub_type()),
+            sizeof(table) / sizeof(table[0]) - 1);
         return HCCL_E_PARA;
     }
     const auto& info = table[idx];
@@ -1592,8 +1610,8 @@ HcclResult ccu_ins_generater_v2::prepare_rem_post_sem_const_value(
         channel_impl->get_rmt_cke_addr_by_index(rep_rem_post_sem_ptr->get_sem_index(), rmt_signal_addr) !=
             HcclResult::HCCL_SUCCESS,
         HCCL_ERROR(
-            "[ccu_ins_generater_v2][%s] failed to get remote signal addr, channelHandle[0x%llx].", __func__,
-            rep_rem_post_sem_ptr->get_channel()),
+            "[ccu_ins_generater_v2][%s] failed to get remote signal addr, channelHandle[0x%llx], semIndex[%u].",
+            __func__, rep_rem_post_sem_ptr->get_channel(), rep_rem_post_sem_ptr->get_sem_index()),
         HCCL_E_INTERNAL);
     uint64_t rmt_token{};
     uint32_t rmt_token_id{0};
@@ -1602,7 +1620,10 @@ HcclResult ccu_ins_generater_v2::prepare_rem_post_sem_const_value(
     uint32_t rmt_size{0};
     CHK_PRT_RET(
         channel_impl->get_rmt_buffer(rmt_addr, rmt_size, rmt_token_id, rmt_token_value) != HcclResult::HCCL_SUCCESS,
-        HCCL_ERROR("failed to get remote ccu res buffer"), HCCL_E_UNAVAIL);
+        HCCL_ERROR(
+            "[ccu_ins_generater_v2][%s] failed to get remote ccu res buffer, channelId[%u]", __func__,
+            channel_impl->get_channel_id()),
+        HCCL_E_UNAVAIL);
     rmt_token = ccu_rep::get_token(rmt_token_id, rmt_token_value, 1);
     std::vector<uint64_t> values = {channel_impl->get_channel_id(), rmt_signal_addr, rmt_token};
     std::vector<uint64_t> secret_values = {rmt_token};
@@ -1626,15 +1647,15 @@ HcclResult ccu_ins_generater_v2::prepare_rem_post_var_const_value(
         channel_impl->get_rmt_cke_addr_by_index(rep_rem_post_var_ptr->get_sem_index(), rmt_signal_addr) !=
             HcclResult::HCCL_SUCCESS,
         HCCL_ERROR(
-            "[ccu_ins_generater_v2][%s] failed to get remote signal addr, channelHandle[0x%llx].", __func__,
-            rep_rem_post_var_ptr->get_channel()),
+            "[ccu_ins_generater_v2][%s] failed to get remote signal addr, channelHandle[0x%llx], semIndex[%u].",
+            __func__, rep_rem_post_var_ptr->get_channel(), rep_rem_post_var_ptr->get_sem_index()),
         HCCL_E_INTERNAL);
     CHK_PRT_RET(
         channel_impl->get_rmt_var_addr_by_index(rep_rem_post_var_ptr->get_param_index(), rmt_var_addr) !=
             HcclResult::HCCL_SUCCESS,
         HCCL_ERROR(
-            "[ccu_ins_generater_v2][%s] failed to get remote var addr, channelHandle[0x%llx].", __func__,
-            rep_rem_post_var_ptr->get_channel()),
+            "[ccu_ins_generater_v2][%s] failed to get remote var addr, channelHandle[0x%llx], paramIndex[%u].",
+            __func__, rep_rem_post_var_ptr->get_channel(), rep_rem_post_var_ptr->get_param_index()),
         HCCL_E_INTERNAL);
     uint64_t rmt_token{};
     uint32_t rmt_token_id{0};

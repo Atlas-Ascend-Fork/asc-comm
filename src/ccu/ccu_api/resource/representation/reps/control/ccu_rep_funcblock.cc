@@ -59,7 +59,7 @@ void ccu_rep_func_block::define_in_arg(const variable& var)
 {
     in_arg_count_++;
     in_args_.push_back(ccu_rep_arg(var));
-    HCCL_INFO("Define Input Arg: Index[%u], Type[Variable] Id[%u]", in_args_.size(), var.id());
+    HCCL_INFO("Define Input Arg: Index[%zu], Type[Variable] Id[%u]", in_args_.size(), var.id());
 }
 
 void ccu_rep_func_block::define_out_arg(const variable& var)
@@ -69,16 +69,16 @@ void ccu_rep_func_block::define_out_arg(const variable& var)
         asc::throw_ccu_internal("CcuFunc Max ArgCount = %u", func_arg_max);
     }
     out_args_.push_back(ccu_rep_arg(var));
-    HCCL_INFO("Define Output Arg: Index[%u], Type[Variable] Id[%u]", out_args_.size(), var.id());
+    HCCL_INFO("Define Output Arg: Index[%zu], Type[Variable] Id[%u]", out_args_.size(), var.id());
 }
 
 void ccu_rep_func_block::define_in_arg(const std::vector<variable>& var_list)
 {
     in_arg_count_ += var_list.size();
     in_args_.push_back(ccu_rep_arg(var_list));
-    HCCL_INFO("Define Input Arg: Index[%u], Type[Variable List]: ", in_args_.size());
+    HCCL_INFO("Define Input Arg: Index[%zu], Type[Variable List]: ", in_args_.size());
     for (uint32_t index = 0; index < var_list.size(); index++) {
-        HCCL_INFO("    Index[%u].Id[%u]", index, var_list[index].id());
+        HCCL_DEBUG("    Index[%u].Id[%u]", index, var_list[index].id());
     }
 }
 
@@ -89,9 +89,9 @@ void ccu_rep_func_block::define_out_arg(const std::vector<variable>& var_list)
         asc::throw_ccu_internal("CcuFunc Max ArgCount = %u", func_arg_max);
     }
     out_args_.push_back(ccu_rep_arg(var_list));
-    HCCL_INFO("Define Output Arg: Index[%u], Type[Variable List]: ", out_args_.size());
+    HCCL_INFO("Define Output Arg: Index[%zu], Type[Variable List]: ", out_args_.size());
     for (uint32_t index = 0; index < var_list.size(); index++) {
-        HCCL_INFO("    Index[%u].Id[%u]", index, var_list[index].id());
+        HCCL_DEBUG("    Index[%u].Id[%u]", index, var_list[index].id());
     }
 }
 

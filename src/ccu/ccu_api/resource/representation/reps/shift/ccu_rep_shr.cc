@@ -76,8 +76,9 @@ bool ccu_rep_sh_r::translate(ccu_kernel* ccu_kernel, ccu_instr*& instr, uint16_t
     CHK_PRT_THROW(
         (cur_instr_id > UINT16_MAX - instr_count_),
         HCCL_ERROR(
-            "[CcuRepShR::translate]uint16 integer overflow occurs, curInstrId = [%hu], instrCount = [%hu]",
-            cur_instr_id, instr_count_),
+            "[CcuRepShR::translate] uint16 integer overflow occurs, curInstrId = [%hu], instrCount = [%hu], "
+            "totalInstrId = [%u], validRange = [0, %hu]",
+            cur_instr_id, instr_count_, static_cast<uint32_t>(cur_instr_id) + instr_count_, UINT16_MAX),
         ccu_result::CCU_E_INTERNAL, "integer overflow");
     cur_instr_id += instr_count_;
     return translated_;

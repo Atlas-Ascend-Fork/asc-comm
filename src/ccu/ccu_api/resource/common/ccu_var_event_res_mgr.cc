@@ -27,8 +27,8 @@ ccu_var_event_res_mgr& ccu_var_event_res_mgr::get_instance(const int32_t device_
     int32_t dev_logic_id = device_logic_id;
     if (dev_logic_id < 0 || static_cast<uint32_t>(dev_logic_id) >= ccu_max_device_num) {
         HCCL_WARNING(
-            "[CcuVarEventResMgr][%s] use the backup device, devLogicId[%d] should be "
-            "less than %u.",
+            "[CcuVarEventResMgr][%s] use the backup device, devLogicId[%d] "
+            "validRange[0, %u).",
             __func__, dev_logic_id, ccu_max_device_num);
         dev_logic_id = ccu_max_device_num;
     }
@@ -300,7 +300,7 @@ ccu_result ccu_var_event_res_mgr::get_variable_xn_id(
     std::shared_lock<std::shared_timed_mutex> lock(map_mutex_);
     auto it = res_map_.find(handle);
     if (it == res_map_.end()) {
-        HCCL_ERROR("[CcuVarEventResMgr][%s] handle[0x%llx] is not existed.", __func__, handle);
+        HCCL_ERROR("[CcuVarEventResMgr][%s] handle[0x%llx] does not exist.", __func__, handle);
         return ccu_result::CCU_E_NOT_FOUND;
     }
 
@@ -335,7 +335,7 @@ ccu_result ccu_var_event_res_mgr::get_event_cke_id(
     std::shared_lock<std::shared_timed_mutex> lock(map_mutex_);
     auto it = res_map_.find(handle);
     if (it == res_map_.end()) {
-        HCCL_ERROR("[CcuVarEventResMgr][%s] handle[0x%llx] is not existed.", __func__, handle);
+        HCCL_ERROR("[CcuVarEventResMgr][%s] handle[0x%llx] does not exist.", __func__, handle);
         return ccu_result::CCU_E_NOT_FOUND;
     }
 
@@ -371,7 +371,7 @@ ccu_result ccu_var_event_res_mgr::save_addrs(
     std::unique_lock<std::shared_timed_mutex> lock(map_mutex_);
     auto it = res_map_.find(handle);
     if (it == res_map_.end()) {
-        HCCL_ERROR("[CcuVarEventResMgr][%s] handle[0x%llx] is not existed.", __func__, handle);
+        HCCL_ERROR("[CcuVarEventResMgr][%s] handle[0x%llx] does not exist.", __func__, handle);
         return ccu_result::CCU_E_NOT_FOUND;
     }
 
@@ -405,7 +405,7 @@ ccu_result ccu_var_event_res_mgr::get_saved_addr(
     std::shared_lock<std::shared_timed_mutex> lock(map_mutex_);
     auto it = res_map_.find(handle);
     if (it == res_map_.end()) {
-        HCCL_ERROR("[CcuVarEventResMgr][%s] handle[0x%llx] is not existed.", __func__, handle);
+        HCCL_ERROR("[CcuVarEventResMgr][%s] handle[0x%llx] does not exist.", __func__, handle);
         return ccu_result::CCU_E_NOT_FOUND;
     }
 
@@ -469,7 +469,7 @@ ccu_result ccu_var_event_res_mgr::release_by_handle(uint64_t handle)
         std::unique_lock<std::shared_timed_mutex> lock(map_mutex_);
         auto it = res_map_.find(handle);
         if (it == res_map_.end()) {
-            HCCL_ERROR("[CcuVarEventResMgr][%s] handle[0x%llx] is not existed.", __func__, handle);
+            HCCL_ERROR("[CcuVarEventResMgr][%s] handle[0x%llx] does not exist.", __func__, handle);
             return ccu_result::CCU_E_NOT_FOUND;
         }
         res = std::move(it->second);
@@ -581,13 +581,13 @@ ccu_result ccu_var_event_res_mgr::exclude_allocated_from_repo(HcommCcuInstanceEn
         std::vector<asc_ccu_res_range>* pool = select_pool(*res.res_repo, res.type, res.die_id);
         if (pool == nullptr) {
             HCCL_ERROR(
-                "[CcuVarEventResMgr][%s] failed, ins_handle[0x%llx] type[%d].", __func__,
+                "[CcuVarEventResMgr][%s] failed to select resource pool, ins_handle[0x%llx] type[%d].", __func__,
                 static_cast<unsigned long long>(ins_handle.ccuInsKey), static_cast<int32_t>(res.type));
             continue;
         }
         for (const auto& range : res.res_ranges) {
             remove_range_from_pool(*pool, range.start_id, range.count);
-            HCCL_INFO(
+            HCCL_DEBUG(
                 "[CcuVarEventResMgr][%s] exclude acquired res, ins_handle[0x%llx] type[%d] "
                 "die_id[%u] start_id[%u] count[%u].",
                 __func__, static_cast<unsigned long long>(ins_handle.ccuInsKey), static_cast<int32_t>(res.type),

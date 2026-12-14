@@ -257,9 +257,8 @@ def launch_partitioned(args, environment, backend_args, run):
     }
     save(path, history)
     print(
-        "CCU采集分段：{}个测量run（每run一个数据点和算法）；后续run复用构建。记录={}".format(
-            len(groups), path
-        ),
+        "CCU capture partitions: {} measurement runs (one data point and one algorithm per run); "
+        "later runs reuse the build. record={}".format(len(groups), path),
         flush=True,
     )
     combined = copy.deepcopy(original)
@@ -290,7 +289,7 @@ def launch_partitioned(args, environment, backend_args, run):
         save(path, history)
         tick = time.monotonic()
         print(
-            "CCU分段 {}/{}：bytes={} algorithm={} estimated_records={}".format(
+            "CCU partition {}/{}: bytes={} algorithm={} estimated_records={}".format(
                 index + 1,
                 len(groups),
                 [e["requested_bytes"] for e in group["entries"]],
@@ -430,7 +429,7 @@ def launch_partitioned(args, environment, backend_args, run):
         save(root / "cluster_summary.json", cluster)
 
     print(
-        "CCU分段最终汇总：{}，成功测量run={}/{}".format(
+        "CCU partition final summary: {}, successful measurement runs={}/{}".format(
             cluster["status"],
             sum(p["status"] == "PASS" for p in history["partitions"]),
             len(groups),

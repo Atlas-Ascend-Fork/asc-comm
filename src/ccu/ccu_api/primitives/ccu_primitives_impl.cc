@@ -33,16 +33,12 @@ static ccu_result validate_ccu_cfg_header(
     }
     if (header->magic != CCU_CFG_MAGIC_WORD) {
         HCCL_ERROR(
-            "[validate_ccu_cfg_header] %s: bad magic 0x%x (expect 0x%x), cfg version header is not initialized; "
-            "C ABI callers must call ccu_loop_config_init()/ccu_loop_group_config_init() before passing the config",
-            caller, header->magic, CCU_CFG_MAGIC_WORD);
+            "[validate_ccu_cfg_header] %s: bad magic[0x%x], expect[0x%x]", caller, header->magic, CCU_CFG_MAGIC_WORD);
         return ccu_result::CCU_E_PARA;
     }
     if (header->version == 0 || header->version > max_version) {
         HCCL_ERROR(
-            "[validate_ccu_cfg_header] %s: bad version %u (max %u), re-initialize the cfg with "
-            "ccu_loop_config_init()/ccu_loop_group_config_init()",
-            caller, header->version, max_version);
+            "[validate_ccu_cfg_header] %s: version[%u] out of range[1, %u]", caller, header->version, max_version);
         return ccu_result::CCU_E_PARA;
     }
     if (header->size != expect_size) {

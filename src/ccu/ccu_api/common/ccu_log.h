@@ -86,13 +86,13 @@ enum {
 #endif
 
 #ifndef CHK_RET
-#define CHK_RET(call)                                                    \
-    do {                                                                 \
-        const auto hcommRet = (call);                                    \
-        if (UNLIKELY(hcommRet != 0)) {                                   \
-            HCCL_ERROR("[%s] call failed, ret[%d]", __func__, hcommRet); \
-            return hcommRet;                                             \
-        }                                                                \
+#define CHK_RET(call)                                                               \
+    do {                                                                            \
+        const auto hcommRet = (call);                                               \
+        if (UNLIKELY(hcommRet != 0)) {                                              \
+            HCCL_ERROR("[%s] call[%s] failed, ret[%d]", __func__, #call, hcommRet); \
+            return hcommRet;                                                        \
+        }                                                                           \
     } while (0)
 #endif
 
@@ -111,13 +111,13 @@ enum {
 #endif
 
 #ifndef CHK_SAFETY_FUNC_RET
-#define CHK_SAFETY_FUNC_RET(call)                                                    \
-    do {                                                                             \
-        const int32_t safetyRet = (call);                                            \
-        if (UNLIKELY(safetyRet != 0)) {                                              \
-            HCCL_ERROR("[%s] safety function failed, ret[%d]", __func__, safetyRet); \
-            return HCCL_E_INTERNAL;                                                  \
-        }                                                                            \
+#define CHK_SAFETY_FUNC_RET(call)                                                               \
+    do {                                                                                        \
+        const int32_t safetyRet = (call);                                                       \
+        if (UNLIKELY(safetyRet != 0)) {                                                         \
+            HCCL_ERROR("[%s] safety function[%s] failed, ret[%d]", __func__, #call, safetyRet); \
+            return HCCL_E_INTERNAL;                                                             \
+        }                                                                                       \
     } while (0)
 #endif
 

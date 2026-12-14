@@ -64,8 +64,8 @@ ccu_kernel_mgr& ccu_kernel_mgr::get_instance(const int32_t device_logic_id)
     int32_t dev_logic_id = device_logic_id;
     if (dev_logic_id < 0 || static_cast<uint32_t>(dev_logic_id) >= ccu_max_device_num) {
         HCCL_WARNING(
-            "[ccu_kernel_mgr][%s] use the backup device, dev_logic_id[%d] should be "
-            "less than %u.",
+            "[ccu_kernel_mgr][%s] use the backup device, dev_logic_id[%d] "
+            "validRange[0, %u).",
             __func__, dev_logic_id, ccu_max_device_num);
         dev_logic_id = ccu_max_device_num; // 使用备份设备
     }
@@ -151,7 +151,7 @@ ccu_result ccu_kernel_mgr::register_kernel(
 
     // 当前argNum仅允许 0 或 1
     if (arg_num > 1) {
-        HCCL_ERROR("[%s] failed, arg_num[%u] now only support 0 or 1.", __func__, arg_num);
+        HCCL_ERROR("[%s] failed, arg_num[%u] only supports 0 or 1", __func__, arg_num);
         return ccu_result::CCU_E_PARA;
     }
 
@@ -183,7 +183,7 @@ ccu_result ccu_kernel_mgr::register_kernel(
 
     ccu_result ret = alloc_res(res_pack);
     if (ret != ccu_result::CCU_SUCCESS) {
-        HCCL_WARNING("[%s] alloc_res failed, maybe resource not enough, please check ret[%d]", __func__, ret);
+        HCCL_ERROR("[%s] alloc_res failed, resource not enough, ret[%d]", __func__, ret);
         return ret;
     }
 
@@ -203,7 +203,7 @@ ccu_result ccu_kernel_mgr::query_kernel_res_req(
 
     // 当前argNum仅允许 0 或 1
     if (arg_num > 1) {
-        HCCL_ERROR("[%s] failed, arg_num[%u] now only support 0 or 1.", __func__, arg_num);
+        HCCL_ERROR("[%s] failed, arg_num[%u] only supports 0 or 1", __func__, arg_num);
         return ccu_result::CCU_E_PARA;
     }
 
@@ -264,7 +264,7 @@ static void dump_res_req_info(const asc_ccu_res_request& total_res)
             total_res.count[HCOMM_CCU_BATCH_RES_BLOCK_GSA][i] != 0 || total_res.count[HCOMM_CCU_BATCH_RES_XN][i] != 0 ||
             total_res.count[HCOMM_CCU_BATCH_RES_BLOCK_XN][i] != 0 ||
             total_res.count[HCOMM_CCU_BATCH_RES_MISSION][i] != 0) {
-            HCCL_INFO(
+            HCCL_DEBUG(
                 "dump_res_req_info: die_id[%u], ms_req[%u], block_ms_req[%u], cke_req[%u], block_cke_req[%u], "
                 "loop_engine_req[%u], block_loop_engine_req[%u], gsa_req[%u], block_gsa_req[%u], xn_req[%u], "
                 "block_xn_req[%u], mission_req[%u]",
@@ -307,7 +307,7 @@ static void dump_res_pool_info(const char* tag, const asc_ccu_res_repository& re
             gsaNum == 0 && blockGsaNum == 0 && xnNum == 0 && blockXnNum == 0 && missionNum == 0) {
             continue;
         }
-        HCCL_INFO(
+        HCCL_DEBUG(
             "dump_res_pool_info[%s]: die_id[%u], loop[%u], block_loop[%u], ms[%u], block_ms[%u], cke[%u], "
             "block_cke[%u], gsa[%u], block_gsa[%u], xn[%u], block_xn[%u], mission[%u]",
             tag, dieId, loopNum, blockLoopNum, msNum, blockMsNum, ckeNum, blockCkeNum, gsaNum, blockGsaNum, xnNum,
@@ -329,7 +329,9 @@ static ccu_result set_kernel_instruction_resource(
     const uint32_t die_id = kernel->get_die_id();
     const size_t instr_count = compute_kernel_instr_region_size(*kernel);
     if (instr_count == 0 || instr_count > static_cast<size_t>(std::numeric_limits<uint32_t>::max())) {
-        HCCL_ERROR("[ccu_kernel_mgr][%s] invalid instruction count[%zu], die_id[%u].", __func__, instr_count, die_id);
+        HCCL_ERROR(
+            "[ccu_kernel_mgr][%s] invalid instruction count[%zu], die_id[%u], validRange[1, %u].", __func__,
+            instr_count, die_id, std::numeric_limits<uint32_t>::max());
         return ccu_result::CCU_E_INTERNAL;
     }
 
@@ -403,7 +405,7 @@ ccu_result ccu_kernel_mgr::alloc_res(asc_ccu_res_snapshot& res_pack)
         dump_res_req_info(res_req);
         // 失败时 remaining/allocated 未写入，打印分配前的池余量定位缺哪种资源
         dump_res_pool_info("avail_on_alloc_fail", res_pack.get_ccu_res_repo());
-        HCCL_WARNING("[ccu_kernel_mgr][%s] resource is not enough.", __func__);
+        HCCL_ERROR("[ccu_kernel_mgr][%s] resource is not enough.", __func__);
         return plan_ret;
     }
 
@@ -426,9 +428,9 @@ HcclResult reset_rep_resource_template(
 {
     if (resource.size() > repository.size() - start_index) {
         HCCL_ERROR(
-            "[ccu_kernel_mgr][reset_rep_resource_template] resource size[%u] bigger "
-            "repository size[%u] typeid[%s]",
-            resource.size(), repository.size(), typeid(t1).name());
+            "[ccu_kernel_mgr][reset_rep_resource_template] resource size[%zu] bigger than "
+            "repository size[%zu] minus start_index[%u], typeid[%s]",
+            resource.size(), repository.size(), start_index, typeid(t1).name());
         return HcclResult::HCCL_E_INTERNAL;
     }
 
@@ -484,10 +486,10 @@ static void dump_res_repository_info(const asc_ccu_res_repository& res_repo)
             res_repo.block_loop_engine[i].size() != 0 || res_repo.gsa[i].size() != 0 ||
             res_repo.block_gsa[i].size() != 0 || res_repo.xn[i].size() != 0 || res_repo.block_xn[i].size() != 0 ||
             res_repo.mission[i].size() != 0) {
-            HCCL_INFO(
-                "dump_res_repository: die_id[%u], ms_size[%u], block_ms_size[%u], cke_size[%u], block_cke_size[%u], "
-                "loop_engine_size[%u], block_loop_engine_size[%u], gsa_size[%u], block_gsa_size[%u], xn_size[%u], "
-                "block_xn_size[%u], mission_size[%u]",
+            HCCL_DEBUG(
+                "dump_res_repository: die_id[%u], ms_size[%zu], block_ms_size[%zu], cke_size[%zu], "
+                "block_cke_size[%zu], loop_engine_size[%zu], block_loop_engine_size[%zu], gsa_size[%zu], "
+                "block_gsa_size[%zu], xn_size[%zu], block_xn_size[%zu], mission_size[%zu]",
                 i, res_repo.ms[i].size(), res_repo.block_ms[i].size(), res_repo.cke[i].size(),
                 res_repo.block_cke[i].size(), res_repo.loop_engine[i].size(), res_repo.block_loop_engine[i].size(),
                 res_repo.gsa[i].size(), res_repo.block_gsa[i].size(), res_repo.xn[i].size(),
@@ -535,9 +537,9 @@ static HcclResult merge_exported_resources(
         const auto& res_tag = item.first;
         if (output_res.find(res_tag) != output_res.end()) {
             HCCL_ERROR(
-                "[ccu_kernel_mgr][%s] failed, exported resource tag[%s] is already existed, "
+                "[ccu_kernel_mgr][%s] failed, exported resource tag[%s] already exists, "
                 "please check.",
-                __func__, res_tag);
+                __func__, res_tag.c_str());
             return HcclResult::HCCL_E_PARA;
         }
 
@@ -764,7 +766,9 @@ HcclResult ccu_kernel_mgr::trans_rep_sequence_to_microcode(const std::vector<ccu
             HCCL_ERROR("[%s] exception: %s", __func__, exception.what());
             return HcclResult::HCCL_E_INTERNAL;
         } catch (...) {
-            HCCL_ERROR("[%s] unknown exception", __func__);
+            HCCL_ERROR(
+                "[%s] unknown exception, failed to translate or load kernel instruction, dieId[%u], missionId[%u]",
+                __func__, die_id, mission_id);
             return HcclResult::HCCL_E_INTERNAL;
         }
     }
@@ -777,7 +781,7 @@ ccu_kernel* ccu_kernel_mgr::get_kernel(const ccu_kernel_handle kernel_handle)
     std::unique_lock<std::mutex> lock(kernel_map_mutex_);
     auto it = kernel_map_.find(kernel_handle);
     if (it == kernel_map_.end()) {
-        HCCL_ERROR("[ccu_kernel_mgr][%s] handle[%llx] is not existed.", __func__, kernel_handle);
+        HCCL_ERROR("[ccu_kernel_mgr][%s] handle[%llx] does not exist.", __func__, kernel_handle);
         return nullptr;
     }
 
@@ -789,7 +793,7 @@ ccu_result ccu_kernel_mgr::get_ccu_kernel_info(const ccu_kernel_handle kernel_ha
     std::unique_lock<std::mutex> lock(kernel_map_mutex_);
     auto it = kernel_map_.find(kernel_handle);
     if (it == kernel_map_.end()) {
-        HCCL_ERROR("[ccu_kernel_mgr][%s] handle[%llx] is not existed.", __func__, kernel_handle);
+        HCCL_ERROR("[ccu_kernel_mgr][%s] handle[%llx] does not exist.", __func__, kernel_handle);
         return ccu_result::CCU_E_NOT_FOUND;
     }
     CCU_CHK_RET(it->second->get_ccu_kernel_info(info));

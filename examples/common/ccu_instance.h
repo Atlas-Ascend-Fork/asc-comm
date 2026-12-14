@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 #include <hccl/hccl_rank_graph.h>
@@ -20,6 +21,12 @@
 #include <ccu_res.h>
 #include <ccu/ccu_api/ccu_types.h>
 #include <hcomm/ccu/hcomm_res_ccu_entity_defs.h>
+
+// 样例日志宏：统一代替样例代码中的裸 printf，输出提示信息并附带代码位置（格式串自带换行）。
+#define CCU_EXAMPLE_INFO(format, ...)                                                     \
+    do {                                                                                  \
+        printf("[INFO][%s][%s:%d] " format, __func__, __FILE__, __LINE__, ##__VA_ARGS__); \
+    } while (0)
 
 namespace asccomm_examples {
 
@@ -173,7 +180,7 @@ inline ccu_result CreateCcuInsWithCustomNum(CcuInsHandle& insHandle)
         // 探测该 die 是否使能：未使能返回 ccu_result::CCU_E_UNAVAIL，跳过该 die。
         ccu_result probeRet = static_cast<ccu_result>(HcommCcuQueryRemainResDesc(desc));
         if (probeRet == ccu_result::CCU_E_UNAVAIL) {
-            printf(">> die %u is not enabled, skipped.\n", dieId);
+            CCU_EXAMPLE_INFO(">> die %u is not enabled, skipped.\n", dieId);
             (void)HcommCcuInsResDescDestroy(desc);
             continue;
         }
@@ -232,7 +239,7 @@ inline ccu_result CreateCcuInsWithRemainResDesc(CcuInsHandle& insHandle)
         // 探测该 die 是否使能：未使能返回 ccu_result::CCU_E_UNAVAIL，跳过该 die。
         ccu_result probeRet = static_cast<ccu_result>(HcommCcuQueryRemainResDesc(desc));
         if (probeRet == ccu_result::CCU_E_UNAVAIL) {
-            printf(">> die %u is not enabled, skipped.\n", dieId);
+            CCU_EXAMPLE_INFO(">> die %u is not enabled, skipped.\n", dieId);
             (void)HcommCcuInsResDescDestroy(desc);
             continue;
         }
@@ -241,7 +248,7 @@ inline ccu_result CreateCcuInsWithRemainResDesc(CcuInsHandle& insHandle)
             DestroyAllDescs(resDescs);
             return probeRet;
         }
-        printf(">> die %u is enabled, res desc collected.\n", dieId);
+        CCU_EXAMPLE_INFO(">> die %u is enabled, res desc collected.\n", dieId);
         resDescs.push_back(desc);
     }
 
@@ -260,15 +267,15 @@ inline ccu_result CreateCcuInsWithRemainResDesc(CcuInsHandle& insHandle)
             }
             uint32_t occDieId = 0;
             (void)HcommCcuInsResDescQueryDieId(desc, &occDieId);
-            printf(">> ccu ins die %u occupied res:", occDieId);
+            std::string resUsage;
             for (const auto& res : CCU_DEFAULT_RES) {
                 uint32_t resNum = 0;
                 if (static_cast<ccu_result>(HcommCcuInsResDescQueryNum(desc, res.type, &resNum)) ==
                     ccu_result::CCU_SUCCESS) {
-                    printf(" %s=%u", CcuResTypeName(res.type), resNum);
+                    resUsage += " " + std::string(CcuResTypeName(res.type)) + "=" + std::to_string(resNum);
                 }
             }
-            printf("\n");
+            CCU_EXAMPLE_INFO(">> ccu ins die %u occupied res:%s\n", occDieId, resUsage.c_str());
         }
     }
     DestroyAllDescs(resDescs);

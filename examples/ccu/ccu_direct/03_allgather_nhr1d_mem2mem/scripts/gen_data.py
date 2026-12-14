@@ -11,10 +11,12 @@
 # -----------------------------------------------------------------------------------------------------------
 
 import argparse
+import logging
 from pathlib import Path
 
 import numpy as np
 
+LOGGER = logging.getLogger(__name__)
 
 MAX_RANKS = 16
 MAX_EXACT_FP32_INTEGER = 1 << 24
@@ -59,11 +61,13 @@ def main():
 
     golden = np.concatenate(rank_inputs)
     golden.tofile(args.output_dir / "golden.bin")
-    print(
-        f"generated {args.rank_size} rank inputs and golden data, "
-        f"{args.count} FP32 elements per rank"
+    LOGGER.info(
+        "generated %d rank inputs and golden data, %d FP32 elements per rank",
+        args.rank_size,
+        args.count,
     )
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     main()

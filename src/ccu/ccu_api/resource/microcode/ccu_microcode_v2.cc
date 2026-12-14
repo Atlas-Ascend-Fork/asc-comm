@@ -1237,7 +1237,7 @@ std::string parse_instr_v2(const ccu_instr* instr)
 
     auto it = g_parseInstrSqeMapV2.find(instr->header.header);
     if (it == g_parseInstrSqeMapV2.end()) {
-        HCCL_ERROR("Not support instr type %u code %u", instr->header.type, instr->header.code);
+        HCCL_ERROR("[parse_instr_v2] unsupported instr type[%u], code[%u]", instr->header.type, instr->header.code);
         return std::string();
     }
 

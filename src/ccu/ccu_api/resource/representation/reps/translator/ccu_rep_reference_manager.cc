@@ -86,7 +86,7 @@ const std::vector<variable>& ccu_rep_reference_manager::get_func_out() { return 
 void ccu_rep_reference_manager::dump() const
 {
     for (const auto& kv : reference_map_) {
-        HCCL_INFO("refBlock[%s]:", kv.first.c_str());
+        HCCL_DEBUG("refBlock[%s]:", kv.first.c_str());
     }
 }
 

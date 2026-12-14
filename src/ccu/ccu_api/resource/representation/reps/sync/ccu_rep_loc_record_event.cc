@@ -39,8 +39,8 @@ bool ccu_rep_loc_record_event::translate(
         instr_id > USHRT_MAX - instr_count_,
         HCCL_ERROR(
             "[CcuRepLocRecordEvent][translate] instrId[%u] + instrCount[%u] "
-            "exceeds the maximum value of unsigned short int.",
-            instr_id, instr_count_),
+            "exceeds the maximum value of unsigned short int, totalInstrId[%u], validRange[0, %hu].",
+            instr_id, instr_count_, static_cast<uint32_t>(instr_id) + instr_count_, USHRT_MAX),
         ccu_result::CCU_E_INTERNAL, "integer overflow");
 
     instr_id += instr_count_;

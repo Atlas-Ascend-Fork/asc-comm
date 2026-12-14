@@ -165,7 +165,7 @@ void ccu_rep_translator::translate(
             }
         }
         try_count++;
-        HCCL_INFO("tryCount = %u, remaining representation = %u", try_count, rest_count);
+        HCCL_DEBUG("tryCount = %u, remaining representation = %u", try_count, rest_count);
     } while (rest_count > 0 && try_count < max_try_count);
 
     if (try_count == max_try_count && rest_count > 0) {
@@ -325,7 +325,7 @@ void ccu_rep_translator::dump_instruction(const ccu_instr_info& instr_info) cons
     for (uint16_t index = 0; index < instr_info.instr_vec.size(); index++) {
         const auto* instr = instr_info.instr_vec.data() + index;
         const auto& text = ccu_version == HCOMM_CCU_VERSION_V1 ? parse_instr(instr) : ccu_v2::parse_instr_v2(instr);
-        HCCL_INFO("%d: %s", instr_info.start_instr_id + index, text.c_str());
+        HCCL_DEBUG("%d: %s", instr_info.start_instr_id + index, text.c_str());
     }
 }
 
@@ -343,7 +343,8 @@ void ccu_rep_translator::dump_rep(
             continue;
         }
         uint16_t end_instr_id = static_cast<uint16_t>(sum);
-        HCCL_INFO("rep[%u]: %s Instr[%u--%u]", index, rep_vec[index]->describe().c_str(), start_instr_id, end_instr_id);
+        HCCL_DEBUG(
+            "rep[%u]: %s Instr[%u--%u]", index, rep_vec[index]->describe().c_str(), start_instr_id, end_instr_id);
         for (uint16_t instr_id = start_instr_id; instr_id < end_instr_id; instr_id++) {
             if (instr_id < instr_info.start_instr_id) {
                 HCCL_ERROR("instrId[%u] less than startInstrId[%u]", instr_id, instr_info.start_instr_id);
@@ -351,7 +352,7 @@ void ccu_rep_translator::dump_rep(
             }
             const auto* instr = instr_info.instr_vec.data() + (instr_id - instr_info.start_instr_id);
             const auto& text = ccu_version == HCOMM_CCU_VERSION_V1 ? parse_instr(instr) : ccu_v2::parse_instr_v2(instr);
-            HCCL_INFO("microcode[%u]: %s", instr_id, text.c_str());
+            HCCL_DEBUG("microcode[%u]: %s", instr_id, text.c_str());
         }
     }
 }

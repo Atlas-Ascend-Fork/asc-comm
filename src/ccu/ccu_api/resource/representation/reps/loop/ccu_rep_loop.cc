@@ -78,20 +78,24 @@ bool ccu_rep_loop::translate(ccu_kernel* ccu_kernel, ccu_instr*& instr, uint16_t
     if (loop_block_instr_count == 0) {
         HCCL_ERROR(
             "[CcuRepLoop][translate] loopBlockInstrCount[%u] is 0, which causes underflow in endInstrId "
-            "calculation.",
-            loop_block_instr_count);
+            "calculation, validRange[1, %hu].",
+            loop_block_instr_count, USHRT_MAX);
         return false;
     }
     if (start_instr_id > USHRT_MAX - loop_block_instr_count) {
         HCCL_ERROR(
             "[CcuRepLoop][translate] startInstrId[%u] + loopBlockInstrCount[%u] exceeds the maximum value "
-            "of unsigned short int.",
-            start_instr_id, loop_block_instr_count);
+            "of unsigned short int, totalInstrId[%u], validRange[0, %hu].",
+            start_instr_id, loop_block_instr_count, static_cast<uint32_t>(start_instr_id) + loop_block_instr_count,
+            USHRT_MAX);
         return false;
     }
 
     if (instr_id > USHRT_MAX - instr_count_) {
-        HCCL_ERROR("[CcuRepLoop][translate] instrId[%u] exceeds the maximum value of unsigned short int.", instr_id);
+        HCCL_ERROR(
+            "[CcuRepLoop][translate] instrId[%u] + instrCount[%u] exceeds the maximum value "
+            "of unsigned short int, totalInstrId[%u], validRange[0, %hu].",
+            instr_id, instr_count_, static_cast<uint32_t>(instr_id) + instr_count_, USHRT_MAX);
         return false;
     }
 

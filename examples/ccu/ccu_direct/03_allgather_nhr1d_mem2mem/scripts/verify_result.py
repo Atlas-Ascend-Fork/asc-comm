@@ -11,11 +11,13 @@
 # -----------------------------------------------------------------------------------------------------------
 
 import argparse
+import logging
 import sys
 from pathlib import Path
 
 import numpy as np
 
+LOGGER = logging.getLogger(__name__)
 
 MAX_RANKS = 16
 
@@ -63,14 +65,15 @@ def main():
                 f"expected {golden[index]} (0x{int(golden_bits[index]):08x}), "
                 f"got {output[index]} (0x{int(output_bits[index]):08x})"
             )
-        print(f"rank {rank_id} verify pass")
+        LOGGER.info("rank %d verify pass", rank_id)
 
-    print("test pass!")
+    LOGGER.info("test pass!")
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     try:
         main()
     except Exception as error:
-        print(f"[ERROR] {error}")
+        LOGGER.error("[ERROR] %s", error)
         sys.exit(1)

@@ -14,19 +14,19 @@
 
 """识别 msprof JSON 中连续的 CCU Wait 插针；仅依赖标准库。
 
-默认向 stdout 输出标记列表 JSON，不修改原始文件。
---mark-trace [路径] 切换为仅生成带标记泳道的 trace 副本，不输出标记列表；
-省略路径时为 <输入名>.marked.json，可用 chrome://tracing 打开。
-不使用 --mark-trace 时，-o 可另存标记列表。
+By default the marker list JSON is written to stdout and the input file is unchanged.
+--mark-trace [path] switches to writing only a trace copy with marker lanes, no marker list;
+when the path is omitted it defaults to <input>.marked.json, which can be opened with chrome://tracing.
+Without --mark-trace, -o saves the marker list.
 
-默认 count=8、id-deltas=auto，与 devkit 探针对齐。
-默认识别 kind=0（起点）、kind=1（终点）；旧版退出标记需 --kinds 0,1,2。
---mark-trace 默认按 stream 拆分 CCU 泳道，每条 marker 泳道紧邻对应 CCU stream 上方。
---no-split-streams 可保留原始 CCU 泳道和一条合并 marker 泳道。
---id-deltas none 为旧连续 ID 模式，kind 无法推断，标为 kind=?。
-ts/dur 按 Chrome trace 的微秒解释，displayTimeUnit 不改变其单位。
-输出区间从首条 Wait 的 ts 到最后一条 Wait 的 ts+dur；零耗时保持为零。
-不同 stream/task/die/mission 分开处理，绝不根据 stream 推断 mission。
+Default count=8 and id-deltas=auto, aligned with the devkit probes.
+Default kinds are kind=0 (start) and kind=1 (end); legacy exit markers need --kinds 0,1,2.
+--mark-trace splits CCU lanes by stream by default, and each marker lane sits right above its CCU stream.
+--no-split-streams keeps the original CCU lane and one merged marker lane.
+--id-deltas none is the legacy consecutive-ID mode, where kind cannot be inferred and is marked kind=?.
+ts/dur follow Chrome trace microseconds; displayTimeUnit does not change the unit.
+The output range spans from ts of the first Wait to ts+dur of the last Wait; zero duration stays zero.
+Different stream/task/die/mission values are handled separately, and mission is never inferred from stream.
 """
 
 import argparse
@@ -596,26 +596,31 @@ def main():
     )
     opt = p.parse_args()
     if opt.preset == "kfc7" and (opt.count != 8 or opt.id_deltas != "auto"):
-        p.error("--preset kfc7 使用固定的 --count 8 --id-deltas auto")
+        p.error("--preset kfc7 uses fixed --count 8 --id-deltas auto")
     if opt.kinds is None:
         opt.kinds = "0,1,2,3,4,5,6" if opt.preset == "kfc7" else "0,1"
     allowed_kinds = range(7) if opt.preset == "kfc7" else range(3)
     try:
         opt.kinds = tuple(int(value) for value in opt.kinds.split(","))
     except ValueError:
-        p.error("--kinds 必须为逗号分隔的整数")
+        p.error("--kinds must be comma-separated integers")
     if (
         not opt.kinds
         or len(set(opt.kinds)) != len(opt.kinds)
         or any(k not in allowed_kinds for k in opt.kinds)
     ):
-        p.error("--kinds 超出所选 preset 的范围或存在重复")
+        p.error(
+            "--kinds is out of range for the selected preset or contains duplicates, "
+            "kinds[%s] allowed[0..%d]" % (opt.kinds, max(allowed_kinds))
+        )
     if opt.annotated_trace is True:
         opt.annotated_trace = opt.input.with_suffix(".marked.json")
     if opt.annotated_trace and opt.output:
-        p.error("--mark-trace 与 -o 互斥；trace 路径直接传给 --mark-trace")
+        p.error(
+            "--mark-trace and -o are mutually exclusive; pass the trace path to --mark-trace directly"
+        )
     if opt.count < 4 or opt.count > 32 or opt.count % 2:
-        p.error("--count 必须为 4～32 的偶数")
+        p.error("--count must be an even number from 4 to 32, got %d" % opt.count)
     if opt.id_deltas == "auto":
         gaps = [
             2 if pair == 0 else pair + (3 if pair % 2 else 1)
@@ -630,25 +635,31 @@ def main():
         try:
             opt.id_deltas = [int(x) for x in opt.id_deltas.split(",")]
         except ValueError:
-            p.error("--id-deltas 必须是逗号分隔的整数")
+            p.error("--id-deltas must be comma-separated integers")
         if len(opt.id_deltas) != opt.count - 1 or any(
             delta != 1 if i % 2 == 0 else not 2 <= delta <= 62
             for i, delta in enumerate(opt.id_deltas)
         ):
-            p.error("--id-deltas 必须有 count-1 项；Record/Wait=1，跨对间隔=2..62")
+            p.error(
+                "--id-deltas must have count-1 items; Record/Wait=1, cross-pair gap=2..62, "
+                "len[%d] expected[%d], deltas[%s]"
+                % (len(opt.id_deltas), opt.count - 1, opt.id_deltas)
+            )
     if opt.max_gap_us is not None and (
         not math.isfinite(opt.max_gap_us) or opt.max_gap_us < 0
     ):
-        p.error("--max-gap-us 必须是非负有限数")
+        p.error(
+            "--max-gap-us must be a non-negative finite number, got %r" % opt.max_gap_us
+        )
     paths = (
         [opt.input]
         + ([opt.output] if opt.output else [])
         + ([opt.annotated_trace] if opt.annotated_trace else [])
     )
     if len({path.resolve() for path in paths}) != len(paths):
-        p.error("输入、标记列表、trace 副本必须使用不同路径")
+        p.error("input, marker list and trace copy must use different paths")
     if opt.remove_original and not opt.annotated_trace:
-        p.error("--remove-original 仅与 --mark-trace 一起使用")
+        p.error("--remove-original can only be used with --mark-trace")
     try:
         payload = json.loads(opt.input.read_text(encoding="utf-8-sig"))
         result, report = convert(payload, opt)
@@ -662,31 +673,34 @@ def main():
                 encoding="utf-8",
             )
     except (ValueError, TypeError, KeyError, OSError) as exc:
-        p.exit(1, f"错误：{exc}\n")
+        p.exit(1, f"error: {exc}\n")
     matches = report["marker_count"]
     if not opt.annotated_trace:
         print(report_json)
     print(
-        f"识别 {matches} 个标记；跳过 {report['skipped_long_runs']} 个过长连续段。",
+        f"identified {matches} markers; skipped {report['skipped_long_runs']} overlong consecutive runs",
         file=sys.stderr,
     )
     if report["audit_issues"]:
         print(
-            f"注意：发现 {len(report['audit_issues'])} 项配对/顺序异常；这些 mark 不能视为已确认的起止探针。",
+            f"warning: found {len(report['audit_issues'])} pairing/order issues; "
+            "these marks are not confirmed start/end probes",
             file=sys.stderr,
         )
         for issue in report["audit_issues"]:
             print(json.dumps(issue, ensure_ascii=False), file=sys.stderr)
     if opt.annotated_trace:
-        print(f"标记泳道副本：{opt.annotated_trace}", file=sys.stderr)
+        print(f"marker lane copy: {opt.annotated_trace}", file=sys.stderr)
     if opt.id_deltas:
         print(
-            "注意：ID 差签名仍是候选；请对照当前版本最终指令 dump 校验。",
+            "warning: the ID delta signature is still a candidate; verify it against the final instruction "
+            "dump of this version",
             file=sys.stderr,
         )
     elif not opt.start_id:
         print(
-            "注意：自动匹配仅是候选；普通连续 Wait 也可能匹配。建议用 --start-id 限定。",
+            "warning: auto matching is only a candidate; plain consecutive Wait entries may also match, "
+            "use --start-id to narrow it",
             file=sys.stderr,
         )
     return 0 if matches else 2

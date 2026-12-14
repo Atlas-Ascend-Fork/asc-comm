@@ -607,9 +607,11 @@ ccu_result asc_ccu_res_snapshot::get_xn_base_addr(uint32_t die_id, uint64_t& add
     if (buffer.addr == 0 || buffer.size < sizeof(uint64_t) ||
         buffer.addr > std::numeric_limits<uint64_t>::max() - offset - sizeof(uint64_t)) {
         HCCL_ERROR(
-            "[CCU_XN_BASE] invalid resource mapping, die[%u] version[%u] base[0x%llx] size[%llu] offset[0x%llx]",
+            "[CCU_XN_BASE] invalid resource mapping, die[%u] version[%u] base[0x%llx] size[%llu](B) "
+            "offset[0x%llx], expect base != 0, size >= %zu, base <= 0x%llx.",
             die_id, ccu_version_, static_cast<unsigned long long>(buffer.addr),
-            static_cast<unsigned long long>(buffer.size), static_cast<unsigned long long>(offset));
+            static_cast<unsigned long long>(buffer.size), static_cast<unsigned long long>(offset), sizeof(uint64_t),
+            static_cast<unsigned long long>(std::numeric_limits<uint64_t>::max() - offset - sizeof(uint64_t)));
         return ccu_result::CCU_E_PARA;
     }
     address = buffer.addr + offset;

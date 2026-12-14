@@ -65,8 +65,8 @@ void dump_opt_log_input(const ccu_rep::ccu_instr_info& input)
 {
     const uint16_t in_start = input.start_instr_id;
     for (size_t i = 0; i < input.instr_vec.size(); ++i) {
-        HCCL_INFO(
-            "[ccu_microcode_opt][optlog] input   [%3zu] gid=%u: %s", i, static_cast<unsigned>(in_start + i),
+        HCCL_DEBUG(
+            "[ccu_microcode_opt][optlog] input [%3zu] gid=%u: %s", i, static_cast<unsigned>(in_start + i),
             ccu_rep::parse_instr(input.instr_vec.data() + i).c_str());
     }
 }
@@ -93,8 +93,8 @@ void dump_opt_log_output(
         } else {
             src_tag = "N/A (mapping omitted)";
         }
-        HCCL_INFO(
-            "[ccu_microcode_opt][optlog] output  [%3zu] gid=%u <- %s : %s", i, static_cast<unsigned>(out_start + i),
+        HCCL_DEBUG(
+            "[ccu_microcode_opt][optlog] output [%3zu] gid=%u <- %s : %s", i, static_cast<unsigned>(out_start + i),
             src_tag, ccu_rep::parse_instr(output.instr_vec.data() + i).c_str());
     }
 }

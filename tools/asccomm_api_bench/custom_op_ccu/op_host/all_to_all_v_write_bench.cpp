@@ -41,7 +41,13 @@ static ge::graphStatus AllToAllVWriteCustomTilingFunc(gert::TilingContext* conte
     if (group == nullptr || rank_size <= 0 || rank_size > MAX_RANK_DIM || step_size != 0 || sqrt1_flag || sqrt2_flag ||
         receive_window == nullptr || *receive_window == 0 ||
         !asccomm_api_bench_device::ValidWriteCase(input_count, rank_size, type_size)) {
-        ERROR_LOG("AllToAllVWrite requires the legacy equal-peer shape and a valid receive window");
+        ERROR_LOG(
+            "AllToAllVWrite requires the legacy equal-peer shape and a valid receive window, group[%s] rankSize[%lld] "
+            "maxRankDim[%d] stepSize[%lld] sqrt1[%d] sqrt2[%d] inputCount[%llu] typeSize[%zu] receiveWindow[%lld]",
+            group == nullptr ? "null" : group, static_cast<long long>(rank_size), MAX_RANK_DIM,
+            static_cast<long long>(step_size), static_cast<int>(sqrt1_flag), static_cast<int>(sqrt2_flag),
+            static_cast<unsigned long long>(input_count), static_cast<size_t>(type_size),
+            receive_window == nullptr ? -1LL : static_cast<long long>(*receive_window));
         return ge::GRAPH_FAILED;
     }
 

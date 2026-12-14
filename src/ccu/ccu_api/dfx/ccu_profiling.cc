@@ -286,7 +286,9 @@ int32_t asccomm_ccu_profiling::CommandHandle(uint32_t rtType, void* data, uint32
 {
     (void)len;
     if (data == nullptr || rtType != RT_PROF_CTRL_SWITCH) {
-        ASCCOMM_CCU_LOG_ERROR("[CcuProfiling] invalid command, rtType[%u].", rtType);
+        ASCCOMM_CCU_LOG_ERROR(
+            "[CcuProfiling] invalid command, rtType[%u], expect RT_PROF_CTRL_SWITCH[%u], data[%s].", rtType,
+            static_cast<uint32_t>(RT_PROF_CTRL_SWITCH), (data == nullptr ? "nullptr" : "valid"));
         return 1; // HCCL_E_PARA
     }
     const rtProfCommandHandle_t* profConfigParam = static_cast<const rtProfCommandHandle_t*>(data);

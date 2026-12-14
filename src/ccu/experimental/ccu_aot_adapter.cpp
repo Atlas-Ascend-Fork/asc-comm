@@ -480,7 +480,7 @@ static bool validPod(const CcuAotPod* pod)
         return false;
     }
     if (pod->dieNum == 0 || pod->dieNum > kCcuAotMaxDieNum) {
-        CCU_AOT_LOGE("AOT POD materializer: invalid dieNum=%u\n", pod->dieNum);
+        CCU_AOT_LOGE("AOT POD materializer: invalid dieNum=%u validRange[1, %u]\n", pod->dieNum, kCcuAotMaxDieNum);
         return false;
     }
     return true;
@@ -727,12 +727,17 @@ static bool applyChannelXnRelocs(
         if (reloc.kind != static_cast<uint8_t>(ccu::ccuobj::RelocKind::Physical) || reloc.channelArg == 0 ||
             reloc.channelArg > base.channelPods.size() || reloc.reserved >= kCcuAotChannelResourceCapacity ||
             reloc.instrIdx >= parsed.instrCount || reloc.byteOff > kMaxU16FieldOffset) {
-            CCU_AOT_LOGE("rank=%u kernel[%u] invalid channel-Xn relocation\n", rank, parsed.kernelIndex);
+            CCU_AOT_LOGE(
+                "rank=%u kernel[%u] invalid channel-Xn relocation: kind=%u channelArg=%u index=%u instr=%u "
+                "byteOff=%u\n",
+                rank, parsed.kernelIndex, reloc.kind, reloc.channelArg, reloc.reserved, reloc.instrIdx, reloc.byteOff);
             return false;
         }
         const HcommCcuChannelEntity& pod = base.channelPods[reloc.channelArg - 1];
         if (pod.localVarIds[reloc.reserved] > UINT16_MAX) {
-            CCU_AOT_LOGE("rank=%u kernel[%u] channel-Xn id exceeds instruction field\n", rank, parsed.kernelIndex);
+            CCU_AOT_LOGE(
+                "rank=%u kernel[%u] channel-Xn id exceeds instruction field: id=%u validRange[0, %u]\n", rank,
+                parsed.kernelIndex, pod.localVarIds[reloc.reserved], UINT16_MAX);
             return false;
         }
         auto* field = reinterpret_cast<uint16_t*>(
@@ -774,7 +779,7 @@ static bool applyLoopChannelRelocs(
         const bool interDie = isTransSyncCkeInstr(instrBytes.data() + static_cast<size_t>(r.instrIdx) * kCcuInstrBytes);
         if (interDie) {
             if (!base.hasInterDieLoopChannelId) {
-                CCU_AOT_LOGI(
+                CCU_AOT_LOGE(
                     "rank=%u kernel[%u] LoopChannel inter-die relocation missing id\n", rank, parsed.kernelIndex);
                 return false;
             }
@@ -1384,9 +1389,11 @@ static bool fillResBase(
     if (!preserveMaterializedBase &&
         !fillResBaseFromPod(registerPod, parsed, resBase, chooseChannelResourceDie(ctx, rank))) {
         CCU_AOT_LOGE(
-            "rank=%u kernel[%u] AOT manifest exceeds HComm POD resource "
-            "range\n",
-            logRank, parsed.kernelIndex);
+            "rank=%u kernel[%u] AOT manifest exceeds HComm POD resource range, demand: xn=%u gsa=%u cke=%u ms=%u "
+            "loop=%u\n",
+            logRank, parsed.kernelIndex,
+            parsed.varCount + parsed.localAddrCount + parsed.remoteAddrCount + parsed.taskArgCount,
+            parsed.localAddrCount + parsed.remoteAddrCount, parsed.eventCount, parsed.msCount, parsed.executorCount);
         return false;
     }
 
@@ -1761,13 +1768,7 @@ static bool validTaskParamPrefix(const CcuobjParsed& parsed, uint32_t taskCount)
 {
     constexpr uint32_t kCcuSqeArgsLen = RT_CCU_SQE_ARGS_LEN;
     const uint32_t prefixInstrCount = (taskCount - 1) * kCcuSqeArgsLen;
-    if (parsed.missionInstrCount >= prefixInstrCount)
-        return true;
-    CCU_AOT_LOGE(
-        "rank=AOT task-arg chunks=%u require mission instructions=%u, "
-        "but mission has only %u instructions\n",
-        taskCount, prefixInstrCount, parsed.missionInstrCount);
-    return false;
+    return parsed.missionInstrCount >= prefixInstrCount;
 }
 
 static void fillTaskParams(
@@ -1868,11 +1869,10 @@ static rtCcuTaskInfo_t makeTaskInfo(
     return taskInfo;
 }
 
-static bool submitTaskParam(const rtCcuTaskInfo_t& taskInfo, void* executionStream)
+static rtError_t submitTaskParam(const rtCcuTaskInfo_t& taskInfo, void* executionStream)
 {
     rtCcuTaskInfo_t mutableTaskInfo = taskInfo;
-    const rtError_t launchRc = rtCCULaunch(&mutableTaskInfo, reinterpret_cast<rtStream_t>(executionStream));
-    return launchRc == 0;
+    return rtCCULaunch(&mutableTaskInfo, reinterpret_cast<rtStream_t>(executionStream));
 }
 
 static CcuAotError launchMaterializedKernel(
@@ -1894,7 +1894,7 @@ static CcuAotError launchMaterializedKernel(
     uint32_t argOffset = 0;
     for (size_t index = 0; index < record->taskParams.size(); ++index) {
         const auto& param = record->taskParams[index];
-        CCU_AOT_LOGI(
+        CCU_AOT_LOGD(
             "%s rank=%u AOT submit-summary task=%zu/%zu die=%u "
             "mission=%u instr=%u+%u key=%u argSize=%u stream=%p\n",
             label, logRank, index + 1, record->taskParams.size(), param.dieId, param.missionId, param.instrStartId,
@@ -1907,9 +1907,9 @@ static CcuAotError launchMaterializedKernel(
             std::copy(taskArgs + argOffset, taskArgs + argOffset + copied, std::begin(taskInfo.args));
         }
         argOffset += param.argSize;
-        const bool submitted = submitTaskParam(taskInfo, executionStream);
-        if (!submitted) {
-            CCU_AOT_LOGE("%s rank=%u AOT rtCCULaunch failed: %d\n", label, logRank, static_cast<int>(!submitted));
+        const rtError_t launchRc = submitTaskParam(taskInfo, executionStream);
+        if (launchRc != 0) {
+            CCU_AOT_LOGE("%s rank=%u AOT rtCCULaunch failed: %d\n", label, logRank, static_cast<int>(launchRc));
             return CCU_AOT_E_LAUNCH;
         }
     }
@@ -1928,7 +1928,7 @@ static CcuAotError launchKernelHandleOnStream(
         return CCU_AOT_E_PARAM;
 
     for (uint32_t k = 0; k < argCount; k++)
-        CCU_AOT_LOGI("%s taskArg[%u] = 0x%lx\n", label, k, (unsigned long)taskArgs[k]);
+        CCU_AOT_LOGD("%s taskArg[%u] = 0x%lx\n", label, k, (unsigned long)taskArgs[k]);
 
     rtStream_t stream = reinterpret_cast<rtStream_t>(executionStream);
     // The public POD launch contract does not expose a private launch-context
@@ -2087,7 +2087,7 @@ static bool parseRegisteredKernelBlob(
 {
     entry.blob.assign(static_cast<const uint8_t*>(ccuobj), static_cast<const uint8_t*>(ccuobj) + size);
     if (!ParseCcuobjAll(entry.blob.data(), entry.blob.size(), parsedKernels)) {
-        CCU_AOT_LOGE(".ccuobj parse failed\n");
+        CCU_AOT_LOGE(".ccuobj parse failed, kernelIndex=%u, size=%zu\n", kernelIndex, size);
         return false;
     }
     if (kernelIndex >= parsedKernels.size()) {

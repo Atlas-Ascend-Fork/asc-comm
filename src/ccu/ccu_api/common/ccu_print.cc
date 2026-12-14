@@ -246,7 +246,7 @@ struct CcuPrintStream::Impl {
                 try {
                     Consume(*entry, pending);
                 } catch (...) {
-                    Log(DLOG_ERROR, "Host print consumer failed; record may be retried");
+                    Log(DLOG_WARN, "Host print consumer failed; record may be retried");
                 }
             }
             std::stable_sort(pending.begin(), pending.end(), [](const Pending& a, const Pending& b) {
@@ -262,11 +262,7 @@ struct CcuPrintStream::Impl {
         // Output owns its strings and no longer accesses entries or device state.
         lock.unlock();
         for (const auto& record : output) {
-            (void)std::printf("[CCU_PRINTF] %s", record.text.c_str());
             Log(DLOG_INFO, record.text.c_str());
-        }
-        if (!output.empty()) {
-            (void)std::fflush(stdout);
         }
         lock.lock();
         return !output.empty();

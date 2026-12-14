@@ -13,6 +13,7 @@
 #include "detail/ccu_elf_metadata.h"
 #include "ccu_runtime_backend.h"
 #include "ccu_runtime_external.h"
+#include "ccu_aot_log.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -79,7 +80,7 @@ ccu_status_t invalidObject(const char* reason)
 {
     const char* diagnostics = std::getenv("CCU_RUNTIME_DIAGNOSTICS");
     if (diagnostics && *diagnostics && std::strcmp(diagnostics, "0") != 0)
-        std::fprintf(stderr, "CCUC-RUNTIME: invalid object: %s\n", reason);
+        CCU_AOT_LOGE("CCUC-RUNTIME: invalid object: %s\n", reason);
     return CCU_STATUS_INVALID_OBJECT;
 }
 
