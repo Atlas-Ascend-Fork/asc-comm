@@ -28,7 +28,7 @@ target_compile_options(asccomm_cpu_ts PRIVATE
     -Wall
     -Wextra
     -fno-common
-    -fstack-protector-strong
+    -fstack-protector-all
     -fno-strict-aliasing
     -ffunction-sections
     -fdata-sections
@@ -54,6 +54,7 @@ target_link_options(asccomm_cpu_ts PRIVATE
     -Wl,-z,now
     -Wl,-z,noexecstack
     -Wl,--gc-sections
+    $<$<CONFIG:Release>:-s>
 )
 
 set_target_properties(asccomm_cpu_ts PROPERTIES
