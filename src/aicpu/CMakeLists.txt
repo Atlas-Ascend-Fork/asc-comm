@@ -70,6 +70,7 @@ target_compile_definitions(asccomm_aicpu PRIVATE
 )
 
 target_compile_options(asccomm_aicpu PRIVATE
+    -fPIC
     -Wfloat-equal
     -Wall
     -fno-common
@@ -162,6 +163,7 @@ target_link_options(asccomm_aicpu PRIVATE
     -Wl,-z,now
     -Wl,-z,noexecstack
     -Wl,--gc-sections
+    $<$<CONFIG:Release>:-s>
 )
 
 set_target_properties(asccomm_aicpu PROPERTIES SKIP_BUILD_RPATH TRUE)
