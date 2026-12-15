@@ -41,6 +41,7 @@
 // The reader owns .ccuobj parsing; the adapter consumes its validated result.
 #include "detail/ccuobj_reader.h"
 #include "detail/ccu_elf_metadata.h"
+#include "detail/loop_plan_patch.h"
 #include "detail/ccu_resource_encoding.h"
 #include "detail/jit_patch.h"
 #include "ccu_runtime_external.h"
@@ -318,6 +319,9 @@ struct CcuAotKernelState {
         };
         std::vector<uint8_t> blob;
         std::vector<uint8_t> elfInstructionBytes;
+        // ELF metadata 里 0x020A TLV 的零拷贝视图（指向 descriptor 持有的
+        // metadata 字节）；没有 loop plan 时条目数为零。
+        ccu::experimental::detail::LoopPlanView loopPlan;
         CcuobjParsed parsed;
         std::vector<RankKernelRecord> rankRecords; // [ndev]
         bool active = false;
@@ -1686,7 +1690,8 @@ static CcuAotError overrideKernelInstructions(
     CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed,
     const ExternalRelocCtx::ResolvedArg* externalArgs = nullptr, uint32_t externalArgCount = 0,
     CcuAotResourceBase* recordedBase = nullptr, const ccu_jit_action_t* jitActions = nullptr,
-    uint32_t jitActionCount = 0, const uint64_t* taskArgs = nullptr, uint32_t taskArgCount = 0)
+    uint32_t jitActionCount = 0, const uint64_t* taskArgs = nullptr, uint32_t taskArgCount = 0,
+    const ccu::experimental::detail::LoopPlanView& loopPlan = {})
 {
     ResBase resBase;
     if (!initializeOverrideResBase(ctx, rank, parsed, recordedBase, resBase))
@@ -1706,6 +1711,13 @@ static CcuAotError overrideKernelInstructions(
                                    instrBytes, parsed.kernelIndex, jitActions, jitActionCount, taskArgs, taskArgCount,
                                    relocatedParsed.relocs)) {
         CCU_AOT_LOGE("rank=%u kernel[%u] JIT action validation failed\n", rank, parsed.kernelIndex);
+        return CCU_AOT_E_PARAM;
+    }
+    // loop plan 在折叠动作之后、资源 relocation 之前应用：先全量校验
+    // （目标指令形态、占位值、字段值域），任何一条不过就不改一个字节。
+    if (loopPlan.entryCount != 0 &&
+        !ccu::experimental::detail::applyLoopPlanPatches(instrBytes, loopPlan, taskArgs, taskArgCount)) {
+        CCU_AOT_LOGE("rank=%u kernel[%u] loop plan patch validation failed\n", rank, parsed.kernelIndex);
         return CCU_AOT_E_PARAM;
     }
     // 资源和外部地址 relocation 必须作用于最终指令布局。两步都成功后，下面才会申请指令空间并提交代码。
@@ -1730,7 +1742,8 @@ static CcuAotError overrideOneKernel(
     CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed, CcuKernelHandle handle,
     const ExternalRelocCtx::ResolvedArg* externalArgs = nullptr, uint32_t externalArgCount = 0,
     CcuAotResourceBase* recordedBase = nullptr, const ccu_jit_action_t* jitActions = nullptr,
-    uint32_t jitActionCount = 0, const uint64_t* taskArgs = nullptr, uint32_t taskArgCount = 0)
+    uint32_t jitActionCount = 0, const uint64_t* taskArgs = nullptr, uint32_t taskArgCount = 0,
+    const ccu::experimental::detail::LoopPlanView& loopPlan = {})
 {
     // The normal HComm POD path already owns the callback-created kernel
     // repository.  Relocation and instruction loading are local AOT work and
@@ -1740,7 +1753,7 @@ static CcuAotError overrideOneKernel(
     (void)handle;
     return overrideKernelInstructions(
         ctx, rank, parsed, externalArgs, externalArgCount, recordedBase, jitActions, jitActionCount, taskArgs,
-        taskArgCount);
+        taskArgCount, loopPlan);
 }
 
 static bool validRecordedResourceBase(
@@ -2126,6 +2139,12 @@ static bool validateAndAdoptElfKernel(
 
     entry.elfInstructionBytes.assign(elfKernel.instructions, elfKernel.instructions + elfKernel.instruction_size);
     entry.parsed.microcode = entry.elfInstructionBytes.data();
+    // 从 metadata 里提取 loop plan TLV 的零拷贝视图。TLV 存在但格式
+    // 损坏（截断/条目数不符）时注册必须拒绝：微码里有占位立即数等着
+    // 补丁修正，跳过补丁会让硬件拿错误的循环参数执行。
+    entry.loopPlan = ccu::experimental::detail::findLoopPlanTlv(elfKernel.metadata, elfKernel.metadata_size);
+    if (entry.loopPlan.invalid)
+        return false;
     return true;
 }
 
@@ -2234,7 +2253,7 @@ static void registerRankKernel(
         ctx, rank, kernel.parsed, rankRecord.handle,
         resolvedExternalArgs.empty() ? nullptr : resolvedExternalArgs.data(),
         static_cast<uint32_t>(resolvedExternalArgs.size()), &rankRecord.resources.base, jitActions, jitActionCount,
-        taskArgs, taskArgCount);
+        taskArgs, taskArgCount, kernel.loopPlan);
     if (status != CCU_AOT_SUCCESS) {
         CCU_AOT_LOGE(
             "rank=%u kernel[%u] AOT registration "

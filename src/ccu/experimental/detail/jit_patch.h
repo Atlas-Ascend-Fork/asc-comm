@@ -12,6 +12,7 @@
 #define CCU_EXPERIMENTAL_DETAIL_JIT_PATCH_H
 
 #include "../ccu_runtime_abi.h"
+#include "byte_order.h"
 #include "ccu_reloc_format.h"
 
 #include <algorithm>
@@ -41,43 +42,25 @@ constexpr uint16_t kJitInstructionCodeMask = (1u << kJitInstructionTypeShift) - 
 constexpr uint16_t kJitInstructionReservedMask = 0x8000;
 constexpr uint32_t kJitSqeArgumentSlots = 13;
 
-inline uint16_t jitRead16(const uint8_t* bytes)
-{
-    return static_cast<uint16_t>(bytes[0]) | static_cast<uint16_t>(static_cast<uint16_t>(bytes[1]) << 8);
-}
+// 字节序读写原语统一来自 byte_order.h（小端，仓内唯一实现）；
+// 本文件只保留 JIT 指令语义层：形态检查、opcode 提取和字段偏移。
+using ccu::experimental::detail::read16;
+using ccu::experimental::detail::read64;
+using ccu::experimental::detail::write16;
+using ccu::experimental::detail::write64;
 
-inline uint64_t jitRead64(const uint8_t* bytes)
-{
-    uint64_t value = 0;
-    for (size_t index = 0; index < sizeof(value); ++index)
-        value |= static_cast<uint64_t>(bytes[index]) << (index * 8);
-    return value;
-}
-
-inline void jitWrite16(uint8_t* bytes, uint16_t value)
-{
-    bytes[0] = static_cast<uint8_t>(value);
-    bytes[1] = static_cast<uint8_t>(value >> 8);
-}
-
-inline void jitWrite64(uint8_t* bytes, uint64_t value)
-{
-    for (size_t index = 0; index < sizeof(value); ++index)
-        bytes[index] = static_cast<uint8_t>(value >> (index * 8));
-}
-
-inline uint16_t jitCode(const uint8_t* instruction) { return jitRead16(instruction) & kJitInstructionCodeMask; }
+inline uint16_t jitCode(const uint8_t* instruction) { return read16(instruction) & kJitInstructionCodeMask; }
 
 inline uint16_t jitType(const uint8_t* instruction)
 {
-    return static_cast<uint16_t>((jitRead16(instruction) >> kJitInstructionTypeShift) & 0xf);
+    return static_cast<uint16_t>((read16(instruction) >> kJitInstructionTypeShift) & 0xf);
 }
 
-inline uint16_t jitRegister(const uint8_t* instruction, size_t offset) { return jitRead16(instruction + offset); }
+inline uint16_t jitRegister(const uint8_t* instruction, size_t offset) { return read16(instruction + offset); }
 
 inline bool jitLoadShape(const uint8_t* instruction, uint16_t code)
 {
-    const uint16_t header = jitRead16(instruction);
+    const uint16_t header = read16(instruction);
     return jitType(instruction) == kJitLoadInstructionType && jitCode(instruction) == code &&
            (header & kJitInstructionReservedMask) == 0;
 }
@@ -114,9 +97,9 @@ inline bool applyJitAddConstantActions(
         const uint8_t* constant = instructions.data() + constantOffset;
         const uint8_t* target = instructions.data() + targetOffset;
         if (!jitLoadShape(source, kJitLoadSqeArgsToXnCode) ||
-            jitRead16(source + kJitSqeIdFieldOffset) != action.sqe_argument_id ||
+            read16(source + kJitSqeIdFieldOffset) != action.sqe_argument_id ||
             !jitLoadShape(constant, kJitLoadImdToXnCode) ||
-            jitRead64(constant + kJitImmediateOffset) != action.expected_constant ||
+            read64(constant + kJitImmediateOffset) != action.expected_constant ||
             !jitLoadShape(target, kJitLoadXnAddCode))
             return false;
 
@@ -167,11 +150,11 @@ inline bool applyJitAddConstantActions(
         const uint16_t destination = jitRegister(target, kJitRegisterFieldOffset);
         const uint64_t immediate = arguments[action.argument_index] + action.expected_constant;
         std::fill(instructions.begin() + offset, instructions.begin() + offset + kJitInstructionBytes, 0);
-        jitWrite16(
+        write16(
             instructions.data() + offset,
             static_cast<uint16_t>((kJitLoadInstructionType << kJitInstructionTypeShift) | kJitLoadImdToXnCode));
-        jitWrite16(instructions.data() + offset + kJitRegisterFieldOffset, destination);
-        jitWrite64(instructions.data() + offset + kJitImmediateOffset, immediate);
+        write16(instructions.data() + offset + kJitRegisterFieldOffset, destination);
+        write64(instructions.data() + offset + kJitImmediateOffset, immediate);
     }
 
     // 保留目标寄存器的 relocation，以便继续应用寄存器基址；只删除改写后已不存在的两个源操作数 relocation。

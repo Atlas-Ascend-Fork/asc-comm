@@ -11,6 +11,8 @@
 #ifndef CCU_EXPERIMENTAL_DETAIL_CCU_ELF_METADATA_H
 #define CCU_EXPERIMENTAL_DETAIL_CCU_ELF_METADATA_H
 
+#include "byte_order.h"
+
 #include <climits>
 #include <cstddef>
 #include <cstdint>
@@ -59,19 +61,6 @@ enum SeenField : uint32_t {
     kSeenMaxArgs = 1u << 7,
     kSeenSensitiveMasked = 1u << 8,
 };
-
-inline uint16_t read16(const uint8_t* data)
-{
-    return static_cast<uint16_t>(data[0]) | static_cast<uint16_t>(data[1]) << CHAR_BIT;
-}
-
-inline uint32_t read32(const uint8_t* data)
-{
-    uint32_t value = 0;
-    for (size_t index = 0; index < sizeof(value); ++index)
-        value |= static_cast<uint32_t>(data[index]) << (index * CHAR_BIT);
-    return value;
-}
 
 } // namespace ccuElfMetadataDetail
 

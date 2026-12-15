@@ -12,6 +12,7 @@
 #define CCU_EXPERIMENTAL_DETAIL_JIT_PLAN_H
 
 #include "../ccu_runtime_abi.h"
+#include "byte_order.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -29,27 +30,6 @@ constexpr uint32_t kJitPlanVersion = 1;
 constexpr uint16_t kJitPlanSqeSlots = 13;
 constexpr uint8_t kJitPlanMagic[] = {'C', 'C', 'U', 'J', 'I', 'T', 'P', '1'};
 
-inline uint16_t readJit16(const uint8_t* bytes)
-{
-    return static_cast<uint16_t>(bytes[0]) | static_cast<uint16_t>(bytes[1]) << 8;
-}
-
-inline uint32_t readJit32(const uint8_t* bytes)
-{
-    uint32_t value = 0;
-    for (size_t byte = 0; byte < sizeof(value); ++byte)
-        value |= static_cast<uint32_t>(bytes[byte]) << (byte * 8);
-    return value;
-}
-
-inline uint64_t readJit64(const uint8_t* bytes)
-{
-    uint64_t value = 0;
-    for (size_t byte = 0; byte < sizeof(value); ++byte)
-        value |= static_cast<uint64_t>(bytes[byte]) << (byte * 8);
-    return value;
-}
-
 inline bool parseJitPlan(
     uint32_t kernelIndex, const uint8_t* plan, uint32_t planSize, uint32_t expectedArgumentCount,
     uint32_t instructionCount, std::vector<ccu_jit_action_t>& actions)
@@ -62,10 +42,10 @@ inline bool parseJitPlan(
             return false;
     }
 
-    const uint32_t version = readJit32(plan + 8);
-    const uint32_t argumentCount = readJit32(plan + 12);
-    const uint32_t actionCount = readJit32(plan + 16);
-    const uint32_t recordSize = readJit32(plan + 20);
+    const uint32_t version = read32(plan + 8);
+    const uint32_t argumentCount = read32(plan + 12);
+    const uint32_t actionCount = read32(plan + 16);
+    const uint32_t recordSize = read32(plan + 20);
     const size_t remainingSize = planSize - kJitPlanHeaderSize;
     if (version != kJitPlanVersion || argumentCount != expectedArgumentCount || recordSize != kJitPlanRecordSize ||
         actionCount > remainingSize / kJitPlanRecordSize ||
@@ -80,13 +60,13 @@ inline bool parseJitPlan(
         const uint8_t* record = plan + kJitPlanHeaderSize + static_cast<size_t>(index) * kJitPlanRecordSize;
         ccu_jit_action_t action{};
         action.kernel_index = kernelIndex;
-        action.source_instruction = readJit32(record);
-        action.constant_instruction = readJit32(record + 4);
-        action.target_instruction = readJit32(record + 8);
-        action.argument_index = readJit32(record + 12);
-        action.sqe_argument_id = readJit16(record + 16);
-        action.reserved = readJit16(record + 18);
-        action.expected_constant = readJit64(record + 20);
+        action.source_instruction = read32(record);
+        action.constant_instruction = read32(record + 4);
+        action.target_instruction = read32(record + 8);
+        action.argument_index = read32(record + 12);
+        action.sqe_argument_id = read16(record + 16);
+        action.reserved = read16(record + 18);
+        action.expected_constant = read64(record + 20);
         if (action.reserved != 0 || action.source_instruction >= instructionCount ||
             action.constant_instruction >= instructionCount || action.target_instruction >= instructionCount ||
             action.source_instruction >= action.target_instruction ||
