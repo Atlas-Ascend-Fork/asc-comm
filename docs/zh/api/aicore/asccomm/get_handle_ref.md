@@ -62,7 +62,7 @@ __aicore__ inline batch_handle<T>& get_handle_ref(
 ## 约束说明
 
 - 支持UB_CTP与RoCE协议。
-- 多通道模式下，`channel_idx`必须小于通过[make_multi_channel_handle](../../host/asccomm/make_multi_channel_handle.md)创建`multi_channel_handle`时指定的`channel_num`。
+- 多通道模式下，`channel_idx`必须小于通过[make_multi_channel_handle](./make_multi_channel_handle.md)创建`multi_channel_handle`时指定的`channel_num`。
 - 多通道模式下，`remote_addr`非空时必须位于所选逻辑通道的一个远端注册内存内。通过返回句柄发起的批量操作必须访问该注册内存。
 - 切换逻辑通道或远端注册内存时，需要重新调用本接口。
 - 对同一个多通道批量句柄多次调用本接口时，返回的引用均指向同一个内层batch_handle。每次调用都会更新该句柄当前选择的逻辑通道和远端注册内存；再次调用后，之前保存的引用也表示新的选择，不能继续按原选择使用。

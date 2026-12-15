@@ -2,7 +2,7 @@
 
 AI Core侧点对点通信接口，支持通过`ChannelHandle`提交读、写、写通知、原子操作和归约写任务，以及通过`batch_handle`进行批量提交（UB_CTP协议支持单通道或多通道批量，RoCE协议仅支持单通道批量）。
 
-- [asccomm类](./_dump_node_asccomm.md)
+- [Device侧接口](./_dump_node_device.md)
   - [asccomm](./asccomm.md)
   - [init](./init.md)
   - [make_batch_handle](./make_batch_handle.md)
@@ -19,6 +19,9 @@ AI Core侧点对点通信接口，支持通过`ChannelHandle`提交读、写、�
   - [commit](./commit.md)
   - [batch_commit](./batch_commit.md)
   - [drain](./drain.md)
+- [Host侧接口](./_dump_node_host.md)
+  - [make_multi_channel_handle](./make_multi_channel_handle.md)
+  - [destroy_multi_channel_handle](./destroy_multi_channel_handle.md)
 - [数据结构](./_dump_node_data_structures.md)
   - [CommProtocol](./CommProtocol.md)
   - [wqe_entry](./wqe_entry.md)

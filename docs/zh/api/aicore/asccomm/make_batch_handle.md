@@ -53,7 +53,7 @@ __aicore__ inline batch_handle<T> make_batch_handle(
 
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
-| `channel` | 输入 | 单通道`ChannelHandle`（UB_CTP与RoCE协议均支持），或Host侧[make_multi_channel_handle](../../host/asccomm/make_multi_channel_handle.md)创建的`multi_channel_handle`。 |
+| `channel` | 输入 | 单通道`ChannelHandle`（UB_CTP与RoCE协议均支持），或Host侧[make_multi_channel_handle](./make_multi_channel_handle.md)创建的`multi_channel_handle`。 |
 | `buff` | 输入 | 调用方提供的UB工作区起始地址（`__ubuf__ uint8_t*`），作为批量操作的工作区。 |
 | `buff_len` | 输入 | 工作区可用长度，单位为字节。 |
 | `remote_addr` | 输入 | 单通道模式下用于选择远端注册内存（MR）。RoCE协议下必须传入具体值：该地址须位于Host侧预先注册的远端MR范围内，用于选中该MR；UB_CTP协议下传入`nullptr`时选择第一个远端注册内存。多通道模式下忽略。默认值为`nullptr`。 |

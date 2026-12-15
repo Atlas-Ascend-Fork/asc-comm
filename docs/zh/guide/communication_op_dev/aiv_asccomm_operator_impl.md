@@ -296,7 +296,7 @@ AllGather：遍历全部对端通道，将本端分片（位于`rank_id * SHARD_
 
 ## 通知与原子操作
 
-`write_with_notify_nbi`在写数据后向对端notify地址写入通知值，可用于对端感知数据到达，仅支持UB_CTP/UB_RTP协议；`atomic_faa_nbi`/`atomic_cas_nbi`对远端注册内存执行原子累加与比较交换，支持UB_CTP/UB_RTP与RoCE（CX7网卡）协议：
+`write_with_notify_nbi`在写数据后向对端notify地址写入通知值，可用于对端感知数据到达，仅支持UB_CTP协议；`atomic_faa_nbi`/`atomic_cas_nbi`对远端注册内存执行原子累加与比较交换，支持UB_CTP与RoCE（CX7网卡，即ConnectX-7网卡，下同）协议：
 
   ```cpp
   // channel为本端通道句柄，remote_dst/local_src为远端目的与本端源GM地址，len为写入长度
@@ -376,7 +376,7 @@ AllGather：遍历全部对端通道，将本端分片（位于`rank_id * SHARD_
 
 ### 批量提交
 
-需要组装多个任务统一提交时，可使用批量接口。批量接口通过批量句柄组装多个任务并统一提交，不需要调用`init`，其UB工作区由`make_batch_handle`绑定。按通道数量分为单通道批量与多通道批量两种形态。UB_CTP/UB_RTP协议下同一批次可混合添加读、写和写通知任务；RoCE协议下仅支持批量读和写任务。
+需要组装多个任务统一提交时，可使用批量接口。批量接口通过批量句柄组装多个任务并统一提交，不需要调用`init`，其UB工作区由`make_batch_handle`绑定。按通道数量分为单通道批量与多通道批量两种形态。UB_CTP协议下同一批次可混合添加读、写和写通知任务；RoCE协议下仅支持批量读和写任务。
 
 #### 单通道批量
 
@@ -402,7 +402,7 @@ AllGather：遍历全部对端通道，将本端分片（位于`rank_id * SHARD_
   ret = asccomm.drain(batch_handle);
   ```
 
-`remote_addr`用于指定本批任务访问的远端注册内存：UB_CTP/UB_RTP协议下该参数不生效，固定使用第一个远端注册buffer；RoCE协议必须显式传入（多SGE场景见[多SGE批量读写](#多sge批量读写)）。`batch_commit`提交成功后，可以复用批量句柄和工作区继续添加并提交下一批任务。
+`remote_addr`用于指定本批任务访问的远端注册内存：UB_CTP协议下该参数不生效，固定使用第一个远端注册buffer；RoCE协议必须显式传入（多SGE场景见[多SGE批量读写](#多sge批量读写)）。`batch_commit`提交成功后，可以复用批量句柄和工作区继续添加并提交下一批任务。
 
 完整流程参见样例[asccomm_roce_batch_write_read](../../../../examples/aicore/asccomm/05_asccomm_roce_batch_write_read/README.md)（RoCE协议）。
 
@@ -456,7 +456,7 @@ AI Core侧通过`get_handle_ref`选择逻辑通道（对应`channel_descs`数组
 
 支持多SGE（Scatter Gather Element）批量读写：单次`write_nbi`/`read_nbi`通过`buf_desc`数组描述多个本端离散数据段，对远端一段连续内存聚合读写，适合源数据分块离散存放的场景。
 
-多SGE由UB_CTP/UB_RTP与RoCE协议支持，且仅通过批量接口实现：普通接口`write_nbi`/`read_nbi`不支持`buf_desc`入参，多SGE任务需经`make_batch_handle`创建的批量句柄提交。`src_descs`/`dst_descs`数据段数量在UB_CTP/UB_RTP协议下为1-6、RoCE协议下为1-24。RoCE协议下创建批量句柄时需同时绑定远端与本端注册内存：`local_addr`须为本端注册内存中的地址，用于绑定本端内存保护信息；`src_descs`/`dst_descs`中各数据段的地址须位于绑定注册内存范围内、各数据段`len`及累加总长度均须小于2GB（2 * 1024 * 1024 * 1024字节）。UB_CTP/UB_RTP协议下`local_addr`不生效，`remote_addr`固定使用第一个远端注册buffer（参见[单通道批量](#单通道批量)）。各数据段地址与长度的合法性由调用方保证，句柄创建时不校验各数据段地址，违规将在任务提交或执行阶段暴露。
+多SGE由UB_CTP与RoCE协议支持，且仅通过批量接口实现：普通接口`write_nbi`/`read_nbi`不支持`buf_desc`入参，多SGE任务需经`make_batch_handle`创建的批量句柄提交。`src_descs`/`dst_descs`数据段数量在UB_CTP协议下为1-6、RoCE协议下为1-24。RoCE协议下创建批量句柄时需同时绑定远端与本端注册内存：`local_addr`须为本端注册内存中的地址，用于绑定本端内存保护信息；`src_descs`/`dst_descs`中各数据段的地址须位于绑定注册内存范围内、各数据段`len`及累加总长度均须小于2GB（2 * 1024 * 1024 * 1024字节）。UB_CTP协议下`local_addr`不生效，`remote_addr`固定使用第一个远端注册buffer（参见[单通道批量](#单通道批量)）。各数据段地址与长度的合法性由调用方保证，句柄创建时不校验各数据段地址，违规将在任务提交或执行阶段暴露。
 
   ```cpp
   // 创建批量句柄：同时绑定远端注册内存与本端注册内存
@@ -484,7 +484,7 @@ AI Core侧通过`get_handle_ref`选择逻辑通道（对应`channel_descs`数组
 
 ## 多AI Core共享通道
 
-多个AIV（AI Vector，向量核）共享同一个UB_CTP/UB_RTP通道时，需通过[lock](../../api/aicore/asccomm/lock.md)和[unlock](../../api/aicore/asccomm/unlock.md)保护会更新通道状态的访问。每个AI Core可使用独立的asccomm对象和UB临时工作区，但传入相同的`ChannelHandle`。锁不可重入，每次成功`lock`后必须由同一AI Core调用`unlock`，错误退出路径也需要释放锁；接口仅同步同一设备上共享同一通道的AI Core：
+多个AIV（AI Vector，向量核）共享同一个UB_CTP通道时，需通过[lock](../../api/aicore/asccomm/lock.md)和[unlock](../../api/aicore/asccomm/unlock.md)保护会更新通道状态的访问。每个AI Core可使用独立的asccomm对象和UB临时工作区，但传入相同的`ChannelHandle`。锁不可重入，每次成功`lock`后必须由同一AI Core调用`unlock`，错误退出路径也需要释放锁；接口仅同步同一设备上共享同一通道的AI Core：
 
   ```cpp
   int32_t lock_ret = asccomm.lock(channel);
@@ -501,6 +501,6 @@ AI Core侧通过`get_handle_ref`选择逻辑通道（对应`channel_descs`数组
 - 普通接口需先调用`init`提供UB临时工作区，最小512字节；使用`__ubuf__ uint8_t*`时起始地址按32字节对齐。
 - Host侧通道协议（`HcclChannelDesc.channelProtocol`）与Kernel侧`asccomm`模板协议必须一致。
 - 通道为点对点资源，每个对端需单独`HcclChannelAcquire`；环形多对端场景建议按rank奇偶错开建链顺序，避免循环等待；`nranks == 2`时前后对端相同，可复用同一条通道。
-- 单次`write_nbi`/`read_nbi`的数据长度：UB_CTP/UB_RTP协议下必须不超过256MB，RoCE协议下必须小于2GB（2 * 1024 * 1024 * 1024字节）。
-- `write_with_notify_nbi`与`write_reduce_nbi`仅支持UB_CTP/UB_RTP协议；`write_value_nbi`、`atomic_faa_nbi`和`atomic_cas_nbi`支持UB_CTP/UB_RTP与RoCE（CX7网卡）协议。
-- 原子操作的数据类型：UB_CTP/UB_RTP协议下仅支持`int32_t`、`uint32_t`、`int64_t`和`uint64_t`；RoCE（CX7网卡）协议下仅支持`int64_t`和`uint64_t`。
+- 单次`write_nbi`/`read_nbi`的数据长度：UB_CTP协议下必须不超过256MB，RoCE协议下必须小于2GB（2 * 1024 * 1024 * 1024字节）。
+- `write_with_notify_nbi`与`write_reduce_nbi`仅支持UB_CTP协议；`write_value_nbi`、`atomic_faa_nbi`和`atomic_cas_nbi`支持UB_CTP与RoCE（CX7网卡）协议。
+- 原子操作的数据类型：UB_CTP协议下仅支持`int32_t`、`uint32_t`、`int64_t`和`uint64_t`；RoCE（CX7网卡）协议下仅支持`int64_t`和`uint64_t`。

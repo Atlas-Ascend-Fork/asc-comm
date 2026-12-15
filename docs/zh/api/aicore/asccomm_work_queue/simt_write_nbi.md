@@ -27,6 +27,8 @@
 
 将本端数据写入远端`dst_addr`，不等待完成即返回。支持连续写和多SGE（Scatter-Gather Element，离散内存段描述）离散写两种模式：连续写模式将本端`src_addr`起始的单段连续数据写入远端`dst_addr`；多SGE离散写模式将`sges`给出的多个离散源段写入远端`dst_addr`，写入数据为各源段依次拼接的结果。
 
+单个普通写任务占用1个WQEBB（WQE Basic Block，WQE基本块）；多SGE写任务占用的WQEBB数 = 1 + ⌈(`sge_num` − 1) ÷ 4⌉（向上取整），单次写载荷不超过4个WQEBB（不含发布用NOP）。
+
 ## 函数原型
 
 普通接口：
@@ -87,12 +89,12 @@ write_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, cons
 
 - 调用前需通过[asccomm_peer](./simt_asccomm_peer.md)完成对端元数据解析，并通过[asccomm_work_queue](./simt_asccomm_work_queue.md)构造函数绑定工作队列。
 - `do_commit`模板参数设为`false`时任务延迟发布，后续需要由`do_commit`为`true`的写接口或[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。
-- 单个普通写任务占用1个WQEBB（WQE Basic Block，WQE基本块）；延迟发布时，积攒的任务需在SQ（Send Queue，发送队列）溢出前通过`do_commit`为`true`的写接口或[ring_doorbell](./simt_ring_doorbell.md)发布（积攒任务的WQEBB数之和不得超过`sqDepth`，否则后续任务提交将因SQ溢出而失败），并按需通过[drain](./simt_drain.md)等待完成以回收占用。
+- 延迟发布时，积攒的任务需在SQ（Send Queue，发送队列）溢出前通过`do_commit`为`true`的写接口或[ring_doorbell](./simt_ring_doorbell.md)发布（积攒任务的WQEBB数之和不得超过`sqDepth`，否则后续任务提交将因SQ溢出而失败），并按需通过[drain](./simt_drain.md)等待完成以回收占用。
 - `do_commit`为`true`时协同线程组规模不超过32线程，超过时接口返回`-1`。
 
 **多SGE接口**
 
-- 多SGE接口要求warp级协同线程组，`sge_num`取值范围为[1, 12]；各源段需有效（`addr`非0且`len`大于0）；单次写载荷不超过4个WQEBB。
+- 多SGE接口要求warp级协同线程组，`sge_num`取值范围为[1, 12]；各源段需有效（`addr`非0且`len`大于0）。
 
 ## 调用示例
 

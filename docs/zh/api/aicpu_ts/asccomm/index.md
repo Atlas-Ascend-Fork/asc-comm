@@ -1,6 +1,6 @@
-# AICPU_TS Asccomm
+# AICPU_TS CommRW
 
-- [AICPU_TS Asccomm接口简介](./README.md)
+- [简介](./README.md)
 - [本地操作](./local_operations/_dump_node.md)
   - [简介](./local_operations/README.md)
   - [asccomm_local_copy_on_thread](./local_operations/asccomm_local_copy_on_thread.md)

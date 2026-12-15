@@ -42,11 +42,11 @@ class asccomm;
 
 | 参数名 | 描述 |
 | --- | --- |
-| `comm_protocol` | 通信协议类型，RoCE 支持`COMM_PROTOCOL_ROCE`（默认使用1825网卡，`COMM_PROTOCOL_ROCEV2_HNS1825`为其别名）与`COMM_PROTOCOL_ROCEV2_MLX5`，URMA 支持`COMM_PROTOCOL_UB_CTP`及其后端别名，默认值为`COMM_PROTOCOL_UB_CTP`，选定协议即确定对应通信路径。 |
+| `comm_protocol` | 通信协议类型，RoCE 支持`COMM_PROTOCOL_ROCE`（默认使用1825网卡，`COMM_PROTOCOL_ROCEV2_HNS1825`为其别名）与`COMM_PROTOCOL_ROCEV2_MLX5`，URMA支持`COMM_PROTOCOL_UB_CTP`及其后端别名，默认值为`COMM_PROTOCOL_UB_CTP`，选定协议即确定对应通信路径。 |
 
 批量接口支持UB_CTP与RoCE协议。单通道模式直接使用[make_batch_handle](./make_batch_handle.md)返回的句柄添加任务，需要向多个通道提交任务时为每个通道分别创建批量句柄；多通道模式仅UB_CTP协议支持，多个逻辑通道共享同一个批量句柄及底层通信资源，通过[get_handle_ref](./get_handle_ref.md)选择逻辑通道并添加任务，通过`make_batch_handle`返回的多通道批量句柄执行[batch_commit](./batch_commit.md)和批量[drain](./drain.md)，RoCE不支持多通道模式。
 
-RoCE 网卡通过模板参数选择：`asc::asccomm<asc::COMM_PROTOCOL_ROCE>` 默认使用1825网卡（`COMM_PROTOCOL_ROCEV2_HNS1825`为其别名），`asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5>` 使用支持 CX7 网卡的 RoCE 后端，两种后端可在同一编译单元中使用。下方协议支持情况表中，RoCE（1825网卡）列描述 1825 后端，RoCE（CX7网卡）列描述 CX7 后端。
+RoCE网卡通过模板参数选择：`asc::asccomm<asc::COMM_PROTOCOL_ROCE>`默认使用基于Hi1825芯片的SP561系列网卡（以下简称1825网卡，`COMM_PROTOCOL_ROCEV2_HNS1825`为其别名），`asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5>` 使用支持ConnectX-7网卡（以下简称CX7网卡）的 RoCE后端，两种后端可在同一编译单元中使用。下方协议支持情况表中，RoCE（1825网卡）列描述1825后端，RoCE（CX7网卡）列描述CX7后端。
 
 ## 返回值说明
 
@@ -94,7 +94,7 @@ RoCE 网卡通过模板参数选择：`asc::asccomm<asc::COMM_PROTOCOL_ROCE>` �
 
 各接口的工作区要求、任务提交容量、完成记录配置等细节约束见对应API文档，如[init](./init.md)、[write_nbi](./write_nbi.md)、[commit](./commit.md)。
 
-多通道模式的Host侧句柄创建接口见[make_multi_channel_handle](../../host/asccomm/make_multi_channel_handle.md)。该接口提供HCCL通信域和Hcomm Endpoint两种重载。
+多通道模式的Host侧句柄创建接口见[make_multi_channel_handle](./make_multi_channel_handle.md)。该接口提供HCCL通信域和Hcomm Endpoint两种重载。
 
 ## 调用示例
 
