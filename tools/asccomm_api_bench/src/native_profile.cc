@@ -210,7 +210,8 @@ void NativeProfilingSession::Finish()
            << ",\"kind\":\"native_profile_capture\",\"run_id\":" << Quote(run_id_) << ",\"job_id\":" << Quote(job_id_)
            << ",\"global_rank\":" << rank_ << ",\"world_size\":" << options_.ranks << ",\"backend_pid\":" << getpid()
            << ",\"logical_device\":" << device_ << ",\"engine\":" << Quote(EngineName(options_.engine))
-           << ",\"measurement_mode\":" << Quote(measurement_mode_) << ",\"soc_name\":"
+           << ",\"sync_mode\":" << Quote(options_.sync_mode) << ",\"measurement_mode\":" << Quote(measurement_mode_)
+           << ",\"soc_name\":"
            << Quote(soc_name_)
            // Ascend950 GetSystemCycle uses the 1 GHz SYS_CNT clock. The
            // constructor rejects other CCU SoCs rather than applying this scale.

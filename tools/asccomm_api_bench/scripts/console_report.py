@@ -12,6 +12,7 @@
 import csv
 from collections import defaultdict
 from decimal import Decimal
+import io
 import json
 import math
 from pathlib import Path
@@ -19,6 +20,14 @@ import sys
 import unicodedata
 
 from report import CCU_AUDIT_METRICS, COLUMN_LABELS, actual_algorithm_name
+
+
+# Keep archived and machine-readable CSV headers stable. Early turn-end kernels
+# can signal completion inside the algorithm interval, before Probe(1).
+CCU_STAGE_LABELS = {
+    "api_algorithm_us": "api算法执行段耗时(us)",
+    "api_kfc_signal_us": "api KFC 算法后处理段耗时(us)",
+}
 
 
 def _cell(value):
@@ -70,13 +79,25 @@ def _print_table(columns, values, output):
             print("  ".join("-" * width for width in widths), file=output)
 
 
-def _print_algorithm_comparison(diagnostics, output):
+def _format_bytes(length):
+    if isinstance(length, int) and length > 0:
+        for unit, factor in (("G", 1024**3), ("M", 1024**2), ("K", 1024)):
+            if length >= factor and length % factor == 0:
+                return "{}{}".format(length // factor, unit)
+        return "{}B".format(length)
+    return str(length)
+
+
+def _print_algorithm_comparison(diagnostics, output, options=None):
     # One report already has a single op/engine/dtype/reduce/rank context.
     # Compare its final communication values, without deriving new timings.
     groups = defaultdict(list)
     for record in diagnostics:
         groups[record["entry"]["requested_bytes"]].append(record)
     rows, notes = [], []
+    has_partial = False
+    has_duplicate_merged = False
+    skipped_single = 0
     for length, records in sorted(groups.items()):
         requests = {
             record["entry"]["algorithm"]
@@ -110,6 +131,7 @@ def _print_algorithm_comparison(diagnostics, output):
             measured[actual].append((Decimal(str(value)), record["entry"]["algorithm"]))
             public_names[actual] = public_name
             valid += 1
+        size_label = _format_bytes(length)
         coverage = str(valid) + "/" + str(len(records))
         duplicates = {name for name, values in measured.items() if len(values) > 1}
         conflicting = {
@@ -118,50 +140,105 @@ def _print_algorithm_comparison(diagnostics, output):
             if len({value for value, _ in measured[name]}) > 1
         }
         if conflicting:
-            reason = "重复实际算法的耗时不同，请人工核对：" + ", ".join(
-                sorted({public_names[name] for name in conflicting})
-            )
-        elif len(measured) < 2:
-            reason = "仅" + str(len(measured)) + "种实际算法有有效通信耗时，未形成对比"
-        else:
-            best = min(values[0][0] for values in measured.values())
-            for name, values in sorted(measured.items()):
-                if values[0][0] == best:
-                    rows.append(
-                        (
-                            length,
-                            public_names[name],
-                            str(best),
-                            coverage,
-                        )
-                    )
-            reason = (
-                "有效项未覆盖全部计划，结论限于已完成项" if valid < len(records) else ""
-            )
-        if conflicting or len(measured) < 2:
-            rows.append((length, "未形成对比", "-", coverage))
-        if duplicates:
             notes.append(
-                str(length)
-                + "B：重复实际算法 "
-                + ", ".join(sorted({public_names[name] for name in duplicates}))
-                + "，按同一实际算法处理"
+                "{}：重复实际算法 {} 耗时不同，请人工核对（未形成对比，覆盖 {}）".format(
+                    size_label,
+                    ", ".join(sorted({public_names[name] for name in conflicting})),
+                    coverage,
+                )
             )
-        if reason:
-            notes.append(str(length) + "B：" + reason)
-    if not rows:
+            continue
+        if len(measured) < 2:
+            skipped_single += 1
+            if duplicates:
+                notes.append(
+                    "{}：重复实际算法 {} 按同一算法处理，仅{}种有效算法（未形成对比，覆盖 {}）".format(
+                        size_label,
+                        ", ".join(sorted({public_names[name] for name in duplicates})),
+                        len(measured),
+                        coverage,
+                    )
+                )
+            continue
+        ranked = sorted(
+            (values[0][0], public_names[name]) for name, values in measured.items()
+        )
+        best_time = ranked[0][0]
+        best_names = [name for value, name in ranked if value == best_time]
+        slower = [(value, name) for value, name in ranked if value > best_time]
+        if slower:
+            second_time = slower[0][0]
+            second_names = [name for value, name in slower if value == second_time]
+            gap = "-{:.1f}%".format(
+                float((second_time - best_time) / second_time * Decimal(100))
+            )
+            second_label = ", ".join(second_names)
+            second_time_str = str(second_time)
+        else:
+            second_label = "并列"
+            second_time_str = str(best_time)
+            gap = "0.0%"
+        if valid < len(records):
+            has_partial = True
+            coverage += "*"
+        if duplicates:
+            has_duplicate_merged = True
+        rows.append(
+            (
+                size_label,
+                ", ".join(best_names),
+                str(best_time),
+                second_label,
+                second_time_str,
+                gap,
+                coverage,
+            )
+        )
+    if not rows and not notes and not skipped_single:
         return
-    print("\n同数据量算法对比（本轮api通信耗时最低项，耗时相同则并列）", file=output)
-    _print_table(
-        (
-            "数据量(B)",
-            "执行算法",
-            "api通信耗时(us)",
-            "有效项/计划项",
-        ),
-        rows,
-        output,
+    context_parts = [
+        str(value)
+        for value in (
+            (options or {}).get("op"),
+            (options or {}).get("dtype"),
+        )
+        if value
+    ]
+    prefix = " / ".join(context_parts) + "，" if context_parts else ""
+    print(
+        "\n同数据量算法对比（{}按 api通信耗时 升序）".format(prefix),
+        file=output,
     )
+    if rows:
+        _print_table(
+            (
+                "数据量",
+                "最优算法",
+                "最优耗时(us)",
+                "次优算法",
+                "次优耗时(us)",
+                "领先幅度",
+                "覆盖",
+            ),
+            rows,
+            output,
+        )
+    if has_partial:
+        print(
+            "  * 部分数据量未覆盖全部候选，结论仅限已完成项（详见 diagnostics.json）。",
+            file=output,
+        )
+    if has_duplicate_merged:
+        print(
+            "  注：部分数据量存在重复实际算法，已按同一算法合并参与对比。", file=output
+        )
+    if skipped_single:
+        print(
+            "  注：{} {} 个数据量有效算法不足 2 种，未形成对比。".format(
+                "另有" if rows else "共", skipped_single
+            ),
+            file=output,
+        )
     for note in notes:
         print("  " + _cell(note), file=output)
 
@@ -210,6 +287,9 @@ def _reasons(summary, diagnostics):
             "Requested algorithms were unsupported and skipped: "
             + ", ".join(unsupported)
         )
+        candidates = summary.get("candidate_algorithms", [])
+        if candidates:
+            reasons.append("Available candidates: " + ", ".join(candidates))
     elif (
         not summary.get("query_failed")
         and not summary.get("incomplete_queries")
@@ -239,6 +319,29 @@ def _reasons(summary, diagnostics):
     return list(dict.fromkeys(reasons))
 
 
+def render_algorithm_comparison_for_dir(report_dir):
+    """Render one scenario's algorithm comparison table from its report directory."""
+    directory = Path(report_dir)
+    diagnostics_path = directory / "diagnostics.json"
+    summary_path = directory / "summary.json"
+    if not diagnostics_path.is_file():
+        return ""
+    try:
+        diagnostics = json.loads(diagnostics_path.read_text(encoding="utf-8"))
+        summary = (
+            json.loads(summary_path.read_text(encoding="utf-8"))
+            if summary_path.is_file()
+            else {}
+        )
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(diagnostics, list):
+        return ""
+    buffer = io.StringIO()
+    _print_algorithm_comparison(diagnostics, buffer, options=summary.get("options", {}))
+    return buffer.getvalue().strip("\n")
+
+
 def print_native_report(report_dir, summary, *, stream=None):
     """Print validated metrics and explicit no-measurement/failure conclusions.
 
@@ -249,7 +352,8 @@ def print_native_report(report_dir, summary, *, stream=None):
     Metrics are neither substituted nor derived here. Profiling reports show
     every applicable CSV metric; Event-only reports retain the compact view.
     """
-    output = sys.stdout if stream is None else stream
+    target = sys.stdout if stream is None else stream
+    output = io.StringIO()
     directory = Path(report_dir)
     with (directory / "report.csv").open(newline="", encoding="utf-8-sig") as source:
         rows = list(csv.DictReader(source))
@@ -313,7 +417,9 @@ def print_native_report(report_dir, summary, *, stream=None):
                 "api_kernel_us",
             )
             fields = tuple(field for field in fields if field not in hidden_fields)
-        columns = tuple(COLUMN_LABELS[name] for name in fields)
+        columns = tuple(
+            CCU_STAGE_LABELS.get(name, COLUMN_LABELS[name]) for name in fields
+        )
         values = [
             [
                 options.get("engine", "-")
@@ -324,7 +430,7 @@ def print_native_report(report_dir, summary, *, stream=None):
             for row in rows
         ]
         _print_table(columns, values, output)
-    _print_algorithm_comparison(diagnostics, output)
+    _print_algorithm_comparison(diagnostics, output, options=options)
     probe_quality = summary.get("ccu_probe_quality", {})
     if probe_quality.get("low_coverage") or probe_quality.get("unavailable"):
         print(
@@ -413,4 +519,11 @@ def print_native_report(report_dir, summary, *, stream=None):
         print("Additional reasons: " + str(len(reasons) - 10), file=output)
     if failed or not measured:
         print("Diagnostics: " + str(directory / "diagnostics.json"), file=output)
-    output.flush()
+    rendered = output.getvalue()
+    target.write(rendered)
+    target.flush()
+    if stream is None:
+        try:
+            (directory / "summary.txt").write_text(rendered, encoding="utf-8")
+        except OSError:
+            pass

@@ -76,6 +76,7 @@ std::string Scenario(
     out << std::setprecision(17) << options.factor << ':';
     out << options.factor_set << ':';
     out << options.increment_set << ':' << options.increment << ':';
+    Field(out, options.sync_mode);
     Field(out, Names(options.algorithms));
     out << lengths.size() << ':';
     for (uint64_t length : lengths)

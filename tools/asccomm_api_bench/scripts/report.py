@@ -19,6 +19,7 @@ performed here. Host phase timestamps alone do not prove device association.
 import argparse
 import collections
 import csv
+import difflib
 import json
 import math
 from pathlib import Path
@@ -1130,7 +1131,18 @@ def query_policy_messages(summary):
         return []
     unsupported = summary.get("requested_algorithms_unsupported", [])
     if unsupported:
-        return ["查询未命中，已跳过算法：" + ", ".join(unsupported)]
+        messages = ["查询未命中，已跳过算法：" + ", ".join(unsupported)]
+        candidates = summary.get("candidate_algorithms", [])
+        if candidates:
+            suggestions = []
+            for name in unsupported:
+                matches = difflib.get_close_matches(name, candidates, n=3, cutoff=0.4)
+                if matches:
+                    suggestions.append("{} -> {}".format(name, ", ".join(matches)))
+            if suggestions:
+                messages.append("相近候选算法建议：" + "；".join(suggestions))
+            messages.append("当前可用候选算法：" + ", ".join(candidates))
+        return messages
     if (
         not summary.get("query_failed")
         and not summary.get("incomplete_queries")

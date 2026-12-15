@@ -89,6 +89,131 @@ print(json.dumps(identity))
 )
 
 
+class _DeferredConsoleLog:
+    """Mirror terminal output into <run_dir>/console.log once run_dir exists."""
+
+    def __init__(self, log_path):
+        self.log_path = Path(log_path)
+        self._buffer = []
+        self._handle = None
+
+    def _ensure_open(self):
+        if self._handle is not None:
+            return True
+        if not self.log_path.parent.is_dir():
+            return False
+        try:
+            self._handle = self.log_path.open("a", encoding="utf-8")
+            if self._buffer:
+                self._handle.write("".join(self._buffer))
+                self._buffer.clear()
+                self._handle.flush()
+            return True
+        except OSError:
+            return False
+
+    def write(self, text):
+        if not text:
+            return
+        if self._ensure_open():
+            try:
+                self._handle.write(text)
+            except OSError:
+                pass
+        else:
+            self._buffer.append(text)
+
+    def flush(self):
+        if self._ensure_open():
+            try:
+                self._handle.flush()
+            except OSError:
+                pass
+
+    def close(self):
+        self.flush()
+        if self._handle is not None:
+            try:
+                self._handle.close()
+            except OSError:
+                pass
+            self._handle = None
+
+
+class _ConsoleTeeStream:
+    def __init__(self, terminal, log):
+        self._terminal = terminal
+        self._log = log
+
+    def write(self, text):
+        written = self._terminal.write(text)
+        self._log.write(text)
+        return written
+
+    def write_log_only(self, text):
+        self._log.write(text)
+
+    def flush(self):
+        self._terminal.flush()
+        self._log.flush()
+
+    def isatty(self):
+        return self._terminal.isatty()
+
+    @property
+    def encoding(self):
+        return getattr(self._terminal, "encoding", "utf-8")
+
+    def __getattr__(self, name):
+        return getattr(self._terminal, name)
+
+
+def log_verbose(message, *, stream=None):
+    """Write noisy lifecycle details to console.log, or terminal when MC2_BENCH_VERBOSE=1."""
+    target = sys.stdout if stream is None else stream
+    if os.environ.get("MC2_BENCH_VERBOSE") == "1":
+        print(message, file=target, flush=True)
+    elif hasattr(target, "write_log_only"):
+        target.write_log_only(message + "\n")
+
+
+class _ConsoleLogSession:
+    def __init__(self, args):
+        self._args = args
+        self._active = False
+        self._log = None
+        self._orig_stdout = None
+        self._orig_stderr = None
+
+    def __enter__(self):
+        if (
+            isinstance(sys.stdout, _ConsoleTeeStream)
+            or getattr(self._args, "dry_run", False)
+            or getattr(self._args, "output_dir", None) is None
+        ):
+            return self
+        self._active = True
+        self._log = _DeferredConsoleLog(Path(self._args.output_dir) / "console.log")
+        self._orig_stdout = sys.stdout
+        self._orig_stderr = sys.stderr
+        sys.stdout = _ConsoleTeeStream(self._orig_stdout, self._log)
+        sys.stderr = _ConsoleTeeStream(self._orig_stderr, self._log)
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if not self._active:
+            return False
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        except OSError:
+            pass
+        sys.stdout = self._orig_stdout
+        sys.stderr = self._orig_stderr
+        self._log.close()
+        return False
+
+
 def log_benchmark_phase(args, phase):
     # Adapt PR37 28513c23's BENCHMARK_PHASE diagnostics to the existing
     # Python launcher stages; the execution and error-handling paths stay shared.
@@ -101,7 +226,7 @@ def log_benchmark_phase(args, phase):
         args.benchmark_phase = phase
         if getattr(args, "_phase_timings", None) is not None:
             args._phase_timings.begin(phase)
-        print("Benchmark phase: " + phase, flush=True)
+        log_verbose("Benchmark phase: " + phase)
 
 
 def timed_phase(args, phase):
@@ -112,15 +237,15 @@ def timed_phase(args, phase):
 def log_benchmark_exit(args, status):
     phase = getattr(args, "benchmark_phase", None)
     if phase is not None:
-        print(
-            "Benchmark exit: status={} phase={} profile=ccu profiling={}".format(
-                status,
-                phase,
-                "on" if args.native_profiling else "off",
-            ),
-            file=sys.stdout if status == 0 else sys.stderr,
-            flush=True,
+        message = "Benchmark exit: status={} phase={} profile=ccu profiling={}".format(
+            status,
+            phase,
+            "on" if args.native_profiling else "off",
         )
+        if status == 0:
+            log_verbose(message)
+        else:
+            print(message, file=sys.stderr, flush=True)
 
 
 def atomic_json(path, value):
@@ -179,7 +304,139 @@ def interrupted(signum, _frame):
     raise LaunchInterrupted("launcher interrupted by signal " + str(signum))
 
 
-def parse_arguments(argv):
+def nonnegative_seconds(value):
+    number = float(value)
+    if not math.isfinite(number) or number < 0:
+        raise argparse.ArgumentTypeError("seconds must be finite and nonnegative")
+    return number
+
+
+ADVANCED_HELP_TEXT = """
+Advanced & debug options:
+  Build & environment:
+    --skip-build          reuse existing compiled binaries and operator packages
+    --cann-root PATH      CANN installation root (default: $ASCEND_HOME_PATH)
+    --mpi-root PATH       MPICH installation root (default: $MPI_HOME)
+    --hccl-root PATH      HCCL installation root (default: $HCCL_DIR or CANN root)
+    --hccl-test-dir PATH  standard hccl_test directory (default: $HCCL_TEST_DIR or <cann-root>/tools/hccl_test)
+    --env KEY=VALUE       pass extra environment variable to ranks (repeatable)
+    --ssh-user USER       SSH username for multi-node hostfile execution
+
+  Execution & profiling:
+    --no-profiling        skip profiling capture and analysis
+    --dry-run             validate arguments and print plan without executing
+    --timeout SECONDS     per-case execution timeout (default: 600)
+    --transport-timeout SECONDS
+                          SSH/file transport timeout (default: 60)
+    --comm-only           measure communication-only path (AICPU default; enables CCU probes)
+    --msprof PATH         msprof executable path
+    --warmup N            warmup iterations (backend option)
+    --iterations N        measured iterations (backend option)
+    --sync mpi|device     measured-loop sync mode (default: mpi; device aligns on NPU)
+
+  HCCL skew-retry controls (--mode hccl|all):
+    --retry / --no-retry  enable or disable launch-skew retry (default: on for aicpu_ts, off for ccu_sched)
+    --hccl-skew-threshold-us US
+                          within-node launch-skew retry threshold in us (default: 200)
+    --enable-multinode-skew-retry
+                          allow HCCL launch-skew retries across multiple nodes
+    --hccl-log-wait-seconds SECONDS
+                          wait window for HCCL algorithm logs (default: 10)
+"""
+
+
+class _HelpAllAction(argparse.Action):
+    def __init__(
+        self,
+        option_strings,
+        dest=argparse.SUPPRESS,
+        default=argparse.SUPPRESS,
+        help=None,
+    ):
+        super().__init__(
+            option_strings=option_strings,
+            dest=dest,
+            default=default,
+            nargs=0,
+            help=help,
+        )
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        sys.stdout.write(parser.format_help() + ADVANCED_HELP_TEXT)
+        parser.exit()
+
+
+def infer_hostfile_topology(path, ranks, devices_per_node):
+    """Infer omitted ranks / devices_per_node from a hostfile before strict parsing."""
+    explicit_slots = []
+    host_count = 0
+    for raw in Path(path).read_text(encoding="utf-8").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        host_count += 1
+        match = re.fullmatch(
+            r"([A-Za-z0-9][A-Za-z0-9_.-]*)(?::([0-9]+)|[ \t]+slots=([0-9]+))?",
+            line,
+        )
+        if match is not None:
+            text = match.group(2) or match.group(3)
+            if text is not None and len(text.lstrip("0")) <= 10:
+                explicit_slots.append(int(text))
+    if host_count == 0:
+        return ranks or 8, devices_per_node or 8
+    if devices_per_node is None:
+        if explicit_slots:
+            devices_per_node = explicit_slots[0]
+        elif ranks is not None and ranks % host_count == 0:
+            devices_per_node = ranks // host_count
+        else:
+            devices_per_node = 8
+    if ranks is None:
+        ranks = host_count * devices_per_node
+    return ranks, devices_per_node
+
+
+def _sanitize_run_token(value):
+    token = re.sub(r"[^A-Za-z0-9_-]+", "-", str(value)).strip("-")
+    return token or "run"
+
+
+def allocate_default_run_dir(args, backend_args):
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    parts = [stamp]
+    if len(getattr(args, "scenario_arguments", ())) > 1:
+        parts.append("batch")
+    else:
+        op = backend_option(backend_args, "--op")
+        if op:
+            parts.append(_sanitize_run_token(op))
+        dtype = backend_option(backend_args, "-d", "fp16")
+        if dtype:
+            parts.append(_sanitize_run_token(dtype))
+    if getattr(args, "test_mode", "api") != "api":
+        parts.append(_sanitize_run_token(args.test_mode))
+    parts.append("n%d" % args.ranks)
+    parts.append(uuid.uuid4().hex[:6])
+    return DEFAULT_RUN_ROOT / "_".join(parts)
+
+
+def update_latest_run_link(output_dir):
+    if output_dir.parent != DEFAULT_RUN_ROOT.resolve() or not output_dir.is_dir():
+        return
+    link = output_dir.parent / "latest"
+    temp = output_dir.parent / (".latest-" + uuid.uuid4().hex[:8])
+    try:
+        temp.symlink_to(output_dir.name)
+        os.replace(temp, link)
+    except OSError:
+        try:
+            temp.unlink()
+        except OSError:
+            pass
+
+
+def parse_arguments(argv, *, backend_override=None, output_override=None):
     argv = list(argv)
     if "--" in argv:
         index = argv.index("--")
@@ -188,18 +445,19 @@ def parse_arguments(argv):
         launcher_args, backend_args = argv, []
     parser = argparse.ArgumentParser(
         prog="bash run_alg_bench.sh",
-        usage="%(prog)s [options] --op OPERATOR",
+        usage="%(prog)s [options] (--op OPERATOR | --ops OP1,OP2,...)",
         allow_abbrev=False,
         description="Build, run and report AscComm API benchmarks.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Test arguments (may be mixed with launch options):\n"
             "  --op allgather|allreduce|reducescatter|alltoall|alltoallv|alltoallvwrite (required)\n"
+            "  --ops OP1,OP2,... or --ops all to test several/all operators\n"
             "  -a aicpu_ts|ccu_sched (default: aicpu_ts)\n"
-            "  -d TYPE (default: fp16; bfp16 aliases bf16)\n"
+            "  -d TYPE, TYPE1,TYPE2,... or all (default: fp16; bfp16 aliases bf16)\n"
             "     AICPU: int8,int64,uint64,fp16,fp32,fp64,bf16; CCU: int8,fp16,fp32,bf16\n"
             "  -o sum|prod|max|min (default: sum; SDK support required)\n"
-            "  -b BEGIN -e END (default: 32K to 256M)\n"
+            "  -b BEGIN -e END (default: 32K to 256M) or --size SIZE for a single point\n"
             "  -f FACTOR (default: 2) or -i BYTE_STEP; mutually exclusive\n"
             "  --alg 'complete-candidate-name' (repeatable; omit to test all candidates)\n\n"
             "Example:\n"
@@ -207,18 +465,75 @@ def parse_arguments(argv):
         ),
     )
     parser.add_argument(
+        "--help-all",
+        action=_HelpAllAction,
+        help="show all options including advanced and debug flags",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=("api", "hccl", "all"),
+        default="api",
+        help="run API benchmarks, standard HCCL benchmarks, or both (default: api)",
+    )
+    parser.add_argument("--hccl-test-dir", type=Path, help=argparse.SUPPRESS)
+    algorithms = parser.add_mutually_exclusive_group()
+    algorithms.add_argument(
+        "--collect-alg",
+        dest="collect_alg",
+        action="store_true",
+        help="collect HCCL algorithm names after measurement (default for --mode hccl|all)",
+    )
+    algorithms.add_argument(
+        "--no-collect-alg",
+        dest="collect_alg",
+        action="store_false",
+        help="skip the additional HCCL algorithm-name collection pass",
+    )
+    parser.set_defaults(collect_alg=None)
+    parser.add_argument(
+        "--hccl-skew-threshold-us",
+        type=positive_seconds,
+        default=200,
+        help=argparse.SUPPRESS,
+    )
+    retries = parser.add_mutually_exclusive_group()
+    retries.add_argument(
+        "--retry",
+        dest="hccl_retry",
+        action="store_true",
+        help=argparse.SUPPRESS,
+    )
+    retries.add_argument(
+        "--no-retry",
+        dest="hccl_retry",
+        action="store_false",
+        help=argparse.SUPPRESS,
+    )
+    parser.set_defaults(hccl_retry=None)
+    parser.add_argument(
+        "--enable-multinode-skew-retry",
+        action="store_true",
+        help=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--hccl-log-wait-seconds",
+        type=nonnegative_seconds,
+        default=10,
+        help=argparse.SUPPRESS,
+    )
+    parser.add_argument(
         "-n",
         "--ranks",
         type=positive_integer,
-        default=8,
-        help="total ranks (default: 8)",
+        default=None,
+        help="total ranks (default: 8, or inferred from -p / --hostfile)",
     )
     parser.add_argument(
         "-p",
         "--devices-per-node",
         type=positive_integer,
-        default=8,
-        help="devices per node (default: 8)",
+        default=None,
+        help="devices per node (default: 8, or inferred from -n / --hostfile)",
     )
     parser.add_argument(
         "--hostfile", type=Path, help="host list for multi-node execution"
@@ -228,9 +543,18 @@ def parse_arguments(argv):
         action="store_true",
         help="query candidate algorithms without operator packages, measurements or profiling",
     )
+    parser.add_argument(
+        "--check-env",
+        action="store_true",
+        help="check CANN, MPICH, HCCL, and SSH environment without running benchmarks",
+    )
     parser.add_argument("--mpirun", default="mpirun", help=argparse.SUPPRESS)
     parser.add_argument("--python", default="python3", help=argparse.SUPPRESS)
     parser.add_argument("--ssh-user", help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--size",
+        help="single data size shorthand for -b SIZE -e SIZE",
+    )
     parser.add_argument(
         "--output-dir",
         type=Path,
@@ -367,7 +691,57 @@ def parse_arguments(argv):
     # separator for external backends and archived commands; the remaining
     # arguments retain their order and go to the existing test parser.
     args, test_args = parser.parse_known_args(launcher_args)
+    args._argv = list(argv)
     backend_args = test_args + backend_args
+    if args.size is not None:
+        if any(
+            value in {"-b", "-e"} or value.startswith(("-b=", "-e="))
+            for value in backend_args
+        ):
+            raise ValueError("--size cannot be combined with -b or -e")
+        backend_args = backend_args + ["-b", args.size, "-e", args.size]
+    if backend_override is None and not (
+        args.executable or args.check_topology or args.check_env
+    ):
+        from scenario_batch import expand_scenarios
+
+        args.scenario_arguments = expand_scenarios(backend_args)
+        if args.scenario_arguments:
+            backend_args = args.scenario_arguments[0]
+    else:
+        if backend_override is not None:
+            backend_args = list(backend_override)
+        args.scenario_arguments = []
+    args.test_mode = args.mode
+    del args.mode
+    hccl_only_options = any(
+        value.split("=", 1)[0]
+        in {"--hccl-skew-threshold-us", "--hccl-log-wait-seconds"}
+        for value in argv
+    )
+    if args.test_mode == "api" and (
+        args.collect_alg is not None
+        or args.hccl_retry is not None
+        or args.enable_multinode_skew_retry
+        or hccl_only_options
+    ):
+        raise ValueError(
+            "HCCL algorithm collection/retry options require --mode hccl|all"
+        )
+    if args.collect_alg is None:
+        args.collect_alg = args.test_mode != "api"
+    if args.enable_multinode_skew_retry and args.hccl_retry is False:
+        raise ValueError("--enable-multinode-skew-retry conflicts with --no-retry")
+    if len(args.scenario_arguments) > 1 and (
+        args.query_only or args.check_topology or args.executable
+    ):
+        raise ValueError("multiple scenarios require performance tests")
+    if args.test_mode != "api" and (
+        args.query_only or args.check_topology or args.executable
+    ):
+        raise ValueError(
+            "--mode hccl|all requires performance tests, not queries or external backends"
+        )
     args.native_backend = args.native_backend or not (
         args.check_topology or args.executable
     )
@@ -402,6 +776,20 @@ def parse_arguments(argv):
         raise ValueError("--no-profiling requires the bundled native backend")
     if args.no_profiling and args.analyze:
         raise ValueError("--no-profiling cannot be combined with --analyze")
+    if args.hostfile is not None:
+        args.hostfile = args.hostfile.expanduser().resolve()
+        if args.ranks is None or args.devices_per_node is None:
+            args.ranks, args.devices_per_node = infer_hostfile_topology(
+                args.hostfile, args.ranks, args.devices_per_node
+            )
+    else:
+        if args.ranks is None and args.devices_per_node is None:
+            args.ranks = 8
+            args.devices_per_node = 8
+        elif args.devices_per_node is None:
+            args.devices_per_node = args.ranks
+        elif args.ranks is None:
+            args.ranks = args.devices_per_node
     if args.ranks % args.devices_per_node:
         raise ValueError("total ranks must be divisible by devices per node")
     if args.check_topology and backend_args:
@@ -415,23 +803,33 @@ def parse_arguments(argv):
         r"[A-Za-z_][A-Za-z0-9_.-]*\$?", args.ssh_user
     ):
         raise ValueError("invalid SSH user")
-    if args.output_dir is None:
-        if not args.native_backend:
-            raise ValueError(
-                "--output-dir is required for topology checks and external backends"
-            )
-        args.output_dir = DEFAULT_RUN_ROOT / ("run-" + uuid.uuid4().hex)
-    args.output_dir = args.output_dir.expanduser().resolve()
-    if args.output_dir == Path(args.output_dir.anchor):
-        raise ValueError("output directory must be a new run directory")
+    if output_override is not None:
+        args.output_dir = Path(output_override)
+    args._default_output_dir = False
+    if args.check_env:
+        args.output_dir = (
+            args.output_dir.expanduser().resolve()
+            if args.output_dir is not None
+            else None
+        )
+    else:
+        if args.output_dir is None:
+            if not args.native_backend:
+                raise ValueError(
+                    "--output-dir is required for topology checks and external backends"
+                )
+            args.output_dir = allocate_default_run_dir(args, backend_args)
+            args._default_output_dir = True
+        args.output_dir = args.output_dir.expanduser().resolve()
+        if args.output_dir == Path(args.output_dir.anchor):
+            raise ValueError("output directory must be a new run directory")
     if args.hostfile is not None:
-        args.hostfile = args.hostfile.expanduser().resolve()
         hosts = parse_hostfile(args.hostfile, args.ranks, args.devices_per_node)
     elif args.ranks == args.devices_per_node:
         hosts = [Host("localhost", args.devices_per_node)]
     else:
         raise ValueError("--hostfile is required for multiple nodes")
-    if not args.dry_run and not is_local_host(hosts[0].name):
+    if not args.dry_run and not args.check_env and not is_local_host(hosts[0].name):
         raise ValueError("the first hostfile entry must be the launch node")
     environment = {
         key: os.environ[key] for key in ENVIRONMENT_KEYS if key in os.environ
@@ -449,14 +847,70 @@ def parse_arguments(argv):
         ):
             raise ValueError("--env must not override MPI or rank evidence identity")
         environment[key] = value
-    if args.native_backend:
+    args._user_environment = dict(environment)
+    if args.check_env:
+        args.cann_root = (
+            Path(
+                args.cann_root
+                or environment.get("ASCEND_HOME_PATH")
+                or environment.get("ASCEND_CANN_PACKAGE_PATH")
+                or "/usr/local/Ascend/cann"
+            )
+            .expanduser()
+            .resolve()
+        )
+        mpi = (
+            args.mpi_root or environment.get("MPI_HOME") or environment.get("MPI_PATH")
+        )
+        found = shutil.which(args.mpirun, path=environment.get("PATH"))
+        args.mpi_root = (
+            Path(
+                mpi
+                or (
+                    Path(found).resolve().parent.parent
+                    if found
+                    else next(
+                        (
+                            root
+                            for root in ("/usr/local/mpich", "/usr/local/mpi/mpich")
+                            if (Path(root) / "bin/mpirun").is_file()
+                        ),
+                        "/usr/local/mpich",
+                    )
+                )
+            )
+            .expanduser()
+            .resolve()
+        )
+        args.hccl_root = (
+            Path(args.hccl_root or environment.get("HCCL_DIR") or args.cann_root)
+            .expanduser()
+            .resolve()
+        )
+        args.hccl_test_dir = (
+            Path(
+                args.hccl_test_dir
+                or environment.get("HCCL_TEST_DIR")
+                or os.environ.get("HCCL_TEST_DIR")
+                or args.cann_root / "tools/hccl_test"
+            )
+            .expanduser()
+            .resolve()
+        )
+        return args, hosts, environment, backend_args
+    if args.test_mode == "hccl":
+        from hccl_baseline import configure
+
+        configure(args, environment, backend_args)
+    elif args.native_backend:
         configure_native(args, environment, backend_args)
         configure_collection_diagnosis(args, environment)
     if args.executable is not None:
         args.executable = args.executable.expanduser().resolve()
         if not args.executable.is_file() or not os.access(args.executable, os.X_OK):
             raise ValueError("--executable must be a prepared executable file")
-    configure_migration(args, environment, backend_args)
+    if args.test_mode != "hccl":
+        configure_migration(args, environment, backend_args)
     return args, hosts, environment, backend_args
 
 
@@ -561,8 +1015,11 @@ def configure_native(args, environment, backend_args):
         raise ValueError(
             "the bundled workflow manages its own rank-zero records; do not override --records"
         )
+    sync_mode = backend_option(backend_args, "--sync")
+    if sync_mode is not None and sync_mode not in {"mpi", "device"}:
+        raise ValueError("--sync must be mpi or device")
     if args.query_only:
-        for option in ("--warmup", "--iterations"):
+        for option in ("--warmup", "--iterations", "--sync"):
             if backend_option(backend_args, option) is not None:
                 raise ValueError("--query-only does not accept " + option)
     elif args.native_profile == "ccu":
@@ -775,7 +1232,7 @@ def prepare_aicpu(args, hosts, run_id, stack):
     )
     if args.skip_build:
         if args.native_backend:
-            print("Verifying installed AICPU package on every node...", flush=True)
+            log_verbose("Verifying installed AICPU package on every node...")
         deployment.verify_existing()
     else:
         if args.native_backend:
@@ -826,7 +1283,7 @@ def prepare_ccu(args, hosts, run_id, stack):
         Deployment(config, verify_existing=args.skip_build)
     )
     if args.skip_build:
-        print("Verifying installed CCU package on every node...", flush=True)
+        log_verbose("Verifying installed CCU package on every node...")
         with timed_phase(args, "package_verification"):
             deployment.verify_existing()
     else:
@@ -910,7 +1367,7 @@ def prepare_native_backend(args):
         build_dir = Path(saved["build_dir"])
         if build_dir.is_symlink() or build_dir.parent.resolve() != cache.resolve():
             raise ValueError("invalid native backend cache directory")
-        print("Verifying native backend cache: " + str(build_dir), flush=True)
+        log_verbose("Verifying native backend cache: " + str(build_dir))
         with timed_phase(args, "backend_verification"):
             backend = verify_native_backend(
                 args.cann_root, args.vendor_root, args.mpi_root, build_dir, **keywords
@@ -1361,6 +1818,43 @@ def launch(
     cluster_factory=Cluster,
     mpi_runner=execute_mpi,
 ):
+    with _ConsoleLogSession(args):
+        return _launch_dispatch(
+            args,
+            hosts,
+            environment,
+            backend_args,
+            cluster_factory=cluster_factory,
+            mpi_runner=mpi_runner,
+        )
+
+
+def _launch_dispatch(
+    args,
+    hosts,
+    environment,
+    backend_args,
+    cluster_factory=Cluster,
+    mpi_runner=execute_mpi,
+):
+    if len(getattr(args, "scenario_arguments", ())) > 1:
+        from scenario_batch import launch_matrix
+
+        try:
+            return launch_matrix(args, cluster_factory, mpi_runner)
+        finally:
+            if getattr(args, "_default_output_dir", False):
+                update_latest_run_link(args.output_dir)
+    if getattr(args, "test_mode", "api") != "api":
+        from hccl_baseline import launch_modes
+
+        try:
+            return launch_modes(
+                args, hosts, environment, backend_args, cluster_factory, mpi_runner
+            )
+        finally:
+            if getattr(args, "_default_output_dir", False):
+                update_latest_run_link(args.output_dir)
     from ccu_partitions import should_partition, launch_partitioned
 
     partitioned = should_partition(args, environment)
@@ -1514,7 +2008,7 @@ def _launch(args, hosts, environment, backend_args, cluster_factory, mpi_runner)
         "native_profile": args.native_profile,
         "query_only": args.query_only,
         "native_profiling": args.native_profiling,
-        "console_output": args.native_backend,
+        "console_output": args.native_backend or getattr(args, "hccl_baseline", False),
         "environment_keys": sorted(environment),
         "timeout_seconds": args.timeout,
         "source_revision": None if args.dry_run else source_revision(),
@@ -1563,6 +2057,8 @@ def _launch(args, hosts, environment, backend_args, cluster_factory, mpi_runner)
         else str(Path(mpirun).resolve())
     )
     args.output_dir.mkdir(parents=True, exist_ok=False)
+    if getattr(args, "_default_output_dir", False):
+        update_latest_run_link(args.output_dir)
     if args.native_backend and args.native_profile == "ccu" and not args.query_only:
         args._phase_timings = PhaseTimings(
             args.output_dir / "phase_timings.json", run_id, atomic_json
@@ -1578,15 +2074,25 @@ def _launch(args, hosts, environment, backend_args, cluster_factory, mpi_runner)
             str(Path(__file__).with_name("rank_entry.py")),
             str(payload / "rank_entry.py"),
         )
-        if args.native_backend:
+        if args.native_backend or getattr(args, "hccl_baseline", False):
             shutil.copy2(
                 str(Path(__file__).with_name("process_output.py")),
                 str(payload / "process_output.py"),
             )
+        if getattr(args, "hccl_collect_only", False):
+            for name in (
+                "hccl_algorithm_logs.py",
+                "collect_hccl_algorithms.py",
+                "extract_case_algorithms.py",
+            ):
+                shutil.copy2(Path(__file__).with_name(name), payload / name)
     executable = ""
     if args.executable is not None and batch is None:
-        shutil.copy2(str(args.executable), str(payload / "backend"))
-        executable = str(payload / "backend")
+        name = (
+            args.executable.name if getattr(args, "hccl_baseline", False) else "backend"
+        )
+        shutil.copy2(str(args.executable), str(payload / name))
+        executable = str(payload / name)
     config = {
         "schema_version": 1,
         "run_id": run_id,
@@ -1598,12 +2104,19 @@ def _launch(args, hosts, environment, backend_args, cluster_factory, mpi_runner)
         "executable": executable,
         "backend_args": backend_args,
         "backend_timeout": args.timeout,
-        "console_output": args.native_backend,
+        "backend_kind": "hccl" if getattr(args, "hccl_baseline", False) else "api",
+        "hccl_algorithm_collection": getattr(args, "hccl_algorithm_collection", None),
+        "console_output": args.native_backend or getattr(args, "hccl_baseline", False),
         "cann_environment": {
             "cann_root": str(args.cann_root),
-            "vendor_root": "" if args.query_only else str(args.vendor_root),
+            "vendor_root": ""
+            if args.query_only or getattr(args, "hccl_baseline", False)
+            else str(args.vendor_root),
         }
-        if args.prepare_aicpu or args.prepare_ccu or args.query_only
+        if args.prepare_aicpu
+        or args.prepare_ccu
+        or args.query_only
+        or getattr(args, "hccl_baseline", False)
         else None,
     }
     if (
@@ -1700,7 +2213,7 @@ def _launch(args, hosts, environment, backend_args, cluster_factory, mpi_runner)
             if reuse_batch:
                 log_benchmark_phase(args, "batch_preparation_reuse")
                 preparation = batch.reuse(args, run_id)
-                print("复用本轮CCU公共准备：包、后端及节点已验证。", flush=True)
+                log_verbose("复用本轮CCU公共准备：包、后端及节点已验证。")
             else:
                 preparation = (
                     prepare_ccu(
@@ -1798,14 +2311,22 @@ def _launch(args, hosts, environment, backend_args, cluster_factory, mpi_runner)
             log_benchmark_phase(args, stage)
             for index in range(len(hosts)):
                 transport.deploy(index, payload, payload)
+            if getattr(args, "hccl_baseline", False):
+                from hccl_baseline import verify_runtime
+
+                plan["hccl_dependencies"] = verify_runtime(
+                    transport, hosts, args, config["executable"], environment
+                )
             plan["node_identities"] = node_identities
             atomic_json(args.output_dir / "launch_manifest.json", plan)
             mpi_started = True
             stage = "mpi"
             log_benchmark_phase(args, stage)
-            if args.native_backend:
+            if args.native_backend or getattr(args, "hccl_baseline", False):
                 print(
-                    "Running MPI topology query..."
+                    "Running standard HCCL benchmark..."
+                    if getattr(args, "hccl_baseline", False)
+                    else "Running MPI topology query..."
                     if args.query_only
                     else "Generating CCU measurement plan..."
                     if plan_only
@@ -1822,7 +2343,7 @@ def _launch(args, hosts, environment, backend_args, cluster_factory, mpi_runner)
     except Exception as exc:
         failure_info = (type(exc), exc, exc.__traceback__)
         errors.append(stage + ": " + str(exc))
-        if args.native_backend:
+        if args.native_backend or getattr(args, "hccl_baseline", False):
             print(
                 ("Query failed at " if args.query_only else "Benchmark failed at ")
                 + stage
@@ -2011,7 +2532,7 @@ def _launch(args, hosts, environment, backend_args, cluster_factory, mpi_runner)
                 args.output_dir / "cluster_summary.json",
             )
         )
-    if args.native_backend and not passed:
+    if (args.native_backend or getattr(args, "hccl_baseline", False)) and not passed:
         for failure in audit["failed_ranks"]:
             print(
                 "Rank %d failed: stage=%s exit=%s; log=%s"
@@ -2027,6 +2548,12 @@ def _launch(args, hosts, environment, backend_args, cluster_factory, mpi_runner)
                 file=sys.stderr,
                 flush=True,
             )
+            if getattr(args, "hccl_baseline", False) and failure.get("error"):
+                print(
+                    "HCCL Rank {} error: {}".format(failure["rank"], failure["error"]),
+                    file=sys.stderr,
+                    flush=True,
+                )
         if audit["missing_ranks"]:
             print(
                 "Missing ranks: " + ", ".join(map(str, audit["missing_ranks"])),
@@ -2048,6 +2575,159 @@ def _launch(args, hosts, environment, backend_args, cluster_factory, mpi_runner)
     return 0 if passed else 1
 
 
+def run_env_check(args, hosts, environment, *, stream=None):
+    """Preflight check for CANN, MPICH, build tools, HCCL, and SSH."""
+    output = sys.stdout if stream is None else stream
+    counts = {"OK": 0, "WARN": 0, "FAIL": 0}
+
+    def record(level, label, detail):
+        counts[level] += 1
+        print("[{:4s}] {}: {}".format(level, label, detail), file=output, flush=True)
+
+    cann = Path(args.cann_root)
+    missing_cann = [
+        name
+        for name in ("set_env.sh", "include", "lib64")
+        if not (cann / name).exists()
+    ]
+    if cann.is_dir() and not missing_cann:
+        record("OK", "CANN", str(cann))
+    else:
+        detail = "{} (missing: {}; set ASCEND_HOME_PATH or --cann-root)".format(
+            cann, ", ".join(missing_cann) if cann.is_dir() else "directory"
+        )
+        record("FAIL", "CANN", detail)
+
+    mpi = Path(args.mpi_root)
+    mpirun_bin = mpi / "bin/mpirun"
+    if mpirun_bin.is_file() and os.access(mpirun_bin, os.X_OK):
+        if (mpi / "include").is_dir() and (
+            (mpi / "lib").is_dir() or (mpi / "lib64").is_dir()
+        ):
+            record("OK", "MPICH", str(mpi))
+        else:
+            record(
+                "WARN",
+                "MPICH",
+                "{} (mpirun found, but include/ or lib/ missing)".format(mpi),
+            )
+    else:
+        record(
+            "FAIL",
+            "MPICH",
+            "{} (missing executable bin/mpirun; set MPI_HOME or --mpi-root)".format(
+                mpi
+            ),
+        )
+
+    search_path = environment.get("PATH", os.environ.get("PATH"))
+    for tool in (args.cmake, "make"):
+        found = shutil.which(tool, path=search_path)
+        if found:
+            record("OK", "Tool " + tool, found)
+        else:
+            record(
+                "WARN" if args.skip_build else "FAIL",
+                "Tool " + tool,
+                "not found in PATH",
+            )
+
+    msprof = args.msprof
+    if msprof is None:
+        candidate = cann / "tools/profiler/bin/msprof"
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            msprof = str(candidate)
+        else:
+            msprof = shutil.which("msprof", path=search_path)
+    if msprof and Path(msprof).is_file() and os.access(msprof, os.X_OK):
+        record("OK", "msprof", str(msprof))
+    else:
+        record(
+            "WARN",
+            "msprof",
+            "not found (required for CCU profiling export)",
+        )
+
+    hccl_dir = Path(args.hccl_test_dir)
+    has_makefile = (hccl_dir / "Makefile").is_file()
+    has_bins = (hccl_dir / "bin").is_dir() and any(
+        p.is_file() and os.access(p, os.X_OK) for p in (hccl_dir / "bin").glob("*_test")
+    )
+    if has_makefile or has_bins:
+        kind = "Makefile" if has_makefile else "prebuilt binaries"
+        record("OK", "hccl_test", "{} ({})".format(hccl_dir, kind))
+    else:
+        level = "FAIL" if args.test_mode in {"hccl", "all"} else "WARN"
+        record(
+            level,
+            "hccl_test",
+            "{} (missing Makefile and bin/*_test; set HCCL_TEST_DIR or --hccl-test-dir)".format(
+                hccl_dir
+            ),
+        )
+
+    probe_dir = args.output_dir or DEFAULT_RUN_ROOT
+    ancestor = probe_dir
+    while not ancestor.exists() and ancestor != ancestor.parent:
+        ancestor = ancestor.parent
+    if os.access(ancestor, os.W_OK):
+        record("OK", "Run root", str(probe_dir))
+    else:
+        record("FAIL", "Run root", "{} (not writable)".format(ancestor))
+
+    if len(hosts) > 1:
+        user = args.ssh_user or getpass.getuser()
+        if not is_local_host(hosts[0].name):
+            record(
+                "FAIL",
+                "Hostfile",
+                "first entry {} is not the local launch node".format(hosts[0].name),
+            )
+        for host in hosts[1:]:
+            if is_local_host(host.name):
+                record("OK", "SSH " + host.name, "local host")
+                continue
+            try:
+                proc = subprocess.run(
+                    [
+                        "ssh",
+                        "-o",
+                        "BatchMode=yes",
+                        "-o",
+                        "ConnectTimeout=5",
+                        "{}@{}".format(user, host.name),
+                        "test -d {} && test -x {}".format(
+                            json.dumps(str(cann)), json.dumps(str(mpirun_bin))
+                        ),
+                    ],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+                if proc.returncode == 0:
+                    record(
+                        "OK", "SSH " + host.name, "passwordless SSH + CANN/MPICH ready"
+                    )
+                else:
+                    err = (proc.stderr or proc.stdout).strip().splitlines()
+                    detail = err[-1] if err else "remote CANN/MPICH check failed"
+                    record("FAIL", "SSH " + host.name, detail)
+            except (OSError, subprocess.SubprocessError) as exc:
+                record("FAIL", "SSH " + host.name, str(exc))
+
+    status = "PASS" if counts["FAIL"] == 0 else "FAIL"
+    print(
+        "Environment check: {} (ok={} warn={} fail={})".format(
+            status, counts["OK"], counts["WARN"], counts["FAIL"]
+        ),
+        file=output,
+        flush=True,
+    )
+    return 0 if counts["FAIL"] == 0 else 1
+
+
 def main(argv=None):
     previous = {
         signum: signal.signal(signum, interrupted)
@@ -2055,9 +2735,15 @@ def main(argv=None):
     }
     args, exit_code = None, 1
     try:
-        parsed = parse_arguments(sys.argv[1:] if argv is None else argv)
+        raw_argv = sys.argv[1:] if argv is None else list(argv)
+        if not raw_argv:
+            parse_arguments(["--help"])
+        parsed = parse_arguments(raw_argv)
         args = parsed[0]
-        exit_code = launch(*parsed)
+        if args.check_env:
+            exit_code = run_env_check(args, parsed[1], parsed[2])
+        else:
+            exit_code = launch(*parsed)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print("launch failed: " + str(exc), file=sys.stderr)
         exit_code = 2

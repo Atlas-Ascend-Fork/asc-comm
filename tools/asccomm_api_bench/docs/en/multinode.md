@@ -29,7 +29,13 @@ server-b:8
 HOSTS
 ```
 
-Each line requests eight processes on that host. Every host's device count must match `-p 8`.
+Each line requests eight processes on that host. Every host must use the same device count; when each line already specifies `:8`, `-n 16 -p 8` may be omitted and inferred automatically.
+
+Before running benchmarks, verify SSH, CANN, and MPI readiness on both hosts:
+
+```bash
+bash run_alg_bench.sh --check-env --hostfile ./hosts_2x8
+```
 
 ## Query Multi-node Candidates
 

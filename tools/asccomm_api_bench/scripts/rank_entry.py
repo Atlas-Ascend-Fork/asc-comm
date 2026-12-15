@@ -414,13 +414,27 @@ def run(config_path):
                     "ASCEND_PROCESS_LOG_PATH": str(rank_dir / "logs"),
                 }
             )
-            command = [
-                config["executable"],
-                "-n",
-                str(expected_ranks),
-                "-p",
-                str(devices_per_node),
-            ]
+            if config.get("backend_kind", "api") == "hccl":
+                # Standard hccl_test uses -n for iteration count, not MPI size.
+                # Keep its own profiling session and loop, like the old wrapper.
+                environment["HCCL_TEST_PROFILING_PATH"] = str(rank_dir / "profiling")
+                command = [
+                    "env",
+                    "HCCL_TEST_PROFILING="
+                    + environment.get("HCCL_TEST_PROFILING", "1"),
+                    "HCCL_TEST_PROFILING_PATH=" + str(rank_dir / "profiling"),
+                    "ASCEND_GLOBAL_LOG_LEVEL="
+                    + environment.get("ASCEND_GLOBAL_LOG_LEVEL", "3"),
+                    config["executable"],
+                ]
+            else:
+                command = [
+                    config["executable"],
+                    "-n",
+                    str(expected_ranks),
+                    "-p",
+                    str(devices_per_node),
+                ]
             command.extend(config["backend_args"])
             if config.get("cann_environment"):
                 sdk = config["cann_environment"]
@@ -460,6 +474,32 @@ def run(config_path):
                     status["exit_code"] = code if code >= 0 else 128 - code
                     if code:
                         status["error"] = "backend returned nonzero"
+                collection = config.get("hccl_algorithm_collection")
+                if collection and status["exit_code"] == 0:
+                    from hccl_algorithm_logs import wait_for_rank_algorithms
+
+                    try:
+                        names, issues = wait_for_rank_algorithms(
+                            rank_dir / "logs",
+                            collection["sizes"],
+                            expected_ranks,
+                            global_rank,
+                            process.pid,
+                            collection["operator"],
+                            collection["timeout"],
+                        )
+                    except (OSError, ValueError) as error:
+                        names, issues = [None] * len(collection["sizes"]), [str(error)]
+                    atomic_json(
+                        rank_dir / "hccl_algorithms.json",
+                        {
+                            "global_rank": global_rank,
+                            "backend_pid": process.pid,
+                            "sizes": collection["sizes"],
+                            "algorithms": names,
+                            "issues": issues,
+                        },
+                    )
         else:
             (rank_dir / "stdout.log").write_text(
                 "MPI placement validated; no NPU operation executed.\n",

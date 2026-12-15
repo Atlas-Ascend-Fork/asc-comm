@@ -20,7 +20,6 @@
 #include <iomanip>
 #include <limits>
 #include <sstream>
-#include <sys/time.h>
 #include "case_shape.h"
 #include "options.h"
 #include "legacy/hccl_api_test_common.h"
@@ -37,17 +36,17 @@ namespace asccomm_api_bench {
 namespace {
 namespace old = hccl_api_test;
 
-std::string AlgorithmLogTimestamp()
+std::string AlgorithmLogTimestamp(std::chrono::system_clock::time_point now)
 {
-    timeval now{};
+    const auto seconds = std::chrono::time_point_cast<std::chrono::seconds>(now);
+    const auto micros = std::chrono::duration_cast<std::chrono::microseconds>(now - seconds).count();
+    const std::time_t timestamp = std::chrono::system_clock::to_time_t(seconds);
     tm local{};
     char date[32]{};
-    if (gettimeofday(&now, nullptr) != 0 || localtime_r(&now.tv_sec, &local) == nullptr ||
-        strftime(date, sizeof(date), "%Y-%m-%d-%H:%M:%S", &local) == 0)
+    if (localtime_r(&timestamp, &local) == nullptr || strftime(date, sizeof(date), "%Y-%m-%d-%H:%M:%S", &local) == 0)
         return {};
     std::ostringstream result;
-    result << date << '.' << std::setfill('0') << std::setw(3) << now.tv_usec / 1000 << '.' << std::setw(3)
-           << now.tv_usec % 1000;
+    result << date << '.' << std::setfill('0') << std::setw(3) << micros / 1000 << '.' << std::setw(3) << micros % 1000;
     return result.str();
 }
 
@@ -182,7 +181,8 @@ struct NativeDeviceSession::Impl {
             !SameShape(shape, MakeCaseShape(options, entry.requested_bytes)))
             throw std::invalid_argument("invalid legacy execution entry");
         NativeDeviceResult result;
-        result.algorithm_log_begin = AlgorithmLogTimestamp();
+        context.alignment_log_scopes.clear();
+        result.algorithm_log_begin = AlgorithmLogTimestamp(std::chrono::system_clock::now());
         std::unique_ptr<old::HcclOpBaseTest> executor;
 #ifdef MC2_BENCH_CCU_BACKEND
         if (options.op == Op::AllToAllVWrite)
@@ -213,6 +213,7 @@ struct NativeDeviceSession::Impl {
         old_options.reduce_op = options.reduce;
         old_options.accelerator = EngineName(options.engine);
         old_options.accelerator_mode = CommEngineCode(options.engine);
+        old_options.sync_mode = options.sync_mode;
         old_options.algorithm = entry.algorithm;
         old::AlignOptionsLikeHccl(old_options, *executor, context.rank_size);
         executor->set_test_context(context, old_options, *old::FindDType(options.dtype));
@@ -306,13 +307,18 @@ struct NativeDeviceSession::Impl {
         result.execution_elapsed_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - execution_started).count();
         ClearObservers();
-        result.algorithm_log_end = AlgorithmLogTimestamp();
+        result.algorithm_log_end = AlgorithmLogTimestamp(std::chrono::system_clock::now());
         if (executor->validation_failed())
             throw NativeDeviceValidationError("legacy executor output validation failed");
         if (ret != 0)
             throw std::runtime_error("legacy executor failed, ret=" + std::to_string(ret));
         if (timed_count != iterations || !std::isfinite(total_us) || total_us <= 0)
             throw std::runtime_error("legacy executor did not produce all measured Event intervals");
+        result.alignment_log_scopes.reserve(context.alignment_log_scopes.size());
+        for (const auto& scope : context.alignment_log_scopes) {
+            result.alignment_log_scopes.emplace_back(
+                AlgorithmLogTimestamp(scope.begin), AlgorithmLogTimestamp(scope.end));
+        }
         result.event_us = total_us / iterations;
         result.warmup_min_wall_ms = old_options.warmup_min_wall_ms;
         result.warmup_elapsed_ms = context.warmup_elapsed_ms;

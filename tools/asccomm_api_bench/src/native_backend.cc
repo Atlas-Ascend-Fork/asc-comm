@@ -235,7 +235,19 @@ void WriteSample(
     output << "{\"entry_id\":" << entry.id << ",\"batch\":" << batch << ",\"requested_bytes\":" << entry.requested_bytes
            << ",\"acl_event_mean_us\":" << std::setprecision(17) << sample.event_us
            << ",\"validated\":" << (sample.validated ? "true" : "false") << ",\"algorithm_log_scope\":{\"begin\":\""
-           << sample.algorithm_log_begin << "\",\"end\":\"" << sample.algorithm_log_end << "\"}";
+           << sample.algorithm_log_begin << "\",\"end\":\"" << sample.algorithm_log_end << '"';
+    if (!sample.alignment_log_scopes.empty()) {
+        output << ",\"alignment\":[";
+        bool first_scope = true;
+        for (const auto& scope : sample.alignment_log_scopes) {
+            if (!first_scope)
+                output << ',';
+            first_scope = false;
+            output << "{\"begin\":\"" << scope.first << "\",\"end\":\"" << scope.second << "\"}";
+        }
+        output << ']';
+    }
+    output << '}';
     if (sample.write_report_present)
         output << ",\"write_report\":{\"scope\":\"last_measured_iteration\",\"wait_duration_ns\":"
                << sample.wait_duration_ns << "},\"window_capacity_bytes\":" << sample.window_capacity_bytes
@@ -273,19 +285,26 @@ void PrintAlgorithmSelection(const Options& options, const QueryPlanResult& resu
         else
             unsupported.insert(algorithm);
     }
-    std::cout << "算法选择汇总：算子=" << OpName(options.op) << " 引擎=" << EngineName(options.engine)
-              << " Rank=" << options.ranks << '\n';
-    if (requested.empty())
-        std::cout << "  用户指定：未指定，使用全部候选\n";
-    else
-        PrintAlgorithms("  用户指定：", requested);
-    PrintAlgorithms("  候选算法：", candidates);
+    std::cout << "算法查询结果（" << OpName(options.op) << " / " << EngineName(options.engine) << " / " << options.ranks
+              << "卡）：\n";
+    if (candidates.empty()) {
+        std::cout << "  支持算法：无（当前条件无可用算法）\n";
+    } else if (requested.empty()) {
 #ifdef MC2_BENCH_QUERY_ONLY
-    PrintAlgorithms("  匹配算法：", requested.empty() ? candidates : matched);
+        PrintAlgorithms("  支持算法（共" + std::to_string(candidates.size()) + "个）：", candidates);
 #else
-    PrintAlgorithms("  进入实测：", requested.empty() ? candidates : matched);
+        PrintAlgorithms("  支持算法（全部进入实测）：", candidates);
 #endif
-    PrintAlgorithms("  未命中项：", unsupported);
+    } else {
+        PrintAlgorithms("  支持算法：", candidates);
+#ifdef MC2_BENCH_QUERY_ONLY
+        PrintAlgorithms("  命中算法（用户指定）：", matched);
+#else
+        PrintAlgorithms("  本次实测算法（用户指定）：", matched);
+#endif
+        if (!unsupported.empty())
+            PrintAlgorithms("  不支持/已跳过（不在支持列表中）：", unsupported);
+    }
     std::cout << std::flush;
 }
 
@@ -334,7 +353,9 @@ int RunBackend(const BackendOptions& backend, Coordinator& coordinator)
             {"warmup", std::to_string(backend.warmup)},
             {"iterations", std::to_string(backend.iterations)},
             {"measurement_iterations", std::to_string(backend.iterations)},
-            {"iteration_alignment", "legacy_mpi_notify_gate"},
+            {"sync_mode", options.sync_mode},
+            {"iteration_alignment",
+             options.sync_mode == "device" ? "device_align_notify_gate" : "legacy_mpi_notify_gate"},
             {"execution_module", "hccl_api_test"},
             {"execution_baseline", "138ac18b6c496ca3faebab0fa8e8038757ec19a7"},
             {"executor_reuse", options.engine == Engine::CcuSched ? "repeatable" : "single_use"},
@@ -380,7 +401,7 @@ int RunBackend(const BackendOptions& backend, Coordinator& coordinator)
                   << " iterations=" << backend.iterations << " measurement_points=" << lengths.size()
                   << " first_bytes=" << lengths.front() << " last_bytes=" << lengths.back() << '\n';
         std::cout << "Timing scope: api_kernel_us is the whole custom-op ACL Event; rank 0 iteration mean, in us.\n";
-        std::cout << "Iteration alignment: MPI readiness/submission/completion barriers and device Notify gate.\n";
+        std::cout << "Iteration alignment: " << options.sync_mode << " release with device Notify gate.\n";
         std::cout << "Measurement mode: " << backend.measurement_mode << '\n';
         if (backend.measurement_mode == "comm_only")
             std::cout << "Delayed Commit diagnosis: raw Event includes artificial delay; "
@@ -514,12 +535,6 @@ int RunBackend(const BackendOptions& backend, Coordinator& coordinator)
                         communication.communicator.Get(), MakeNativeQueryInput(options, request), MakeNativeQueryApi());
 #endif
                 if (writer) {
-                    if (options.algorithms.empty())
-                        std::cout << "用户指定算法：未指定，使用全部候选\n";
-                    else
-                        PrintAlgorithms(
-                            "用户指定算法：",
-                            std::set<std::string>(options.algorithms.begin(), options.algorithms.end()));
                     std::cout << "Query candidates: count=" << result.algorithms.size() << " ret=" << result.ret
                               << " [";
                     for (size_t index = 0; index < result.algorithms.size(); ++index) {
@@ -598,7 +613,8 @@ int RunBackend(const BackendOptions& backend, Coordinator& coordinator)
                    "\"timing_source\":\"acl_event\",\"rank\":"
                 << context.global_rank << ",\"backend_pid\":" << getpid() << ",\"world_size\":" << options.ranks
                 << ",\"engine\":\"" << EngineName(options.engine) << "\",\"device_id\":" << device
-                << ",\"warmup\":" << backend.warmup << ",\"iterations\":" << backend.iterations << ",\"samples\":[";
+                << ",\"sync_mode\":\"" << options.sync_mode << '"' << ",\"warmup\":" << backend.warmup
+                << ",\"iterations\":" << backend.iterations << ",\"samples\":[";
         device_session.reset(new NativeDeviceSession(
             options, context.global_rank, communication.communicator.Name(), communication.communicator.Get(), stream,
             backend.profiling));

@@ -117,6 +117,7 @@ def bind_contexts(entries, intervals, plans, events, selections):
     selections = sorted(selections, key=lambda record: record.timestamp)
     active, removed, seen, requests = {}, {}, set(), set()
     cursor, selection_cursor, uncertain = 0, 0, False
+    inheritance_interrupted = False
     for begin, end, key in intervals:
         plan = plans.get(key[0])
         requested = _config(plan["algorithm"]) if plan else None
@@ -153,6 +154,12 @@ def bind_contexts(entries, intervals, plans, events, selections):
         ):
             seen.add(selections[selection_cursor].algorithm)
             selection_cursor += 1
+        entry = entries[key]
+        if "alignment_error" in entry:
+            # Destructions above still apply. A subsequent create or exact
+            # cache get must establish context use before implicit reuse resumes.
+            inheritance_interrupted = True
+            continue
         # A cache get is positive evidence of using its exact older resource;
         # mere creation of a different resource cannot override that identity.
         candidates = [value for value, _event in used] if used else created
@@ -167,7 +174,10 @@ def bind_contexts(entries, intervals, plans, events, selections):
         elif not candidates:
             source = "engine-ctx-inherited"
             candidates = list(active.values())
-            if requested is None or requests != {requested}:
+            if inheritance_interrupted:
+                candidates = []
+                reason = "implicit context inheritance crosses invalid alignment bounds"
+            elif requested is None or requests != {requested}:
                 candidates = []
                 reason = "implicit context inheritance crosses requested configurations"
             elif removed:
@@ -200,9 +210,9 @@ def bind_contexts(entries, intervals, plans, events, selections):
             ],
             "error": reason,
         }
-        entry = entries[key]
         entry["context_evidence"] = proof
         if confirmed:
+            inheritance_interrupted = False
             for value in candidates:
                 entry["files"].add(value["file"])
                 origin = entries.get(value["origin"])

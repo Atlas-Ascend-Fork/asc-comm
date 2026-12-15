@@ -449,6 +449,16 @@ class _ProbeWindowIndex:
             index -= 1
         return match
 
+    def overlaps_other_window(self, index: int, start: Decimal, end: Decimal) -> bool:
+        for other_index, window in self.windows:
+            if other_index == index:
+                continue
+            if window.start < end and window.end > start:
+                return True
+            if window.start >= end:
+                break
+        return False
+
 
 PROBE_AGGREGATION_RULE = "per_stage_interval_union_of_complete_missions"
 
@@ -650,6 +660,17 @@ def probe_times_by_launcher(
         if len(groups.get(0, [])) == len(groups.get(1, [])) == 1:
             begin, finish = groups[0][0], groups[1][0]
             execution = windows.containing(begin[0], finish[1])
+            if execution is None and begin[0] <= begin[1] <= finish[0] <= finish[1]:
+                # Early turn-end kernels (e.g. CcuSchedAllGatherSoleNHR) wake
+                # the AIV client before PostSync/MissionPostSync/Probe(1,5).
+                # Still anchor on a unique containing window for Probe(0) and
+                # ensure Probe(1) stays within this single-turn physical CCU
+                # task without overlapping any other client window.
+                begin_execution = windows.containing(begin[0], begin[1])
+                if begin_execution is not None and not windows.overlaps_other_window(
+                    begin_execution[0], begin[0], finish[1]
+                ):
+                    execution = begin_execution
             if execution is not None:
                 # A physical task with one algorithm turn owns its head/tail even
                 # if initialization/finalization extends beyond the client window.
@@ -840,6 +861,7 @@ def parse_ccu_profile(
     hccl_has_check_call: bool = True,
     *,
     probe_analysis: dict[str, Any] | None = None,
+    hccl_non_ccu_sizes: frozenset[int] = frozenset(),
 ) -> tuple[list[Any], dict[int, tuple[Decimal, Decimal]], Any]:
     if probe_analysis is not None:
         probe_analysis.clear()
@@ -849,9 +871,19 @@ def parse_ccu_profile(
         calls_per_size = warmup_iters + iters + (1 if hccl_has_check_call else 0)
     measured_calls_per_size = iters
     measured_call_offset = warmup_iters
-    expected_kernel_count = len(sizes) * calls_per_size
-    expected_samples = len(sizes) * iters
+    # Only exclude sizes positively identified by the same HCCL run. The
+    # number of CCU windows alone cannot distinguish fallback from trace loss.
+    indexed_sizes = [
+        (index, size)
+        for index, size in enumerate(sizes)
+        if profile.path_type != "hccl" or size not in hccl_non_ccu_sizes
+    ]
+    expected_samples = len(indexed_sizes) * iters
+    device_sync = resolved_sync_mode(profile) == "device"
+    align_extra = expected_samples if device_sync else 0
+    expected_kernel_count = len(indexed_sizes) * calls_per_size + align_extra
     launchers = explicit_ccu_launch_windows(trace, profile.path_type, operator)
+    kernel_count = len(launchers)
     samples: list[Any] = []
     kernel_windows: dict[int, tuple[Decimal, Decimal]] = {}
     anomaly_count = 0
@@ -866,65 +898,23 @@ def parse_ccu_profile(
         ),
         key=lambda event: (event.start, event.end),
     )
-    align_extra = len(sizes) * iters
-    if (
-        profile.path_type == "api"
-        and resolved_sync_mode(profile) == "device"
-        and len(launchers) == expected_kernel_count + align_extra
-    ):
-        # 对齐轮模式（仅 api 路径 -s device）：每档 warmup 前缀之后为
-        # [对齐,被测] 交替，剔除对齐条目后恢复常规配对。非 device 模式的
-        # 异常数量保持原有计数失配失败路径，不静默减半。
-        launchers = _drop_align_entries(
-            launchers, sizes, warmup_iters, iters, calls_per_size
-        )
-        if len(kernel_compute_events) == expected_kernel_count + align_extra:
-            kernel_compute_events = _drop_align_entries(
-                kernel_compute_events, sizes, warmup_iters, iters, calls_per_size
-            )
-        common.log_message(
-            "INFO",
-            f"api device {profile.device_id}: align-op pairing detected, "
-            f"dropped {align_extra} align entries",
-        )
-    # A mixed-engine run (e.g. ReduceScatter using CCU for small sizes and
-    # AICPU for large sizes) produces CCU launch windows for only part of the
-    # size list. Map the prefix and mark the remaining CCU-specific columns NA
-    # instead of failing the whole case.
-    expected_total_kernel_count = expected_kernel_count
-    mapped_size_count = len(sizes)
-    if (
-        profile.path_type == "hccl"
-        and len(launchers) > 0
-        and len(launchers) % calls_per_size == 0
-    ):
-        candidate = len(launchers) // calls_per_size
-        if 0 < candidate < len(sizes):
-            mapped_size_count = candidate
-            expected_kernel_count = candidate * calls_per_size
-            expected_samples = candidate * iters
-            common.log_message(
-                "WARNING",
-                f"{profile.path_type} device {profile.device_id}: mixed engine "
-                f"selection detected; CCU covers {candidate}/{len(sizes)} "
-                f"size(s) ({len(launchers)}/{expected_total_kernel_count} "
-                "CCU windows). Non-CCU sizes keep printed HCCL time/bandwidth; "
-                "CCU-specific columns are marked NA.",
-            )
     use_kernel_compute_clock = (
         profile.path_type == "api"
         and len(kernel_compute_events) == expected_kernel_count
     )
-    if use_kernel_compute_clock and len(launchers) != expected_kernel_count:
-        common.log_message(
-            "WARNING",
-            f"{profile.path_type} device {profile.device_id}: launcher "
-            f"count {len(launchers)} != expected "
-            f"{expected_kernel_count}; API kernel-start skew will use the "
-            f"{len(kernel_compute_events)} kernel-compute events so that all "
-            "ranks are compared on the same device clock",
-        )
-    if len(launchers) == expected_kernel_count:
+    if kernel_count == expected_kernel_count:
+        if device_sync:
+            launchers = _drop_align_entries(
+                launchers, sizes, warmup_iters, iters, calls_per_size
+            )
+            if use_kernel_compute_clock:
+                kernel_compute_events = _drop_align_entries(
+                    kernel_compute_events, sizes, warmup_iters, iters, calls_per_size
+                )
+            common.log_message(
+                "INFO",
+                f"api device {profile.device_id}: dropped {align_extra} align entries",
+            )
         selected_missions = {} if probe_analysis is not None else None
         window_aggregations = {} if probe_analysis is not None else None
         probe_times = (
@@ -963,8 +953,8 @@ def parse_ccu_profile(
             for index, values in probe_times.items()
             if all(field in values for field, _ in API_PROBE_COLUMNS)
         }
-        for size_index, data_size in enumerate(sizes[:mapped_size_count]):
-            base = size_index * calls_per_size
+        for block_index, (size_index, data_size) in enumerate(indexed_sizes):
+            base = block_index * calls_per_size
             kernel_windows[data_size] = (
                 launchers[base].start,
                 launchers[base + calls_per_size - 1].end,
@@ -1033,7 +1023,7 @@ def parse_ccu_profile(
         )
     status = (
         "PASS"
-        if len(launchers) == expected_kernel_count
+        if kernel_count == expected_kernel_count
         and len(samples) == expected_samples
         and anomaly_count == 0
         else "FAIL"
@@ -1044,7 +1034,7 @@ def parse_ccu_profile(
         dtype=dtype,
         device_id=profile.device_id,
         profile_path=common.relative_display_path(profile.json_path),
-        kernel_count=len(launchers),
+        kernel_count=kernel_count,
         expected_kernel_count=expected_kernel_count,
         valid_samples=len(samples),
         expected_samples=expected_samples,

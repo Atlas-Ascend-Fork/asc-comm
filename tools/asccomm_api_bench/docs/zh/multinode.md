@@ -29,7 +29,13 @@ server-b:8
 HOSTS
 ```
 
-两行各表示该节点启动8个进程。所有节点的设备数须与`-p 8`一致。
+两行各表示该节点启动8个进程。所有节点的设备数须一致；Hostfile每行已写明`:8`时，后续命令中的`-n 16 -p 8`可省略自动推导。
+
+开跑前可先检查两端SSH、CANN和MPI是否就绪：
+
+```bash
+bash run_alg_bench.sh --check-env --hostfile ./hosts_2x8
+```
 
 ## 查询跨机候选
 

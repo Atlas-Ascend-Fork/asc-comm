@@ -15,6 +15,8 @@ Built-in benchmarks support multiple data types and default to `fp16` (16-bit fl
 
 Actual algorithm, reduction, and topology support depends on the installed SDK query results and execution.
 
+API tests are the default. Use `--mode hccl` for standard HCCL benchmarks or `--mode all` for HCCL/API comparison results. See [Compare with Standard HCCL](./docs/en/usage.md#compare-with-standard-hccl) for commands.
+
 ## Quick Start
 
 If you have not downloaded the source, retrieve it and enter the tool directory:
@@ -37,9 +39,10 @@ This command queries candidates for 32KiB and benchmarks each one automatically.
 
 ## Results
 
-The terminal prints `Run directory:` and the performance table. Each invocation creates a directory under `build_out/runs/run-UUID/` by default.
+The terminal prints `Run directory:` and the performance table. Each invocation creates a timestamped directory under `build_out/runs/` by default and updates the `build_out/runs/latest` symlink to the latest run.
 
-- Benchmark: `report/report.csv` and `report/summary.json`
+- Benchmark: `report/report.csv`, `report/summary.txt`, and `report/summary.json`
+- Full terminal log: `console.log`
 - Failure: Keep the complete run directory and inspect the indicated build or rank logs
 
 Confirm that a performance table is shown, `measured > 0`, applicable metrics are populated, and analysis succeeds. `Cluster PASS` confirms process completion only. For `NO MEASUREMENTS`, check the query results and SDK support as described in the usage guide. The terminal performance table and CSV use Chinese column names.

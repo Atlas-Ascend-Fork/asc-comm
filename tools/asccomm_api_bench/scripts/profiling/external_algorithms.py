@@ -11,14 +11,14 @@
 """Public names for observed executors, without guessing from class names.
 
 REGISTRATIONS copies the (operator, registeredName, externalName) fields of
-asc-devkit REGISTER_ALG_META at SOURCE_COMMIT. Installed-SDK log mappings take
+asc-devkit REGISTER_ALG_META at the commits below. Installed-SDK log mappings take
 precedence. This table is a display fallback, never evidence of execution or
 support; runtime needs neither the SDK source tree nor internal SDK symbols.
 """
 
 import re
 
-SOURCE_COMMIT = "4d343cc39131f257a1ea380396151cf4a532a4be"
+SOURCE_COMMIT = "4d420394c0a4ef61f9df29032077063b5a9ebabc"
 REGISTRATIONS = {
     ("allgather", "concur[mesh,nhr]"): ("AicpuAllGatherConcurMeshNHR",),
     ("allgather", "pipeline[mesh,nhr]"): (
@@ -58,6 +58,10 @@ REGISTRATIONS = {
         "AicpuAllReduceSoleNHR",
         "AicpuAllReduceSoleNHRAicpuReduce",
         "CcuSchedAllReduceSoleNHR",
+    ),
+    ("allreduce", "sole[nhr.multi_channel]"): (
+        "AicpuAllReduceSoleNHRMultiLink",
+        "CcuSchedAllReduceSoleNHRMultiLink",
     ),
     ("allreduce", "sole[mesh]"): ("CcuSchedAllReduceSoleMesh",),
     ("alltoall", "sole[mesh]"): (
@@ -115,9 +119,41 @@ REGISTRATIONS = {
     ("reducescatter", "sequence[mesh,mesh]"): ("InsReduceScatterSequenceMeshMeshDPU",),
 }
 
+# Additional registrations since SOURCE_COMMIT. Keep earlier spellings for
+# installed SDKs that still report them, including the AllReduce case change.
+ADDITIONAL_COMMIT = "b1ff0440018fcbbd22dc33e4fab4f8f3b379f43e"
+ADDITIONAL_REGISTRATIONS = {
+    ("allgather", "concur[mesh,nhr]"): ("AicpuAllGatherConcurMeshMesh",),
+    ("allgather", "parallel[mesh,nhr]"): ("AicpuAllGatherParallelMeshNHR",),
+    ("allgather", "parallel[mesh,nhr.multi_channel]"): (
+        "AicpuAllGatherParallelMeshNHRMultiJetty",
+    ),
+    ("allgather", "sequence[mesh,nhr]"): ("DpuAllGatherSequenceMeshNHR",),
+    ("allgather", "sole[mesh]"): ("AicpuAllGatherSoleMesh",),
+    ("allreduce", "parallel[mesh,nhr]"): ("AicpuAllReduceParallelMeshNHRPcie",),
+    ("alltoall", "sole[mesh]"): ("AicpuAllToAllSoleMeshMultiJetty",),
+    ("alltoall", "sole[mesh.multi_channel]"): ("CcuSchedAllToAllSoleMeshMultiJetty",),
+    ("reducescatter", "parallel[mesh,nhr]"): (
+        "AicpuReduceScatterParallelMeshNHR",
+        "AicpuReduceScatterParallelMeshNHRMultiJetty",
+    ),
+    ("reducescatter", "sequence[mesh,mesh]"): ("DpuReduceScatterSequenceMeshMesh",),
+    ("reducescatter", "sequence[mesh,nhr]"): (
+        "AicpuReduceScatterSequenceMeshConcurNHR",
+    ),
+    ("reducescatter", "sole[mesh]"): ("AicpuReduceScatterSoleMesh",),
+    ("reducescatter", "sole[nhr]"): (
+        "AicpuReduceScatterSoleNHR",
+        "AicpuReduceScatterSoleNHRAicpuReduce",
+    ),
+}
+for _key, _executors in ADDITIONAL_REGISTRATIONS.items():
+    REGISTRATIONS[_key] = REGISTRATIONS.get(_key, ()) + _executors
+
 CANDIDATES = re.compile(
     r"\[MC2_EXT_ALG\]\s+op\[(\d+)\]\s+ext\[(.*?)\]\s+"
-    r"engine\[([^\]]+)\]\s+candidates\((\d+)\):\s*\[([^\]]*)\]"
+    r"engine\[([^\]]+)\](?:\s+dtype\[\d+\]\s+op\[\d+\])?\s+"
+    r"candidates\((\d+)\):\s*\[([^\]]*)\]"
 )
 
 
@@ -177,8 +213,12 @@ def resolve(op, executor, mappings):
         for (operator, external), executors in REGISTRATIONS.items()
         if operator == op and executor in executors
     }
-    return (
-        (next(iter(names)), "sdk-registration:" + SOURCE_COMMIT)
-        if len(names) == 1
-        else ("", "missing_or_conflicting_external_mapping")
+    if len(names) != 1:
+        return "", "missing_or_conflicting_external_mapping"
+    name = next(iter(names))
+    commit = (
+        ADDITIONAL_COMMIT
+        if executor in ADDITIONAL_REGISTRATIONS.get((op, name), ())
+        else SOURCE_COMMIT
     )
+    return name, "sdk-registration:" + commit

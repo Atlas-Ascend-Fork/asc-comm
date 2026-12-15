@@ -72,6 +72,63 @@ def _api_record(pid, number, line, path):
     )
 
 
+def _sync_mode(owner, job, samples):
+    # Older runs only recorded --sync in the launch manifest. Never treat an
+    # explicitly requested device run without alignment bounds as an MPI run.
+    modes = [
+        source["sync_mode"]
+        for source in (job.get("metadata", {}), samples)
+        if "sync_mode" in source
+    ]
+    args = owner.get("backend_args", [])
+    for index, arg in enumerate(args):
+        if arg == "--sync":
+            _require(index + 1 < len(args), "missing launch sync mode")
+            modes.append(args[index + 1])
+        elif isinstance(arg, str) and arg.startswith("--sync="):
+            modes.append(arg.split("=", 1)[1])
+    mode = modes[0] if modes else "mpi"
+    _require(
+        mode in ("mpi", "device") and all(value == mode for value in modes),
+        "invalid or inconsistent sync mode",
+    )
+    return mode
+
+
+def _alignment_windows(scope, begin, end, mode, iterations):
+    # One repeatable executor build, then one host submission per measured
+    # iteration. No warmup submits the tiny operator.
+    if mode == "device" and "alignment" not in scope:
+        raise ValueError(
+            "missing device alignment log intervals in native_samples.json"
+        )
+    windows = scope.get("alignment", [])
+    expected = iterations + 1 if mode == "device" else 0
+    _require(
+        isinstance(windows, list) and len(windows) == expected,
+        "unexpected number of alignment log intervals",
+    )
+    intervals = []
+    for window in windows:
+        _require(
+            isinstance(window, dict)
+            and all(isinstance(window.get(name), str) for name in ("begin", "end")),
+            "invalid alignment log interval",
+        )
+        start, stop = (
+            legacy.parse_run_log_timestamp(window[name]) for name in ("begin", "end")
+        )
+        _require(
+            start is not None
+            and stop is not None
+            and begin <= start <= stop <= end
+            and (not intervals or start > intervals[-1][1]),
+            "invalid or overlapping alignment log intervals",
+        )
+        intervals.append((start, stop))
+    return intervals
+
+
 def _rank_entries(rank_dir, rank, owner, job, inputs, plans=None):
     manifest = json.loads(_read(rank_dir / "manifest.json", rank_dir, inputs))
     status = json.loads(_read(rank_dir / "status.json", rank_dir, inputs))
@@ -104,6 +161,16 @@ def _rank_entries(rank_dir, rank, owner, job, inputs, plans=None):
         and samples.get("execution_source") == "native_acl_aclnn",
         "native samples do not identify this backend/rank/engine",
     )
+    mode = _sync_mode(owner, job, samples)
+    _require(
+        type(samples["iterations"]) is int
+        and samples["iterations"] > 0
+        and type(samples["warmup"]) is int
+        and samples["warmup"] >= 0,
+        "invalid native iteration counts",
+    )
+    is_ccu = job["options"]["engine"] != "aicpu_ts"
+    align_starts, align_ends = [], []
     entries = {}
     intervals = []
     for sample in samples["samples"]:
@@ -125,7 +192,7 @@ def _rank_entries(rank_dir, rank, owner, job, inputs, plans=None):
             "entry log intervals overlap or are reordered",
         )
         intervals.append((begin, end, key))
-        entries[key] = {
+        entry = {
             "sample": sample,
             "api": [],
             "ccu": [],
@@ -133,6 +200,17 @@ def _rank_entries(rank_dir, rank, owner, job, inputs, plans=None):
             "mappings": set(),
             "files": set(),
         }
+        entries[key] = entry
+        # Only publish a complete set of exclusions. The verified outer bounds
+        # let us discard this entry without hiding logs from adjacent entries.
+        try:
+            windows = _alignment_windows(scope, begin, end, mode, samples["iterations"])
+        except ValueError as error:
+            entry["alignment_error"] = str(error)
+            windows = [(begin, end)]
+        for start, stop in windows:
+            align_starts.append(start)
+            align_ends.append(stop)
     starts = [begin for begin, _end, _key in intervals]
     operator = api.canonical_operator(job["options"]["op"])
     op_types = {
@@ -147,13 +225,22 @@ def _rank_entries(rank_dir, rank, owner, job, inputs, plans=None):
             timestamp = legacy.parse_run_log_timestamp(line)
             if timestamp is None:
                 continue
-            ccu_record = None
-            if job["options"]["engine"] != "aicpu_ts":
+            align_index = bisect_right(align_starts, timestamp) - 1
+            alignment = align_index >= 0 and timestamp <= align_ends[align_index]
+            if is_ccu:
                 context = contexts.context_event(
                     line, pid, number, path, operator, job["options"]["dtype"]
                 )
-                if context is not None:
+                # A destroyed resource can no longer be inherited, even when
+                # its destruction happened while building the tiny operator.
+                if context is not None and (
+                    not alignment or context["action"] == "destroy"
+                ):
                     context_events.append(context)
+            if alignment:
+                continue
+            ccu_record = None
+            if is_ccu:
                 ccu_record = legacy.ccu_algorithm_record_from_log_line(
                     pid, number, line, path
                 )
@@ -215,7 +302,7 @@ def _rank_entries(rank_dir, rank, owner, job, inputs, plans=None):
             if candidates:
                 entry["mappings"].update(candidates)
                 entry["files"].add(str(path))
-    if job["options"]["engine"] != "aicpu_ts":
+    if is_ccu:
         contexts.bind_contexts(
             entries, intervals, plans or {}, context_events, selections
         )
@@ -315,6 +402,9 @@ def enrich(records, run_dir):
         for rank, (entries, samples) in rank_data.items():
             try:
                 entry = entries[key]
+                if "alignment_error" in entry:
+                    reasons[str(rank)] = entry["alignment_error"]
+                    continue
                 algorithm, source = _executor(
                     entry, samples, result, job["options"]["engine"]
                 )
@@ -342,6 +432,12 @@ def enrich(records, run_dir):
                     if config == requested
                 }
                 mappings[rank] = next(iter(accepted)) if len(accepted) == 1 else None
+                if (
+                    mappings[rank] is None
+                    and algorithm is not None
+                    and external_name == requested
+                ):
+                    mappings[rank] = algorithm
                 evidence[str(rank)]["requested_executor"] = mappings[rank]
             except (ValueError, KeyError, TypeError) as error:
                 reasons[str(rank)] = str(error)

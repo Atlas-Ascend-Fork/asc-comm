@@ -133,29 +133,27 @@ def write_query_report(run_dir, cluster):
     if result["status"] == "PASS":
         label = "MOCK" if result["query_source"] == "mock" else "NATIVE MC2"
         print(
-            "算法查询（"
+            "算法查询结果（"
             + label
-            + "）：去重候选 "
+            + "）：支持算法 "
             + str(len(result["algorithms"]))
             + " 个",
-            flush=True,
-        )
-        print(
-            "用户指定："
-            + (", ".join(result["options"]["algorithms"]) or "未指定，查询全部候选"),
             flush=True,
         )
         for index, name in enumerate(result["algorithms"], 1):
             print("  " + str(index) + ". " + name, flush=True)
         if not result["algorithms"]:
-            print("当前查询条件未返回候选算法。", flush=True)
+            print("  当前查询条件无可用算法。", flush=True)
         if result["options"]["algorithms"]:
             print(
-                "指定算法匹配：" + ", ".join(result["matched_algorithms"]), flush=True
+                "  命中算法（用户指定）："
+                + (", ".join(result["matched_algorithms"]) or "无"),
+                flush=True,
             )
             if result["unsupported_algorithms"]:
                 print(
-                    "查询未命中：" + ", ".join(result["unsupported_algorithms"]),
+                    "  不支持/已跳过（不在支持列表中）："
+                    + ", ".join(result["unsupported_algorithms"]),
                     flush=True,
                 )
     else:

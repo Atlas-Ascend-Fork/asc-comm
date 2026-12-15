@@ -17,8 +17,14 @@ from . import ccu_core as ccu
 
 def startup_audit(trace, entries, *, probe_analysis=None):
     """Use exported device timestamps only; absence is unknown, never zero delay."""
-    windows = ccu.explicit_ccu_launch_windows(trace, "api", "")
-    windows = sorted(windows, key=lambda window: (window.start, window.end))
+    # Keep exactly the windows used for measurement, including warmup but
+    # excluding device-sync align launches. A failed parse has no mapping.
+    reuse = probe_analysis is not None and probe_analysis.get("trace") is trace
+    windows = (
+        probe_analysis["windows"]
+        if reuse
+        else ccu.explicit_ccu_launch_windows(trace, "api", "")
+    )
     window_index = ccu._ProbeWindowIndex(windows)
     owners = defaultdict(list)
     for event in trace.events:
@@ -60,12 +66,8 @@ def startup_audit(trace, entries, *, probe_analysis=None):
             + [("measured", i + 1) for i in range(entry["iterations"])]
         )
     ]
-    aligned = len(windows) == len(declarations)
-    if (
-        probe_analysis is not None
-        and probe_analysis.get("trace") is trace
-        and probe_analysis.get("windows") == tuple(windows)
-    ):
+    aligned = len(windows) == len(declarations) and (probe_analysis is None or reuse)
+    if reuse:
         probe_times = probe_analysis["probe_times"]
         selected_missions = probe_analysis["selected_missions"]
         window_aggregations = probe_analysis["window_aggregations"]

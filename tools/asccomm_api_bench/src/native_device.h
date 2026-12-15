@@ -14,6 +14,7 @@
 #include <memory>
 #include <string>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 #include <acl/acl.h>
 #include "bench_types.h"
@@ -49,6 +50,7 @@ struct NativeDeviceResult {
     // Local PLOG wall-clock bounds for this entry, outside timed iterations.
     std::string algorithm_log_begin;
     std::string algorithm_log_end;
+    std::vector<std::pair<std::string, std::string>> alignment_log_scopes;
     std::vector<NativeIterationSample> iteration_samples;
 };
 

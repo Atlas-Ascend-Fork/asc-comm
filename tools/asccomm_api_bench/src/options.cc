@@ -228,6 +228,9 @@ void ValidateOptions(const Options& options)
     if (options.reduce != "sum" && options.reduce != "prod" && options.reduce != "max" && options.reduce != "min") {
         throw std::invalid_argument("reduce must be sum, prod, max or min");
     }
+    if (options.sync_mode != "mpi" && options.sync_mode != "device") {
+        throw std::invalid_argument("--sync must be mpi or device");
+    }
     if ((!options.begin_set && options.begin != 32768) || (!options.end_set && options.end != 268435456))
         throw std::invalid_argument("custom size boundaries must preserve explicit begin/end intent");
     if (options.begin == 0 || options.end < options.begin)
@@ -317,7 +320,9 @@ Options ParseOptions(const std::vector<std::string>& args)
         } else if (key == "--alg") {
             for (const std::string& algorithm : ParseAlgorithms(value))
                 AddUnique(options.algorithms, algorithm);
-        } else
+        } else if (key == "--sync")
+            options.sync_mode = value;
+        else
             throw std::invalid_argument("unknown argument: " + key);
     }
     ValidateOptions(options);
@@ -425,6 +430,7 @@ const char* Usage()
            "alltoallvwrite requires CCU; its payload/output follow the legacy tensor layout.\n"
            "-b begin_bytes (32768)  -e target_end_bytes (268435456)\n"
            "-f factor (>1, default 2) OR -i linear_byte_step\n"
+           "--sync mpi|device (mpi)\n"
            "--alg 'sole[mesh]' (repeatable; top-level comma lists accepted)\n"
            "Named algorithms query dataLen=0; unsupported names are skipped.\n"
            "Without --alg: omitted sizes query 0, a point queries its bytes, ranges query each point then union.\n"

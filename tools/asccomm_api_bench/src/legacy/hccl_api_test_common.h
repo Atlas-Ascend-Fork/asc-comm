@@ -14,6 +14,7 @@
 #ifndef HCCL_API_TEST_COMMON_H
 #define HCCL_API_TEST_COMMON_H
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -72,6 +73,11 @@ struct DTypeInfo {
 struct CaseResources;
 struct CaseShape;
 
+struct AlignmentLogScope {
+    std::chrono::system_clock::time_point begin;
+    std::chrono::system_clock::time_point end;
+};
+
 struct RuntimeContext {
     int rank = 0;
     int rank_size = 0;
@@ -91,6 +97,8 @@ struct RuntimeContext {
     std::function<int(const CaseResources&, uint64_t&)> read_wait;
     std::function<int(const CaseShape&)> shape_ready;
     std::function<void(const char*, int)> fatal;
+    // PLOG wall time for the tiny executor build and each control-stream submission.
+    std::vector<AlignmentLogScope> alignment_log_scopes;
     double warmup_elapsed_ms = 0;
     double measurement_elapsed_ms = 0;
     double validation_elapsed_ms = 0;

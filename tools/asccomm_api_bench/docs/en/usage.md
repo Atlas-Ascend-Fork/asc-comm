@@ -6,9 +6,9 @@ This guide covers routine use of the built-in backend. See [Supported Operations
 
 ## Configure the Environment
 
-Prepare a matching CANN SDK, Host HCCL (the host-side collective communication library), an MPICH-compatible MPI environment, Python 3.9+, CMake 3.19+, and a C++11 compiler. Devices must be available, and the current user must have read and write access to the operator package installation directory.
+Prepare a matching CANN SDK, Host HCCL (the host-side collective communication library), an MPICH-compatible MPI environment, and Python 3.9+. CMake 3.19+, a C++11 compiler, and read and write access to the operator package installation directory are also required. Devices must be available.
 
-The CANN SDK must provide `Mc2GetSupportAlgList`, `Mc2SetCcDataLenRange`, and a matching `libmc2_client.so`. Default profiling (device performance data collection) requires SDK ACL collection APIs and `libmsprofiler.so`. CCU raw data export also requires a matching SDK `msprof`. AICPU analyzes raw captures directly without exporting a timeline.
+API tests require the CANN SDK to provide `Mc2GetSupportAlgList`, `Mc2SetCcDataLenRange`, and a matching `libmc2_client.so`. Default profiling (device performance data collection) requires SDK ACL collection APIs and `libmsprofiler.so`. CCU raw data export also requires a matching SDK `msprof`. AICPU analyzes raw captures directly without exporting a timeline.
 
 Set the installation paths in Bash and enter the tool directory. Replace the CANN, MPI, and source paths below with actual locations. Existing dependencies do not need to be reinstalled:
 
@@ -28,7 +28,7 @@ export HCCL_DIR=/actual/HostHCCL/installation
 
 The build first looks for the makeself packaging tool in CANN, then on the system PATH. A separate setting is usually unnecessary. With a standard installation layout, the CCU dependency `libhcomm.so` is linked automatically.
 
-For the first run, go directly to [Run a Single-host Benchmark](#run-a-single-host-benchmark), use the AICPU example, then [Read Performance Results](#read-performance-results). Consult the parameter and query sections as needed.
+For the first run, you can run `bash run_alg_bench.sh --check-env` to verify the environment, then go directly to [Run a Single-host Benchmark](#run-a-single-host-benchmark), use the AICPU example, and [Read Performance Results](#read-performance-results). Consult the parameter and query sections as needed.
 
 ## Place Command Arguments
 
@@ -40,18 +40,21 @@ bash run_alg_bench.sh -n 8 -p 8 --op allreduce -a ccu_sched -b 1M -e 1M
 
 | Argument | Meaning and Default |
 | --- | --- |
-| `-n`, `-p` | Total ranks and devices per node, both defaulting to 8; a rank is a participating communication process |
+| `--mode` | `api` for API tests, `hccl` for standard HCCL tests, or `all` for both; defaults to `api` |
+| `-n`, `-p` | Total ranks and devices per node, both defaulting to 8; auto-matched on a single host when only one is set, or inferred from `--hostfile` |
 | `--query-only` | List candidates without running benchmarks |
+| `--check-env` | Check CANN, MPI, HCCL, and multi-node SSH readiness without running benchmarks |
 | `--output-dir` | New result directory, allocated automatically when omitted; existing jobs cannot be overwritten |
-| `--op` | Required operation name |
+| `--op` or `--ops` | Required single operation, comma-separated operation list, or `--ops all` (all supported operations for the selected engine) |
 | `-a` | Engine: `aicpu_ts` or `ccu_sched`, defaulting to `aicpu_ts` |
-| `-d` | Data type, defaulting to `fp16` (16-bit floating-point); supported types are listed below |
+| `-d` | Data type, defaulting to `fp16` (16-bit floating-point); accepts a comma-separated list or `-d all` for batch tests |
 | `-o` | Reduction: `sum`, `prod`, `max`, or `min`, defaulting to `sum`; actual support depends on the SDK |
-| `-b`, `-e` | Starting and target ending byte lengths, defaulting to 32KiB and 256MiB |
+| `-b`, `-e`, or `--size` | Starting and target ending byte lengths (defaulting to 32KiB and 256MiB), or `--size SIZE` shorthand for a single point |
 | `-f` or `-i` | Multiplicative factor or linear byte step, mutually exclusive; the default is `-f 2` |
+| `--sync` | Measured-loop sync mode: `mpi` (default, host release) or `device` (NPU-side align to reduce launch skew) |
 | `--alg` | Complete algorithm name returned by the query; repeatable, or omit to test all candidates |
 
-Measurement data types depend on the engine. Specify one type per command:
+Measurement data types depend on the engine:
 
 | Engine | Supported data types |
 | --- | --- |
@@ -86,7 +89,7 @@ Query conditions also include the data type and reduction. `dataLen=0` skips onl
 
 Query-only mode still requires real devices and a communicator. It does not build operator packages, warm up, measure, or generate a performance CSV. Results are printed and saved to `query_summary.json` in the run directory.
 
-The algorithm selection summary places requested names, candidates, and matches together for comparison.
+The terminal summary lists supported algorithms; when `--alg` is specified, it also shows matched and unsupported items.
 
 A benchmark queries again and measures only matched candidates. Unmatched names are reported as unsupported and skipped, without a separate tool-side fallback. Range mode tests the candidate union across the complete measurement length sequence. A returned candidate does not guarantee successful execution at every length.
 
@@ -128,18 +131,63 @@ For other standard operations, replace `--op`. The launcher prepares the engine'
 
 Each invocation creates a new result directory; previous results need not be deleted.
 
+Use comma-separated lists to test several operations and data types:
+
+```bash
+bash run_alg_bench.sh -n 2 -p 2 \
+  --ops allreduce,allgather -a aicpu_ts -d fp16,fp32 -b 32K -e 1M
+```
+
+This runs four operation/type combinations sequentially. `--alg` requires a single operation; query-only mode uses one operation and one data type. Individual results are under `scenarios/`, with a combined table at the top-level `report/report.csv`.
+
+## Compare with Standard HCCL
+
+HCCL tests use `tools/hccl_test` under the selected CANN installation. The launcher builds the required programs, or uses existing binaries when source files and a Makefile are absent. Building from source requires Make and a C++ compiler. For a separate installation, set `HCCL_TEST_DIR`:
+
+```bash
+export HCCL_TEST_DIR=/actual/hccl_test/directory
+```
+
+Run HCCL only:
+
+```bash
+bash run_alg_bench.sh --mode hccl -n 2 -p 2 \
+  --op allreduce -a aicpu_ts -d fp16 -b 32K -e 1M
+```
+
+Run HCCL and API tests:
+
+```bash
+bash run_alg_bench.sh --mode all -n 2 -p 2 \
+  --op allreduce -a aicpu_ts -d fp16 -b 32K -e 1M
+```
+
+Omitting `--mode` is equivalent to `--mode api`: only API tests run, and the CSV has no HCCL columns. HCCL-only mode does not call the API query interface or build custom operator packages. Comparison mode reuses one HCCL performance baseline across API candidate algorithms. `--alg` selects API algorithms and can be used with `--mode all`; `--query-only` is limited to API mode.
+
+HCCL mode supports `allgather`, `allreduce`, `reducescatter`, `alltoall`, and `alltoallv`, subject to the standard program and SDK. AllToAllVWrite has no HCCL baseline. The CCU HCCL baseline does not enable `bf16`; HCCL AllReduce and ReduceScatter skip `int8`. Comparison mode retains API results for these combinations.
+
+Results are saved to `report/report.csv`. HCCL-only and comparison modes include HCCL columns. HCCL time and bandwidth come from the standard test program, while API metrics retain their own measurement definitions.
+
+`hccl算法` is extracted from runtime logs. By default, an additional pass after measurement collects algorithm names, which describe that collection run. Algorithm evidence from the measured run takes precedence, and unconfirmed names remain blank. Add `--no-collect-alg` to skip the additional pass while retaining existing measured-run algorithm evidence and performance data.
+
 ## Read Performance Results
 
-The terminal prints `Run directory:`, progress, and the performance table. Results default to `build_out/runs/run-UUID/`. After the benchmark finishes, open `report/report.csv` in the run directory with Excel or WPS to view performance data.
+The terminal prints `Run directory:`, progress, and the performance table. Results default to a timestamped directory under `build_out/runs/` with a `build_out/runs/latest` symlink pointing to the latest run. After the benchmark finishes, open `report/report.csv` in the run directory with Excel or WPS to view performance data.
 
 | File | Purpose |
 | --- | --- |
 | `report/report.csv` | Performance data table |
+| `report/summary.txt` | Terminal summary and per-size algorithm comparison table (consolidated across scenarios for batch runs) |
 | `report/summary.json` | Run results and measurement counts |
 | `report/diagnostics.json` | Runtime issues and error details |
+| `console.log` | Full terminal and lifecycle log (set `MC2_BENCH_VERBOSE=1` to also print verbose lifecycle lines to the terminal) |
 | `collected/ranks/rank_*/stdout.log`, `stderr.log` | Logs from each rank |
 
 `api算法` shows the public name of the algorithm actually executed, such as `sole[mesh]`. If execution falls back to another algorithm, that algorithm is shown. The cell is blank when the algorithm cannot be confirmed.
+
+With `--sync device`, the tool uses host timestamps in each rank's `native_samples.json` to exclude algorithm selection logs from building and submitting the small alignment operation. Public names come from SDK logs for the current run, with the built-in registration table as a fallback when a mapping is missing.
+
+Missing, overlapping, or out-of-range alignment intervals leave the affected entry's algorithm name blank. The tool retains measured performance values and checks other entries against their own logs. For CCU, automatic context reuse resumes after a new context creation or an explicit cache hit confirms the context. If the outer log intervals of different entries overlap, the tool discards all algorithm evidence for that rank. Check `algorithm_observation.errors` in `report/diagnostics.json` for details by rank.
 
 Time metrics use microseconds (us), and bandwidth uses GB/s. The main metrics are:
 
@@ -149,11 +197,14 @@ Time metrics use microseconds (us), and bandwidth uses GB/s. The main metrics ar
 | CCU communication time | Time the caller spends waiting for communication to complete |
 | CCU framework time | Whole-operator time outside the communication wait interval |
 | CCU LoopGroup time | Accumulated duration of device communication instruction events |
-| CCU algorithm and KFC stage time | Time spent executing the algorithm and in initialization, parameter handling, completion notification, and finalization |
+| Algorithm execution (`api算法执行段耗时(us)`) | From the end of `Probe(0)` to the start of `Probe(1)`, including synchronization within this interval. The CSV header remains `api纯算法耗时(us)` |
+| KFC post-processing (`api KFC 算法后处理段耗时(us)`) | From the end of `Probe(1)` to the start of `Probe(5)`. The CSV header remains `api KFC 完成信号段耗时(us)` |
 | Communication bandwidth | Communication data transfer rate |
 | Kernel start skew p95/max | The 95th percentile and maximum spread of rank start times within a node |
 
-For multiple algorithms, the terminal compares results at the same data size under the same test conditions and lists the valid executed algorithms with the lowest `api通信耗时(us)`.
+When `CcuSchedAllGatherSoleNHR` signals turn-end early, the CCU notifies the client during the algorithm execution interval and then runs `PostSync` and `MissionPostSync`. Both `Probe(1)` and `Probe(5)` may occur after the client exits. Use `api通信耗时(us)` to compare client wait times.
+
+For multiple algorithms, the terminal compares results at the same data size under the same test conditions (best vs. runner-up algorithm, `api通信耗时(us)`, and lead percentage) and saves the summary to `report/summary.txt`; multi-scenario batch runs also consolidate all scenario comparisons at the end of the terminal output.
 
 A metric showing `-` is unavailable, `NA` means not applicable, and `PARSE_FAIL` means analysis failed. `NO MEASUREMENTS` means the run has no available performance data. Check the error details and rank logs for troubleshooting.
 
@@ -168,4 +219,4 @@ A metric showing `-` is unavailable, `NA` means not applicable, and `PARSE_FAIL`
 | Empty metrics or analysis failure | Check `report/diagnostics.json` and the error messages in each rank's logs |
 | CCU export failure | Check that the SDK msprof and its dependencies match |
 
-Run `bash run_alg_bench.sh --help` to view command arguments.
+Run `bash run_alg_bench.sh --help` for common arguments, or `bash run_alg_bench.sh --help-all` for advanced and debug options.

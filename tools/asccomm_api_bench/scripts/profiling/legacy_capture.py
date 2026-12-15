@@ -98,6 +98,11 @@ class LegacyCaptureReader:
             expected_order = [entry_key]
         entries, warmup, iterations = declarations(index, expected_order)
         reader = self.device_reader
+        sync_mode = index.get("sync_mode", "mpi")
+        require(
+            sync_mode in {"mpi", "device"},
+            "native capture sync_mode must be mpi or device",
+        )
         profile = api.ProfileFile(
             path_type="api",
             device_id=manifest["global_rank"],
@@ -108,7 +113,7 @@ class LegacyCaptureReader:
             raw_profile_root=path,
             local_device_id=index["collector_device_id"],
             node_key=str(manifest["node_index"]),
-            sync_mode="mpi",
+            sync_mode=sync_mode,
         )
         pid, _ = api.raw_profile_process_info(path)
         _, device = api.raw_profile_device_dir(path)

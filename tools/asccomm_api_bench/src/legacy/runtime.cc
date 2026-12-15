@@ -795,7 +795,13 @@ int HcclOpBaseTest::hccl_op_base_test()
         // 主流 [wait][start][op][end] 在 #1 前已全部入队，gate 打开时三者
         // 背靠背执行、无 H2D 下发断流。失败传播与每迭代统计与 mpi 模式
         // 完全一致（AllreduceDeviceFailure / max-min allreduce）。
+        // Host selection logs can be emitted at build or submission. The device
+        // executes the alignment first, but the host submits the measured op first.
+        auto& scopes = context->alignment_log_scopes;
+        scopes.resize(static_cast<size_t>(options->iters) + 1);
+        scopes.front().begin = std::chrono::system_clock::now();
         ret = setup_align_op();
+        scopes.front().end = std::chrono::system_clock::now();
         const int local_align_failed = ret == 0 ? 0 : 1;
         int any_align_failed = 0;
         const int align_mpi_ret =
@@ -837,10 +843,14 @@ int HcclOpBaseTest::hccl_op_base_test()
 
             // device 模式唯一差异：放行前先在控制流提交同算子 tiny 对齐轮，
             // Record Notify 排在其后同流保序（先同步后放行）。
+            // Keep the alignment submission and gate release back to back.
+            auto& scope = scopes[static_cast<size_t>(iteration) + 1];
+            scope.begin = std::chrono::system_clock::now();
             int release_ret = submit_align_op();
             if (release_ret == ACL_SUCCESS) {
                 release_ret = aclrtRecordNotify(context->gate_notify, context->control_stream);
             }
+            scope.end = std::chrono::system_clock::now();
             if (release_ret == ACL_SUCCESS) {
                 release_ret = aclrtSynchronizeStreamWithTimeout(context->control_stream, options->device_timeout_ms);
             }

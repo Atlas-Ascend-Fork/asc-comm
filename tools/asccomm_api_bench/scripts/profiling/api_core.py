@@ -300,7 +300,10 @@ def log_message(level: str, message: str) -> None:
     line = f"{timestamp} [{level}] {message}"
     if level == "ERROR":
         _RECOVERABLE_ERROR_COUNT += 1
-    print(line, file=sys.stderr, flush=True)
+    if level not in {"PROGRESS", "INFO"} or os.environ.get("MC2_BENCH_VERBOSE") == "1":
+        print(line, file=sys.stderr, flush=True)
+    elif hasattr(sys.stderr, "write_log_only"):
+        sys.stderr.write_log_only(line + "\n")
     if _RUN_LOG_HANDLE is None:
         _PENDING_LOG_MESSAGES.append(line)
         return
@@ -1424,17 +1427,14 @@ def parse_raw_api_profile(
             continue
 
     calls_per_size = task.warmup_iters + task.iters
-    expected_kernel_count = len(task.sizes) * calls_per_size
     expected_samples = len(task.sizes) * task.iters
-    align_extra = len(task.sizes) * task.iters
-    if (
-        profile.path_type == "api"
-        and resolved_sync_mode(profile) == "device"
-        and len(kernels) == expected_kernel_count + align_extra
-    ):
-        # -s device：每档 warmup 前缀之后为 [对齐,被测] 交替，剔除对齐 kernel。
-        # path_type 判断为防御性显式化：本函数经 parse_raw_profile_task 的
-        # else 分支只应收到 api 路径，不依赖调用点分发这一隐式契约。
+    device_sync = resolved_sync_mode(profile) == "device"
+    # Validate the raw layout before removing the align calls. A truncated
+    # device capture can have exactly the count of a complete MPI capture.
+    kernel_count = len(kernels)
+    align_extra = expected_samples if device_sync else 0
+    expected_kernel_count = len(task.sizes) * calls_per_size + align_extra
+    if device_sync and kernel_count == expected_kernel_count:
         kernels = _drop_align_entries(
             kernels, task.sizes, task.warmup_iters, task.iters, calls_per_size
         )
@@ -1446,7 +1446,7 @@ def parse_raw_api_profile(
     samples: list[Sample] = []
     kernel_windows: dict[int, tuple[Decimal, Decimal]] = {}
     anomaly_count = 0
-    if len(kernels) == expected_kernel_count:
+    if kernel_count == expected_kernel_count:
         for size_index, data_size in enumerate(task.sizes):
             base = size_index * calls_per_size
             first_node = kernels[base]
@@ -1531,7 +1531,7 @@ def parse_raw_api_profile(
         anomaly_count = expected_samples
         diagnostics.append(
             f"API device={profile.device_id} custom kernel count "
-            f"{len(kernels)} != expected {expected_kernel_count}; all samples "
+            f"{kernel_count} != expected {expected_kernel_count}; all samples "
             "from this profile are skipped"
         )
         if boundary_rejection_counts:
@@ -1549,7 +1549,7 @@ def parse_raw_api_profile(
 
     status = (
         "PASS"
-        if len(kernels) == expected_kernel_count
+        if kernel_count == expected_kernel_count
         and len(samples) == expected_samples
         and anomaly_count == 0
         else "FAIL"
@@ -1562,7 +1562,7 @@ def parse_raw_api_profile(
         profile_path=relative_display_path(
             profile.raw_profile_root or profile.json_path
         ),
-        kernel_count=len(kernels),
+        kernel_count=kernel_count,
         expected_kernel_count=expected_kernel_count,
         valid_samples=len(samples),
         expected_samples=expected_samples,

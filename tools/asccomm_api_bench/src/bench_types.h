@@ -38,6 +38,7 @@ struct Options {
     uint64_t increment = 0;
     bool factor_set = false;
     bool increment_set = false;
+    std::string sync_mode = "mpi";
     std::vector<std::string> algorithms;
 };
 

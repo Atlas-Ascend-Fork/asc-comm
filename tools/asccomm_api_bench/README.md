@@ -6,7 +6,7 @@
 
 ## 支持范围
 
-内置性能测试支持多种数据类型，默认`fp16`（16位浮点），适用于配套SDK支持的Ascend 950PR/Ascend 950DT环境。各引擎的类型范围见《[使用说明](./docs/zh/usage.md)》。
+内置性能测试支持多种数据类型，默认`fp16`（16位浮点），适用于配套SDK支持的Ascend 950PR/Ascend 950DT环境。各引擎的类型范围见《[使用指南](./docs/zh/usage.md)》。
 
 | 算子 | `aicpu_ts`引擎 | `ccu_sched`引擎 |
 | --- | --- | --- |
@@ -14,6 +14,8 @@
 | `alltoallvwrite` | 不提供 | 支持测试 |
 
 具体算法、归约类型和拓扑是否可用，以安装SDK的查询结果与实际执行为准。
+
+默认只执行API测试。使用`--mode hccl`测试标准HCCL，或使用`--mode all`生成HCCL与API对照结果，命令见《[HCCL对照测试](./docs/zh/usage.md#执行hccl对照测试)》。
 
 ## 快速开始
 
@@ -37,9 +39,10 @@ bash run_alg_bench.sh -n 2 -p 2 \
 
 ## 查看结果
 
-终端打印本轮`Run directory:`和性能表，结果默认写入`build_out/runs/run-UUID/`。
+终端打印本轮`Run directory:`和性能表，结果默认写入`build_out/runs/<时间戳>_<场景>/`，并自动更新`build_out/runs/latest`软链接指向最近一次运行。
 
-- 性能测试：查看`report/report.csv`和`report/summary.json`
+- 性能测试：查看`report/report.csv`、`report/summary.txt`和`report/summary.json`
+- 完整打屏日志：查看`console.log`
 - 执行失败：保留本轮目录，按终端提示查看构建日志或各Rank日志
 
 看到性能表、`measured > 0`、适用指标有值且解析成功，才说明本轮获得了性能数据。`Cluster PASS`仅表示进程完成；若显示`NO MEASUREMENTS`，先按使用指南检查查询结果和SDK支持范围。
