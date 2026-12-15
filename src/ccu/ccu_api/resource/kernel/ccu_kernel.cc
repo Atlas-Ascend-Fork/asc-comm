@@ -1342,6 +1342,18 @@ std::shared_ptr<ccu_rep::ccu_rep_jump_base> make_inverted_cond_jump_imm(
         case ccu_condition_ne:
             return std::make_shared<ccu_rep::ccu_rep_jump_eq>(
                 ins_generator, dest_label_str, target_var, expect_var, variable, immediate);
+        case ccu_condition_lt:
+            return std::make_shared<ccu_rep::ccu_rep_jump_ge>(
+                ins_generator, dest_label_str, target_var, expect_var, variable, immediate);
+        case ccu_condition_le:
+            return std::make_shared<ccu_rep::ccu_rep_jump_gt>(
+                ins_generator, dest_label_str, target_var, expect_var, variable, immediate);
+        case ccu_condition_gt:
+            return std::make_shared<ccu_rep::ccu_rep_jump_le>(
+                ins_generator, dest_label_str, target_var, expect_var, variable, immediate);
+        case ccu_condition_ge:
+            return std::make_shared<ccu_rep::ccu_rep_jump_lt>(
+                ins_generator, dest_label_str, target_var, expect_var, variable, immediate);
         default:
             HCCL_ERROR(
                 "[%s] unsupported condition type[%d], valid range[%d, %d]", func_name, cond_type,
@@ -1362,6 +1374,18 @@ std::shared_ptr<ccu_rep::ccu_rep_jump_base> make_inverted_cond_jump_var(
                 ins_generator, dest_label_str, target_var, lhs_var, rhs_var);
         case ccu_condition_ne:
             return std::make_shared<ccu_rep::ccu_rep_jump_eq>(
+                ins_generator, dest_label_str, target_var, lhs_var, rhs_var);
+        case ccu_condition_lt:
+            return std::make_shared<ccu_rep::ccu_rep_jump_ge>(
+                ins_generator, dest_label_str, target_var, lhs_var, rhs_var);
+        case ccu_condition_le:
+            return std::make_shared<ccu_rep::ccu_rep_jump_gt>(
+                ins_generator, dest_label_str, target_var, lhs_var, rhs_var);
+        case ccu_condition_gt:
+            return std::make_shared<ccu_rep::ccu_rep_jump_le>(
+                ins_generator, dest_label_str, target_var, lhs_var, rhs_var);
+        case ccu_condition_ge:
+            return std::make_shared<ccu_rep::ccu_rep_jump_lt>(
                 ins_generator, dest_label_str, target_var, lhs_var, rhs_var);
         default:
             HCCL_ERROR(

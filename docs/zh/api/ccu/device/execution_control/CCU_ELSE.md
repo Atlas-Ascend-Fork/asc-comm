@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id7 -->
+- Ascend 960DT系列产品：支持
+<!-- end id7 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -35,7 +38,7 @@
 ## 函数原型
 
 ```cpp
-CCU_IF(cond_expr) {
+CCU_IF(expr) {
     // then 分支 body
 } CCU_ELSE {
     // else 分支 body

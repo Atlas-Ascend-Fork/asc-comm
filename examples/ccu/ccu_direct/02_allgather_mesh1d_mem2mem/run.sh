@@ -42,7 +42,7 @@ fi
 if [[ "${EXEC_ONLY:-0}" != "1" ]]; then
     cmake -S "${SCRIPT_DIR}" -B "${BUILD_DIR}" \
         -DASCEND_CANN_PACKAGE_PATH="${ASCEND_HOME_PATH}" \
-        -DCMAKE_ASC_ARCHITECTURES=dav-3510
+        -DCMAKE_ASC_ARCHITECTURES="${CMAKE_ASC_ARCHITECTURES:-dav-3510}"
     cmake --build "${BUILD_DIR}" -j"${jobs}"
 
     if [[ "${BUILD_ONLY:-0}" == "1" ]]; then

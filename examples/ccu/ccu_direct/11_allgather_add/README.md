@@ -12,6 +12,7 @@
 | 产品 | CANN软件版本 |
 | --- | --- |
 | Ascend 950PR&950DT系列产品 | >= CANN 9.1.0 |
+| Ascend 960DT系列产品 | >= CANN 9.3.0 |
 
 ## 目录结构介绍
 
@@ -89,7 +90,7 @@
 
   | 选项 | 可选值 | 说明 |
   | --- | --- | --- |
-  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510` | NPU架构，对应Ascend 950PR&950DT系列产品 |
+  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510`/`dav-9201` | 分别对应Ascend 950PR&950DT系列产品/Ascend 960DT系列产品，默认值为`dav-3510` |
 
 - 执行结果
 
@@ -109,5 +110,4 @@
 
 - 运行样例需要至少2张NPU；单卡环境仅支持编译验证。
 - 运行前必须设置`HCCL_OP_EXPANSION_MODE=CCU_SCHED`。
-- 当前样例默认使用`dav-3510`架构，仅适用于Ascend 950PR&950DT系列产品。
 - 当前样例会使用环境中可见的全部NPU设备，设备数量不能超过`CCU_MAX_RANK_SIZE`。

@@ -12,7 +12,7 @@ This directory provides CCU communication and dataplane samples, covering direct
 
 ## Runtime Constraints
 
-- The samples support Ascend 950PR&950DT products. See each sample README for the exact CANN version requirement.
+- The samples support Ascend 950PR&950DT products and Ascend 960DT products. See each sample README for the exact CANN version requirement.
 - At least two NPUs are required to run the samples. Single-NPU environments only support compilation verification.
 - `HCCL_OP_EXPANSION_MODE=CCU_SCHED` must be set explicitly before running the direct samples. Follow each sample README.
 

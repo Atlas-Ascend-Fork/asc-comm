@@ -11,7 +11,7 @@ This directory provides usage samples for asc-comm APIs. The README at each dire
 | [aicore](./aicore/README_en.md) | AICore communication samples, including CommRW point-to-point communication samples (AIV direct-driven URMA, SIMT URMA, and RoCE paths), AIN one-sided communication samples, and Jetty communication samples. |
 | [aicpu_ts](./aicpu_ts/README_en.md) | AICPU_TS communication samples, covering custom AICPU_TS communication ops and UDMA/SDMA benchmarks. |
 | [cc](./cc/README_en.md) | AICore-initiated AICPU_TS/CCU collective communication builtin samples. |
-| [ccu](./ccu/README_en.md) | CCU communication and dataplane samples, covering custom CCU communication op development. |
+| [ccu](./ccu/README_en.md) | CCU communication and dataplane samples, covering custom CCU communication op development, and supporting the Ascend 950PR&950DT and Ascend 960DT series products. |
 
 ## Runtime Constraints
 

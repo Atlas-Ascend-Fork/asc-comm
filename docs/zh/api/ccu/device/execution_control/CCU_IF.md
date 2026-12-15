@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id7 -->
+- Ascend 960DT系列产品：支持
+<!-- end id7 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -30,7 +33,7 @@
 ## 函数原型
 
 ```cpp
-CCU_IF(cond_expr) {
+CCU_IF(expr) {
     // then分支代码块
 }
 ```
@@ -39,7 +42,7 @@ CCU_IF(cond_expr) {
 
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
-| cond_expr | 输入 | 条件表达式，类型为`asc::ccu::cond_expr`。通过`ccu::variable`的`operator==(uint64_t)`或`operator!=(uint64_t)`产生，例如`v == 0`或`counter != 10`。 |
+| expr | 输入 | 条件表达式，宏展开后须为类型`asc::ccu::cond_expr`的表达式。通过[`ccu::variable`](../resource_allocation_operation/variable.md)的比较运算符产生，例如`v == 0`。 |
 
 ## 返回值说明
 
@@ -47,11 +50,15 @@ CCU_IF(cond_expr) {
 
 ## 约束说明
 
-- `CCU_IF(cond_expr)`后须紧跟`{}`包裹的then代码块。
-- `cond_expr`仅支持`==`和`!=`两种比较运算，`<`、`>`、`<=`、`>=`在所有产品上均不支持。
+- `CCU_IF(expr)`后须紧跟`{}`包裹的then代码块。
 - 支持嵌套：`CCU_IF`代码块内可以再嵌套`CCU_IF`。
 - 不可在硬件Loop的循环体内使用。虽然代码不会报错，但硬件会发生未定义行为。
-- `cond_expr`中比较的一方须为`uint64_t`立即数。针对Ascend 950PR&950DT系列产品，不支持`variable`与`variable`之间的比较。
+<!-- npu="950" id8 -->
+- 对于Ascend 950PR&950DT系列产品：`expr`仅支持`==`与`!=`两种比较运算，且比较的一方须为`uint64_t`立即数，不支持`variable`与`variable`之间的比较；使用`<`、`>`、`<=`、`>=`会在翻译期报错，kernel生成失败。
+<!-- end id8 -->
+<!-- npu="960" id9 -->
+- 对于Ascend 960DT系列产品：`expr`支持`==`、`!=`、`<`、`<=`、`>`、`>=`全部六种比较运算，比较的另一方可以是`uint64_t`立即数或`variable`。
+<!-- end id9 -->
 
 > [!NOTE]说明
 > `CCU_IF`的关闭并不在`CCU_IF { body }`的闭合花括号处立即发生，而是延迟到以下三种时机之一：

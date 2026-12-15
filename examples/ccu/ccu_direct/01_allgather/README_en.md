@@ -11,6 +11,7 @@ The inputs of all ranks are concatenated in rank order, and each rank obtains a 
 | Product | CANN Version |
 | --- | --- |
 | Ascend 950PR&950DT series products | >= CANN 9.1.0 |
+| Ascend 960DT series products | >= CANN 9.3.0 |
 
 ## Directory Structure
 
@@ -85,7 +86,7 @@ Perform the following steps in the sample root directory to build and run the sa
 
   | Option | Possible values | Description |
   | --- | --- | --- |
-  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510` | NPU architecture, corresponding to the Ascend 950PR&950DT series products |
+  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510`/`dav-9201` | NPU architecture, corresponding to the Ascend 950PR&950DT series products/Ascend 960DT series products. The default value is `dav-3510` |
 
 - Expected result
 
@@ -105,5 +106,4 @@ Perform the following steps in the sample root directory to build and run the sa
 
 - At least two NPUs are required to run the sample. A single-NPU environment supports compilation verification only.
 - Set `HCCL_OP_EXPANSION_MODE=CCU_SCHED` before running the sample.
-- This sample uses the `dav-3510` architecture by default and applies only to the Ascend 950PR&950DT series products.
 - This sample uses all NPU devices visible in the environment, and the number of devices must not exceed `CCU_MAX_RANK_SIZE`.

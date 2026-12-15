@@ -2,7 +2,7 @@
 
 English | [简体中文](./README.md)
 
-This directory provides direct-launch samples for CCU integration. Samples start CCU kernels with `<<<>>>` and cover basic collective communication, variable-length communication, basic data movement APIs, and ways to combine communication tasks with AICore computation tasks.
+This directory provides direct-launch samples for CCU integration. Samples start CCU kernels with `<<<>>>` and cover basic collective communication, variable-length communication, basic data movement and flow control APIs, and ways to combine communication tasks with AICore computation tasks.
 
 ## Sample List
 
@@ -17,13 +17,14 @@ This directory provides direct-launch samples for CCU integration. Samples start
 | [07_all_to_all_vc](./07_all_to_all_vc/README_en.md) | Demonstrates AllToAllVC based on a count matrix. |
 | [08_broadcast](./08_broadcast/README_en.md) | Demonstrates Broadcast. |
 | [09_reduce_scatter](./09_reduce_scatter/README_en.md) | Demonstrates ReduceScatter SUM. |
-| [10_ccu_transfer](./10_ccu_transfer/README_en.md) | Demonstrates local copy, remote write, and remote reduce-write. |
+| [10_ccu_transfer](./10_ccu_transfer/README_en.md) | Demonstrates data-movement APIs such as local copy, remote read/write, reduction, and load/store. |
 | [11_allgather_add](./11_allgather_add/README_en.md) | Performs CCU AllGather first, and then AICore Add computation on the gathered results. |
 | [12_add_allgather](./12_add_allgather/README_en.md) | Performs AICore Add computation first, and then synchronizes the computation results through CCU AllGather. |
+| [13_ccu_flow_control](./13_ccu_flow_control/README_en.md) | Demonstrates software control-flow macros, the config-based hardware loop, and call_func function blocks. |
 
 ## Usage Notes
 
-- The samples support the Ascend 950PR&950DT series products and require CANN 9.1.0 or later.
+- The samples support the Ascend 950PR&950DT series products (CANN 9.1.0 or later) and the Ascend 960DT series products (CANN 9.3.0 or later).
 - At least two NPUs are required to run the samples. A single-NPU environment supports compilation verification only.
 - Set `HCCL_OP_EXPANSION_MODE=CCU_SCHED` before execution.
 - Samples use all visible NPU devices, and the device count must not exceed `CCU_MAX_RANK_SIZE`.

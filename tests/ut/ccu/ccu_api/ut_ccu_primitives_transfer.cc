@@ -17,7 +17,9 @@
 #include "ccu_api/resource/representation/reps/data/ccu_rep_loccpy_v1.h"
 #include "ccu_api/resource/representation/reps/data/ccu_rep_write_v1.h"
 #include "ccu_api/resource/representation/reps/data/ccu_rep_bufreduce_v1.h"
+#include "ccu_api/resource/representation/reps/control/ccu_rep_jump_v1.h"
 #include "ccu_api/resource/representation/reps/translator/ccu_ins_generater_v1.h"
+#include "ccu_api/resource/representation/reps/translator/ccu_ins_generater_v2.h"
 
 #include "ccu_api/resource/microcode/ccu_assist_v1.h"
 #include "ccu_channel_get_stub.h"
@@ -364,6 +366,126 @@ TEST_F(CcuLocalBufferReduceTransferTest, SamePrecisionKeepsCountSlots)
     ASSERT_NE(representation, nullptr);
     EXPECT_EQ(representation->get_count(), 4U);
     ASSERT_EQ(representation->get_mem().size(), 4U);
+}
+
+// ==================== 控制流条件：工厂反转映射与 V2 全链翻译 ====================
+
+static void CheckImmCondJump(
+    ccu_condition_type cond, asc::ccu_rep::ccu_rep_type expectedRepType, uint16_t expectedJumpCondType)
+{
+    asc::ccu_rep::ccu_ins_generater_v2 generator{};
+    asc::ccu_kernel kernel{};
+    kernel.set_ins_generater(&generator);
+    kernel.set_die_id(0);
+    kernel.set_ccu_version(asc::HCOMM_CCU_VERSION_V2);
+    ccu_variable_handle var{0};
+    ASSERT_EQ(kernel.variable_alloc(&var), ccu_result::CCU_SUCCESS);
+
+    ASSERT_EQ(kernel.if_begin(var, 5, cond, "jump.cond.imm"), ccu_result::CCU_SUCCESS);
+    ASSERT_EQ(kernel.get_rep_sequence().size(), 1U);
+    ASSERT_EQ(kernel.get_rep_sequence()[0]->type(), expectedRepType);
+
+    auto* jumpRep = dynamic_cast<asc::ccu_rep::ccu_rep_jump_base*>(kernel.get_rep_sequence()[0].get());
+    ASSERT_NE(jumpRep, nullptr);
+    auto label = jumpRep->get_jump_label();
+    ASSERT_NE(label, nullptr);
+
+    asc::ccu_rep::ccu_instr instructions[16] = {};
+    asc::ccu_rep::ccu_instr* cursor = instructions;
+    uint16_t id = 0;
+    asc::ccu_rep::trans_dep dependency{};
+    dependency.reserve_xn_id = 1;
+    ASSERT_TRUE(label->translate(nullptr, cursor, id, dependency));
+
+    uint16_t idBeforeJump = id;
+    ASSERT_TRUE(jumpRep->translate(nullptr, cursor, id, dependency));
+    EXPECT_EQ(id - idBeforeJump, 3U);
+    EXPECT_EQ(instructions[idBeforeJump + 2].v2.jmp.condition_type, expectedJumpCondType);
+}
+
+TEST(CcuJumpCondTransferTest, IfBegin_ImmCondCreatesInvertedJumpRepAndTranslatesV2)
+{
+    CheckImmCondJump(
+        ccu_condition_eq, asc::ccu_rep::ccu_rep_type::jump_ne,
+        static_cast<uint16_t>(asc::ccu_rep::condition_type::not_equal));
+    CheckImmCondJump(
+        ccu_condition_ne, asc::ccu_rep::ccu_rep_type::jump_eq,
+        static_cast<uint16_t>(asc::ccu_rep::condition_type::equal));
+    CheckImmCondJump(
+        ccu_condition_lt, asc::ccu_rep::ccu_rep_type::jump_ge,
+        static_cast<uint16_t>(asc::ccu_rep::condition_type::greater_equal));
+    CheckImmCondJump(
+        ccu_condition_le, asc::ccu_rep::ccu_rep_type::jump_gt,
+        static_cast<uint16_t>(asc::ccu_rep::condition_type::greater_than));
+    CheckImmCondJump(
+        ccu_condition_gt, asc::ccu_rep::ccu_rep_type::jump_le,
+        static_cast<uint16_t>(asc::ccu_rep::condition_type::less_equal));
+    CheckImmCondJump(
+        ccu_condition_ge, asc::ccu_rep::ccu_rep_type::jump_lt,
+        static_cast<uint16_t>(asc::ccu_rep::condition_type::less_than));
+}
+
+TEST(CcuJumpCondTransferTest, IfBeginVar_LessThanCreatesJumpGeAndTranslatesV2)
+{
+    asc::ccu_rep::ccu_ins_generater_v2 generator{};
+    asc::ccu_kernel kernel{};
+    kernel.set_ins_generater(&generator);
+    kernel.set_die_id(0);
+    kernel.set_ccu_version(asc::HCOMM_CCU_VERSION_V2);
+    ccu_variable_handle lhs{0};
+    ccu_variable_handle rhs{0};
+    ASSERT_EQ(kernel.variable_alloc(&lhs), ccu_result::CCU_SUCCESS);
+    ASSERT_EQ(kernel.variable_alloc(&rhs), ccu_result::CCU_SUCCESS);
+
+    ASSERT_EQ(kernel.if_begin_var(lhs, rhs, ccu_condition_lt, "jump.cond.var"), ccu_result::CCU_SUCCESS);
+    ASSERT_EQ(kernel.get_rep_sequence().size(), 1U);
+    ASSERT_EQ(kernel.get_rep_sequence()[0]->type(), asc::ccu_rep::ccu_rep_type::jump_ge);
+
+    auto* jumpRep = dynamic_cast<asc::ccu_rep::ccu_rep_jump_base*>(kernel.get_rep_sequence()[0].get());
+    ASSERT_NE(jumpRep, nullptr);
+    auto label = jumpRep->get_jump_label();
+    ASSERT_NE(label, nullptr);
+
+    asc::ccu_rep::ccu_instr instructions[16] = {};
+    asc::ccu_rep::ccu_instr* cursor = instructions;
+    uint16_t id = 0;
+    asc::ccu_rep::trans_dep dependency{};
+    dependency.reserve_xn_id = 1;
+    ASSERT_TRUE(label->translate(nullptr, cursor, id, dependency));
+
+    uint16_t idBeforeJump = id;
+    ASSERT_TRUE(jumpRep->translate(nullptr, cursor, id, dependency));
+    EXPECT_EQ(id - idBeforeJump, 2U);
+    EXPECT_EQ(
+        instructions[idBeforeJump + 1].v2.jmp.condition_type,
+        static_cast<uint16_t>(asc::ccu_rep::condition_type::greater_equal));
+}
+
+TEST(CcuJumpCondTransferTest, IfBegin_LessThanRejectedOnV1Generator)
+{
+    asc::ccu_rep::ccu_ins_generater_v1 generator{};
+    asc::ccu_kernel kernel{};
+    kernel.set_ins_generater(&generator);
+    kernel.set_die_id(0);
+    ccu_variable_handle var{0};
+    ASSERT_EQ(kernel.variable_alloc(&var), ccu_result::CCU_SUCCESS);
+
+    ASSERT_EQ(kernel.if_begin(var, 5, ccu_condition_lt, "jump.cond.v1"), ccu_result::CCU_SUCCESS);
+    ASSERT_EQ(kernel.get_rep_sequence().size(), 1U);
+    ASSERT_EQ(kernel.get_rep_sequence()[0]->type(), asc::ccu_rep::ccu_rep_type::jump_ge);
+
+    auto* jumpRep = dynamic_cast<asc::ccu_rep::ccu_rep_jump_base*>(kernel.get_rep_sequence()[0].get());
+    ASSERT_NE(jumpRep, nullptr);
+    auto label = jumpRep->get_jump_label();
+    ASSERT_NE(label, nullptr);
+
+    asc::ccu_rep::ccu_instr instructions[16] = {};
+    asc::ccu_rep::ccu_instr* cursor = instructions;
+    uint16_t id = 0;
+    asc::ccu_rep::trans_dep dependency{};
+    dependency.reserve_xn_id = 1;
+    ASSERT_TRUE(label->translate(nullptr, cursor, id, dependency));
+    EXPECT_THROW(jumpRep->translate(nullptr, cursor, id, dependency), ::asc::ccu::detail::ccu_exception);
 }
 
 } // namespace

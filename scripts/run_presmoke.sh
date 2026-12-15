@@ -20,7 +20,8 @@
 # 结果输出到asc-comm/presmoke_reports/：
 #   case_list.json   样例列表（样例名/路径/场景）
 #   log/             每个样例一个子目录，归档该样例全部材料：console.txt（执行打屏与退出码，
-#                    匹配"test pass"判定通过，失败时打屏尾部）、build.txt与build.status（编译日志
+#                    匹配"test pass"判定通过、"test skip"判定跳过（视为通过，用于架构不支持的场景），
+#                    失败时打屏尾部）、build.txt与build.status（编译日志
 #                    与状态）、plog/（该样例的plog与device日志）、data/（有scripts目录样例的输入
 #                    与golden数据）
 #   result.txt       汇总结果
@@ -358,6 +359,7 @@ echo "[presmoke] build+exec pipeline finished in $(( $(date +%s) - PIPELINE_STAR
 summarize() {
     local total=0
     local pass_count=0
+    local skip_count=0
     local fail_count=0
     {
         echo "==================== presmoke result ===================="
@@ -370,6 +372,10 @@ summarize() {
             if [[ "${case_rc}" == "0" ]] && grep -q "test pass" "${LOG_DIR}/${case_name}/console.txt" 2>/dev/null; then
                 pass_count=$((pass_count + 1))
                 printf '%-50s %s\n' "${case_name}" "PASS"
+            elif [[ "${case_rc}" == "0" ]] && grep -q "test skip" "${LOG_DIR}/${case_name}/console.txt" 2>/dev/null; then
+                # 架构不支持的样例场景在 main.asc 入口打屏 test skip 并以 0 退出，视为通过
+                skip_count=$((skip_count + 1))
+                printf '%-50s %s\n' "${case_name}" "SKIP"
             else
                 fail_count=$((fail_count + 1))
                 printf '%-50s %s\n' "${case_name}" "FAIL"
@@ -377,6 +383,7 @@ summarize() {
         done <<<"${CASE_TABLE}"
         echo "--------------------------------------------------------"
         echo "total: ${total}, pass: ${pass_count}, fail: ${fail_count}"
+        echo "skip: ${skip_count}"
         echo "logs: per case under ${LOG_DIR}/<case_name>/"
     } >"${RESULT_FILE}"
     cat "${RESULT_FILE}"

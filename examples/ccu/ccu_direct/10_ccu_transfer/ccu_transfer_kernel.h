@@ -11,12 +11,6 @@
 #ifndef CCU_TRANSFER_KERNEL_H
 #define CCU_TRANSFER_KERNEL_H
 
-#include <algorithm>
-#include <map>
-#include <memory>
-#include <string>
-#include <vector>
-
 #include <hccl/hccl_res.h>
 #include <ccu/ccu_api/ccu_types.h>
 #include <ccu/ccu_api/ccu_primitives.h>
@@ -124,141 +118,25 @@ ccu_result ExchangeRemoteOutput(TransferContext& ctx)
     return ccu_result::CCU_SUCCESS;
 }
 
-ccu::func StagedCopyFunc([](ccu::variable srcAddr, ccu::variable srcToken, ccu::variable dstAddr,
-                            ccu::variable dstToken, ccu::variable len) {
-    ccu::address srcAddrRes;
-    srcAddrRes = srcAddr;
-    ccu::address dstAddrRes;
-    dstAddrRes = dstAddr;
-
-    ccu::local_addr src;
-    src.addr = srcAddrRes;
-    src.token = srcToken;
-    ccu::local_addr dst;
-    dst.addr = dstAddrRes;
-    dst.token = dstToken;
-
-    ccu::ccu_buffer staging;
-    ccu::event done;
-    ccu::local_copy(staging, src, len, done, 1);
-    ccu::event_wait(done, 1);
-    ccu::local_copy(dst, staging, len, done, 1);
-    ccu::event_wait(done, 1);
-});
-
-// call_func 函数块：封装"经片上缓存中转的两段搬运"这一可复用步骤。
-// 5 个 variable 形参全部为入参（源/目的地址与 token、长度），运行期经 in-arg 拷贝流入；
-// 函数块内部自建 address/ccu_buffer/event 资源，与调用方解耦。
-// 首次调用时合成函数块并录制一次指令，后续调用仅生成跳转，指令空间只占用一份。
-
-// 场景 1：本地拷贝。输入直接写本地输出一次，再经片上 staging buffer 中转写一次，
-// 两条路径结果应一致，验证本地搬移的直连与中转两种写法；
-// 中转一路改由 call_func 函数块完成，演示带参函数块对真实搬运步骤的封装
+// 场景 1：本地拷贝。依次调用 local_copy 的三个重载：本端片上内存 -> 本端片上内存、
+// 本端片上内存 -> 本端CCU Buffer、本端CCU Buffer -> 本端片上内存，三路搬运结果一致，
+// 验证本地搬移的直连与中转两种写法
 ccu_result ExecuteLocalCopy(TransferContext& ctx)
-{
-    const ccu::local_addr input = MakeLocalAddr(ctx.input, ctx.inputToken);
-    const ccu::local_addr output = MakeLocalAddr(ctx.output, ctx.outputToken);
-
-    ccu::local_copy(output, input, ctx.dataSize, ctx.event, EVENT_MASK);
-    ccu::event_wait(ctx.event, EVENT_MASK);
-    // 中转一路：源/目的地址与 token、长度经 variable 实参传入函数块，块内完成两段搬运
-    ccu::call_func<StagedCopyFunc>(ctx.input, ctx.inputToken, ctx.output, ctx.outputToken, ctx.dataSize);
-    return ccu_result::CCU_SUCCESS;
-}
-
-// 场景 7：CCU_DO/CCU_WHILE/CCU_IF/CCU_ELSE 软件控制流宏 + local_notify 跨 kernel 同步。
-// 以"路径位累加器"确保每个控制宏的预期路径都实际执行：
-//   - do-while 循环 1 遍，result += 0b0001；
-//   - 独立 CCU_WHILE 循环 1 遍（前判语义），result += 0b0010；
-//   - 独立 CCU_IF 走 true 分支，result += 0b0100；
-//   - CCU_IF + CCU_ELSE 走 false（else）分支，result += 0b1000；
-// 四条路径全部走对后 result == 0b1111，终检门控据此选择最终搬运通路，回读校验才 PASS。
-// 各宏的条件与前序宏的执行结果关联（如 IF 的条件引用 while 的循环计数），
-// 任一路径未按预期执行都会使 result 缺位，被终检暴露。
-// event_record("tag", mask)/event_wait("tag", mask) 为 local_notify 重载（同 die 跨 kernel）。
-
-ccu_result ExecuteControlFlowAndLocalNotify(TransferContext& ctx)
 {
     ccu::ccu_buffer stagingBuffer;
 
     const ccu::local_addr input = MakeLocalAddr(ctx.input, ctx.inputToken);
     const ccu::local_addr output = MakeLocalAddr(ctx.output, ctx.outputToken);
 
-    // 控制流条件仅支持"变量与立即数"比较（双变量比较是 V2 能力，V1 上翻译会直接失败），
-    // 立即数不可直接参与算术，故位值与计数均先赋给 variable
-    ccu::variable result;
-    result = 0;
-    ccu::variable bitDoWhile;
-    bitDoWhile = 0b0001;
-    ccu::variable bitWhile;
-    bitWhile = 0b0010;
-    ccu::variable bitIf;
-    bitIf = 0b0100;
-    ccu::variable bitIfElse;
-    bitIfElse = 0b1000;
-    ccu::variable one;
-    one = 1;
-    ccu::variable doCounter;
-    doCounter = 0;
-    ccu::variable whileCounter;
-    whileCounter = 0;
-
-    // local_notify 生产侧：record 与 wait 以相同 tag 配对（同 die 跨 kernel 同步）。
-    // 本 kernel 内先 record 后 wait 同一 tag：信号已置位，wait 立即放行，
-    // 用于演示配对用法且不阻塞流程
-    ccu::event_record("transfer_ready", 0x1);
-
-    // 1) CCU_DO + CCU_WHILE：do-while 循环 1 遍（body 至少执行一次，条件满足后退出），
-    //    置 0b0001；body 内含本端片上内存 -> 本端CCU Buffer 搬运
-    CCU_DO
-    {
-        ccu::local_copy(stagingBuffer, input, ctx.dataSize, ctx.event, EVENT_MASK);
-        ccu::event_wait(ctx.event, EVENT_MASK);
-        result = result + bitDoWhile;
-        doCounter = doCounter + one;
-    }
-    CCU_WHILE(doCounter != 1ULL);
-
-    // 2) 独立 CCU_WHILE 循环：先判断条件再执行 body（与 do-while 的"先执行后判断"相对），
-    //    循环 1 遍，置 0b0010
-    CCU_WHILE(whileCounter != 1ULL)
-    {
-        result = result + bitWhile;
-        whileCounter = whileCounter + one;
-    }
-
-    // 3) 独立 CCU_IF：走 true 分支，置 0b0100。
-    //    条件关联 while 的执行结果：while 恰好循环 1 遍时 whileCounter == 1 为真
-    CCU_IF(whileCounter == 1ULL) { result = result + bitIf; }
-
-    // 4) CCU_IF + CCU_ELSE：走 false（else）分支，置 0b1000。
-    //    前三步全部按预期执行时 result == 0b0111，条件为假进入 else
-    CCU_IF(result != 0b0111ULL)
-    {
-        // 前序宏未按预期执行才会进入此分支：不置位，交由终检暴露
-    }
-    CCU_ELSE { result = result + bitIfElse; }
-
-    // 5) 终检门控：四个控制宏全部按预期路径执行后 result == 0b1111
-    CCU_IF(result == 0b1111ULL)
-    {
-        // 全部路径走对：staging 落回 output（本端CCU Buffer -> 本端片上内存），
-        // 输出 = 输入，回读校验 PASS
-        ccu::local_copy(output, stagingBuffer, ctx.dataSize, ctx.event, EVENT_MASK);
-        ccu::event_wait(ctx.event, EVENT_MASK);
-    }
-    CCU_ELSE
-    {
-        // 任一路径未走对：把 result 写进 output 首 8 字节，写坏数据使回读校验 FAIL
-        ccu::variable dstAddr;
-        dstAddr = ctx.output;
-        ccu::store(dstAddr, result);
-    }
-
-    // local_notify 消费侧：等待与生产侧相同 tag 的信号（先 record 后 wait，立即放行）。
-    // 注意 tag 必须与 record 侧完全一致：record 的 tag 若无配对的 wait，
-    // kernel 注册（翻译）阶段会因找不到 exported 资源而失败
-    ccu::event_wait("transfer_ready", 0x1);
+    // 本端片上内存 -> 本端片上内存
+    ccu::local_copy(output, input, ctx.dataSize, ctx.event, EVENT_MASK);
+    ccu::event_wait(ctx.event, EVENT_MASK);
+    // 本端片上内存 -> 本端CCU Buffer
+    ccu::local_copy(stagingBuffer, input, ctx.dataSize, ctx.event, EVENT_MASK);
+    ccu::event_wait(ctx.event, EVENT_MASK);
+    // 本端CCU Buffer -> 本端片上内存
+    ccu::local_copy(output, stagingBuffer, ctx.dataSize, ctx.event, EVENT_MASK);
+    ccu::event_wait(ctx.event, EVENT_MASK);
     return ccu_result::CCU_SUCCESS;
 }
 
@@ -423,7 +301,7 @@ ccu_result ExecuteReadReduce(TransferContext& ctx)
     return ccu_result::CCU_SUCCESS;
 }
 
-// 场景 8：片上内存原地归约 local_reduce 演示（本端片上内存 -> 本端片上内存）。
+// 场景 7：片上内存原地归约 local_reduce 演示（本端片上内存 -> 本端片上内存）。
 // 归约为原地操作，dst 须已写入有效初值：output 由 host 侧清零，初值即 0；
 // 先做 SUM 再做 MAX，结果 = max(0 + 输入值, 输入值) = 输入值，回读校验保持一致
 
@@ -436,36 +314,6 @@ ccu_result ExecuteLocalReduce(TransferContext& ctx)
     ccu::event_wait(ctx.event, EVENT_MASK);
     ccu::local_reduce(output, input, ctx.dataSize, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_MAX, ctx.event, EVENT_MASK);
     ccu::event_wait(ctx.event, EVENT_MASK);
-    return ccu_result::CCU_SUCCESS;
-}
-
-// 场景 9：config-based 硬件 Loop 演示。
-// loop/loop_group 的编译期配置形态：迭代参数翻译期固化为常量，
-// 与 var-based 形态（由 variable 位段在执行期决定）相对。
-// 缓冲区仅 4 个 FP32（16 字节），故地址偏移置 0、固定 2 轮，两轮重复拷贝同一块，
-// 结果仍为 input；LoopGroup 为单 Loop、无克隆，构造即完成提交
-
-ccu_result ExecuteConfigLoop(TransferContext& ctx)
-{
-    const ccu::local_addr input = MakeLocalAddr(ctx.input, ctx.inputToken);
-    const ccu::local_addr output = MakeLocalAddr(ctx.output, ctx.outputToken);
-
-    // 循环体：无入参 lambda，仅含本地搬运与等待
-    //（loop body 内禁止 event_record/notify 类接口与软件分支宏）
-    ccu::func body([&input, &output, &ctx]() {
-        ccu::local_copy(output, input, ctx.dataSize, ctx.event, EVENT_MASK);
-        ccu::event_wait(ctx.event, EVENT_MASK);
-    });
-
-    // config-based loop：迭代参数翻译期固化
-    ccu_loop_config loopCfg{};
-    loopCfg.addr_offset = 0;
-    loopCfg.iter_num = 2;
-    ccu::loop transferLoop(loopCfg, body);
-
-    // config-based loop_group：单 Loop 场景全字段置 0，构造即完成提交
-    ccu_loop_group_config groupCfg{};
-    ccu::loop_group group(groupCfg, 1, {transferLoop});
     return ccu_result::CCU_SUCCESS;
 }
 
@@ -501,7 +349,7 @@ __ccu_host__ void CcuTransferKernel(
     ExchangeRemoteOutput(ctx);
 
     // 编译期选择搬运场景：1 本地拷贝，2 跨卡写，3 跨卡写并 SUM 规约，4 load/store/address，
-    // 5 read，6 read_reduce，7 控制流宏 + local_notify，8 片上内存原地归约，9 config-based 硬件Loop
+    // 5 read，6 read_reduce，7 片上内存原地归约
 #if SCENARIO_NUM == 1
     ExecuteLocalCopy(ctx);
 #elif SCENARIO_NUM == 2
@@ -515,13 +363,9 @@ __ccu_host__ void CcuTransferKernel(
 #elif SCENARIO_NUM == 6
     ExecuteReadReduce(ctx);
 #elif SCENARIO_NUM == 7
-    ExecuteControlFlowAndLocalNotify(ctx);
-#elif SCENARIO_NUM == 8
     ExecuteLocalReduce(ctx);
-#elif SCENARIO_NUM == 9
-    ExecuteConfigLoop(ctx);
 #else
-#error "SCENARIO_NUM must be 1, 2, 3, 4, 5, 6, 7, 8, or 9"
+#error "SCENARIO_NUM must be 1, 2, 3, 4, 5, 6, or 7"
 #endif
 
     // 后同步：通知对端本 rank 已完成，并等对端完成
