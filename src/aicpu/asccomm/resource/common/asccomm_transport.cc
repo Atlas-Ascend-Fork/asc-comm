@@ -112,7 +112,7 @@ thread_local OperatorQueues operatorQueues;
 
 void FlowError(UbFlow& flow, const char* reason)
 {
-    if (flow.queue && DlogRecord && HcclCheckLogLevel(DLOG_ERROR, ASCCOMM_LOG_MODULE_ID)) {
+    if (flow.queue && DlogRecord && AsccommCheckLogLevel(DLOG_ERROR, ASCCOMM_LOG_MODULE_ID)) {
         ASCCOMM_LOG_PRINT(
             ASCCOMM_LOG_MODULE_ID, DLOG_ERROR,
             "[MC2_REPLAY_SPACE] flow_error reason[%s] domain[%llu] jetty[%u] pi[%u] ci[%u] "
@@ -1966,7 +1966,7 @@ struct AdmissionWait {
         const int module =
             error ? static_cast<int>(ASCCOMM_LOG_MODULE_ID) : (static_cast<int>(ASCCOMM_LOG_MODULE_ID) | RUN_LOG_MASK);
         const auto level = error ? DLOG_ERROR : DLOG_INFO;
-        if (DlogRecord == nullptr || !HcclCheckLogLevel(level, module)) {
+        if (DlogRecord == nullptr || !AsccommCheckLogLevel(level, module)) {
             return;
         }
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count();

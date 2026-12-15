@@ -23,35 +23,40 @@
 #endif
 
 void DlogRecord(int32_t moduleId, int32_t level, const char* fmt, ...) __attribute__((weak));
-bool HcclCheckLogLevel(int logType, int moduleId = HCCL);
+bool HcclCheckLogLevel(int logType, int moduleId = HCCL); // NOLINT(readability/naming)
 bool IsErrorToWarn();
 
-// Dedicated dlog module id for asc-comm host logs. Slot 16 is a reserved id in
-// the CANN log module table; the runtime registers its name as "ASCCOMM".
+// asc-comm reuses the ASCENDCKERNEL dlog module so the prefix is resolved by every
+// CANN release. The [ASCCOMM] tag in the message body keeps the lines identifiable.
 enum {
-    ASCCOMM_LOG_MODULE_ID = 16,
+    ASCCOMM_LOG_MODULE_ID = ASCENDCKERNEL,
 };
 
+// Thin wrapper: keep the single hcomm symbol reference out of the call sites so the
+// module id and the level lookup live in one place.
+inline bool AsccommCheckLogLevel(int logType, int moduleId) { return HcclCheckLogLevel(logType, moduleId); }
+
 #define ASCCOMM_LOG_PRINT(moduleId, logType, format, ...) \
-    DlogRecord(moduleId, logType, "[%s:%d] [%ld]" format, __FILE__, __LINE__, syscall(SYS_gettid), ##__VA_ARGS__)
+    DlogRecord(                                           \
+        moduleId, logType, "[ASCCOMM][%s:%d] [%ld]" format, __FILE__, __LINE__, syscall(SYS_gettid), ##__VA_ARGS__)
 
 #define ASCCOMM_INFO(format, ...)                                                       \
     do {                                                                                \
-        if (UNLIKELY(HcclCheckLogLevel(DLOG_INFO, ASCCOMM_LOG_MODULE_ID))) {            \
+        if (UNLIKELY(AsccommCheckLogLevel(DLOG_INFO, ASCCOMM_LOG_MODULE_ID))) {         \
             ASCCOMM_LOG_PRINT(ASCCOMM_LOG_MODULE_ID, DLOG_INFO, format, ##__VA_ARGS__); \
         }                                                                               \
     } while (0)
 
 #define ASCCOMM_WARNING(format, ...)                                                    \
     do {                                                                                \
-        if (UNLIKELY(HcclCheckLogLevel(DLOG_WARN, ASCCOMM_LOG_MODULE_ID))) {            \
+        if (UNLIKELY(AsccommCheckLogLevel(DLOG_WARN, ASCCOMM_LOG_MODULE_ID))) {         \
             ASCCOMM_LOG_PRINT(ASCCOMM_LOG_MODULE_ID, DLOG_WARN, format, ##__VA_ARGS__); \
         }                                                                               \
     } while (0)
 
 #define ASCCOMM_ERROR(format, ...)                                                                               \
     do {                                                                                                         \
-        if (LIKELY(HcclCheckLogLevel(DLOG_ERROR, ASCCOMM_LOG_MODULE_ID))) {                                      \
+        if (LIKELY(AsccommCheckLogLevel(DLOG_ERROR, ASCCOMM_LOG_MODULE_ID))) {                                   \
             const bool errorToWarn = IsErrorToWarn();                                                            \
             const int32_t module = errorToWarn ? (ASCCOMM_LOG_MODULE_ID | RUN_LOG_MASK) : ASCCOMM_LOG_MODULE_ID; \
             const int32_t level = errorToWarn ? DLOG_WARN : DLOG_ERROR;                                          \
