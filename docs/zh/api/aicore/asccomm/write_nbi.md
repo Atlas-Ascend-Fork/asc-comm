@@ -111,7 +111,7 @@ __aicore__ inline int32_t write_nbi(T& batch_handle, GM_ADDR dst, const buf_desc
 ## 约束说明
 
 - 支持`COMM_PROTOCOL_UB_CTP`与`COMM_PROTOCOL_ROCE`协议。
-- `len`为传输长度，单位为字节：`COMM_PROTOCOL_UB_CTP`协议下不超过256MB（256 * 1024 * 1024字节）；`COMM_PROTOCOL_ROCEV2_MLX5`协议下大于0且不超过1GB（1024 * 1024 * 1024字节）；其他RoCE协议下小于2GB（2 * 1024 * 1024 * 1024字节）。
+- `len`为传输长度，单位为字节：`COMM_PROTOCOL_UB_CTP`协议下不超过256MB（`256 * 1024 * 1024`字节）；`COMM_PROTOCOL_ROCEV2_MLX5`协议下大于0且不超过1GB（`1024 * 1024 * 1024`字节）；其他RoCE协议下小于2GB（`2 * 1024 * 1024 * 1024`字节）。
 
 **普通接口**
 
@@ -127,7 +127,7 @@ __aicore__ inline int32_t write_nbi(T& batch_handle, GM_ADDR dst, const buf_desc
 - 批量工作区剩余空间不足时，调试模式下触发Trap，不返回错误码。
 - 添加完成后需要调用[batch_commit](./batch_commit.md)。多通道模式通过[get_handle_ref](./get_handle_ref.md)返回的句柄引用添加任务，并通过[make_batch_handle](./make_batch_handle.md)返回的多通道批量句柄提交。使用期间需要独占关联的通道资源。
 - 多通道批量仅`COMM_PROTOCOL_UB_CTP`协议支持，`COMM_PROTOCOL_ROCE`不支持多通道模式。
-- `COMM_PROTOCOL_UB_CTP`与`COMM_PROTOCOL_ROCE`协议均支持多SGE接口。多SGE接口中，写入远端`dst`的数据来自`src_descs`给出的各离散内存段，总长度为各段`len`之和；`src_num`取值范围：`COMM_PROTOCOL_UB_CTP`协议下为[1, 13]，`COMM_PROTOCOL_ROCE`协议下为[1, 24]，调试模式下超出范围会触发Trap；`COMM_PROTOCOL_ROCE`协议下各段`len`及累加总长度均须小于2GB（2 * 1024 * 1024 * 1024字节）。
+- `COMM_PROTOCOL_UB_CTP`与`COMM_PROTOCOL_ROCE`协议均支持多SGE接口。多SGE接口中，写入远端`dst`的数据来自`src_descs`给出的各离散内存段，总长度为各段`len`之和；`src_num`取值范围：`COMM_PROTOCOL_UB_CTP`协议下为[1, 13]，`COMM_PROTOCOL_ROCE`协议下为[1, 24]，调试模式下超出范围会触发Trap；`COMM_PROTOCOL_ROCE`协议下各段`len`及累加总长度均须小于2GB（`2 * 1024 * 1024 * 1024`字节）。
 
 ## 调用示例
 

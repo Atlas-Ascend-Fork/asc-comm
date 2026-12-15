@@ -76,7 +76,7 @@ __simt_callee__ __forceinline__ int32_t write_nbi(
 | `peer` | 输入 | [asccomm_peer](./simt_asccomm_peer.md)解析得到的远端对端元数据。 |
 | `dst_addr` | 输出 | 远端目的GM（Global Memory，全局内存）地址。 |
 | `src_addr` | 输入 | 本端源GM地址。 |
-| `num_bytes` | 输入 | 写入长度，单位为字节。必须不超过256MB（256 * 1024 * 1024字节）。 |
+| `num_bytes` | 输入 | 写入长度，单位为字节。必须不超过256MB（`256 * 1024 * 1024`字节）。 |
 | `sges` | 输入 | 本端离散内存段描述[asccomm_sge](./asccomm_sge.md)数组（多SGE接口），每个元素包含`addr`（段起始GM地址）与`len`（段长度，单位为字节），元素个数为`sge_num`，写入远端的数据为各源段依次拼接的结果。 |
 | `sq_pi` | 输入 | 调用方预留的SQ起点，以64字节WQEBB计。每条WRITE需要`num_slots(num_valid_sges)`个连续逻辑槽。 |
 | `num_valid_sges` | 输入 | 有效SGE数，范围为1至13。同一warp的所有lane传入相同值。 |
@@ -99,7 +99,7 @@ __simt_callee__ __forceinline__ int32_t write_nbi(
 
 - 仅支持`COMM_PROTOCOL_UB_CTP`协议。
 - `dst_addr`需落在对端注册内存范围内，`src_addr`为本端源地址。
-- `num_bytes`为传输长度，单位为字节，必须大于0且不超过256MB（256 * 1024 * 1024字节）。
+- `num_bytes`为传输长度，单位为字节，必须大于0且不超过256MB（`256 * 1024 * 1024`字节）。
 
 **普通接口**
 

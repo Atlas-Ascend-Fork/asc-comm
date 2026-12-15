@@ -80,4 +80,3 @@ HcommResult destroy_channels(EndpointHandle endpoint_handle, asc::multi_channel_
     return HcommEndpointDestroy(endpoint_handle);
 }
 ```
-

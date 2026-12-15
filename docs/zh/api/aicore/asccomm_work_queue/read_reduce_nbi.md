@@ -56,7 +56,7 @@ __aicore__ inline int32_t read_reduce_nbi(const peer_info& peer, GM_ADDR dst_add
 | `peer` | 输入 | [asccomm_peer](./asccomm_peer.md)解析得到的远端对端元数据。 |
 | `dst_addr` | 输入/输出 | 本端目的GM（Global Memory，全局内存）绝对地址。调用前需预置参与归约的初值，归约结果写回该地址。 |
 | `src_addr` | 输入 | 远端源GM绝对地址，即对端注册内存中提供归约数据的地址。 |
-| `count` | 输入 | 参与归约的元素个数。归约总长度为`count * sizeof(T)`字节，必须大于0且不超过256MB（256 * 1024 * 1024字节）。 |
+| `count` | 输入 | 参与归约的元素个数。归约总长度为`count * sizeof(T)`字节，必须大于0且不超过256MB（`256 * 1024 * 1024`字节）。 |
 
 ## 返回值说明
 
@@ -72,7 +72,7 @@ __aicore__ inline int32_t read_reduce_nbi(const peer_info& peer, GM_ADDR dst_add
 ## 约束说明
 
 - 仅支持`COMM_PROTOCOL_UB_CTP`协议。
-- `count * sizeof(T)`为归约总长度，单位为字节，必须大于0且不超过256MB（256 * 1024 * 1024字节）。
+- `count * sizeof(T)`为归约总长度，单位为字节，必须大于0且不超过256MB（`256 * 1024 * 1024`字节）。
 - `T`与`reduce_op`在编译期校验，不支持的类型或归约操作编译失败。
 - `dst_addr`为就地归约：调用前`dst_addr`处需预置参与归约的初值，归约结果覆盖写回该地址。
 - 调用前需通过[asccomm_peer](./asccomm_peer.md)完成对端元数据解析，并通过[asccomm_work_queue](./asccomm_work_queue.md)构造函数绑定工作队列；工作队列未就绪时调试模式下触发Trap。

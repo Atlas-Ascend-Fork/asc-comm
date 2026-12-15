@@ -54,7 +54,7 @@ __aicore__ inline int32_t read_nbi(const peer_info& peer, GM_ADDR dst_addr, GM_A
 | `peer` | 输入 | [asccomm_peer](./asccomm_peer.md)解析得到的远端对端元数据。 |
 | `dst_addr` | 输出 | 本端目的GM（Global Memory，全局内存）绝对地址，读取的数据写入该地址。 |
 | `src_addr` | 输入 | 远端源GM绝对地址，即对端注册内存中被读取的数据地址。 |
-| `num_bytes` | 输入 | 读取长度，单位为字节。必须大于0且不超过256MB（256 * 1024 * 1024字节）。 |
+| `num_bytes` | 输入 | 读取长度，单位为字节。必须大于0且不超过256MB（`256 * 1024 * 1024`字节）。 |
 
 ## 返回值说明
 
@@ -70,7 +70,7 @@ __aicore__ inline int32_t read_nbi(const peer_info& peer, GM_ADDR dst_addr, GM_A
 ## 约束说明
 
 - 仅支持`COMM_PROTOCOL_UB_CTP`协议。
-- `num_bytes`为传输长度，单位为字节，必须大于0且不超过256MB（256 * 1024 * 1024字节）。
+- `num_bytes`为传输长度，单位为字节，必须大于0且不超过256MB（`256 * 1024 * 1024`字节）。
 - 调用前需通过[asccomm_peer](./asccomm_peer.md)完成对端元数据解析，并通过[asccomm_work_queue](./asccomm_work_queue.md)构造函数绑定工作队列；工作队列未就绪时调试模式下触发Trap。
 - `dst_addr`需落在本端注册内存范围内，`src_addr`为对端注册内存中的源地址。
 - 单个`read_nbi`任务占用1个WQEBB（WQE Basic Block，WQE基本块）；`do_commit`模板参数设为`false`时延迟发布，积攒的任务需在SQ耗尽前通过后续`do_commit`为`true`的读接口或[ring_doorbell](./ring_doorbell.md)发布，否则后续任务提交将因SQ溢出而失败。

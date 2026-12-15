@@ -71,7 +71,7 @@ __simt_callee__ inline int32_t write_nbi(
 | `batch_handle` | 输入/输出 | [make_batch_handle](./simt_make_batch_handle.md)创建的批量句柄。 |
 | `dst` | 输出 | 远端目的GM（Global Memory，全局内存）地址。 |
 | `src` | 输入 | 本端源GM地址。 |
-| `len` | 输入 | 写入长度，单位为字节。必须不超过256MB（256 * 1024 * 1024字节）。 |
+| `len` | 输入 | 写入长度，单位为字节。必须不超过256MB（`256 * 1024 * 1024`字节）。 |
 | `group` | 输入 | SIMT协作组，批量Group协作重载使用。 |
 
 ## 返回值说明
@@ -87,7 +87,7 @@ __simt_callee__ inline int32_t write_nbi(
 
 - 仅支持`COMM_PROTOCOL_UB_CTP`协议。
 - `dst`需要落在通道注册的远端注册内存范围内，`src`为本端源地址。
-- `len`为传输长度，单位为字节，必须不小于2字节，且不超过256MB（256 * 1024 * 1024字节）。
+- `len`为传输长度，单位为字节，必须不小于2字节，且不超过256MB（`256 * 1024 * 1024`字节）。
 
 **普通接口**
 

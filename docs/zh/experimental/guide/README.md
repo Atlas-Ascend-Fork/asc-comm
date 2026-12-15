@@ -6,4 +6,3 @@
 
 - [快速开始](quick_start.md)
 - [集合通信样例](collective_example.md)
-

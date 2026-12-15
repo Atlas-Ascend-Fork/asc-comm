@@ -29,14 +29,14 @@ AICPU_TS采用任务描述符下发模式，执行流程如[图1](#fig-aicpu-ts-
 
 ![AICPU_TS直驱执行机制](./figures/aicpu_ts_exec_model.svg "AICPU_TS直驱执行机制")
 
-1. Host提交AICPU Kernel至任务队列。
-2. 任务调度器将AICPU Kernel分发至AICPU执行。
-3. AICPU提交通信任务描述符至任务队列。
+1. Host提交AI CPU Kernel至任务队列。
+2. 任务调度器将AI CPU Kernel分发至AI CPU执行。
+3. AI CPU提交通信任务描述符至任务队列。
 4. 任务调度器将通信任务分发至执行器。
 
 > [!NOTE]说明
 >
-> AICPU通过任务描述符下发通信任务，**不占计算核**，适合大数据高带宽场景。
+> AI CPU通过任务描述符下发通信任务，**不占计算核**，适合大数据高带宽场景。
 
 ### CCU直驱执行机制
 

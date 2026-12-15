@@ -53,7 +53,7 @@ __simt_callee__ __forceinline__ int32_t write_with_notify_nbi(
 | `peer` | 输入 | [asccomm_peer](./simt_asccomm_peer.md)解析得到的远端对端元数据。 |
 | `dst_addr` | 输出 | 远端目的GM（Global Memory，全局内存）地址。 |
 | `src_addr` | 输入 | 本端源GM地址。 |
-| `num_bytes` | 输入 | 写入长度，单位为字节。必须不超过256MB（256 * 1024 * 1024字节）。 |
+| `num_bytes` | 输入 | 写入长度，单位为字节。必须不超过256MB（`256 * 1024 * 1024`字节）。 |
 | `notify_addr` | 输入 | 远端通知GM地址。 |
 | `notify_value` | 输入 | 远端通知值。 |
 
@@ -72,7 +72,7 @@ __simt_callee__ __forceinline__ int32_t write_with_notify_nbi(
 
 - 仅支持`COMM_PROTOCOL_UB_CTP`协议。
 - `dst_addr`和`notify_addr`需落在对端注册内存范围内，`src_addr`为本端源地址。
-- `num_bytes`为传输长度，单位为字节，必须大于0且不超过256MB（256 * 1024 * 1024字节）。
+- `num_bytes`为传输长度，单位为字节，必须大于0且不超过256MB（`256 * 1024 * 1024`字节）。
 - 调用前需通过[asccomm_peer](./simt_asccomm_peer.md)完成对端元数据解析，并通过[asccomm_work_queue](./simt_asccomm_work_queue.md)构造函数绑定工作队列。
 - `do_commit`模板参数设为`false`时任务延迟发布，后续需要由[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。
 - 单个写通知任务无论提交方式均占用2个WQEBB（WQE Basic Block，WQE基本块）；延迟发布时，积攒的任务需在SQ耗尽前通过[ring_doorbell](./simt_ring_doorbell.md)发布，否则后续任务提交将因SQ溢出而失败。

@@ -56,7 +56,7 @@ __aicore__ inline int32_t write_nbi(const peer_info& peer, GM_ADDR dst_addr, GM_
 | `peer` | 输入 | [asccomm_peer](./asccomm_peer.md)解析得到的远端对端元数据。 |
 | `dst_addr` | 输出 | 远端目的GM（Global Memory，全局内存）绝对地址。 |
 | `src_addr` | 输入 | 本端源GM绝对地址。 |
-| `num_bytes` | 输入 | 写入长度，单位为字节。必须不超过256MB（256 * 1024 * 1024字节）。 |
+| `num_bytes` | 输入 | 写入长度，单位为字节。必须不超过256MB（`256 * 1024 * 1024`字节）。 |
 
 ## 返回值说明
 
@@ -74,7 +74,7 @@ __aicore__ inline int32_t write_nbi(const peer_info& peer, GM_ADDR dst_addr, GM_
 - 每个WRITE需要1个可用WQEBB和1个CQE。延迟提交的请求须在队列满前发布，回收后再复用槽位。
 
 - 仅支持`COMM_PROTOCOL_UB_CTP`协议。
-- `num_bytes`为传输长度，单位为字节，不超过256MB（256 * 1024 * 1024字节）。
+- `num_bytes`为传输长度，单位为字节，不超过256MB（`256 * 1024 * 1024`字节）。
 - 调用前需通过[asccomm_peer](./asccomm_peer.md)完成对端元数据解析，并通过[asccomm_work_queue](./asccomm_work_queue.md)构造函数绑定工作队列；工作队列未就绪时调试模式下触发Trap。
 - `dst_addr`需落在对端注册内存范围内，`src_addr`为本端源地址。
 - 单个`write_nbi`任务占用1个WQEBB（WQE Basic Block，WQE基本块）；`do_commit`模板参数设为`false`时延迟发布，积攒的任务需在SQ耗尽前通过后续`do_commit`为`true`的写接口或[ring_doorbell](./ring_doorbell.md)发布。调用方须按 WQEBB 数控制未回收的 SQ 占用。

@@ -115,7 +115,7 @@ __aicore__ inline int32_t write_with_notify_nbi(
 | `batch_handle` | 输入/输出 | [make_batch_handle](./make_batch_handle.md)创建的单通道批量句柄，或[get_handle_ref](./get_handle_ref.md)返回的batch_handle引用。 |
 | `dst` | 输出 | 远端目的GM（Global Memory，全局内存）绝对地址。 |
 | `src` | 输入 | 本端源GM绝对地址。 |
-| `len` | 输入 | 写入长度，单位为字节。必须不超过256MB（256 * 1024 * 1024字节）。 |
+| `len` | 输入 | 写入长度，单位为字节。必须不超过256MB（`256 * 1024 * 1024`字节）。 |
 | `notify_addr` | 输入 | 远端通知GM绝对地址。批量接口中，该地址必须与`dst`属于同一远端注册内存。 |
 | `notify_val` | 输入 | 远端通知值。 |
 | `src_descs` | 输入 | 本端离散内存段描述数组（批量多SGE接口），每个元素包含`addr`（段起始GM地址）与`len`（段长度，单位为字节）。 |

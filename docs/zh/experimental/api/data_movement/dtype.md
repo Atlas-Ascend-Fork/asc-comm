@@ -62,4 +62,3 @@ typedef enum __ccu_dtype_t {
 - `dtype`必须是上表中的枚举值。
 - `dtype`必须是编译期常量。
 - 具体接口支持的取值以对应接口文档为准。
-
