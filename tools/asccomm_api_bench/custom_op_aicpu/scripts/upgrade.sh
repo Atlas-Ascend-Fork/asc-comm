@@ -57,35 +57,43 @@ upgrade()
             return 1
         fi
     else
-        vendor_installed_dir=$(ls "$targetdir/vendors" 2> /dev/null)
-        for i in $vendor_installed_dir;do
-            vendor_installed_file=$(ls "$vendor_installed_dir/$vendor_name/$i" 2> /dev/null)
-            if [ "$i" = "$vendor_name" ] && [ "$vendor_installed_file" != "" ]; then
-                echo "[INFO]: $vendor_name custom opp package has been installed on the path $vendor_installed_dir, \
+        # 组件目录已存在。以「vendor 目录存在」作为交互条件（不再用 ls 文本判断是否
+        # 已安装），并显式区分「空目录」与「ls 探测失败」：探测失败即中止并保留原
+        # 内容，避免把不可枚举误判为「未安装」而跳过确认直接覆盖（评审意见整改）。
+        if [ -d "$targetdir/vendors/$vendor_name" ]; then
+            vendor_installed_file=$(ls "$targetdir/vendors/$vendor_name" 2>/dev/null)
+            if [ $? -ne 0 ]; then
+                log "[ERROR] cannot enumerate $targetdir/vendors/$vendor_name, abort to keep original content"
+                return 1
+            fi
+            if [ -n "$vendor_installed_file" ]; then
+                echo "[INFO]: $vendor_name custom opp package has been installed on the path $targetdir/vendors/$vendor_name, \
                 you want to Overlay Installation , please enter:[o]; \
                 or replace directory installation , please enter: [r]; \
                 or not install , please enter:[n]."
-            fi
-	          while true
-            do
-                read mrn
-                if [ "$mrn" = o ]; then
-                    break
-                elif [ "$mrn" = r ]; then
-                    local component_dir="$targetdir/$vendordir/$1"
-                    if [ -L "$component_dir" ]; then
-                        log "[ERROR] refusing to replace symlink $component_dir"
+                while true; do
+                    read -r mrn || {
+                        log "[ERROR] read confirmation failed (stdin closed/EOF), abort to avoid infinite loop"
                         return 1
+                    }
+                    if [ "$mrn" = o ]; then
+                        break
+                    elif [ "$mrn" = r ]; then
+                        local component_dir="$targetdir/$vendordir/$1"
+                        if [ -L "$component_dir" ]; then
+                            log "[ERROR] refusing to replace symlink $component_dir"
+                            return 1
+                        fi
+                        rm -rf -- "$component_dir"/* || return 1
+                        break
+                    elif [ "$mrn" = n ]; then
+                        return 0
+                    else
+                        log "[WARNING]: Input error, please input o or r or n to choose!"
                     fi
-                    rm -rf -- "$component_dir"/* || return 1
-                    break
-                elif [ "$mrn" = n ]; then
-                    return 0
-                else
-                    log "[WARNING]: Input error, please input o or r or n to choose!"
-                fi
-            done
-        done
+                done
+            fi
+        fi
         log "[INFO] replace old ops $1 files ......"
     fi
 
