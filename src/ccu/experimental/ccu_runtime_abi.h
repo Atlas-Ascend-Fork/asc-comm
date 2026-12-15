@@ -74,18 +74,15 @@ typedef struct ccu_external_arg_t {
 /* Parsed internally from the Host ELF JITPLAN; never passed by the Host wrapper. */
 typedef struct ccu_jit_action_t {
     uint32_t kernel_index;
-    uint32_t source_instruction;
-    uint32_t constant_instruction;
-    uint32_t target_instruction;
+    uint32_t instruction;
     uint32_t argument_index;
-    uint16_t sqe_argument_id;
+    uint16_t expected_register;
     uint16_t reserved;
-    uint64_t expected_constant;
 } ccu_jit_action_t;
 
 #ifdef __cplusplus
 static_assert(
-    sizeof(ccu_jit_action_t) == offsetof(ccu_jit_action_t, expected_constant) + sizeof(uint64_t),
+    sizeof(ccu_jit_action_t) == offsetof(ccu_jit_action_t, reserved) + sizeof(uint16_t),
     "ccu_jit_action_t ABI layout changed");
 #endif
 

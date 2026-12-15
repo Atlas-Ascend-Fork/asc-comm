@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <memory>
 #include <new>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -78,9 +79,10 @@ struct HcommContext {
         uint32_t dieId = 0;
         std::vector<uint64_t> channels;
         std::vector<void*> externalSets;
+        std::vector<uint64_t> jitValues;
         uint32_t kernelId = UINT32_MAX;
     };
-    std::unordered_map<uint64_t, CachedKernel> kernelCache;
+    std::unordered_multimap<uint64_t, CachedKernel> kernelCache;
     std::vector<ExternalEventSet*> externalEventSets;
     std::vector<ExternalXnSet*> externalXnSets;
 };
@@ -629,9 +631,20 @@ public:
             for (uint32_t index = 0; index < jitActionCount; ++index)
                 if (jitActions[index].kernel_index == kernelIndex)
                     selectedJitActions.push_back(jitActions[index]);
-            // 命中缓存会复用已经注册的指令，不能再把另一次 launch 的 JIT 参数应用到这份指令上。
-            if (!selectedJitActions.empty() && schd.cacheTag != 0)
-                return CCU_STATUS_INVALID_ARGUMENT;
+            std::vector<std::pair<uint32_t, uint64_t>> jitValuePairs;
+            jitValuePairs.reserve(selectedJitActions.size());
+            for (const ccu_jit_action_t& action : selectedJitActions) {
+                if (action.argument_index >= taskArguments.size())
+                    return CCU_STATUS_INVALID_ARGUMENT;
+                jitValuePairs.emplace_back(action.argument_index, taskArguments[action.argument_index]);
+            }
+            std::sort(jitValuePairs.begin(), jitValuePairs.end());
+            std::vector<uint64_t> jitValues;
+            jitValues.reserve(jitValuePairs.size() * std::tuple_size_v<std::pair<uint32_t, uint64_t>>);
+            for (const auto& value : jitValuePairs) {
+                jitValues.push_back(value.first);
+                jitValues.push_back(value.second);
+            }
             std::vector<CcuAotExternalArg> externalAotArguments;
             const ccu_status_t externalStatus = convertExternalArguments(
                 hcommContext, dieId, externalArguments, externalArgumentCount, externalAotArguments);
@@ -640,19 +653,33 @@ public:
             const std::vector<void*> externalSets = externalSetIdentities(externalArguments, externalArgumentCount);
 
             auto cache = hcommContext->kernelCache.end();
-            if (schd.cacheTag != 0)
-                cache = hcommContext->kernelCache.find(schd.cacheTag);
-            if (cache != hcommContext->kernelCache.end()) {
-                const HcommContext::CachedKernel& entry = cache->second;
-                if (entry.ccuobj != descriptor->image->ccuobj || entry.ccuobjSize != descriptor->image->ccuobj_size ||
-                    entry.kernelDataTable != descriptor->jit_plans ||
-                    entry.kernelDataCount != descriptor->jit_plan_count ||
-                    entry.descriptorFlags != descriptor->descriptor_flags || entry.kernelIndex != kernelIndex ||
-                    entry.rank != hcommContext->rank || entry.rankSize != hcommContext->rankSize ||
-                    entry.dieId != dieId || entry.channels != hcommContext->boundChannels ||
-                    entry.externalSets != externalSets)
+            bool foundCompatibleCacheTag = false;
+            if (schd.cacheTag != 0) {
+                const auto range = hcommContext->kernelCache.equal_range(schd.cacheTag);
+                for (auto candidate = range.first; candidate != range.second; ++candidate) {
+                    const HcommContext::CachedKernel& entry = candidate->second;
+                    const bool sameKernel = entry.ccuobj == descriptor->image->ccuobj &&
+                                            entry.ccuobjSize == descriptor->image->ccuobj_size &&
+                                            entry.kernelDataTable == descriptor->jit_plans &&
+                                            entry.kernelDataCount == descriptor->jit_plan_count &&
+                                            entry.descriptorFlags == descriptor->descriptor_flags &&
+                                            entry.kernelIndex == kernelIndex && entry.rank == hcommContext->rank &&
+                                            entry.rankSize == hcommContext->rankSize && entry.dieId == dieId &&
+                                            entry.channels == hcommContext->boundChannels &&
+                                            entry.externalSets == externalSets;
+                    if (!sameKernel)
+                        continue;
+                    foundCompatibleCacheTag = true;
+                    if (entry.jitValues == jitValues) {
+                        cache = candidate;
+                        break;
+                    }
+                }
+                if (cache == hcommContext->kernelCache.end() && range.first != range.second && !foundCompatibleCacheTag)
                     return CCU_STATUS_INVALID_ARGUMENT;
-                created->kernelId = entry.kernelId;
+            }
+            if (cache != hcommContext->kernelCache.end()) {
+                created->kernelId = cache->second.kernelId;
                 created->cachedKernel = true;
             } else {
                 const ccu_status_t registerStatus = registerKernel(
@@ -674,6 +701,7 @@ public:
                         entry.dieId = dieId;
                         entry.channels = hcommContext->boundChannels;
                         entry.externalSets = externalSets;
+                        entry.jitValues = jitValues;
                         entry.kernelId = created->kernelId;
                         hcommContext->kernelCache.emplace(schd.cacheTag, std::move(entry));
                     } catch (...) {

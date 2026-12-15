@@ -363,30 +363,64 @@ run_llt_test(
     FILTERS TestCcuHostLaunch.*
 )
 
-# loop JIT plan 补丁器的 UT。不链 intf_llt_pub_basic——它的 -w 是 GCC
+# 参数装载及loop打包两类JIT计划的UT。不链 intf_llt_pub_basic——它的 -w 是 GCC
 # 总开关，加了之后 -Wall/-Wextra 无法重新启用警告，UT 的编译警告
 # 看护会失效。直接链 gtest + pthread，flags 与主构建的 ccu_runtime
 # target 保持一致（-Wall -Wextra -Werror）。
-add_executable(asccomm_ut_ccu_loop_plan
+add_executable(asccomm_ut_ccu_jit_plan
     ${ASCCOMM_UT_ROOT}/ccu/experimental/ut_loop_plan_patch.cc
+    ${ASCCOMM_UT_ROOT}/ccu/experimental/jit_plan_validation_test.cpp
+    ${ASCCOMM_UT_ROOT}/ccu/experimental/jit_load_relocation_test.cpp
 )
-target_include_directories(asccomm_ut_ccu_loop_plan PRIVATE
+target_include_directories(asccomm_ut_ccu_jit_plan PRIVATE
+    ${ASCCOMM_ROOT}
     ${ASCCOMM_ROOT}/src
     ${ASCCOMM_ROOT}/src/ccu/experimental
     ${ASCCOMM_ROOT}/include
 )
-target_compile_options(asccomm_ut_ccu_loop_plan PRIVATE
+target_compile_definitions(asccomm_ut_ccu_jit_plan PRIVATE
+    $<$<BOOL:${ASCCOMM_GTEST_USES_CXX11_ABI0}>:_GLIBCXX_USE_CXX11_ABI=0>
+)
+target_compile_options(asccomm_ut_ccu_jit_plan PRIVATE
     -Wall -Wextra -Werror
 )
-target_link_libraries(asccomm_ut_ccu_loop_plan PRIVATE
+target_link_libraries(asccomm_ut_ccu_jit_plan PRIVATE
     ${ASCCOMM_GTEST_TARGET}
     pthread
 )
 
 run_llt_test(
-    TARGET asccomm_ut_ccu_loop_plan
+    TARGET asccomm_ut_ccu_jit_plan
     TASK_NUM 1
-    FILTERS LoopPlanPatch.*
+    FILTERS LoopPlanPatch.* JitArgumentPlan.*
+)
+
+# external预约/绑定/生命周期与JIT缓存共用真实runtime实现和测试替身。
+add_executable(asccomm_ut_ccu_runtime_external
+    ${ASCCOMM_UT_ROOT}/ccu/experimental/ut_ccu_runtime_external.cpp
+)
+target_include_directories(asccomm_ut_ccu_runtime_external PRIVATE
+    ${ASCCOMM_ROOT}/include
+    ${ASCCOMM_ROOT}/src
+    ${ASCCOMM_ROOT}/src/ccu
+    ${ASCCOMM_ROOT}/pkg_inc
+    ${ASCCOMM_ROOT}/src/ccu/experimental
+    ${ASCEND_CANN_ARCH_DIR}/include
+    ${ASCEND_CANN_ARCH_DIR}/include/hcomm
+    ${ASCEND_CANN_ARCH_DIR}/pkg_inc
+    ${ASCEND_CANN_ARCH_DIR}/pkg_inc/base
+    ${ASCEND_CANN_ARCH_DIR}/pkg_inc/runtime
+    ${ASCCOMM_CANN_INCLUDE_DIRS}
+)
+target_compile_features(asccomm_ut_ccu_runtime_external PRIVATE cxx_std_17)
+target_compile_definitions(asccomm_ut_ccu_runtime_external PRIVATE
+    $<$<BOOL:${ASCCOMM_GTEST_USES_CXX11_ABI0}>:_GLIBCXX_USE_CXX11_ABI=0>
+)
+target_link_libraries(asccomm_ut_ccu_runtime_external PRIVATE ${ASCCOMM_GTEST_TARGET} pthread)
+run_llt_test(
+    TARGET asccomm_ut_ccu_runtime_external
+    TASK_NUM 1
+    FILTERS CcuRuntimeExternal.*
 )
 
 set(ASCCOMM_UT_V310_NPU_ARCH "3510" CACHE STRING "NPU architecture used by v310-compatible Hcomm UT targets")

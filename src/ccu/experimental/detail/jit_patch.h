@@ -15,38 +15,25 @@
 #include "byte_order.h"
 #include "ccu_reloc_format.h"
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <array>
 #include <vector>
 
 namespace ccu::runtime::detail {
 
-// JIT 计划指向一组已有的 SQE 装载、常量装载和加法指令。注册时只把加法改成立即数装载；
-// SQE 参数仍在 launch 参数中，kernel 的其他部分照常读取。
-
 constexpr size_t kJitInstructionBytes = 32;
 constexpr size_t kJitHeaderSize = sizeof(uint16_t);
 constexpr size_t kJitRegisterFieldOffset = kJitHeaderSize;
-constexpr size_t kJitSqeIdFieldOffset = kJitHeaderSize + sizeof(uint16_t);
 constexpr size_t kJitImmediateOffset = kJitHeaderSize + sizeof(uint16_t);
-constexpr size_t kJitAddSourceLeftOffset = kJitHeaderSize + sizeof(uint16_t);
-constexpr size_t kJitAddSourceRightOffset = kJitHeaderSize + 2 * sizeof(uint16_t);
 constexpr uint16_t kJitLoadInstructionType = 0;
-constexpr uint16_t kJitLoadSqeArgsToXnCode = 0x1;
 constexpr uint16_t kJitLoadImdToXnCode = 0x3;
-constexpr uint16_t kJitLoadXnAddCode = 0x6;
 constexpr unsigned kJitInstructionTypeShift = 11;
 constexpr uint16_t kJitInstructionCodeMask = (1u << kJitInstructionTypeShift) - 1u;
 constexpr uint16_t kJitInstructionReservedMask = 0x8000;
-constexpr uint32_t kJitSqeArgumentSlots = 13;
 
-// 字节序读写原语统一来自 byte_order.h（小端，仓内唯一实现）；
-// 本文件只保留 JIT 指令语义层：形态检查、opcode 提取和字段偏移。
+// 与loop计划共用小端读写，避免维护两套字节序实现。
 using ccu::experimental::detail::read16;
 using ccu::experimental::detail::read64;
-using ccu::experimental::detail::write16;
 using ccu::experimental::detail::write64;
 
 inline uint16_t jitCode(const uint8_t* instruction) { return read16(instruction) & kJitInstructionCodeMask; }
@@ -56,8 +43,9 @@ inline uint16_t jitType(const uint8_t* instruction)
     return static_cast<uint16_t>((read16(instruction) >> kJitInstructionTypeShift) & 0xf);
 }
 
-inline uint16_t jitRegister(const uint8_t* instruction, size_t offset) { return read16(instruction + offset); }
+inline uint16_t jitRegister(const uint8_t* instruction) { return read16(instruction + kJitRegisterFieldOffset); }
 
+// loop参数打包和JIT参数入口共用基本装载形态检查。
 inline bool jitLoadShape(const uint8_t* instruction, uint16_t code)
 {
     const uint16_t header = read16(instruction);
@@ -65,111 +53,61 @@ inline bool jitLoadShape(const uint8_t* instruction, uint16_t code)
            (header & kJitInstructionReservedMask) == 0;
 }
 
-inline bool applyJitAddConstantActions(
-    std::vector<uint8_t>& instructions, uint32_t kernelIndex, const ccu_jit_action_t* actions, uint32_t actionCount,
-    const uint64_t* arguments, uint32_t argumentCount, std::vector<ccu::ccuobj::RelocEntry>& relocs)
+inline bool jitLoadImmediatePlaceholder(const uint8_t* instruction, uint16_t expectedRegister)
 {
-    // 修改任何指令前先校验全部动作，避免后面的动作无效时，私有指令副本已经被部分改写。
+    return jitLoadShape(instruction, kJitLoadImdToXnCode) && jitRegister(instruction) == expectedRegister &&
+           read64(instruction + kJitImmediateOffset) == 0;
+}
+
+// 参数入口只允许目标Xn的基址修正；其他记录可能覆盖立即数或改坏指令。
+inline bool validJitLoadRelocations(uint32_t instruction, const ccu::ccuobj::RelocEntry* relocs, size_t relocCount)
+{
+    if (relocCount != 0 && !relocs)
+        return false;
+    for (size_t index = 0; index < relocCount; ++index) {
+        const auto& reloc = relocs[index];
+        if (reloc.instrIdx != instruction)
+            continue;
+        if (reloc.byteOff != kJitRegisterFieldOffset ||
+            reloc.pool != static_cast<uint8_t>(ccu::ccuobj::RelocPool::Xn) ||
+            reloc.kind != static_cast<uint8_t>(ccu::ccuobj::RelocKind::AddBase))
+            return false;
+    }
+    return true;
+}
+
+// 将每个 JIT 参数装入它原本对应的 Xn。参数后续的 CCU 运算保持原指令和原顺序。
+inline bool applyJitArgLoadActions(
+    std::vector<uint8_t>& instructions, uint32_t kernelIndex, const ccu_jit_action_t* actions, uint32_t actionCount,
+    const uint64_t* arguments, uint32_t argumentCount, const ccu::ccuobj::RelocEntry* relocs, size_t relocCount)
+{
     if ((actionCount != 0 && (!actions || !arguments)) || instructions.size() % kJitInstructionBytes != 0)
         return false;
 
     const size_t instructionCount = instructions.size() / kJitInstructionBytes;
-    std::vector<uint8_t> targetSeen(instructionCount, 0);
-    std::vector<uint8_t> operandSeen(instructionCount, 0);
+    std::vector<uint8_t> instructionSeen(instructionCount, 0);
+    std::vector<uint8_t> argumentSeen(argumentCount, 0);
     for (uint32_t index = 0; index < actionCount; ++index) {
         const ccu_jit_action_t& action = actions[index];
-        if (action.kernel_index != kernelIndex || action.reserved != 0 ||
-            action.source_instruction >= instructionCount || action.constant_instruction >= instructionCount ||
-            action.target_instruction >= instructionCount || action.source_instruction >= action.target_instruction ||
-            action.constant_instruction >= action.target_instruction || action.argument_index >= argumentCount ||
-            action.sqe_argument_id >= kJitSqeArgumentSlots || targetSeen[action.target_instruction] != 0 ||
-            operandSeen[action.target_instruction] != 0 || targetSeen[action.source_instruction] != 0 ||
-            targetSeen[action.constant_instruction] != 0)
+        if (action.kernel_index != kernelIndex || action.reserved != 0 || action.instruction >= instructionCount ||
+            action.argument_index >= argumentCount || instructionSeen[action.instruction] != 0 ||
+            argumentSeen[action.argument_index] != 0)
             return false;
-        targetSeen[action.target_instruction] = 1;
-        operandSeen[action.source_instruction] = 1;
-        operandSeen[action.constant_instruction] = 1;
-
-        const size_t sourceOffset = static_cast<size_t>(action.source_instruction) * kJitInstructionBytes;
-        const size_t constantOffset = static_cast<size_t>(action.constant_instruction) * kJitInstructionBytes;
-        const size_t targetOffset = static_cast<size_t>(action.target_instruction) * kJitInstructionBytes;
-        const uint8_t* source = instructions.data() + sourceOffset;
-        const uint8_t* constant = instructions.data() + constantOffset;
-        const uint8_t* target = instructions.data() + targetOffset;
-        if (!jitLoadShape(source, kJitLoadSqeArgsToXnCode) ||
-            read16(source + kJitSqeIdFieldOffset) != action.sqe_argument_id ||
-            !jitLoadShape(constant, kJitLoadImdToXnCode) ||
-            read64(constant + kJitImmediateOffset) != action.expected_constant ||
-            !jitLoadShape(target, kJitLoadXnAddCode))
+        if (!validJitLoadRelocations(action.instruction, relocs, relocCount))
             return false;
-
-        const uint16_t sourceRegister = jitRegister(source, kJitRegisterFieldOffset);
-        const uint16_t constantRegister = jitRegister(constant, kJitRegisterFieldOffset);
-        const uint16_t addLeft = jitRegister(target, kJitAddSourceLeftOffset);
-        const uint16_t addRight = jitRegister(target, kJitAddSourceRightOffset);
-        if (!((addLeft == sourceRegister && addRight == constantRegister) ||
-              (addRight == sourceRegister && addLeft == constantRegister)))
+        const size_t offset = static_cast<size_t>(action.instruction) * kJitInstructionBytes;
+        if (!jitLoadImmediatePlaceholder(instructions.data() + offset, action.expected_register))
             return false;
-
-        // 加法指令有三个 Xn relocation：目标寄存器和两个输入寄存器。改写后保留目标寄存器，
-        // 新的立即数装载指令不再有两个输入字段。
-        uint32_t targetRelocCount = 0;
-        uint32_t targetDestinationRelocCount = 0;
-        std::array<bool, 3> targetRelocFields{};
-        for (const ccu::ccuobj::RelocEntry& reloc : relocs) {
-            if (reloc.instrIdx != action.target_instruction)
-                continue;
-            ++targetRelocCount;
-            if (reloc.pool != static_cast<uint8_t>(ccu::ccuobj::RelocPool::Xn) ||
-                reloc.kind != static_cast<uint8_t>(ccu::ccuobj::RelocKind::AddBase) || reloc.channelArg != 0 ||
-                reloc.reserved != 0)
-                return false;
-            if (reloc.byteOff == kJitRegisterFieldOffset)
-                ++targetDestinationRelocCount;
-            else if (reloc.byteOff == kJitAddSourceLeftOffset) {
-                if (targetRelocFields[1])
-                    return false;
-                targetRelocFields[1] = true;
-            } else if (reloc.byteOff == kJitAddSourceRightOffset) {
-                if (targetRelocFields[2])
-                    return false;
-                targetRelocFields[2] = true;
-            } else {
-                return false;
-            }
-        }
-        if (targetRelocCount != 3 || targetDestinationRelocCount != 1 || !targetRelocFields[1] || !targetRelocFields[2])
-            return false;
+        instructionSeen[action.instruction] = 1;
+        argumentSeen[action.argument_index] = 1;
     }
 
-    // 所有动作都校验通过后才修改私有副本。新立即数等于本次 launch 参数值加上原加法中的编译期常量。
+    // 所有计划通过校验后才写立即数，避免坏计划只改了一部分指令。
     for (uint32_t index = 0; index < actionCount; ++index) {
         const ccu_jit_action_t& action = actions[index];
-        const size_t offset = static_cast<size_t>(action.target_instruction) * kJitInstructionBytes;
-        const uint8_t* target = instructions.data() + offset;
-        const uint16_t destination = jitRegister(target, kJitRegisterFieldOffset);
-        const uint64_t immediate = arguments[action.argument_index] + action.expected_constant;
-        std::fill(instructions.begin() + offset, instructions.begin() + offset + kJitInstructionBytes, 0);
-        write16(
-            instructions.data() + offset,
-            static_cast<uint16_t>((kJitLoadInstructionType << kJitInstructionTypeShift) | kJitLoadImdToXnCode));
-        write16(instructions.data() + offset + kJitRegisterFieldOffset, destination);
-        write64(instructions.data() + offset + kJitImmediateOffset, immediate);
+        const size_t offset = static_cast<size_t>(action.instruction) * kJitInstructionBytes + kJitImmediateOffset;
+        write64(instructions.data() + offset, arguments[action.argument_index]);
     }
-
-    // 保留目标寄存器的 relocation，以便继续应用寄存器基址；只删除改写后已不存在的两个源操作数 relocation。
-    relocs.erase(
-        std::remove_if(
-            relocs.begin(), relocs.end(),
-            [&](const ccu::ccuobj::RelocEntry& reloc) {
-                if (reloc.byteOff == kJitRegisterFieldOffset)
-                    return false;
-                for (uint32_t index = 0; index < actionCount; ++index)
-                    if (reloc.instrIdx == actions[index].target_instruction)
-                        return true;
-                return false;
-            }),
-        relocs.end());
     return true;
 }
 

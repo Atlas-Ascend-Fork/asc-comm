@@ -306,10 +306,12 @@ struct CcuAotKernelState {
                 uint32_t instrCount = 0;
                 uint32_t key = 0;
                 uint32_t argSize = 0;
+                uint32_t sqeValueCount = 0;
             };
             CcuAotResourceBase base{};
             bool instructionLeased = false;
             uint32_t taskArgCount = 0;
+            std::vector<uint32_t> jitArgIndices;
             std::vector<TaskParam> taskParams;
             bool valid = false;
         };
@@ -1706,10 +1708,10 @@ static CcuAotError overrideKernelInstructions(
 
     std::vector<uint8_t> instrBytes = copyInstructions(parsed);
     CcuobjParsed relocatedParsed = parsed;
-    // 先用本次 launch 的 SQE 参数特化私有指令副本，再执行 relocation。补丁器也会删除改写后已不存在的操作数 relocation。
-    if (jitActionCount != 0 && !ccu::runtime::detail::applyJitAddConstantActions(
+    // 先把标记参数装入对应 Xn，再执行原有指令和资源 relocation。
+    if (jitActionCount != 0 && !ccu::runtime::detail::applyJitArgLoadActions(
                                    instrBytes, parsed.kernelIndex, jitActions, jitActionCount, taskArgs, taskArgCount,
-                                   relocatedParsed.relocs)) {
+                                   parsed.relocs.data(), parsed.relocs.size())) {
         CCU_AOT_LOGE("rank=%u kernel[%u] JIT action validation failed\n", rank, parsed.kernelIndex);
         return CCU_AOT_E_PARAM;
     }
@@ -1772,8 +1774,9 @@ static bool validMissionRange(const CcuobjParsed& parsed)
 static uint32_t taskParamChunkCount(uint32_t taskArgCount)
 {
     constexpr uint32_t kCcuSqeArgsLen = RT_CCU_SQE_ARGS_LEN;
+    constexpr uint32_t kSingleSqeArgCount = 1;
     if (taskArgCount == 0)
-        return 1;
+        return kSingleSqeArgCount;
     return (taskArgCount + kCcuSqeArgsLen - 1) / kCcuSqeArgsLen;
 }
 
@@ -1784,22 +1787,46 @@ static bool validTaskParamPrefix(const CcuobjParsed& parsed, uint32_t taskCount)
     return parsed.missionInstrCount >= prefixInstrCount;
 }
 
+static bool isJitArgument(const std::vector<uint32_t>& jitArgIndices, uint32_t argumentIndex)
+{
+    return std::find(jitArgIndices.begin(), jitArgIndices.end(), argumentIndex) != jitArgIndices.end();
+}
+
+static uint32_t taskParamSqeArgCount(
+    const CcuobjParsed& parsed, const std::vector<uint32_t>& jitArgIndices, uint32_t taskIndex)
+{
+    constexpr uint32_t kCcuSqeArgsLen = RT_CCU_SQE_ARGS_LEN;
+    const uint32_t argBegin = taskIndex * kCcuSqeArgsLen;
+    const uint32_t argEnd = std::min(parsed.taskArgCount, argBegin + kCcuSqeArgsLen);
+    uint32_t sqeArgCount = 0;
+    for (uint32_t argumentIndex = argBegin; argumentIndex < argEnd; ++argumentIndex) {
+        if (!isJitArgument(jitArgIndices, argumentIndex))
+            ++sqeArgCount;
+    }
+    return sqeArgCount;
+}
+
 static void fillTaskParams(
     const CcuobjParsed& parsed, const CcuAotPod* pod, CcuAotKernelState::RegisteredKernel::AotResourceRecord& record,
     uint32_t taskCount)
 {
     constexpr uint32_t kCcuSqeArgsLen = RT_CCU_SQE_ARGS_LEN;
+    constexpr uint32_t kSingleSqeArgCount = 1;
     record.taskParams.clear();
     record.taskArgCount = parsed.taskArgCount;
     record.taskParams.reserve(taskCount);
     for (uint32_t index = 0; index < taskCount; ++index) {
         const uint32_t instrOffset = index * kCcuSqeArgsLen;
+        const uint32_t sqeValueCount = taskParamSqeArgCount(parsed, record.jitArgIndices, index);
+        // Runtime SQE mode accepts one slot or a full 13-slot block. If a group
+        // has no ordinary args, the zero-filled one-slot task still executes its JIT loads.
+        const uint32_t sqeArgSize = sqeValueCount > kSingleSqeArgCount ? kCcuSqeArgsLen : kSingleSqeArgCount;
         const bool isLast = index + 1 == taskCount;
         const uint32_t instrCount = isLast ? parsed.missionInstrCount - instrOffset : kCcuSqeArgsLen;
         record.taskParams.push_back(
             {static_cast<uint8_t>(record.base.die), static_cast<uint8_t>(record.base.mission),
              record.base.instr + parsed.missionStartInstrId + instrOffset, instrCount,
-             pod->die[record.base.die].missionKey, kCcuSqeArgsLen});
+             pod->die[record.base.die].missionKey, sqeArgSize, sqeValueCount});
     }
 }
 
@@ -1818,7 +1845,8 @@ static bool validCallerChannels(CcuAotContext* ctx, uint32_t rank, const CcuobjP
 
 static CcuAotError captureTaskParamRecord(
     CcuAotContext* ctx, uint32_t rank, CcuKernelHandle handle, const CcuobjParsed& parsed,
-    CcuAotKernelState::RegisteredKernel::AotResourceRecord& record)
+    CcuAotKernelState::RegisteredKernel::AotResourceRecord& record, const ccu_jit_action_t* jitActions,
+    uint32_t jitActionCount)
 {
     if (!ctx || rank >= ctx->devices.size() || handle == 0)
         return CCU_AOT_E_PARAM;
@@ -1830,6 +1858,15 @@ static CcuAotError captureTaskParamRecord(
             "rank=%u invalid AOT mission range start=%u count=%u total=%u\n", ccuAotGlobalRank(ctx, rank),
             parsed.missionStartInstrId, parsed.missionInstrCount, parsed.instrCount);
         return CCU_AOT_E_REGISTER;
+    }
+
+    record.jitArgIndices.clear();
+    record.jitArgIndices.reserve(jitActionCount);
+    for (uint32_t index = 0; index < jitActionCount; ++index) {
+        const uint32_t argumentIndex = jitActions[index].argument_index;
+        if (argumentIndex >= parsed.taskArgCount || isJitArgument(record.jitArgIndices, argumentIndex))
+            return CCU_AOT_E_PARAM;
+        record.jitArgIndices.push_back(argumentIndex);
     }
 
     const uint32_t taskCount = taskParamChunkCount(parsed.taskArgCount);
@@ -1904,7 +1941,6 @@ static CcuAotError launchMaterializedKernel(
         return CCU_AOT_E_LAUNCH;
     }
 
-    uint32_t argOffset = 0;
     for (size_t index = 0; index < record->taskParams.size(); ++index) {
         const auto& param = record->taskParams[index];
         CCU_AOT_LOGD(
@@ -1914,12 +1950,18 @@ static CcuAotError launchMaterializedKernel(
             param.instrCount, param.key, param.argSize, executionStream);
 
         rtCcuTaskInfo_t taskInfo = makeTaskInfo(param, timeoutSec);
-        const uint32_t available = argOffset < argCount ? argCount - argOffset : 0;
-        const uint32_t copied = std::min(param.argSize, available);
-        if (copied != 0) {
-            std::copy(taskArgs + argOffset, taskArgs + argOffset + copied, std::begin(taskInfo.args));
+        const uint32_t originalArgStart = static_cast<uint32_t>(index) * RT_CCU_SQE_ARGS_LEN;
+        const uint32_t originalArgEnd = std::min(record->taskArgCount, originalArgStart + RT_CCU_SQE_ARGS_LEN);
+        uint32_t copied = 0;
+        for (uint32_t argIndex = originalArgStart; argIndex < originalArgEnd; ++argIndex) {
+            if (isJitArgument(record->jitArgIndices, argIndex))
+                continue;
+            if (argIndex >= argCount || copied >= param.sqeValueCount)
+                return CCU_AOT_E_LAUNCH;
+            taskInfo.args[copied++] = taskArgs[argIndex];
         }
-        argOffset += param.argSize;
+        if (copied != param.sqeValueCount)
+            return CCU_AOT_E_LAUNCH;
         const rtError_t launchRc = submitTaskParam(taskInfo, executionStream);
         if (launchRc != 0) {
             CCU_AOT_LOGE("%s rank=%u AOT rtCCULaunch failed: %d\n", label, logRank, static_cast<int>(launchRc));
@@ -2133,7 +2175,8 @@ static bool validateAndAdoptElfKernel(
         return false;
 
     for (const ccu_jit_action_t& action : jitActions) {
-        if (action.kernel_index != kernelIndex || action.argument_index >= entry.parsed.taskArgCount)
+        if (action.kernel_index != kernelIndex || action.argument_index >= entry.parsed.taskArgCount ||
+            action.instruction >= entry.parsed.instrCount)
             return false;
     }
 
@@ -2263,7 +2306,8 @@ static void registerRankKernel(
     }
     rankRecord.resources.instructionLeased = true;
 
-    status = captureTaskParamRecord(ctx, rank, rankRecord.handle, kernel.parsed, rankRecord.resources);
+    status = captureTaskParamRecord(
+        ctx, rank, rankRecord.handle, kernel.parsed, rankRecord.resources, jitActions, jitActionCount);
     if (status != CCU_AOT_SUCCESS) {
         CCU_AOT_LOGE(
             "rank=%u kernel[%u] AOT registration stage=task-param failed "
