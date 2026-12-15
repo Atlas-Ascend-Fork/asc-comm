@@ -54,7 +54,7 @@ target_link_options(asccomm_cpu_ts PRIVATE
     -Wl,-z,now
     -Wl,-z,noexecstack
     -Wl,--gc-sections
-    $<$<CONFIG:Release>:-s>
+    -s
 )
 
 set_target_properties(asccomm_cpu_ts PROPERTIES
