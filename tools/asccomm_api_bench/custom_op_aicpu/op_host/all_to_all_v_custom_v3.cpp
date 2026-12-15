@@ -55,11 +55,15 @@ static ge::graphStatus AllToAllVCustomTilingFunc(gert::TilingContext* context)
     const auto output_type = context->GetOutputDesc(0)->GetDataType();
     context->SetBlockDim(HCCL_API_TEST_BLOCK_DIM);
     context->SetTilingKey(HCCL_API_TEST_TILING_KEY);
-    const uint64_t lib_workspace_size =
-        platform_ascendc::PlatformAscendC(context->GetPlatformInfo()).GetLibApiWorkSpaceSize();
-    context->GetWorkspaceSizes(1)[0] = lib_workspace_size;
+    if (SetLibWorkspaceSize(context) != ge::GRAPH_SUCCESS) {
+        return ge::GRAPH_FAILED;
+    }
 
     auto* tiling = context->GetTilingData<AllToAllVCustomV3TilingData>();
+    if (tiling == nullptr) {
+        ERROR_LOG("Failed to get AllToAllVCustomV3 tiling data");
+        return ge::GRAPH_FAILED;
+    }
     tiling->param.peerCount = input_count / static_cast<uint64_t>(rank_size);
     tiling->param.rankDim = static_cast<uint32_t>(rank_size);
     tiling->param.dataType = GetHcclDataType(input_type);

@@ -37,12 +37,13 @@ static ge::graphStatus AllToAllCustomTilingFunc(gert::TilingContext* context)
     const auto output_type = context->GetOutputDesc(0)->GetDataType();
     context->SetBlockDim(MC2_CCU_BLOCK_DIM);
     context->SetTilingKey(MC2_CCU_TILING_KEY);
-    const uint64_t lib_workspace_size =
-        platform_ascendc::PlatformAscendC(context->GetPlatformInfo()).GetLibApiWorkSpaceSize();
-    context->GetWorkspaceSizes(1)[0] = lib_workspace_size;
+    if (SetLibWorkspaceSize(context) != ge::GRAPH_SUCCESS) {
+        return ge::GRAPH_FAILED;
+    }
 
     auto* tiling = context->GetTilingData<AllToAllCcuBenchTilingData>();
     if (tiling == nullptr) {
+        ERROR_LOG("Failed to get AllToAllCcuBench tiling data");
         return ge::GRAPH_FAILED;
     }
     tiling->param.peerCount = input_count / static_cast<uint64_t>(rank_size);

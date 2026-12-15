@@ -53,13 +53,14 @@ static ge::graphStatus AllToAllVWriteCustomTilingFunc(gert::TilingContext* conte
 
     context->SetBlockDim(MC2_CCU_BLOCK_DIM);
     context->SetTilingKey(MC2_CCU_TILING_KEY);
-    const uint64_t lib_workspace_size =
-        platform_ascendc::PlatformAscendC(context->GetPlatformInfo()).GetLibApiWorkSpaceSize();
     // Reused old workspace layout: two sizes and two offsets per peer.
-    context->GetWorkspaceSizes(1)[0] = lib_workspace_size + static_cast<uint64_t>(rank_size) * 4U * sizeof(uint64_t);
+    if (SetLibWorkspaceSize(context, static_cast<uint64_t>(rank_size) * 4U * sizeof(uint64_t)) != ge::GRAPH_SUCCESS) {
+        return ge::GRAPH_FAILED;
+    }
 
     auto* tiling = context->GetTilingData<AllToAllVWriteBenchTilingData>();
     if (tiling == nullptr) {
+        ERROR_LOG("Failed to get AllToAllVWriteBench tiling data");
         return ge::GRAPH_FAILED;
     }
     tiling->param.K = input_count / static_cast<uint64_t>(rank_size);

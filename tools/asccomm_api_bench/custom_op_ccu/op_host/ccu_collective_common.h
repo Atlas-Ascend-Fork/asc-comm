@@ -22,6 +22,7 @@
 #include "graph/arg_desc_info.h"
 #include "graph/kernel_launch_info.h"
 #include "register/op_impl_registry.h"
+#include "tiling/platform/platform_ascendc.h"
 #include "tiling/tiling_api.h"
 
 #define ERROR_LOG(...) std::fprintf(stderr, __VA_ARGS__)
@@ -129,6 +130,22 @@ ge::graphStatus CheckCollectiveInputs(gert::TilingContext* context, size_t algor
 uint64_t GetInputElementCount(gert::TilingContext* context)
 {
     return static_cast<uint64_t>(context->GetInputShape(0)->GetStorageShape().GetShapeSize());
+}
+
+// Writes the AscendC library workspace size (plus a caller-supplied extra byte
+// count) into workspace slot 0. The TilingContext accessors can return nullptr
+// for uninitialized contexts, so both are checked before any dereference.
+ge::graphStatus SetLibWorkspaceSize(gert::TilingContext* context, uint64_t extra_size = 0U)
+{
+    auto* platform_info = context->GetPlatformInfo();
+    auto* workspace_sizes = context->GetWorkspaceSizes(1);
+    if (platform_info == nullptr || workspace_sizes == nullptr) {
+        ERROR_LOG("TilingContext platform info or workspace sizes are not available");
+        return ge::GRAPH_FAILED;
+    }
+    const uint64_t lib_workspace_size = platform_ascendc::PlatformAscendC(platform_info).GetLibApiWorkSpaceSize();
+    workspace_sizes[0] = lib_workspace_size + extra_size;
+    return ge::GRAPH_SUCCESS;
 }
 
 uint8_t GetHcclDataType(ge::DataType data_type) { return static_cast<uint8_t>(HCCL_DATA_TYPE_MAP.at(data_type)); }
