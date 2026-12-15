@@ -9,7 +9,7 @@ MC²通算融合算子的性能收益主要来自于通信、计算的并行执�
 本案例将介绍如何分析通算融合算子的性能收益、如何制定较好的数据切分策略。更多MC²算子的完整样例请参考[MatmulAllReduce样例](https://gitcode.com/cann/ops-transformer/tree/9.3.0/mc2/matmul_all_reduce)、[MatmulReduceScatter样例](https://gitcode.com/cann/ops-transformer/tree/9.3.0/mc2/matmul_reduce_scatter_v2)、[AllGatherMatmul样例](https://gitcode.com/cann/ops-transformer/tree/9.3.0/mc2/all_gather_matmul_v2)。
 
 > [!NOTE]说明
-> 以上MC²算子样例均通过一次kernel launch同时下发计算与通信任务，不支持使用`<<<>>>`核函数调用符直接启动算子。
+> 以上MC²算子样例均通过一次Kernel Launch同时下发计算与通信任务，不支持使用`<<<>>>`核函数调用符直接启动算子，对应[计算与通信共用一次Kernel Launch的开发方式](../communication_op_dev/mc2_operator_impl/single_kernel_launch.md)。Ascend 950PR&950DT系列产品还支持计算与通信分别下发Kernel Launch的方式，可使用`<<<>>>`核函数调用符，参见[计算与通信分别下发Kernel Launch的开发方式](../communication_op_dev/mc2_operator_impl/separate_kernel_launch.md)。
 
 ## 获取性能数据
 
