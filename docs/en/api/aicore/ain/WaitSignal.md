@@ -67,6 +67,7 @@ None.
 - The address corresponding to `signalOffset` must fall within the registered memory range of the signal at the symmetric window of the local rank.
 - The signal address shall be prepared according to `uint64_t` access requirements.
 - `bits` is used to generate the low-order mask. Valid range: 1-64. When `bits` is 64, the complete 64-bit signal value is compared.
+- `least` must fit in the selected low-order `bits`. When `bits < 64`, `least` must not exceed `2^bits - 1`.
 - Currently, only `AIN_MEMORY_ORDER_RELAX` is supported. This memory order only guarantees signal atomic read/write and threshold checking, and does not guarantee the memory order for ordinary data accesses before and after signal operations.
 - `WaitSignal` keeps polling until the condition is satisfied. The caller must ensure that the remote side will update this signal to avoid permanent kernel waiting.
 - Currently, only the `COMM_PROTOCOL_UB_CTP` protocol is supported.
