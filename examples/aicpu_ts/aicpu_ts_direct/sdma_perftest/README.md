@@ -4,6 +4,8 @@
 
 通过ASCCOMM AICPU C ABI测量本地copy和reduce的下发时延和带宽。
 
+`--memory-type`选择测试内存：`device`使用通信域CCL buffer，`host`使用页锁定的host内存。host模式下，Host申请页对齐内存并调用`aclrtHostRegisterV2`注册，再通过`aclrtHostGetDevicePointer`得到device VA，注册到通信域后交给AICPU kernel执行SDMA copy/reduce。
+
 | 测试类型 | AICPU接口 |
 | --- | --- |
 | `copy` | `asccomm_local_copy_on_thread` |
@@ -97,6 +99,13 @@ bash examples/aicpu_ts/aicpu_ts_direct/sdma_perftest/run.sh --install-path=/usr/
 
 该命令测量`copy`的带宽。去掉`--drain`可测接口下发时延，其他选项见[运行参数](#运行参数)。
 
+测试host内存时增加`--memory-type host`，例如：
+
+```bash
+bash examples/aicpu_ts/aicpu_ts_direct/sdma_perftest/run.sh --install-path=/usr/local/Ascend \
+  -t copy --memory-type host --exponent-range 3 17 --warmup 100 --loop-count 1000 --drain
+```
+
 ### 手动配置AICPU白名单
 
 在`${ASCEND_HOME_PATH}/conf/ascend_package_load.ini`中加入以下条目，使运行时能加载SDMA kernel包。同名条目已有时无需重复添加。
@@ -127,6 +136,7 @@ export LD_LIBRARY_PATH="${ASCEND_HOME_PATH}/opp/vendors/cust/lib64:${ASCEND_HOME
 | 参数 | 缩写 | 取值范围 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `--test-type <type>` | `-t` | `copy` / `reduce` / `all` | `all` | 选择AICPU本地SDMA接口 |
+| `--memory-type <type>` | - | `device` / `host` | `device` | 选择SDMA源和目的缓冲区所在内存。`host`模式通过`aclrtHostRegisterV2`注册host内存并使用其device VA |
 | `--exponent-range <min> <max>` | - | `2 <= min <= max <= 28` | `3 17` | 每笔传输`2^exp`字节。指数28时，每个rank的本地CCL buffer至少需要512MiB，源和目的区域各占256MiB。CCL buffer容量为`HCCL_BUFFSIZE`配置值的两倍，运行前执行`export HCCL_BUFFSIZE=256`可获得512MiB。 |
 | `--warmup <count>` | - | 0～1000000 | `100` | 每个数据点预热次数，不计入性能窗口 |
 | `--loop-count <count>` | - | 1～1000000 | `1000` | 每个数据点计时次数 |
@@ -141,7 +151,7 @@ export LD_LIBRARY_PATH="${ASCEND_HOME_PATH}/opp/vendors/cust/lib64:${ASCEND_HOME
 
 ## 样例结果
 
-每个rank的结果写入`testcase/output/sdma_lat_pe<rank>.csv`或`testcase/output/sdma_bw_pe<rank>.csv`。
+每个rank的结果写入`testcase/output/sdma_<lat|bw>_device_pe<rank>.csv`或`testcase/output/sdma_<lat|bw>_host_pe<rank>.csv`。
 
 输出使用ERROR级别，便于从device日志中过滤：
 

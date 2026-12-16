@@ -92,6 +92,8 @@ struct OpParam {
     void* resCtxDevice = nullptr;
     uint64_t ctxSize = 0;
     uint32_t testType = 2;
+    // 取值同asccomm_custom_sdma_perftest.h中的SDMA_PERFTEST_MEM_DEVICE/SDMA_PERFTEST_MEM_HOST。
+    uint32_t memoryType = 0;
     uint32_t minExponent = 3;
     uint32_t maxExponent = 17;
     uint32_t warmup = 100;

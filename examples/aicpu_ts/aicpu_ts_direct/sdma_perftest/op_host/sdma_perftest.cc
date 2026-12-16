@@ -15,8 +15,8 @@
 
 HcclResult SdmaPerftestCustom(
     void* sendBuf, void* recvBuf, uint64_t sendCount, HcclDataType dataType, HcclComm comm, aclrtStream stream,
-    uint32_t testType, uint32_t minExponent, uint32_t maxExponent, uint32_t warmup, uint32_t loopCount, uint32_t drain,
-    uint64_t resultCount)
+    uint32_t testType, uint32_t memoryType, uint32_t minExponent, uint32_t maxExponent, uint32_t warmup,
+    uint32_t loopCount, uint32_t drain, uint64_t resultCount)
 {
     CHK_PTR_NULL(sendBuf);
     CHK_PTR_NULL(recvBuf);
@@ -45,12 +45,28 @@ HcclResult SdmaPerftestCustom(
     param.dataType = dataType;
     param.opType = HcclCMDType::HCCL_CMD_ALLGATHER;
     param.testType = testType;
+    param.memoryType = memoryType;
     param.minExponent = minExponent;
     param.maxExponent = maxExponent;
     param.warmup = warmup;
     param.loopCount = loopCount;
     param.drain = drain;
     param.resultCount = resultCount;
+
+    if (param.memoryType != SDMA_PERFTEST_MEM_DEVICE && param.memoryType != SDMA_PERFTEST_MEM_HOST) {
+        HCCL_ERROR(
+            "[SdmaPerftestCustom] invalid memory type [%u], valid range [%u, %u]", param.memoryType,
+            static_cast<uint32_t>(SDMA_PERFTEST_MEM_DEVICE), static_cast<uint32_t>(SDMA_PERFTEST_MEM_HOST));
+        return HCCL_E_PARA;
+    }
+    // host模式下sendBuf是aclrtHostRegisterV2映射得到的device VA，大小由maxExponent决定。
+    CommBuffer cclMem{};
+    const CommBuffer* hostCclMem = nullptr;
+    if (param.memoryType == SDMA_PERFTEST_MEM_HOST) {
+        cclMem.addr = sendBuf;
+        cclMem.size = 2ULL << maxExponent;
+        hostCclMem = &cclMem;
+    }
 
     // ==============================================
     // STEP 1: 解析拓扑信息
@@ -69,7 +85,7 @@ HcclResult SdmaPerftestCustom(
     // ==============================================
     // STEP 3: 创建/复用资源
     // ==============================================
-    CHK_RET(asccomm_perftest::InitAicpuResource(comm, param));
+    CHK_RET(asccomm_perftest::InitAicpuResource(comm, param, hostCclMem));
     // STEP 4: 下发 AICPU Kernel
     // ==============================================
     CHK_RET(asccomm_perftest::LaunchKernel(

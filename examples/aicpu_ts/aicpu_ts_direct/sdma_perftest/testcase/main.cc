@@ -10,11 +10,13 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 #include <acl/acl_rt.h>
@@ -27,6 +29,7 @@ struct ThreadContext {
     uint32_t device = 0;
     uint32_t devCount = 0;
     uint32_t testType = SDMA_PERFTEST_ALL;
+    uint32_t memoryType = SDMA_PERFTEST_MEM_DEVICE;
     uint32_t minExponent = 3;
     uint32_t maxExponent = 17;
     uint32_t warmup = 100;
@@ -64,6 +67,8 @@ static int RunSample(ThreadContext* ctx)
     const uint32_t resultCount = (testAll ? static_cast<uint32_t>(SDMA_PERFTEST_ALL) : 1U) * exponentCount;
     constexpr size_t inputSize = count * sizeof(uint32_t);
     const size_t outputSize = resultCount * sizeof(PerfResult);
+    // host模式使用host内存作为SDMA源和目的缓冲区，源和目的各占2^maxExponent字节。
+    const size_t workMemSize = ctx->memoryType == SDMA_PERFTEST_MEM_HOST ? 2ULL << ctx->maxExponent : inputSize;
 
     ACLCHECK(aclrtSetDevice(static_cast<int32_t>(device)));
     uint64_t actualOpTimeoutUs = 0;
@@ -78,7 +83,19 @@ static int RunSample(ThreadContext* ctx)
 
     void* sendBuf = nullptr;
     void* recvBuf = nullptr;
-    ACLCHECK(aclrtMalloc(&sendBuf, inputSize, ACL_MEM_MALLOC_HUGE_ONLY));
+    void* hostSendBuf = nullptr;
+    if (ctx->memoryType == SDMA_PERFTEST_MEM_HOST) {
+        // 申请页对齐的host内存并注册，取得device VA供SDMA直接访问。
+        const int allocRet = posix_memalign(&hostSendBuf, static_cast<size_t>(sysconf(_SC_PAGESIZE)), workMemSize);
+        if (allocRet != 0 || hostSendBuf == nullptr) {
+            HCCL_ERROR("rank %u failed to allocate %zu bytes host memory, ret: %d", device, workMemSize, allocRet);
+            return 1;
+        }
+        ACLCHECK(aclrtHostRegisterV2(hostSendBuf, workMemSize, ACL_HOST_REG_MAPPED | ACL_HOST_REG_PINNED));
+        ACLCHECK(aclrtHostGetDevicePointer(hostSendBuf, &sendBuf, 0));
+    } else {
+        ACLCHECK(aclrtMalloc(&sendBuf, inputSize, ACL_MEM_MALLOC_HUGE_ONLY));
+    }
     ACLCHECK(aclrtMalloc(&recvBuf, outputSize, ACL_MEM_MALLOC_HUGE_ONLY));
     const aclError clearRet = aclrtMemset(recvBuf, outputSize, 0, outputSize);
     ACLCHECK(clearRet);
@@ -87,11 +104,16 @@ static int RunSample(ThreadContext* ctx)
     ACLCHECK(aclrtMallocHost(&hostBuf, inputSize));
     auto* hostValue = static_cast<uint32_t*>(hostBuf);
     *hostValue = static_cast<uint32_t>(device + 1);
-    ACLCHECK(aclrtMemcpy(sendBuf, inputSize, hostBuf, inputSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    if (ctx->memoryType == SDMA_PERFTEST_MEM_HOST) {
+        // 注册后的host内存仍可由host直接访问。
+        std::memcpy(hostSendBuf, hostValue, inputSize);
+    } else {
+        ACLCHECK(aclrtMemcpy(sendBuf, inputSize, hostBuf, inputSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    }
 
     CHK_RET(SdmaPerftestCustom(
-        sendBuf, recvBuf, count, HCCL_DATA_TYPE_UINT32, hcclComm, stream, ctx->testType, ctx->minExponent,
-        ctx->maxExponent, ctx->warmup, ctx->loopCount, ctx->drain, resultCount));
+        sendBuf, recvBuf, count, HCCL_DATA_TYPE_UINT32, hcclComm, stream, ctx->testType, ctx->memoryType,
+        ctx->minExponent, ctx->maxExponent, ctx->warmup, ctx->loopCount, ctx->drain, resultCount));
     ACLCHECK(aclrtSynchronizeStream(stream));
 
     void* resultBuf = nullptr;
@@ -103,7 +125,8 @@ static int RunSample(ThreadContext* ctx)
     std::error_code dirError;
     std::filesystem::create_directories("output", dirError);
     const std::string csvPath =
-        "output/sdma_" + std::string(ctx->drain != 0U ? "bw" : "lat") + "_pe" + std::to_string(device) + ".csv";
+        "output/sdma_" + std::string(ctx->drain != 0U ? "bw" : "lat") + "_" +
+        (ctx->memoryType == SDMA_PERFTEST_MEM_HOST ? "host_" : "device_") + "pe" + std::to_string(device) + ".csv";
     std::ofstream csv(csvPath);
     csv << "API,DataSize/B,Npus,Blocks,UBsize/KiB,Loop,Drain,Bandwidth/GB/s,SingleCoreTime/us\n";
     for (uint32_t i = 0; i < resultCount; ++i) {
@@ -137,7 +160,12 @@ static int RunSample(ThreadContext* ctx)
     ACLCHECK(aclrtFreeHost(resultBuf));
     ACLCHECK(aclrtFreeHost(hostBuf));
     CHK_RET(HcclCommDestroy(hcclComm));
-    ACLCHECK(aclrtFree(sendBuf));
+    if (ctx->memoryType == SDMA_PERFTEST_MEM_HOST) {
+        ACLCHECK(aclrtHostUnregister(hostSendBuf));
+        free(hostSendBuf);
+    } else {
+        ACLCHECK(aclrtFree(sendBuf));
+    }
     ACLCHECK(aclrtFree(recvBuf));
     ACLCHECK(aclrtDestroyStream(stream));
     ACLCHECK(aclrtResetDevice(device));
@@ -156,6 +184,18 @@ static uint32_t ParseTestType(const std::string& value)
         return SDMA_PERFTEST_ALL;
     }
     HCCL_ERROR("Unsupported test type: %s, valid types: copy|reduce|all", value.c_str());
+    exit(1);
+}
+
+static uint32_t ParseMemoryType(const std::string& value)
+{
+    if (value == "device") {
+        return SDMA_PERFTEST_MEM_DEVICE;
+    }
+    if (value == "host") {
+        return SDMA_PERFTEST_MEM_HOST;
+    }
+    HCCL_ERROR("Unsupported memory type: %s, valid types: device|host", value.c_str());
     exit(1);
 }
 
@@ -179,6 +219,7 @@ static void PrintUsage()
     const std::string usage =
         "Usage: custom_sdma_perftest [options]\n"
         "  -t, --test-type <type>       copy|reduce|all (default: all)\n"
+        "      --memory-type <type>    device|host (default: device)\n"
         "      --exponent-range <min> <max> Payload size range, 2^min to 2^max bytes (exponents " +
         std::to_string(SDMA_PERFTEST_MIN_EXPONENT) + ".." + std::to_string(SDMA_PERFTEST_MAX_EXPONENT) +
         ", default: 3 17)\n"
@@ -192,6 +233,7 @@ static void PrintUsage()
 int main(int argc, char** argv)
 {
     uint32_t testType = SDMA_PERFTEST_ALL;
+    uint32_t memoryType = SDMA_PERFTEST_MEM_DEVICE;
     uint32_t minExponent = 3;
     uint32_t maxExponent = 17;
     uint32_t warmup = 100;
@@ -201,6 +243,8 @@ int main(int argc, char** argv)
         const std::string arg = argv[i];
         if ((arg == "-t" || arg == "--test-type") && i + 1 < argc) {
             testType = ParseTestType(argv[++i]);
+        } else if (arg == "--memory-type" && i + 1 < argc) {
+            memoryType = ParseMemoryType(argv[++i]);
         } else if (arg == "--exponent-range" && i + 2 < argc) {
             minExponent = ParseUint("min exponent", argv[++i]);
             maxExponent = ParseUint("max exponent", argv[++i]);
@@ -261,6 +305,7 @@ int main(int argc, char** argv)
         contexts[i].device = i;
         contexts[i].devCount = devCount;
         contexts[i].testType = testType;
+        contexts[i].memoryType = memoryType;
         contexts[i].minExponent = minExponent;
         contexts[i].maxExponent = maxExponent;
         contexts[i].warmup = warmup;

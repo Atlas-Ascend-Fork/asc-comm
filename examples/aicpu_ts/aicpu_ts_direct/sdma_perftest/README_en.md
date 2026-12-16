@@ -4,6 +4,8 @@
 
 Measure issue latency and bandwidth for local copy and reduce through the ASCCOMM AICPU C ABI.
 
+`--memory-type` selects the memory under test. `device` uses the communicator CCL buffer. `host` uses page-locked host memory: the host allocates page-aligned memory, registers it with `aclrtHostRegisterV2`, obtains the device VA with `aclrtHostGetDevicePointer`, and registers that VA with the communicator before the AICPU kernel runs SDMA copy/reduce.
+
 | Test type | AICPU interface |
 | --- | --- |
 | `copy` | `asccomm_local_copy_on_thread` |
@@ -85,6 +87,13 @@ bash examples/aicpu_ts/aicpu_ts_direct/sdma_perftest/run.sh --install-path=/usr/
 
 This command measures bandwidth for `copy`. Omit `--drain` to measure API issue latency. See [Parameters](#parameters) for the available options.
 
+Add `--memory-type host` to test host memory, for example:
+
+```bash
+bash examples/aicpu_ts/aicpu_ts_direct/sdma_perftest/run.sh --install-path=/usr/local/Ascend \
+  -t copy --memory-type host --exponent-range 3 17 --warmup 100 --loop-count 1000 --drain
+```
+
 ### Register the AICPU Kernel Package Manually
 
 In `${ASCEND_HOME_PATH}/conf/ascend_package_load.ini`, add the following entry once so the runtime can load the SDMA kernel package.
@@ -115,6 +124,7 @@ export LD_LIBRARY_PATH="${ASCEND_HOME_PATH}/opp/vendors/cust/lib64:${ASCEND_HOME
 | Parameter | Alias | Range | Default | Description |
 | --- | --- | --- | --- | --- |
 | `--test-type <type>` | `-t` | `copy` / `reduce` / `all` | `all` | Select the local SDMA interface |
+| `--memory-type <type>` | - | `device` / `host` | `device` | Select where the SDMA source and destination buffers live. `host` registers host memory with `aclrtHostRegisterV2` and uses its device VA |
 | `--exponent-range <min> <max>` | - | `2 <= min <= max <= 28` | `3 17` | Each operation transfers `2^exp` bytes. Exponent 28 requires at least 512MiB of local CCL buffer per rank for the 256MiB source and destination regions. The CCL buffer is twice the configured `HCCL_BUFFSIZE`. Run `export HCCL_BUFFSIZE=256` before starting the test to allocate 512MiB. |
 | `--warmup <count>` | - | 0–1000000 | `100` | Warmup calls per data point, excluded from timing |
 | `--loop-count <count>` | - | 1–1000000 | `1000` | Timed calls per data point |
@@ -129,7 +139,7 @@ Each rank measures each API and payload size independently.
 
 ## Sample Output
 
-Each rank writes its results to `testcase/output/sdma_lat_pe<rank>.csv` or `testcase/output/sdma_bw_pe<rank>.csv`.
+Each rank writes its results to `testcase/output/sdma_<lat|bw>_device_pe<rank>.csv` or `testcase/output/sdma_<lat|bw>_host_pe<rank>.csv`.
 
 The device logs timing results at ERROR level.
 

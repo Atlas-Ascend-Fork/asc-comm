@@ -129,13 +129,34 @@ static HcclResult HcclGetChannelAICPU(
     return HCCL_SUCCESS;
 }
 
-static HcclResult HcclAllocAlgResourceAICPU(HcclComm comm, const OpParam& param, AlgResourceCtx& resCtxHost)
+// 注册通信域内存。host模式下，调用方已通过aclrtHostRegisterV2拿到device VA，
+// 这里以device VA注册到通信域，使kernel可以像访问device内存一样访问host内存。
+static HcclResult RegisterHostMemory(HcclComm comm, const char* memTag, CommBuffer& cclMem)
 {
-    void* cclBufferAddr;
-    uint64_t cclBufferSize;
-    // 从通信域获取CCL buffer
-    CHK_RET(HcclGetHcclBuffer(comm, &cclBufferAddr, &cclBufferSize));
-    resCtxHost.cclMem = CommBuffer{cclBufferAddr, cclBufferSize};
+    CommMem mem{};
+    mem.type = COMM_MEM_TYPE_HOST;
+    mem.addr = cclMem.addr;
+    mem.size = cclMem.size;
+    HcclMemHandle memHandle = nullptr;
+    CHK_RET(HcclCommMemReg(comm, memTag, &mem, &memHandle));
+    return HCCL_SUCCESS;
+}
+
+static HcclResult HcclAllocAlgResourceAICPU(
+    HcclComm comm, const OpParam& param, AlgResourceCtx& resCtxHost, const CommBuffer* hostCclMem = nullptr)
+{
+    CommBuffer cclMem{};
+    if (hostCclMem == nullptr) {
+        // 从通信域获取CCL buffer
+        void* cclBufferAddr;
+        uint64_t cclBufferSize;
+        CHK_RET(HcclGetHcclBuffer(comm, &cclBufferAddr, &cclBufferSize));
+        cclMem = CommBuffer{cclBufferAddr, cclBufferSize};
+    } else {
+        cclMem = *hostCclMem;
+        CHK_RET(RegisterHostMemory(comm, param.tag, cclMem));
+    }
+    resCtxHost.cclMem = cclMem;
     uint32_t threadNum = param.rankSize > 1 ? param.rankSize - 1 : 1;
     resCtxHost.slaveThreadNum = threadNum - 1;
     resCtxHost.notifyNumOnMainThread = resCtxHost.slaveThreadNum;
@@ -160,7 +181,7 @@ struct AicpuMainThreadCache {
     uint32_t notifyNum;
 };
 
-static HcclResult InitAicpuResource(HcclComm comm, OpParam& param)
+static HcclResult InitAicpuResource(HcclComm comm, OpParam& param, const CommBuffer* hostCclMem = nullptr)
 {
     CommEngine engine = CommEngine::COMM_ENGINE_AICPU_TS;
 
@@ -185,7 +206,7 @@ static HcclResult InitAicpuResource(HcclComm comm, OpParam& param)
         AlgResourceCtx resCtxHost;
 
         // 申请资源Thread和Channel (comm级资源，可随context复用)
-        CHK_RET(HcclAllocAlgResourceAICPU(comm, param, resCtxHost));
+        CHK_RET(HcclAllocAlgResourceAICPU(comm, param, resCtxHost, hostCclMem));
 
         // 使用threads[0]作为主AICPU thread，同时负责算法执行和host/device同步
         // 将aicpu主thread导出到cpu引擎，供host侧通知device使用
