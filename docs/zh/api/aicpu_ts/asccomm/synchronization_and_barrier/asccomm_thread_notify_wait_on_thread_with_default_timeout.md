@@ -39,7 +39,7 @@ int32_t asccomm_thread_notify_wait_on_thread_with_default_timeout(ThreadHandle t
 
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
-| thread | 输入 | 通信线程句柄。控制面创建Thread资源后，将该句柄作为AICPU Kernel参数传入；调用时不能为0。类型为`ThreadHandle`，包含`"aicpu_ts/asccomm/asccomm_primitives.h"`后即可使用。 |
+| thread | 输入 | 通信线程句柄。控制面创建Thread资源后，将该句柄作为AI CPU Kernel参数传入；调用时不能为0。类型为`ThreadHandle`，包含`"aicpu_ts/asccomm/asccomm_primitives.h"`后即可使用。 |
 | notifyIdx | 输入 | 本地Notify索引。取值范围为`[0, Thread资源中的Notify数量)`。 |
 
 ## 返回值说明
@@ -57,7 +57,7 @@ int32_t asccomm_thread_notify_wait_on_thread_with_default_timeout(ThreadHandle t
 ## 约束说明
 
 - `notifyIdx`必须小于本端Thread资源的Notify数量。
-- 默认超时时间通过[asccomm_set_notify_wait_timeout](../other_operations/asccomm_set_notify_wait_timeout.md)在当前AICPU执行线程中设置；未设置时当前实现为1836秒。
+- 默认超时时间通过[asccomm_set_notify_wait_timeout](../other_operations/asccomm_set_notify_wait_timeout.md)在当前AI CPU执行线程中设置；未设置时当前实现为1836秒。
 - 默认超时时间为0表示永久等待，大于0表示具体等待秒数。
 - 通知等待任务提交时机与Thread资源的提交策略一致；普通模式可立即提交，批量模式或缓存满时按当前实现提交。
 - 默认超时时间仅作用于Notify等待任务本身。本接口提交等待任务后立即返回，Notify等待超时不通过返回值反馈。

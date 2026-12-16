@@ -51,7 +51,7 @@ __aicore__ inline int32_t write_with_notify_nbi(
 | `peer` | 输入 | [asccomm_peer](./asccomm_peer.md)解析得到的远端对端元数据。 |
 | `dst_addr` | 输出 | 远端目的GM（Global Memory，全局内存）绝对地址。 |
 | `src_addr` | 输入 | 本端源GM绝对地址。 |
-| `num_bytes` | 输入 | 写入长度，单位为字节。必须不超过256MB（256 * 1024 * 1024字节）。 |
+| `num_bytes` | 输入 | 写入长度，单位为字节。必须不超过256MB（`256 * 1024 * 1024`字节）。 |
 | `notify_addr` | 输入 | 远端通知GM绝对地址。 |
 | `notify_value` | 输入 | 远端通知值。 |
 

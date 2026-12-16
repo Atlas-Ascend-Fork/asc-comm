@@ -60,7 +60,7 @@ ccu_result event_record(const char* notify_tag, uint16_t mask = 1);
 - `notify_tag`必须在翻译期保持有效，应使用字符串字面量（如`"phase1_done"`）或kernel内的`static char[]`，禁止使用栈上临时`char[]`。
 - 生产侧`local_notify_record`与消费侧`local_notify_wait`必须使用完全相同的`notify_tag`字符串内容进行配对。
 - 同一tag可承载多组配对，由`mask`的不同bit区分；等待侧`mask`必须与此处一致。
-- `local_notify_record`与对应的`local_notify_wait`必须成对出现，且`local_notify_wait`位于`local_notify_record`的后序位置。任何无配对的`local_notify_wait`将永久阻塞，导致硬件级死锁。
+- `local_notify_record`与对应的`local_notify_wait`必须成对出现，且`local_notify_wait`位于`local_notify_record`的后续位置。任何无配对的`local_notify_wait`将永久阻塞，导致硬件级死锁。
 
 ## 调用示例
 

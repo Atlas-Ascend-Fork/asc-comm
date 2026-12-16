@@ -55,8 +55,9 @@ CCU_IF(cond_expr) {
 
 > [!NOTE]说明
 > `CCU_IF`的关闭并不在`CCU_IF { body }`的闭合花括号处立即发生，而是延迟到以下三种时机之一：
-> 1. 紧跟的`CCU_ELSE`；
-> 2. 其后第一个CCU API调用；
+>
+> 1. 紧跟的`CCU_ELSE`。
+> 2. 其后第一个CCU API调用。
 > 3. `<<<>>>`直调结束时兜底关闭。
 >
 > 因此，在`CCU_IF { body }`之后、`CCU_ELSE`之前插入任何CCU API调用，都会使`CCU_IF`被提前关闭，随后到达的`CCU_ELSE`找不到可配对的`CCU_IF`，其body会被跳过（kernel生成仍然成功，不报错）。务必保持`CCU_IF`与`CCU_ELSE`之间没有任何其他CCU API调用，详见[CCU_ELSE](CCU_ELSE.md)的约束说明。

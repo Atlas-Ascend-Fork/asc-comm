@@ -57,7 +57,7 @@ struct asccomm_peer<asc::COMM_PROTOCOL_UB_CTP> {
 
 - 当前仅支持UB_CTP协议。
 - 需在通道初始化（通道建立完成、通道列表下发完成）后调用；`entity`或`channels`为空、通道列表项无效时，调试模式下触发Trap。
-- `asccomm_peer`与`asccomm_work_queue`需使用同一通道列表`channels`与同一`channel_idx`构造配对使用。
+- `asccomm_peer`与`asccomm_work_queue`需基于同一通道列表`channels`和同一`channel_idx`构造，并配对使用。
 - 用户需分配48字节UB内存作为对端描述符，各成员由构造函数填充。
 
 ## 调用示例

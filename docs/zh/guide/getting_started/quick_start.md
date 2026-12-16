@@ -22,7 +22,7 @@ Ascend C提供覆盖AIV、AI CPU+TS、CCU三类通信引擎的数据面通信能
 
 ## 第一个示例程序：AIN点对点通信<a name="first-example"></a>
 
-本节以AIN接口的[basic_ring](../../../../examples/aicore/ain/01_basic_ring/README.md)样例为例，介绍最简单的NPU间点到点通信算子的编写和运行。
+本节以AIN接口的[basic_ring](../../../../examples/aicore/ain/01_basic_ring/README.md)样例为例，介绍最简单的NPU间点对点通信算子的编写和运行。
 
 ### 样例简介
 
