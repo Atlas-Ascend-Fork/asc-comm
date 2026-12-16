@@ -123,12 +123,16 @@ __aicore__ inline __gm__ uint32_t* asccomm_get_lock_addr(__gm__ ChannelEntity* c
     return reinterpret_cast<__gm__ uint32_t*>(lock_addr_value);
 }
 
+__aicore__ inline bool asccomm_invalid_lock_channel(ChannelHandle channel)
+{
+    return channel == 0U || (channel & (alignof(ChannelEntity) - 1U)) != 0U;
+}
+
 template <CommProtocol protocol>
 __aicore__ inline int32_t asccomm_channel_lock(ChannelHandle channel)
 {
-    if (channel == 0U || (channel & (alignof(ChannelEntity) - 1U)) != 0U) {
-        return ASCCOMM_FAILED;
-    }
+    ASCCOMM_DEBUG_TRAP_IF(asccomm_invalid_lock_channel(channel), "Hcomm lock failed with invalid channel\n");
+
     __gm__ ChannelEntity* channel_entity = reinterpret_cast<__gm__ ChannelEntity*>(channel);
     __gm__ uint32_t* lock_addr = asccomm_get_lock_addr<protocol>(channel_entity);
     while (AtomicCas(lock_addr, ASCCOMM_LOCK_FREE, ASCCOMM_LOCK_HELD) != ASCCOMM_LOCK_FREE) {
@@ -141,9 +145,7 @@ __aicore__ inline int32_t asccomm_channel_lock(ChannelHandle channel)
 template <CommProtocol protocol>
 __aicore__ inline int32_t asccomm_channel_unlock(ChannelHandle channel)
 {
-    if (channel == 0U || (channel & (alignof(ChannelEntity) - 1U)) != 0U) {
-        return ASCCOMM_FAILED;
-    }
+    ASCCOMM_DEBUG_TRAP_IF(asccomm_invalid_lock_channel(channel), "Hcomm unlock failed with invalid channel\n");
 
     __gm__ ChannelEntity* channel_entity = reinterpret_cast<__gm__ ChannelEntity*>(channel);
     if constexpr (protocol == COMM_PROTOCOL_ROCE || protocol == COMM_PROTOCOL_ROCEV2_MLX5) {
@@ -164,11 +166,6 @@ __aicore__ inline int32_t asccomm_channel_unlock(ChannelHandle channel)
             reinterpret_cast<__gm__ uint8_t*>(reinterpret_cast<uintptr_t>(
                 &channel_entity->cqContextAddr[ASCCOMM_DEFAULT_QP_IDX].contextInfo.ubJfc.cqHead)),
             2U * sizeof(uint32_t));
-    } else {
-        __gm__ uint8_t* counter_addr =
-            reinterpret_cast<__gm__ uint8_t*>(channel_entity) + offsetof(ChannelEntity, sqHead);
-        // Flush the four contiguous channel counters: sqHead, sqTail, cqHead, and cqTail.
-        cache_write_through<uint8_t>(counter_addr, 4U * sizeof(uint32_t));
     }
 
     __gm__ uint32_t* lock_addr = asccomm_get_lock_addr<protocol>(channel_entity);

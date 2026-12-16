@@ -305,6 +305,16 @@ typedef struct {
 } CqContext;
 
 typedef struct {
+    uint32_t chipVersion;
+    uint32_t devPhyId;
+    uint8_t dieId;
+    uint8_t funcId;
+    uint8_t reserve[30];
+} HcommDevInfo;
+
+static_assert(sizeof(HcommDevInfo) == 40, "HcommDevInfo must match the hcomm ABI");
+
+typedef struct {
     CommAbiHeader abiHeader;
     CommEngine engine;
     CommProtocol protocol;
@@ -320,14 +330,9 @@ typedef struct {
     RegedBufferEntity* remoteBufferAddr;
     SqContext* sqContextAddr;
     CqContext* cqContextAddr;
-    uint8_t resv1[48]; // for other data seg in aicpu
-    // URMA use this field as the SQ producer WQEBB index.
-    uint32_t sqHead;
-    // Completed SQ consumer WQEBB index.
-    uint32_t sqTail;
-    uint32_t cqHead; // Number of expected CQEs
-    uint32_t cqTail; // Number of consumed CQEs
-    uint8_t reserve[96];
+    HcommDevInfo devInfo;
+    ChannelHandle compatChannelHandle;
+    uint8_t reserve[112];
 } ChannelEntity;
 
 static_assert(sizeof(ChannelEntity) == 256, "ChannelEntity size must keep aligned with hcomm");
@@ -346,10 +351,9 @@ static_assert(
         offsetof(ChannelEntity, sqContextAddr) == 80 && offsetof(ChannelEntity, cqContextAddr) == 88,
     "ChannelEntity pointer section must stay aligned with the hcomm entity contract");
 static_assert(
-    offsetof(ChannelEntity, resv1) == 96 && offsetof(ChannelEntity, sqHead) == 144 &&
-        offsetof(ChannelEntity, sqTail) == 148 && offsetof(ChannelEntity, cqHead) == 152 &&
-        offsetof(ChannelEntity, cqTail) == 156 && offsetof(ChannelEntity, reserve) == 160,
-    "ChannelEntity device-only tail must not shift under the 256-byte contract size");
+    offsetof(ChannelEntity, devInfo) == 96 && offsetof(ChannelEntity, compatChannelHandle) == 136 &&
+        offsetof(ChannelEntity, reserve) == 144,
+    "ChannelEntity tail must stay aligned with the hcomm entity contract");
 
 typedef struct {
     uint32_t token_id;

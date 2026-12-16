@@ -47,7 +47,7 @@ AscendC::LocalTensor<uint8_t> WrapUbBuffer(std::array<uint8_t, N>& buffer)
     return tensor;
 }
 
-static_assert(offsetof(AscendC::ChannelEntity, sqHead) == 144);
+static_assert(offsetof(AscendC::ChannelEntity, reserve) == 144);
 static_assert(sizeof(AscendC::ChannelEntity) == 256);
 
 class UrmaChannelResource {
@@ -95,13 +95,13 @@ public:
 
     AscendC::ChannelHandle GetHandle() { return reinterpret_cast<AscendC::ChannelHandle>(&channel_); }
 
-    uint32_t GetSqHead() const { return channel_.sqHead; }
+    uint32_t GetSqHead() const { return sqCtx_.contextInfo.ubJfs.sqHead; }
 
     uint32_t GetLock() const { return *reinterpret_cast<const uint32_t*>(cqCtx_.contextInfo.ubJfc.headAddr); }
 
-    uint32_t GetCqHead() const { return channel_.cqHead; }
+    uint32_t GetCqHead() const { return cqCtx_.contextInfo.ubJfc.cqHead; }
 
-    uint32_t GetCqTail() const { return channel_.cqTail; }
+    uint32_t GetCqTail() const { return cqCtx_.contextInfo.ubJfc.cqTail; }
 
     uint32_t GetSqDoorbell() const { return sqDoorbell_; }
 
@@ -115,21 +115,21 @@ public:
 
     uint64_t GetCqDoorbellAddr() const { return reinterpret_cast<uint64_t>(&cqDoorbell_); }
 
-    void SetSqHead(uint32_t sqHead) { channel_.sqHead = sqHead; }
-    void SetSqTail(uint32_t sqTail) { channel_.sqTail = sqTail; }
+    void SetSqHead(uint32_t sqHead) { sqCtx_.contextInfo.ubJfs.sqHead = sqHead; }
+    void SetSqTail(uint32_t sqTail) { sqCtx_.contextInfo.ubJfs.sqTail = sqTail; }
 
     void SetQueueState(uint32_t sqHead, uint32_t cqHead, uint32_t cqTail)
     {
-        channel_.sqHead = sqHead;
-        channel_.cqHead = cqHead;
-        channel_.cqTail = cqTail;
+        sqCtx_.contextInfo.ubJfs.sqHead = sqHead;
+        cqCtx_.contextInfo.ubJfc.cqHead = cqHead;
+        cqCtx_.contextInfo.ubJfc.cqTail = cqTail;
     }
 
     void SetRemoteBufferAddr(uint32_t index, uint64_t addr) { remoteBuffers_[index].bufferInfo.rma.addr = addr; }
 
     void SetLocalBufferAddr(uint32_t index, uint64_t addr) { localBuffers_[index].bufferInfo.rma.addr = addr; }
 
-    void CompleteCurrentSq() { channel_.cqTail = channel_.cqHead; }
+    void CompleteCurrentSq() { cqCtx_.contextInfo.ubJfc.cqTail = cqCtx_.contextInfo.ubJfc.cqHead; }
 
 private:
     void InitBuffer(
@@ -180,13 +180,13 @@ public:
         remoteInfos_[1].remote_eid_high = 0xDDDDEEEEFFFF0000ULL;
 
         sqContext_.contextInfo.ubJfs.sqVa = reinterpret_cast<uint64_t>(sqBuffer_.data());
-        sqContext_.contextInfo.ubJfs.headAddr = reinterpret_cast<uint64_t>(&channel_.sqHead);
-        sqContext_.contextInfo.ubJfs.tailAddr = reinterpret_cast<uint64_t>(&channel_.sqTail);
+        sqContext_.contextInfo.ubJfs.headAddr = reinterpret_cast<uint64_t>(&sqHead_);
+        sqContext_.contextInfo.ubJfs.tailAddr = reinterpret_cast<uint64_t>(&sqTail_);
         sqContext_.contextInfo.ubJfs.dbVa = reinterpret_cast<uint64_t>(&sqDoorbell_);
         sqContext_.contextInfo.ubJfs.sqDepth = URMA_SQ_DEPTH;
         cqContext_.contextInfo.ubJfc.scqVa = reinterpret_cast<uint64_t>(cqBuffer_.data());
-        cqContext_.contextInfo.ubJfc.headAddr = reinterpret_cast<uint64_t>(&channel_.cqHead);
-        cqContext_.contextInfo.ubJfc.tailAddr = reinterpret_cast<uint64_t>(&channel_.cqTail);
+        cqContext_.contextInfo.ubJfc.headAddr = reinterpret_cast<uint64_t>(&cqHead_);
+        cqContext_.contextInfo.ubJfc.tailAddr = reinterpret_cast<uint64_t>(&cqTail_);
         cqContext_.contextInfo.ubJfc.dbVa = reinterpret_cast<uint64_t>(&cqDoorbell_);
         cqContext_.contextInfo.ubJfc.cqDepth = URMA_SQ_DEPTH;
         cqContext_.contextInfo.ubJfc.cqeSize = URMA_CQE_SIZE;
@@ -202,13 +202,13 @@ public:
         return static_cast<AscendC::MultiChannelHandle>(reinterpret_cast<uint64_t>(&entity_));
     }
 
-    uint32_t GetSqHead() const { return channel_.sqHead; }
+    uint32_t GetSqHead() const { return sqContext_.contextInfo.ubJfs.sqHead; }
 
-    uint32_t GetSqTail() const { return channel_.sqTail; }
+    uint32_t GetSqTail() const { return sqContext_.contextInfo.ubJfs.sqTail; }
 
-    uint32_t GetCqHead() const { return channel_.cqHead; }
+    uint32_t GetCqHead() const { return cqContext_.contextInfo.ubJfc.cqHead; }
 
-    uint32_t GetCqTail() const { return channel_.cqTail; }
+    uint32_t GetCqTail() const { return cqContext_.contextInfo.ubJfc.cqTail; }
 
     uint32_t GetSqDoorbell() const { return sqDoorbell_; }
 
@@ -241,6 +241,10 @@ private:
     std::array<AscendC::RegedBufferEntity, 3> remoteBuffers_ = {};
     std::vector<uint8_t> sqBuffer_;
     std::vector<uint8_t> cqBuffer_;
+    uint64_t sqHead_ = 0;
+    uint32_t sqTail_ = 0;
+    uint32_t cqHead_ = 0;
+    uint32_t cqTail_ = 0;
     uint32_t sqDoorbell_ = 0;
     uint32_t cqDoorbell_ = 0;
 };
