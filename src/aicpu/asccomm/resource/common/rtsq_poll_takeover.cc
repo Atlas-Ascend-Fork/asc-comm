@@ -695,8 +695,9 @@ Asc::RtsqTakeoverMode asccomm_rtsq_takeover_ensure(ThreadEntity& thread, Channel
             mark_poisoned(localDevId, rtsq.sqId);
             ASCCOMM_ERROR(
                 "[RTSQ_TAKEOVER] RTSQ not settled after bounded wait; unknown in-flight doorbell SQE present, "
-                "hwHead[%u] hwTail[%u] depth[%u] owned[%u] unknown[%u].",
-                hwHead, hwTail, rtsq.sqDepth, doorbells.owned, doorbells.unknown);
+                "dev[%u] sqId[%u] settleTimeout/ms[%u] hwHead[%u] hwTail[%u] depth[%u] owned[%u] unknown[%u].",
+                localDevId, rtsq.sqId, settleTimeoutMs, hwHead, hwTail, rtsq.sqDepth, doorbells.owned,
+                doorbells.unknown);
             return RtsqTakeoverMode::NOT_RESOLVED;
         }
         (void)asccomm_try_launch_registered_threads();
@@ -820,7 +821,9 @@ asccomm_result asccomm_rtsq_takeover_wait_space(ThreadEntity& thread, ChannelEnt
 {
     RtsqTakeoverLedger* ledger = find_ledger_for_thread(thread);
     if (ledger == nullptr) {
-        ASCCOMM_ERROR("[RTSQ_TAKEOVER] no context for thread; refuse submission.");
+        ASCCOMM_ERROR(
+            "[RTSQ_TAKEOVER] no context for thread; refuse submission, dev[%u], sqContextAddrIsNull[%d].",
+            thread.devInfo.devPhyId, thread.sqContextAddr == nullptr ? 1 : 0);
         return ASCCOMM_E_UNAVAIL;
     }
     if (ledger->errorState.load(std::memory_order_acquire) != 0) {
@@ -833,12 +836,19 @@ asccomm_result asccomm_rtsq_takeover_wait_space(ThreadEntity& thread, ChannelEnt
     // 防止用过期 channel 驱动账本。
     if (channel.sqNum == 0 || channel.sqContextAddr == nullptr ||
         channel.sqContextAddr[0].type != HCOMM_SQ_CONTEXT_TYPE_UB_JFS || ledger->rtsq == nullptr) {
-        ASCCOMM_ERROR("[RTSQ_TAKEOVER] invalid UB JFS/RTSQ context; refuse submission, sq[%u].", ledger->sqId);
+        const bool hasSqCtx = (channel.sqContextAddr != nullptr);
+        ASCCOMM_ERROR(
+            "[RTSQ_TAKEOVER] invalid UB JFS/RTSQ context; refuse submission, sq[%u], sqNum[%u], "
+            "sqContextAddrIsNull[%d], sqCtxType[%d], rtsqSet[%d].",
+            ledger->sqId, channel.sqNum, hasSqCtx ? 0 : 1,
+            hasSqCtx ? static_cast<int32_t>(channel.sqContextAddr[0].type) : -1, ledger->rtsq != nullptr ? 1 : 0);
         return ASCCOMM_E_UNAVAIL;
     }
     const HcommJfsContext& jfs = channel.sqContextAddr[0].contextInfo.ubJfs;
     if (jfs.sqDepth == 0 || ledger->rtsq->sqDepth == 0) {
-        ASCCOMM_ERROR("[RTSQ_TAKEOVER] invalid SQ depth; refuse submission, sq[%u].", ledger->sqId);
+        ASCCOMM_ERROR(
+            "[RTSQ_TAKEOVER] invalid SQ depth; refuse submission, sq[%u], jettyDepth[%u], rtsqDepth[%u].", ledger->sqId,
+            jfs.sqDepth, ledger->rtsq->sqDepth);
         return ASCCOMM_E_UNAVAIL;
     }
 
@@ -883,10 +893,10 @@ asccomm_result asccomm_rtsq_takeover_wait_space(ThreadEntity& thread, ChannelEnt
             ledger->errorState.store(-1, std::memory_order_release);
             mark_poisoned(ledger->localDevId, ledger->sqId);
             ASCCOMM_ERROR(
-                "[RTSQ_TAKEOVER] wait timeout[%us], poison context; sq[%u] jetty[%u] pi[%u] ci[%u] rtsqAvail[%u] "
-                "pending[%u].",
-                timeout, ledger->sqId, jfs.jfsID, LoadUbPi(jfs), LoadUbCi(jfs), availableSpace,
-                ledger->rtsq->pendingSqeCnt);
+                "[RTSQ_TAKEOVER] wait timeout[%us], poison context; sq[%u] jetty[%u] pi[%u] ci[%u] jettyDepth[%u] "
+                "rtsqAvail[%u] pending[%u] rtsqDepth[%u] need[%u].",
+                timeout, ledger->sqId, jfs.jfsID, LoadUbPi(jfs), LoadUbCi(jfs), jfs.sqDepth, availableSpace,
+                ledger->rtsq->pendingSqeCnt, ledger->rtsq->sqDepth, wqeCount);
             return ASCCOMM_E_TIMEOUT;
         }
         if (rtsqFull) {

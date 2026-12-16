@@ -101,13 +101,13 @@ asccomm_result RunOperation(
     const double avgTimeUs = static_cast<double>(elapsed) / static_cast<double>(param.loopCount) / 1000.0;
     if (param.drain != 0U) {
         const double bandwidthGbs = static_cast<double>(bytes * param.loopCount) / static_cast<double>(elapsed);
-        HCCL_ERROR(
+        HCCL_INFO(
             "[SDMA_PERFTEST] API[%s] Drain[Yes] DataSize/B[%llu] Blocks[1] "
             "UBsize/KB[%u] Loop[%u] Bandwidth/GBps[%.6f] SingleCoreTime/us[%.6f]",
             ApiName(api), static_cast<unsigned long long>(bytes), UB_SIZE_KIB, param.loopCount, bandwidthGbs,
             avgTimeUs);
     } else {
-        HCCL_ERROR(
+        HCCL_INFO(
             "[SDMA_PERFTEST] API[%s] Drain[No] DataSize/B[%llu] Blocks[1] "
             "UBsize/KB[%u] Loop[%u] SingleCoreTime/us[%.6f]",
             ApiName(api), static_cast<unsigned long long>(bytes), UB_SIZE_KIB, param.loopCount, avgTimeUs);
@@ -124,8 +124,11 @@ asccomm_result ExecOp(const OpParam& param, const AlgResourceCtx& resCtx)
         param.minExponent < SDMA_PERFTEST_MIN_EXPONENT || param.maxExponent > SDMA_PERFTEST_MAX_EXPONENT ||
         param.loopCount == 0U) {
         HCCL_ERROR(
-            "[SDMA_PERFTEST] invalid configuration, testType[%u], exponent[%u-%u], loop[%u]", param.testType,
-            param.minExponent, param.maxExponent, param.loopCount);
+            "[SDMA_PERFTEST] invalid configuration, testType[%u] (valid<=[%u]), exponent[%u-%u] (valid range [%u, "
+            "%u]), "
+            "loop[%u] (must be >0)",
+            param.testType, SDMA_PERFTEST_ALL, param.minExponent, param.maxExponent, SDMA_PERFTEST_MIN_EXPONENT,
+            SDMA_PERFTEST_MAX_EXPONENT, param.loopCount);
         return ASCCOMM_E_PARA;
     }
 

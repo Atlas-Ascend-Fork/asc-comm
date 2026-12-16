@@ -193,19 +193,25 @@ HcclResult AlltoAllCustom(
         return HCCL_E_NOT_SUPPORT;
     }
     if (sendType != recvType || sendCount != recvCount) {
-        HCCL_ERROR("[AlltoAllCustom] Send and recv count/type must match");
+        HCCL_ERROR(
+            "[AlltoAllCustom] Send and recv count/type must match, sendType[%d], recvType[%d], sendCount[%llu], "
+            "recvCount[%llu]",
+            static_cast<int32_t>(sendType), static_cast<int32_t>(recvType), static_cast<unsigned long long>(sendCount),
+            static_cast<unsigned long long>(recvCount));
         return HCCL_E_NOT_SUPPORT;
     }
 
     OpParam param;
     int ret = sprintf_s(param.tag, sizeof(param.tag), "%s", "hccl_custom_alltoall");
     if (ret <= 0) {
-        HCCL_ERROR("[AlltoAllCustom] Failed to fill param.tag");
+        HCCL_ERROR("[AlltoAllCustom] Failed to fill param.tag, ret[%d]", ret);
         return HCCL_E_INTERNAL;
     }
     CHK_RET(GetDeviceType(&param.devType));
     if (param.devType != DEVICE_TYPE_A5) {
-        HCCL_ERROR("[AlltoAllCustom] Not Support Device Type [%u]", param.devType);
+        HCCL_ERROR(
+            "[AlltoAllCustom] Unsupported device type [%u], expect [%u]", static_cast<uint32_t>(param.devType),
+            static_cast<uint32_t>(DEVICE_TYPE_A5));
         return HCCL_E_INTERNAL;
     }
 
@@ -223,7 +229,7 @@ HcclResult AlltoAllCustom(
     CHK_RET(HcclGetRankId(comm, &param.myRank));
     CHK_RET(HcclGetRankSize(comm, &param.rankSize));
     if (param.rankSize == 0) {
-        HCCL_ERROR("[AlltoAllCustom] Rank size must be greater than zero");
+        HCCL_ERROR("[AlltoAllCustom] Rank size must be greater than zero, rank size[%u]", param.rankSize);
         return HCCL_E_INTERNAL;
     }
 

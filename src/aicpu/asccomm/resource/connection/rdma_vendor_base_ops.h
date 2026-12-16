@@ -166,7 +166,10 @@ public:
             // 逐一Poll Cq，并处理cqe
             ret = poll_cq_impl(numEntries - totalPollNum, errList);
             if (ret == static_cast<int32_t>(CqPollStatus::ERROR)) {
-                ASCCOMM_ERROR("[RdmaBaseOps::%s][Poll cq] Poll Cq Error.", __func__);
+                ASCCOMM_ERROR(
+                    "[RdmaBaseOps::%s][Poll cq] Poll Cq Error, qpn[%u], sqHead[%u], sqTail[%u], need[%d], "
+                    "polled[%d], timeout/ms[%d].",
+                    __func__, sqContext_->qpn, sqHead_, sqTail_, numEntries, totalPollNum, timeOut);
                 return ASCCOMM_E_REMOTE;
             }
 
@@ -223,7 +226,7 @@ protected:
         (void)loc;
         (void)rmt;
         (void)cfg;
-        ASCCOMM_ERROR("[RdmaBaseOps::%s] This Backend Not support read Now.", __func__);
+        ASCCOMM_ERROR("[RdmaBaseOps::%s] This backend does not support read now.", __func__);
         return ASCCOMM_E_NOT_SUPPORT;
     }
 
@@ -233,7 +236,7 @@ protected:
         (void)loc;
         (void)rmt;
         (void)cfg;
-        ASCCOMM_ERROR("[RdmaBaseOps::%s] This Backend Not support write Now.", __func__);
+        ASCCOMM_ERROR("[RdmaBaseOps::%s] This backend does not support write now.", __func__);
         return ASCCOMM_E_NOT_SUPPORT;
     }
 
@@ -246,7 +249,7 @@ protected:
         (void)cfg;
         (void)dataType;
         (void)reduceOp;
-        ASCCOMM_ERROR("[RdmaBaseOps::%s] This Backend Not support write_reduce Now.", __func__);
+        ASCCOMM_ERROR("[RdmaBaseOps::%s] This backend does not support write_reduce now.", __func__);
         return ASCCOMM_E_NOT_SUPPORT;
     }
 
@@ -259,7 +262,7 @@ protected:
     virtual int32_t poll_cq_impl(int32_t numEntries, std::vector<int32_t>& errList)
     {
         (void)numEntries;
-        ASCCOMM_ERROR("[RdmaBaseOps::%s] This Backend Not support poll_cq Now.", __func__);
+        ASCCOMM_ERROR("[RdmaBaseOps::%s] This backend does not support poll_cq now.", __func__);
         return ASCCOMM_E_NOT_SUPPORT;
     }
 
@@ -274,8 +277,8 @@ protected:
         uint8_t* va = reinterpret_cast<uint8_t*>(sqContext_->sqVa + (sqHead_ & sqPIMask) * wqeSize);
 
         ASCCOMM_INFO(
-            "[RdmaBaseOps][Wqe write] before copy, sqHead[%u], slot[%u], sqVa[0x%llx], dst[0x%llx], size[%u]", sqHead_,
-            sqHead_ & sqPIMask, static_cast<unsigned long long>(sqContext_->sqVa),
+            "[RdmaBaseOps][Wqe write] before copy, sqHead[%u], slot[%u], sqVa[0x%llx], dst[0x%llx], size[%u bytes]",
+            sqHead_, sqHead_ & sqPIMask, static_cast<unsigned long long>(sqContext_->sqVa),
             reinterpret_cast<unsigned long long>(va), wqeSize);
 
         auto ret = memcpy_sp(va, wqeSize, wqe, wqeSize);
@@ -311,7 +314,10 @@ protected:
         }
 
         // 超时处理
-        ASCCOMM_ERROR("[RdmaBaseOps::%s] Sq is Full !! Operate: sqTail = %u Failed. ", __func__, sqTail_);
+        ASCCOMM_ERROR(
+            "[RdmaBaseOps::%s] Sq is Full !! Operate: sqTail[%u] sqHead[%u] sqDepth[%u] need[%u] timeout/ms[%lld] "
+            "Failed.",
+            __func__, sqTail_, sqHead_, sqContext_->depth, wqeNum, static_cast<long long>(timeout_.count()));
         return ASCCOMM_E_TIMEOUT;
     }
 

@@ -33,8 +33,8 @@ asccomm_result validate_entity(const Entity* entity, uint32_t version, uint32_t 
     CHK_PRT_RET(
         entity->abiHeader.version != version || entity->abiHeader.magicWord != magicWord,
         ASCCOMM_ERROR(
-            "[%s] invalid resource ABI header, version[%u], magicWord[0x%x].", __func__, entity->abiHeader.version,
-            entity->abiHeader.magicWord),
+            "[%s] invalid resource ABI header, version[%u] (expect[%u]), magicWord[0x%x] (expect[0x%x]).", __func__,
+            entity->abiHeader.version, version, entity->abiHeader.magicWord, magicWord),
         ASCCOMM_E_PARA);
     CHK_PRT_RET(
         entity->abiHeader.size < sizeof(Entity),

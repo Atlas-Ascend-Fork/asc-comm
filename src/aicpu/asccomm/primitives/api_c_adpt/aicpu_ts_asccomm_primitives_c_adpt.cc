@@ -168,7 +168,11 @@ asccomm_result get_reduce_params(
     CHK_RET(convert_reduce_in(dataType, reduceOp, innerDataType, innerReduceOp, typeSize));
     CHK_PRT_RET(
         count > std::numeric_limits<uint64_t>::max() / typeSize,
-        ASCCOMM_ERROR("[%s] reduce length overflow.", __func__), ASCCOMM_E_PARA);
+        ASCCOMM_ERROR(
+            "[%s] reduce length overflow, count[%llu], typeSize[%u], max count[%llu].", __func__,
+            static_cast<unsigned long long>(count), typeSize,
+            static_cast<unsigned long long>(std::numeric_limits<uint64_t>::max() / typeSize)),
+        ASCCOMM_E_PARA);
     len = count * typeSize;
     reduceIn = Asc::ReduceIn(innerDataType, innerReduceOp);
     if (typeSizeOut != nullptr) {
@@ -180,7 +184,7 @@ asccomm_result get_reduce_params(
 asccomm_result convert_timeout(float timeout, uint32_t& timeoutSeconds)
 {
     if (std::isnan(timeout) || timeout < 0.0f || static_cast<double>(timeout) > static_cast<double>(UINT32_MAX)) {
-        ASCCOMM_ERROR("[%s] timeout[%f] is invalid.", __func__, timeout);
+        ASCCOMM_ERROR("[%s] timeout[%fs] is invalid.", __func__, timeout);
         return ASCCOMM_E_PARA;
     }
     timeoutSeconds = static_cast<uint32_t>(timeout);

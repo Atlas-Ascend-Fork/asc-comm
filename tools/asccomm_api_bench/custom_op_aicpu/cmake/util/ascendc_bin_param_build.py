@@ -245,7 +245,7 @@ class BinParamBuilder(opdesc_parser.OpDesc):
         self.gen_for_bin_list(param_info)
         if len(self.bin_save_list) == len(self.input_dtype[0].split(",")):
             print(
-                "WARNING: ForBinQuery can not compress number of bin file with this set, please check!!."
+                "WARNING: ForBinQuery cannot compress the number of bin files with this set, please check."
             )
             return
         self.rm_cprs_cmb(
@@ -555,7 +555,7 @@ def gen_bin_param_file(
 ):
     if not os.path.exists(cfgfile):
         print(
-            f"INFO: {cfgfile} does not exists in this project, skip generating compile commands."
+            f"INFO: {cfgfile} does not exist in this project, skip generating compile commands."
         )
         return
 

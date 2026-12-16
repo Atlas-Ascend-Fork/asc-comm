@@ -47,7 +47,12 @@ static ge::graphStatus AllToAllVCustomTilingFunc(gert::TilingContext* context)
     const uint64_t input_count = GetInputElementCount(context);
     if (group == nullptr || rank_size <= 0 || rank_size > MAX_RANK_DIM || step_size != 0 || sqrt1_flag || sqrt2_flag ||
         input_count % static_cast<uint64_t>(rank_size) != 0) {
-        ERROR_LOG("AllToAllV perf mode requires equal splits, stepSize=0 and sqrt flags disabled");
+        ERROR_LOG(
+            "AllToAllV perf mode requires equal splits, stepSize=0 and sqrt flags disabled, group[%s], rankSize[%lld], "
+            "maxRankDim[%d], stepSize[%lld], sqrt1Flag[%d], sqrt2Flag[%d], inputCount[%llu]",
+            group != nullptr ? group : "(null)", static_cast<long long>(rank_size), MAX_RANK_DIM,
+            static_cast<long long>(step_size), static_cast<int32_t>(sqrt1_flag), static_cast<int32_t>(sqrt2_flag),
+            static_cast<unsigned long long>(input_count));
         return ge::GRAPH_FAILED;
     }
 

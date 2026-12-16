@@ -10,29 +10,13 @@
 
 #include <chrono>
 #include <cstdio>
-#include <iostream>
 #include <thread>
 #include <vector>
 
 #include <acl/acl_rt.h>
 #include <hccl/hccl_types.h>
 #include <aicpu_ts_custom_alltoallv.h>
-
-#define ACLCHECK(ret)                                                                          \
-    do {                                                                                       \
-        if (ret != ACL_SUCCESS) {                                                              \
-            printf("acl interface return err %s:%d, retcode: %d \n", __FILE__, __LINE__, ret); \
-            return ret;                                                                        \
-        }                                                                                      \
-    } while (0)
-
-#define HCCLCHECK(ret)                                                                          \
-    do {                                                                                        \
-        if (ret != HCCL_SUCCESS) {                                                              \
-            printf("hccl interface return err %s:%d, retcode: %d \n", __FILE__, __LINE__, ret); \
-            return ret;                                                                         \
-        }                                                                                       \
-    } while (0)
+#include "log.h"
 
 struct ThreadContext {
     HcclRootInfo* rootInfo;
@@ -48,7 +32,7 @@ int Sample(void* arg)
     ACLCHECK(aclrtSetDevice(static_cast<int32_t>(device)));
 
     HcclComm hcclComm;
-    HCCLCHECK(HcclCommInitRootInfo(rankSize, ctx->rootInfo, device, &hcclComm));
+    CHK_RET(HcclCommInitRootInfo(rankSize, ctx->rootInfo, device, &hcclComm));
     aclrtStream stream;
     ACLCHECK(aclrtCreateStream(&stream));
 
@@ -82,21 +66,17 @@ int Sample(void* arg)
             input[sendDispls[dst] + i] = static_cast<float>(device * 1000 + dst * 100 + i);
         }
     }
-    std::cout << "rankId: " << device << ", input: [";
-    for (uint64_t i = 0; i < sendTotal; i++) {
-        std::cout << " " << input[i];
-    }
-    std::cout << " ]" << std::endl;
+    AICPU_EXAMPLE_DUMP_ARRAY("input", device, input, sendTotal);
     ACLCHECK(aclrtMemcpy(sendBuf, sendSize, hostBuf, sendSize, ACL_MEMCPY_HOST_TO_DEVICE));
     ACLCHECK(aclrtFreeHost(hostBuf));
 
-    HCCLCHECK(AlltoAllVCustom(
+    CHK_RET(AlltoAllVCustom(
         sendBuf, sendCounts.data(), sendDispls.data(), HCCL_DATA_TYPE_FP32, recvBuf, recvCounts.data(),
         recvDispls.data(), HCCL_DATA_TYPE_FP32, hcclComm, stream));
     ACLCHECK(aclrtSynchronizeStream(stream));
 
     // 第二次调用复用同一通信域的engine context。
-    HCCLCHECK(AlltoAllVCustom(
+    CHK_RET(AlltoAllVCustom(
         sendBuf, sendCounts.data(), sendDispls.data(), HCCL_DATA_TYPE_FP32, recvBuf, recvCounts.data(),
         recvDispls.data(), HCCL_DATA_TYPE_FP32, hcclComm, stream));
     ACLCHECK(aclrtSynchronizeStream(stream));
@@ -107,22 +87,20 @@ int Sample(void* arg)
     ACLCHECK(aclrtMemcpy(resultHost, recvSize, recvBuf, recvSize, ACL_MEMCPY_DEVICE_TO_HOST));
     auto* output = static_cast<float*>(resultHost);
     bool passed = true;
-    std::cout << "rankId: " << device << ", output: [";
     for (uint32_t src = 0; src < rankSize; src++) {
         for (uint64_t i = 0; i < recvCounts[src]; i++) {
             const float actual = output[recvDispls[src] + i];
             const float expected = static_cast<float>(src * 1000 + device * 100 + i);
-            std::cout << " " << actual;
             passed = passed && (actual == expected);
         }
     }
-    std::cout << " ]" << std::endl;
+    AICPU_EXAMPLE_DUMP_ARRAY("output", device, output, recvTotal);
     if (!passed) {
-        std::cerr << "rankId: " << device << ", result verification failed" << std::endl;
+        HCCL_ERROR("rankId: %u, result verification failed", device);
     }
 
     ACLCHECK(aclrtFreeHost(resultHost));
-    HCCLCHECK(HcclCommDestroy(hcclComm));
+    CHK_RET(HcclCommDestroy(hcclComm));
     ACLCHECK(aclrtFree(sendBuf));
     ACLCHECK(aclrtFree(recvBuf));
     ACLCHECK(aclrtDestroyStream(stream));
@@ -135,13 +113,13 @@ int main()
     ACLCHECK(aclInit(nullptr));
     uint32_t devCount = 0;
     ACLCHECK(aclrtGetDeviceCount(&devCount));
-    std::cout << "Found " << devCount << " NPU device(s) available" << std::endl;
+    AICPU_EXAMPLE_INFO("Found %u NPU device(s) available", devCount);
 
     ACLCHECK(aclrtSetDevice(0));
     void* rootInfoBuf = nullptr;
     ACLCHECK(aclrtMallocHost(&rootInfoBuf, sizeof(HcclRootInfo)));
     auto* rootInfo = static_cast<HcclRootInfo*>(rootInfoBuf);
-    HCCLCHECK(HcclGetRootInfo(rootInfo));
+    CHK_RET(HcclGetRootInfo(rootInfo));
 
     std::vector<std::thread> threads(devCount);
     std::vector<ThreadContext> contexts(devCount);
@@ -158,11 +136,11 @@ int main()
     ACLCHECK(aclrtFreeHost(rootInfoBuf));
     ACLCHECK(aclFinalize());
     for (uint32_t rank = 0; rank < devCount; rank++) {
-        std::cout << "rankId: " << rank << ", test result: " << results[rank] << std::endl;
+        AICPU_EXAMPLE_INFO("rankId: %u, test result: %d", rank, results[rank]);
         if (results[rank] != 0) {
             return results[rank];
         }
     }
-    std::cout << "AlltoAllVCustom test completed successfully" << std::endl;
+    AICPU_EXAMPLE_INFO("AlltoAllVCustom test completed successfully");
     return 0;
 }

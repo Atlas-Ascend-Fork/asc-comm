@@ -26,7 +26,7 @@ inline std::string string_format(const char* format, Args... args)
     char buffer[bufSize];
     int result = snprintf_s(&buffer[0], bufSize, bufSize, format, args...);
     if (result < 0) {
-        ASCCOMM_ERROR("[string_format] data snprintf_s failed.");
+        ASCCOMM_ERROR("[string_format] data snprintf_s failed, ret[%d], format[%s].", result, format);
         return "";
     }
     size_t actualSize = static_cast<size_t>(result);

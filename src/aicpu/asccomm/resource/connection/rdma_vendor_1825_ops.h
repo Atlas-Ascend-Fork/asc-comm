@@ -283,8 +283,8 @@ protected:
         }
         CHK_RET(commit_wqe(&wqe, sizeof(Roce3WqeEntry)));
         ASCCOMM_INFO(
-            "[Rdma1825Ops::%s] WQE committed, qpn[%u], sqHead[%u], loc[0x%llx], rmt[0x%llx], size[%u]", __func__,
-            sqContext_->qpn, sqHead_, loc.get_addr(), rmt.get_addr(), loc.get_size());
+            "[Rdma1825Ops::%s] WQE committed, qpn[%u], sqHead[%u], loc[0x%llx], rmt[0x%llx], size[%llu bytes]",
+            __func__, sqContext_->qpn, sqHead_, loc.get_addr(), rmt.get_addr(), loc.get_size());
         return ASCCOMM_SUCCESS;
     }
 
@@ -306,8 +306,8 @@ protected:
         }
         CHK_RET(commit_wqe(&wqe, sizeof(Roce3WqeEntry)));
         ASCCOMM_INFO(
-            "[Rdma1825Ops::%s] WQE committed, qpn[%u], sqHead[%u], loc[0x%llx], rmt[0x%llx], size[%u]", __func__,
-            sqContext_->qpn, sqHead_, loc.get_addr(), rmt.get_addr(), loc.get_size());
+            "[Rdma1825Ops::%s] WQE committed, qpn[%u], sqHead[%u], loc[0x%llx], rmt[0x%llx], size[%llu bytes]",
+            __func__, sqContext_->qpn, sqHead_, loc.get_addr(), rmt.get_addr(), loc.get_size());
         return ASCCOMM_SUCCESS;
     }
 
@@ -334,7 +334,7 @@ protected:
         }
         CHK_RET(commit_wqe(&wqe, sizeof(Roce3WqeEntry)));
         ASCCOMM_INFO(
-            "[Rdma1825Ops::%s] WQE committed, qpn[%u], sqHead[%u], loc[0x%llx], rmt[0x%llx], size[%u], "
+            "[Rdma1825Ops::%s] WQE committed, qpn[%u], sqHead[%u], loc[0x%llx], rmt[0x%llx], size[%llu bytes], "
             "dataType[%u], reduceOp[%u]",
             __func__, sqContext_->qpn, sqHead_, loc.get_addr(), rmt.get_addr(), loc.get_size(),
             static_cast<uint32_t>(dataType), static_cast<uint32_t>(reduceOp));
@@ -439,7 +439,9 @@ private:
         // Communication type to RoCE3 type
         uint32_t dataTypeIdx = static_cast<uint32_t>(dataType);
         if (dataTypeIdx >= sizeof(Roce3ReduceDataTypeMap) / sizeof(uint32_t)) {
-            ASCCOMM_ERROR("[Rdma1825Ops::%s] invalid DataType %u", __func__, dataTypeIdx);
+            ASCCOMM_ERROR(
+                "[Rdma1825Ops::%s] invalid DataType %u, valid range [0, %u).", __func__, dataTypeIdx,
+                static_cast<uint32_t>(sizeof(Roce3ReduceDataTypeMap) / sizeof(uint32_t)));
             return ASCCOMM_E_PARA;
         }
         uint32_t reduceDataType = Roce3ReduceDataTypeMap[dataTypeIdx];
@@ -450,7 +452,9 @@ private:
 
         uint32_t reduceOpIdx = static_cast<uint32_t>(reduceOp);
         if (reduceOpIdx >= sizeof(Roce3ReduceOpTypeMap) / sizeof(uint32_t)) {
-            ASCCOMM_ERROR("[Rdma1825Ops::%s] invalid ReduceOpType %u", __func__, reduceOpIdx);
+            ASCCOMM_ERROR(
+                "[Rdma1825Ops::%s] invalid ReduceOpType %u, valid range [0, %u).", __func__, reduceOpIdx,
+                static_cast<uint32_t>(sizeof(Roce3ReduceOpTypeMap) / sizeof(uint32_t)));
             return ASCCOMM_E_PARA;
         }
         uint32_t reduceOpType = Roce3ReduceOpTypeMap[reduceOpIdx];

@@ -183,14 +183,14 @@ asccomm_result RunOperation(
     const double avgTimeUs = static_cast<double>(elapsed) / static_cast<double>(param.loopCount) / 1000.0;
     if (param.drain != 0U) {
         const double bandwidthGbs = static_cast<double>(payloadBytes * param.loopCount) / static_cast<double>(elapsed);
-        HCCL_ERROR(
+        HCCL_INFO(
             "[UDMA_PERFTEST] API[%s] Drain[Yes] DataSize/B[%llu] "
             "Npus[%u] Blocks[%u] UBsize/KB[%u] Loop[%u] Bandwidth/GBps[%.6f] "
             "SingleCoreTime/us[%.6f]",
             ApiName(api), static_cast<unsigned long long>(payloadBytes), param.rankSize, BLOCK_COUNT, UB_SIZE_KIB,
             param.loopCount, bandwidthGbs, avgTimeUs);
     } else {
-        HCCL_ERROR(
+        HCCL_INFO(
             "[UDMA_PERFTEST] API[%s] Drain[No] DataSize/B[%llu] "
             "Npus[%u] Blocks[%u] UBsize/KB[%u] Loop[%u] SingleCoreTime/us[%.6f]",
             ApiName(api), static_cast<unsigned long long>(payloadBytes), param.rankSize, BLOCK_COUNT, UB_SIZE_KIB,
@@ -210,8 +210,11 @@ asccomm_result ExecOp(const OpParam& param, const AlgResourceCtx& resCtx)
         param.minExponent < UDMA_PERFTEST_MIN_EXPONENT || param.maxExponent > UDMA_PERFTEST_MAX_EXPONENT ||
         param.loopCount == 0U) {
         HCCL_ERROR(
-            "[UDMA_PERFTEST] invalid configuration, testType[%u], exponent[%u-%u], loop[%u]", param.testType,
-            param.minExponent, param.maxExponent, param.loopCount);
+            "[UDMA_PERFTEST] invalid configuration, testType[%u] (valid<=[%u]), exponent[%u-%u] (valid range [%u, "
+            "%u]), "
+            "loop[%u] (must be >0)",
+            param.testType, UDMA_PERFTEST_ALL, param.minExponent, param.maxExponent, UDMA_PERFTEST_MIN_EXPONENT,
+            UDMA_PERFTEST_MAX_EXPONENT, param.loopCount);
         return ASCCOMM_E_PARA;
     }
 
@@ -223,7 +226,17 @@ asccomm_result ExecOp(const OpParam& param, const AlgResourceCtx& resCtx)
         ch->remoteBufferAddr == nullptr || ch->localNotifyAddr[0].type != REGED_NOTIFY_RMA_RT ||
         ch->localNotifyAddr[0].notifyInfo.rmaRt.size == 0 || ch->remoteBufferAddr[0].type != REGED_BUFFER_RMA ||
         ch->remoteBufferAddr[0].bufferInfo.rma.size == 0) {
-        HCCL_ERROR("[UDMA_PERFTEST] UB drain requires a valid local notify and remote buffer");
+        const bool hasCh = (ch != nullptr);
+        const bool hasNotify = hasCh && ch->localNotifyAddr != nullptr;
+        const bool hasBuffer = hasCh && ch->remoteBufferAddr != nullptr;
+        HCCL_ERROR(
+            "[UDMA_PERFTEST] UB drain requires a valid local notify and remote buffer, localNotifyNum[%u], "
+            "remoteBufferNum[%u], notifyType[%d], notifySize[%u], bufferType[%d], bufferSize[%llu]",
+            hasCh ? ch->localNotifyNum : 0U, hasCh ? ch->remoteBufferNum : 0U,
+            hasNotify ? static_cast<int32_t>(ch->localNotifyAddr[0].type) : -1,
+            hasNotify ? ch->localNotifyAddr[0].notifyInfo.rmaRt.size : 0U,
+            hasBuffer ? static_cast<int32_t>(ch->remoteBufferAddr[0].type) : -1,
+            hasBuffer ? static_cast<unsigned long long>(ch->remoteBufferAddr[0].bufferInfo.rma.size) : 0ULL);
         return ASCCOMM_E_NOT_SUPPORT;
     }
     uint8_t* localBase = static_cast<uint8_t*>(resCtx.cclMem.addr);
@@ -231,7 +244,7 @@ asccomm_result ExecOp(const OpParam& param, const AlgResourceCtx& resCtx)
     const uint64_t maxPayloadBytes = 1ULL << param.maxExponent;
     if (resCtx.cclMem.size < maxPayloadBytes || resCtx.channels[0].remoteCclMem.size < maxPayloadBytes) {
         HCCL_ERROR(
-            "[UDMA_PERFTEST] ccl buffer is too small, local[%llu] remote[%llu] required[%llu]",
+            "[UDMA_PERFTEST] ccl buffer is too small, local[%llu bytes] remote[%llu bytes] required[%llu bytes]",
             static_cast<unsigned long long>(resCtx.cclMem.size),
             static_cast<unsigned long long>(resCtx.channels[0].remoteCclMem.size),
             static_cast<unsigned long long>(maxPayloadBytes));
@@ -269,7 +282,12 @@ asccomm_result ExecOp(const OpParam& param, const AlgResourceCtx& resCtx)
 extern "C" unsigned int AsccommLaunchUdmaPerftestAicpuKernel(OpParam* param)
 {
     if (param == nullptr || param->resCtxDevice == nullptr || param->ctxSize == 0) {
-        HCCL_ERROR("[UDMA_PERFTEST] missing resource context");
+        HCCL_ERROR(
+            "[UDMA_PERFTEST] missing resource context, param[0x%llx], resCtxDevice[0x%llx], ctxSize[%llu bytes]",
+            static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(param)),
+            static_cast<unsigned long long>(
+                reinterpret_cast<uintptr_t>(param != nullptr ? param->resCtxDevice : nullptr)),
+            static_cast<unsigned long long>(param != nullptr ? param->ctxSize : 0ULL));
         return 1;
     }
     AlgResourceCtx resCtxDevice;
@@ -277,7 +295,10 @@ extern "C" unsigned int AsccommLaunchUdmaPerftestAicpuKernel(OpParam* param)
     std::vector<char> seq(ctx, ctx + param->ctxSize);
     resCtxDevice.DeSerialize(seq);
     if (param->rankSize < 2U || resCtxDevice.threads.empty() || resCtxDevice.channels.empty()) {
-        HCCL_ERROR("[UDMA_PERFTEST] rank/thread/channel resource is invalid");
+        HCCL_ERROR(
+            "[UDMA_PERFTEST] rank/thread/channel resource is invalid, rankSize[%u], threadNum[%llu], channelNum[%llu]",
+            param->rankSize, static_cast<unsigned long long>(resCtxDevice.threads.size()),
+            static_cast<unsigned long long>(resCtxDevice.channels.size()));
         return 1;
     }
 
@@ -287,8 +308,9 @@ extern "C" unsigned int AsccommLaunchUdmaPerftestAicpuKernel(OpParam* param)
         return 1;
     }
 
-    if (ExecOp(*param, resCtxDevice) != ASCCOMM_SUCCESS) {
-        HCCL_ERROR("udma perftest orchestration failed");
+    const asccomm_result execRet = ExecOp(*param, resCtxDevice);
+    if (execRet != ASCCOMM_SUCCESS) {
+        HCCL_ERROR("udma perftest orchestration failed, ret[%d]", static_cast<int32_t>(execRet));
         return 1;
     }
 

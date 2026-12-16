@@ -119,22 +119,32 @@ ge::graphStatus CheckPerfTensor(gert::TilingContext* context)
     }
     const auto& shape = context->GetInputShape(0)->GetStorageShape();
     if (shape.GetDimNum() != 2 || shape.GetShapeSize() <= 0) {
-        ERROR_LOG("Input must be a non-empty two-dimensional tensor");
+        ERROR_LOG(
+            "Input must be a non-empty two-dimensional tensor, dimNum[%llu], shapeSize[%lld]",
+            static_cast<unsigned long long>(shape.GetDimNum()), static_cast<long long>(shape.GetShapeSize()));
         return ge::GRAPH_FAILED;
     }
     const auto input_format = context->GetInputDesc(0)->GetStorageFormat();
     const auto output_format = context->GetOutputDesc(0)->GetStorageFormat();
     if (input_format != ge::FORMAT_ND || output_format != ge::FORMAT_ND) {
-        ERROR_LOG("Only ND format is supported");
+        ERROR_LOG(
+            "Only ND format is supported, inputFormat[%d], outputFormat[%d]", static_cast<int32_t>(input_format),
+            static_cast<int32_t>(output_format));
         return ge::GRAPH_FAILED;
     }
     if (HCCL_DATA_TYPE_MAP.count(context->GetInputDesc(0)->GetDataType()) == 0 ||
         HCCL_DATA_TYPE_MAP.count(context->GetOutputDesc(0)->GetDataType()) == 0) {
-        ERROR_LOG("Unsupported communication data type");
+        ERROR_LOG(
+            "Unsupported communication data type, inputType[%d], outputType[%d]",
+            static_cast<int32_t>(context->GetInputDesc(0)->GetDataType()),
+            static_cast<int32_t>(context->GetOutputDesc(0)->GetDataType()));
         return ge::GRAPH_FAILED;
     }
     if (context->GetInputDesc(0)->GetDataType() != context->GetOutputDesc(0)->GetDataType()) {
-        ERROR_LOG("Input and output data types must be identical");
+        ERROR_LOG(
+            "Input and output data types must be identical, inputType[%d], outputType[%d]",
+            static_cast<int32_t>(context->GetInputDesc(0)->GetDataType()),
+            static_cast<int32_t>(context->GetOutputDesc(0)->GetDataType()));
         return ge::GRAPH_FAILED;
     }
     return ge::GRAPH_SUCCESS;

@@ -14,6 +14,7 @@ ifndef ASCEND_HOME_PATH
 endif
 
 CXXFLAGS := -std=c++17 \
+-DHOST_COMPILE \
         -Werror \
         -fstack-protector-strong \
         -fPIE -pie \
@@ -32,7 +33,7 @@ CUSTOM_ALLTOALL_AICPU_LIB_DIR = ${ASCEND_HOME_PATH}/opp/vendors/cust/lib64
 ASCEND_DEVICE_LIB_DIR = ${ASCEND_LIB_DIR}/device/lib64
 LIBS = -L$(ASCEND_LIB_DIR) -lacl_rt -L${CUSTOM_ALLTOALL_AICPU_LIB_DIR} -lhccl_custom_alltoall_aicpu \
        -lhcomm
-INCS = -I$(ASCEND_INC_DIR) -I${CUSTOM_ALLTOALL_AICPU_INC_DIR}
+INCS = -I$(ASCEND_INC_DIR) -I${CUSTOM_ALLTOALL_AICPU_INC_DIR} -I$(CURDIR)/../../utils
 TARGET = custom_alltoall_aicpu
 
 # Default target

@@ -60,9 +60,11 @@ static asccomm_result ExecOp(const OpParam& param, const AlgResourceCtx& resCtx)
     uint64_t maxDataSizePerLoop = std::min(UB_MAX_DATA_SIZE, cclBuffBound);
     uint64_t maxDataCountPerLoop = maxDataSizePerLoop / dataTypeSize;
     if (maxDataCountPerLoop == 0) {
+        const uint64_t minBufferSize = static_cast<uint64_t>(param.rankSize) * HCCL_MIN_SLICE_ALIGN;
         HCCL_ERROR(
-            "CCL buffer is too small for AllReduce, buffer size:%llu, rank size:%u",
-            static_cast<unsigned long long>(cclBufferSize), param.rankSize);
+            "CCL buffer is too small for AllReduce, buffer size:%llu bytes, rank size:%u, needed at least:%llu bytes",
+            static_cast<unsigned long long>(cclBufferSize), param.rankSize,
+            static_cast<unsigned long long>(minBufferSize));
         return ASCCOMM_E_INTERNAL;
     }
     uint64_t loopCount = count / maxDataCountPerLoop + static_cast<uint64_t>(count % maxDataCountPerLoop != 0);
@@ -121,20 +123,20 @@ extern "C" unsigned int LaunchCustomAllReduceAicpuKernel(OpParam* param)
     resCtxDevice.DeSerialize(seq);
 
     if (asccomm_batch_mode_start(param->tag) != ASCCOMM_SUCCESS) {
-        ASCCOMM_ERROR("failed start batch mode");
+        ASCCOMM_ERROR("failed to start batch mode");
         return 1;
     }
 
     // 主thread等待Host stream的通知
     if (asccomm_thread_notify_wait_on_thread(resCtxDevice.threads[0], param->aicpuRecordCpuIdx, CUSTOM_TIMEOUT) !=
         ASCCOMM_SUCCESS) {
-        ASCCOMM_ERROR("failed to wait notify from host main stream");
+        ASCCOMM_ERROR("failed to wait for notify from host main stream");
         return 1;
     }
 
     // 执行算法编排
     if (ExecOp(*param, resCtxDevice) != ASCCOMM_SUCCESS) {
-        ASCCOMM_ERROR("orchestrate failed for op:%d", param->opType);
+        ASCCOMM_ERROR("failed to orchestrate op[%d]", param->opType);
         return 1;
     }
 
@@ -146,7 +148,7 @@ extern "C" unsigned int LaunchCustomAllReduceAicpuKernel(OpParam* param)
     }
 
     if (asccomm_batch_mode_end(param->tag) != ASCCOMM_SUCCESS) {
-        ASCCOMM_ERROR("failed end batch mode");
+        ASCCOMM_ERROR("failed to end batch mode");
         return 1;
     }
     return 0;

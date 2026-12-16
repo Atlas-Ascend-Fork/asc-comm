@@ -359,9 +359,15 @@ asccomm_result validate_pcie_transfer(
 {
     CHK_PRT_RET(
         channel.protocol != COMM_PROTOCOL_PCIE,
-        ASCCOMM_ERROR("[%s] protocol[%d] is not PCIE.", __func__, channel.protocol), ASCCOMM_E_NOT_SUPPORT);
+        ASCCOMM_ERROR(
+            "[%s] protocol[%d] is not PCIE (expect[%d]).", __func__, static_cast<int32_t>(channel.protocol),
+            static_cast<int32_t>(COMM_PROTOCOL_PCIE)),
+        ASCCOMM_E_NOT_SUPPORT);
     CHK_PRT_RET(
-        localAddr == 0 || remoteAddr == 0 || len == 0, ASCCOMM_ERROR("[%s] transfer address or length is 0.", __func__),
+        localAddr == 0 || remoteAddr == 0 || len == 0,
+        ASCCOMM_ERROR(
+            "[%s] transfer address or length is 0, hasLocalAddr[%d], hasRemoteAddr[%d], len[%llu].", __func__,
+            localAddr != 0 ? 1 : 0, remoteAddr != 0 ? 1 : 0, static_cast<unsigned long long>(len)),
         ASCCOMM_E_PARA);
     return validate_pcie_buffer(channel.remoteBufferAddr, channel.remoteBufferNum, remoteAddr, len);
 }
@@ -445,7 +451,11 @@ asccomm_result build_ub_remote_notify(const ChannelEntity& channel, uint32_t ind
         ASCCOMM_E_PARA);
     CHK_PRT_RET(
         channel.remoteNotifyAddr[index].type != HCOMM_REGED_NOTIFY_RMA_RT,
-        ASCCOMM_ERROR("[%s] remote notify is not RMA RT.", __func__), ASCCOMM_E_PARA);
+        ASCCOMM_ERROR(
+            "[%s] remote notify is not RMA RT, type[%d], expect[%d].", __func__,
+            static_cast<int32_t>(channel.remoteNotifyAddr[index].type),
+            static_cast<int32_t>(HCOMM_REGED_NOTIFY_RMA_RT)),
+        ASCCOMM_E_PARA);
     AsccommBinaryCache::NotifyIndex() = index;
     const auto& resource = channel.remoteNotifyAddr[index].notifyInfo.rmaRt;
     CHK_PRT_RET(
@@ -1019,7 +1029,11 @@ asccomm_result convert_batch_reduce(
     }
     CHK_PRT_RET(
         count > std::numeric_limits<uint64_t>::max() / typeSize,
-        ASCCOMM_ERROR("[%s] reduce length overflow.", __func__), ASCCOMM_E_PARA);
+        ASCCOMM_ERROR(
+            "[%s] reduce length overflow, count[%llu], typeSize[%u], max count[%llu].", __func__,
+            static_cast<unsigned long long>(count), typeSize,
+            static_cast<unsigned long long>(std::numeric_limits<uint64_t>::max() / typeSize)),
+        ASCCOMM_E_PARA);
     len = count * typeSize;
     reduceIn = Asc::ReduceIn(innerType, innerOp);
     return ASCCOMM_SUCCESS;
@@ -1117,7 +1131,10 @@ asccomm_result parse_ub_batch_desc(
     CHK_RET(calc_ub_wqe_count(item.len, maxSliceSize, hasNotify, wqeCount));
     CHK_PRT_RET(
         totalWqeCount > std::numeric_limits<uint32_t>::max() - wqeCount,
-        ASCCOMM_ERROR("[%s] batch WQE count overflow at batch index[%u].", __func__, index), ASCCOMM_E_PARA);
+        ASCCOMM_ERROR(
+            "[%s] batch WQE count overflow at batch index[%u], totalWqeCount[%u], wqeCount[%u], max[%u].", __func__,
+            index, totalWqeCount, wqeCount, std::numeric_limits<uint32_t>::max()),
+        ASCCOMM_E_PARA);
     totalWqeCount += wqeCount;
     return ASCCOMM_SUCCESS;
 }
@@ -1390,24 +1407,30 @@ asccomm_result asccomm_notify_wait(
             channel.localNotifyAddr == nullptr || channel.localNotifyNum <= 1U ||
                 localNotifyIdx >= channel.localNotifyNum - 1U,
             ASCCOMM_ERROR(
-                "[%s] local notify index[%u] out of range[%u].", __func__, localNotifyIdx,
-                channel.localNotifyNum > 0 ? channel.localNotifyNum - 1U : 0U),
+                "[%s] local notify index[%u] out of range, localNotifyNum[%u], max index[%u].", __func__,
+                localNotifyIdx, channel.localNotifyNum, channel.localNotifyNum > 0 ? channel.localNotifyNum - 1U : 0U),
             ASCCOMM_E_PARA);
         HcommThreadSqContext* rtsq = nullptr;
         CHK_RET(get_rtsq(thread, rtsq));
         const HcommRegedNotifyEntity& notify = channel.localNotifyAddr[localNotifyIdx + 1U];
         CHK_PRT_RET(
-            notify.type != HCOMM_REGED_NOTIFY_RMA_RT, ASCCOMM_ERROR("[%s] local notify is not RMA RT.", __func__),
+            notify.type != HCOMM_REGED_NOTIFY_RMA_RT,
+            ASCCOMM_ERROR(
+                "[%s] local notify is not RMA RT, type[%d], expect[%d].", __func__, static_cast<int32_t>(notify.type),
+                static_cast<int32_t>(HCOMM_REGED_NOTIFY_RMA_RT)),
             ASCCOMM_E_PARA);
         const int32_t notifyId = notify.notifyInfo.rmaRt.notifyId;
-        CHK_PRT_RET(notifyId < 0, ASCCOMM_ERROR("[%s] invalid notify id[%d].", __func__, notifyId), ASCCOMM_E_PARA);
+        CHK_PRT_RET(
+            notifyId < 0, ASCCOMM_ERROR("[%s] invalid notify id[%d], must be >= 0.", __func__, notifyId),
+            ASCCOMM_E_PARA);
         return asccomm_rtsq_notify_wait(thread, static_cast<uint32_t>(notifyId), timeout);
     }
 
     CHK_PRT_RET(
         channel.localNotifyAddr == nullptr || localNotifyIdx >= channel.localNotifyNum,
         ASCCOMM_ERROR(
-            "[%s] local notify index[%u] out of range[%u].", __func__, localNotifyIdx, channel.localNotifyNum),
+            "[%s] local notify index[%u] out of range, localNotifyNum[%u], max index[%u].", __func__, localNotifyIdx,
+            channel.localNotifyNum, channel.localNotifyNum > 0 ? channel.localNotifyNum - 1U : 0U),
         ASCCOMM_E_PARA);
     const HcommRegedNotifyEntity& notify = channel.localNotifyAddr[localNotifyIdx];
     CHK_PRT_RET(
@@ -1427,7 +1450,10 @@ asccomm_result asccomm_fence(ChannelEntity& channel)
         return ASCCOMM_SUCCESS;
     }
     CHK_PRT_RET(
-        channel.sqNum == 0 || channel.sqContextAddr == nullptr, ASCCOMM_ERROR("[%s] SQ context is empty.", __func__),
+        channel.sqNum == 0 || channel.sqContextAddr == nullptr,
+        ASCCOMM_ERROR(
+            "[%s] SQ context is empty, sqNum[%u], sqContextAddrIsNull[%d].", __func__, channel.sqNum,
+            channel.sqContextAddr == nullptr ? 1 : 0),
         ASCCOMM_E_PARA);
     capture_fence(channel, 1);
     channel.sqContextAddr[0].fence = 1;
@@ -1502,7 +1528,8 @@ asccomm_result asccomm_drain(ThreadEntity& thread, ChannelEntity& channel)
     CHK_RET(get_rtsq(thread, rtsq));
     CHK_PRT_RET(
         localResource.notifyId < 0,
-        ASCCOMM_ERROR("[%s] invalid drain notify id[%d].", __func__, localResource.notifyId), ASCCOMM_E_PARA);
+        ASCCOMM_ERROR("[%s] invalid drain notify id[%d], must be >= 0.", __func__, localResource.notifyId),
+        ASCCOMM_E_PARA);
     const uint64_t binding[2] = {0, static_cast<uint32_t>(localResource.notifyId)};
     AsccommBinaryCache::CaptureTask(
         AsccommBinaryCache::Kind::ChannelNotifyGuard, reinterpret_cast<uint64_t>(&channel), binding, sizeof(binding));
@@ -1514,7 +1541,10 @@ asccomm_result asccomm_batch_transfer(
     uint32_t transferDescNum)
 {
     CHK_PTR_NULL(transferDescs);
-    CHK_PRT_RET(transferDescNum == 0, ASCCOMM_ERROR("[%s] transferDescNum is 0.", __func__), ASCCOMM_E_PARA);
+    CHK_PRT_RET(
+        transferDescNum == 0,
+        ASCCOMM_ERROR("[%s] invalid transferDescNum[%u], must be greater than 0.", __func__, transferDescNum),
+        ASCCOMM_E_PARA);
     HcommJfsContext* jfs = nullptr;
     CHK_RET(get_ub_context(channel, jfs));
     std::vector<AsccommUbBatchItem> items(static_cast<size_t>(transferDescNum));

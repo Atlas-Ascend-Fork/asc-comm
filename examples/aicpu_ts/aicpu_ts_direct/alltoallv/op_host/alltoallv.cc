@@ -197,19 +197,23 @@ HcclResult AlltoAllVCustom(
         return HCCL_E_NOT_SUPPORT;
     }
     if (sendType != recvType) {
-        HCCL_ERROR("[AlltoAllVCustom] Send and recv data types must match");
+        HCCL_ERROR(
+            "[AlltoAllVCustom] Send and recv data types must match, sendType[%d], recvType[%d]",
+            static_cast<int32_t>(sendType), static_cast<int32_t>(recvType));
         return HCCL_E_NOT_SUPPORT;
     }
 
     OpParam param;
     int ret = sprintf_s(param.tag, sizeof(param.tag), "%s", "hccl_custom_alltoallv");
     if (ret <= 0) {
-        HCCL_ERROR("[AlltoAllVCustom] Failed to fill param.tag");
+        HCCL_ERROR("[AlltoAllVCustom] Failed to fill param.tag, ret[%d]", ret);
         return HCCL_E_INTERNAL;
     }
     CHK_RET(GetDeviceType(&param.devType));
     if (param.devType != DEVICE_TYPE_A5) {
-        HCCL_ERROR("[AlltoAllVCustom] Not Support Device Type [%u]", param.devType);
+        HCCL_ERROR(
+            "[AlltoAllVCustom] Unsupported device type [%u], expect [%u]", static_cast<uint32_t>(param.devType),
+            static_cast<uint32_t>(DEVICE_TYPE_A5));
         return HCCL_E_INTERNAL;
     }
 
@@ -226,11 +230,15 @@ HcclResult AlltoAllVCustom(
     CHK_RET(HcclGetRankId(comm, &param.myRank));
     CHK_RET(HcclGetRankSize(comm, &param.rankSize));
     if (param.rankSize == 0 || param.rankSize > MAX_RANK_SIZE) {
-        HCCL_ERROR("[AlltoAllVCustom] Unsupported rank size [%u], maximum is [%u]", param.rankSize, MAX_RANK_SIZE);
+        HCCL_ERROR(
+            "[AlltoAllVCustom] Unsupported rank size [%u], expected range [1, %u]", param.rankSize, MAX_RANK_SIZE);
         return HCCL_E_NOT_SUPPORT;
     }
     if (sendCounts[param.myRank] != recvCounts[param.myRank]) {
-        HCCL_ERROR("[AlltoAllVCustom] Local send and recv counts must match");
+        HCCL_ERROR(
+            "[AlltoAllVCustom] Local send and recv counts must match, rank[%u], sendCount[%llu], recvCount[%llu]",
+            param.myRank, static_cast<unsigned long long>(sendCounts[param.myRank]),
+            static_cast<unsigned long long>(recvCounts[param.myRank]));
         return HCCL_E_NOT_SUPPORT;
     }
     for (uint32_t rank = 0; rank < param.rankSize; rank++) {

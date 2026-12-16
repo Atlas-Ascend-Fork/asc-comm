@@ -81,7 +81,7 @@ void OnHcommException(const HcommExceptionInfoMirror* info, void* userData)
         }
     } else {
         // 未命中：非本仓任务或已被覆盖，丢弃不误报
-        ASCCOMM_ERROR(
+        ASCCOMM_WARNING(
             "[asccomm err report] taskId[%u], errorCode[0x%x], task not in asccomm ledger (foreign "
             "or overwritten), drop",
             report.event.taskId, report.event.errorCode);

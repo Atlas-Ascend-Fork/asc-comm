@@ -8,7 +8,6 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#include <iostream>
 #include <fstream>
 #include <vector>
 #include <memory>
@@ -19,22 +18,7 @@
 #include <acl/acl_rt.h>
 #include <hccl/hccl_types.h>
 #include <aicpu_ts_custom_allreduce.h>
-
-#define ACLCHECK(ret)                                                                          \
-    do {                                                                                       \
-        if (ret != ACL_SUCCESS) {                                                              \
-            printf("acl interface return err %s:%d, retcode: %d \n", __FILE__, __LINE__, ret); \
-            return ret;                                                                        \
-        }                                                                                      \
-    } while (0)
-
-#define HCCLCHECK(ret)                                                                          \
-    do {                                                                                        \
-        if (ret != HCCL_SUCCESS) {                                                              \
-            printf("hccl interface return err %s:%d, retcode: %d \n", __FILE__, __LINE__, ret); \
-            return ret;                                                                         \
-        }                                                                                       \
-    } while (0)
+#include "log.h"
 
 struct ThreadContext {
     HcclRootInfo* rootInfo;
@@ -57,7 +41,7 @@ int Sample(void* arg)
 
     // 初始化集合通信域
     HcclComm hcclComm;
-    HCCLCHECK(HcclCommInitRootInfo(ctx->devCount, ctx->rootInfo, device, &hcclComm));
+    CHK_RET(HcclCommInitRootInfo(ctx->devCount, ctx->rootInfo, device, &hcclComm));
 
     // 创建任务流
     aclrtStream stream;
@@ -75,21 +59,17 @@ int Sample(void* arg)
     for (uint64_t i = 0; i < count; ++i) {
         tmpHostBuf[i] = static_cast<float>(i);
     }
-    std::cout << "rankId: " << device << ", input: [";
-    for (uint64_t i = 0; i < count; ++i) {
-        std::cout << " " << tmpHostBuf[i];
-    }
-    std::cout << " ]" << std::endl;
+    AICPU_EXAMPLE_DUMP_ARRAY("input", device, tmpHostBuf, count);
 
     ACLCHECK(aclrtMemcpy(sendBuf, inputSize, hostBuf, inputSize, ACL_MEMCPY_HOST_TO_DEVICE));
     ACLCHECK(aclrtFreeHost(hostBuf));
     // 执行 AllReduce 操作
-    HCCLCHECK(AllReduceCustom(sendBuf, recvBuf, count, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_SUM, hcclComm, stream));
+    CHK_RET(AllReduceCustom(sendBuf, recvBuf, count, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_SUM, hcclComm, stream));
     // 阻塞等待任务流中的集合通信任务执行完成
     ACLCHECK(aclrtSynchronizeStream(stream));
 
     // 第二次调用：同一通信域，engine context 已存在，走资源复用路径
-    HCCLCHECK(AllReduceCustom(sendBuf, recvBuf, count, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_SUM, hcclComm, stream));
+    CHK_RET(AllReduceCustom(sendBuf, recvBuf, count, HCCL_DATA_TYPE_FP32, HCCL_REDUCE_SUM, hcclComm, stream));
     ACLCHECK(aclrtSynchronizeStream(stream));
 
     // 将 Device 侧集合通信任务结果拷贝到 Host，并打印结果
@@ -99,20 +79,18 @@ int Sample(void* arg)
     ACLCHECK(aclrtMemcpy(resultHostBuf, outputSize, recvBuf, outputSize, ACL_MEMCPY_DEVICE_TO_HOST));
     float* tmpResultBuf = static_cast<float*>(resultHostBuf);
     bool passed = true;
-    std::cout << "rankId: " << device << ", output: [";
     for (uint64_t i = 0; i < count; ++i) {
-        std::cout << " " << tmpResultBuf[i];
         float expected = static_cast<float>(i * rankSize);
         passed = passed && (tmpResultBuf[i] == expected);
     }
-    std::cout << " ]" << std::endl;
+    AICPU_EXAMPLE_DUMP_ARRAY("output", device, tmpResultBuf, count);
     if (!passed) {
-        std::cerr << "rankId: " << device << ", result verification failed" << std::endl;
+        HCCL_ERROR("rankId: %u, result verification failed", device);
     }
     ACLCHECK(aclrtFreeHost(resultHostBuf));
 
     // 释放资源
-    HCCLCHECK(HcclCommDestroy(hcclComm)); // 销毁通信域
+    CHK_RET(HcclCommDestroy(hcclComm)); // 销毁通信域
     if (sendBuf) {
         ACLCHECK(aclrtFree(sendBuf)); // 释放 Device 侧内存
     }
@@ -131,7 +109,7 @@ int main()
     // 查询设备数量
     uint32_t devCount;
     ACLCHECK(aclrtGetDeviceCount(&devCount));
-    std::cout << "Found " << devCount << " NPU device(s) available" << std::endl;
+    AICPU_EXAMPLE_INFO("Found %u NPU device(s) available", devCount);
 
     int32_t rootRank = 0;
     ACLCHECK(aclrtSetDevice(rootRank));
@@ -139,7 +117,7 @@ int main()
     void* rootInfoBuf = nullptr;
     ACLCHECK(aclrtMallocHost(&rootInfoBuf, sizeof(HcclRootInfo)));
     HcclRootInfo* rootInfo = (HcclRootInfo*)rootInfoBuf;
-    HCCLCHECK(HcclGetRootInfo(rootInfo));
+    CHK_RET(HcclGetRootInfo(rootInfo));
 
     // 启动线程执行集合通信操作
     std::vector<std::thread> threads(devCount);
@@ -159,11 +137,11 @@ int main()
     ACLCHECK(aclrtFreeHost(rootInfoBuf)); // 释放 Host 内存
     ACLCHECK(aclFinalize());              // 设备去初始化
     for (uint32_t i = 0; i < devCount; ++i) {
-        std::cout << "rankId: " << i << ", test result: " << results[i] << std::endl;
+        AICPU_EXAMPLE_INFO("rankId: %u, test result: %d", i, results[i]);
         if (results[i] != 0) {
             return results[i];
         }
     }
-    std::cout << "AllReduceCustom test completed successfully" << std::endl;
+    AICPU_EXAMPLE_INFO("AllReduceCustom test completed successfully");
     return 0;
 }

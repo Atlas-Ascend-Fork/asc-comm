@@ -208,12 +208,14 @@ HcclResult AllReduceCustom(
     OpParam param;
     int ret = sprintf_s(param.tag, sizeof(param.tag), "%s", "hccl_custom_allreduce");
     if (ret <= 0) {
-        HCCL_ERROR("[AllReduceCustom] Failed to fill param.tag");
+        HCCL_ERROR("[AllReduceCustom] Failed to fill param.tag, ret[%d]", ret);
         return HCCL_E_INTERNAL;
     }
     CHK_RET(GetDeviceType(&param.devType));
     if (param.devType != DEVICE_TYPE_A5) {
-        HCCL_ERROR("[AllReduceCustom] Not Support Device Type [%u]", param.devType);
+        HCCL_ERROR(
+            "[AllReduceCustom] Unsupported device type [%u], expect [%u]", static_cast<uint32_t>(param.devType),
+            static_cast<uint32_t>(DEVICE_TYPE_A5));
         return HCCL_E_INTERNAL;
     }
 

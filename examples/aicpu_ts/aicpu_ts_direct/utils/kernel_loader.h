@@ -53,7 +53,8 @@ static HcclResult LoadBinaryFromFile(
     aclError aclRet =
         aclrtBinaryLoadFromFile(realPath, &loadOptions, &binHandle); // ACL_RT_BINARY_LOAD_OPT_CPU_KERNEL_MODE
     CHK_PRT_RET(
-        aclRet != ACL_SUCCESS, HCCL_ERROR("[LoadBinaryFromFile] load binary from file error, ret[%d]", aclRet),
+        aclRet != ACL_SUCCESS,
+        HCCL_ERROR("[LoadBinaryFromFile] load binary from file error, ret[%d], path[%s]", aclRet, realPath),
         HCCL_E_OPEN_FILE_FAILURE);
     return HCCL_SUCCESS;
 }

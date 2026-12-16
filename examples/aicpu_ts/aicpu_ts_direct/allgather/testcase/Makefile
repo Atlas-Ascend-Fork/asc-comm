@@ -14,6 +14,7 @@ ifndef ASCEND_HOME_PATH
 endif
 
 CXXFLAGS := -std=c++17 \
+-DHOST_COMPILE \
         -Werror \
         -fstack-protector-strong \
         -fPIE -pie \
@@ -34,7 +35,7 @@ LIBS = -L$(ASCEND_LIB_DIR) -lacl_rt \
        -L${CUSTOM_ALLGATHER_AICPU_LIB_DIR} -lhccl_custom_allgather_aicpu \
        -lhcomm \
        -L${ASCEND_DEVICE_LIB_DIR} -lasccomm_aicpu
-INCS = -I$(ASCEND_INC_DIR) -I${CUSTOM_ALLGATHER_AICPU_INC_DIR}
+INCS = -I$(ASCEND_INC_DIR) -I${CUSTOM_ALLGATHER_AICPU_INC_DIR} -I$(CURDIR)/../../utils
 TARGET = custom_allgather_aicpu
 
 # Default target

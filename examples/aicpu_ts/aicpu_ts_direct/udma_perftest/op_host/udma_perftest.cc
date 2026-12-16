@@ -26,12 +26,14 @@ HcclResult UdmaPerftestCustom(
     OpParam param{};
     int ret = sprintf_s(param.tag, sizeof(param.tag), "%s", "asccomm_custom_udma_perftest");
     if (ret <= 0) {
-        HCCL_ERROR("[UdmaPerftestCustom] Failed to fill param.tag");
+        HCCL_ERROR("[UdmaPerftestCustom] Failed to fill param.tag, ret[%d]", ret);
         return HCCL_E_INTERNAL;
     }
     CHK_RET(GetDeviceType(&param.devType));
     if (param.devType != DEVICE_TYPE_A5) {
-        HCCL_ERROR("[UdmaPerftestCustom] Not Support Device Type [%u]", param.devType);
+        HCCL_ERROR(
+            "[UdmaPerftestCustom] Unsupported device type [%u], expect [%u]", static_cast<uint32_t>(param.devType),
+            static_cast<uint32_t>(DEVICE_TYPE_A5));
         return HCCL_E_INTERNAL;
     }
 

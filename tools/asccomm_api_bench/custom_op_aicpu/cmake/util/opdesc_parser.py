@@ -337,8 +337,8 @@ def _trans_soc_ver_to_short(soc_ver: str):
     low_soc_ver = soc_ver.lower()
     if low_soc_ver not in SOC_TO_SHORT_SOC_MAP:
         print(
-            f"WARNING: caution: {soc_ver} will trans into ascend910, if not your intention,"
-            f"use ascend910b1~4 instead"
+            f"WARNING: {soc_ver} will be mapped to ascend910; if this is not your intention, "
+            f"use ascend910b1~4 instead."
         )
     return SOC_TO_SHORT_SOC_MAP[low_soc_ver]
 

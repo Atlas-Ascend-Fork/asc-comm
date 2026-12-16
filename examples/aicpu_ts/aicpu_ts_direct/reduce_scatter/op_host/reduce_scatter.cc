@@ -208,12 +208,14 @@ HcclResult ReduceScatterCustom(
     OpParam param;
     int ret = sprintf_s(param.tag, sizeof(param.tag), "%s", "hccl_custom_reduce_scatter");
     if (ret <= 0) {
-        HCCL_ERROR("[ReduceScatterCustom] Failed to fill param.tag");
+        HCCL_ERROR("[ReduceScatterCustom] Failed to fill param.tag, ret[%d]", ret);
         return HCCL_E_INTERNAL;
     }
     CHK_RET(GetDeviceType(&param.devType));
     if (param.devType != DEVICE_TYPE_A5) {
-        HCCL_ERROR("[ReduceScatterCustom] Not Support Device Type [%u]", param.devType);
+        HCCL_ERROR(
+            "[ReduceScatterCustom] Unsupported device type [%u], expect [%u]", static_cast<uint32_t>(param.devType),
+            static_cast<uint32_t>(DEVICE_TYPE_A5));
         return HCCL_E_INTERNAL;
     }
 
@@ -232,7 +234,7 @@ HcclResult ReduceScatterCustom(
     CHK_RET(HcclGetRankId(comm, &param.myRank));
     CHK_RET(HcclGetRankSize(comm, &param.rankSize));
     if (param.rankSize == 0) {
-        HCCL_ERROR("[ReduceScatterCustom] Rank size must be greater than zero");
+        HCCL_ERROR("[ReduceScatterCustom] Rank size must be greater than zero, rank size[%u]", param.rankSize);
         return HCCL_E_INTERNAL;
     }
 

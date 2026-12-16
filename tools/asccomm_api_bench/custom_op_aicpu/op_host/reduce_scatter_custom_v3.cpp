@@ -40,7 +40,11 @@ static ge::graphStatus ReduceScatterCustomTilingFunc(gert::TilingContext* contex
     const uint64_t input_count = GetInputElementCount(context);
     if (group == nullptr || reduce_type < 0 || reduce_type > 3 || rank_size <= 0 ||
         input_count % static_cast<uint64_t>(rank_size) != 0) {
-        ERROR_LOG("ReduceScatter requires a valid group/reduceOp and inputCount divisible by rankSize");
+        ERROR_LOG(
+            "ReduceScatter requires a valid group/reduceOp and inputCount divisible by rankSize, group[%s], "
+            "reduceType[%lld] (valid [0, 3]), rankSize[%lld], inputCount[%llu]",
+            group != nullptr ? group : "(null)", static_cast<long long>(reduce_type), static_cast<long long>(rank_size),
+            static_cast<unsigned long long>(input_count));
         return ge::GRAPH_FAILED;
     }
 

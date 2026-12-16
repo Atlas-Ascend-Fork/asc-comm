@@ -12,7 +12,6 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <iostream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -21,22 +20,7 @@
 #include <acl/acl_rt.h>
 #include <hccl/hccl_types.h>
 #include <asccomm_custom_sdma_perftest.h>
-
-#define ACLCHECK(ret)                                                                          \
-    do {                                                                                       \
-        if (ret != ACL_SUCCESS) {                                                              \
-            printf("acl interface return err %s:%d, retcode: %d \n", __FILE__, __LINE__, ret); \
-            return ret;                                                                        \
-        }                                                                                      \
-    } while (0)
-
-#define HCCLCHECK(ret)                                                                          \
-    do {                                                                                        \
-        if (ret != HCCL_SUCCESS) {                                                              \
-            printf("hccl interface return err %s:%d, retcode: %d \n", __FILE__, __LINE__, ret); \
-            return ret;                                                                         \
-        }                                                                                       \
-    } while (0)
+#include "log.h"
 
 struct ThreadContext {
     HcclRootInfo* rootInfo = nullptr;
@@ -87,7 +71,7 @@ static int RunSample(ThreadContext* ctx)
     ACLCHECK(timeoutRet);
 
     HcclComm hcclComm = nullptr;
-    HCCLCHECK(HcclCommInitRootInfo(ctx->devCount, ctx->rootInfo, device, &hcclComm));
+    CHK_RET(HcclCommInitRootInfo(ctx->devCount, ctx->rootInfo, device, &hcclComm));
 
     aclrtStream stream = nullptr;
     ACLCHECK(aclrtCreateStream(&stream));
@@ -105,7 +89,7 @@ static int RunSample(ThreadContext* ctx)
     *hostValue = static_cast<uint32_t>(device + 1);
     ACLCHECK(aclrtMemcpy(sendBuf, inputSize, hostBuf, inputSize, ACL_MEMCPY_HOST_TO_DEVICE));
 
-    HCCLCHECK(SdmaPerftestCustom(
+    CHK_RET(SdmaPerftestCustom(
         sendBuf, recvBuf, count, HCCL_DATA_TYPE_UINT32, hcclComm, stream, ctx->testType, ctx->minExponent,
         ctx->maxExponent, ctx->warmup, ctx->loopCount, ctx->drain, resultCount));
     ACLCHECK(aclrtSynchronizeStream(stream));
@@ -126,9 +110,10 @@ static int RunSample(ThreadContext* ctx)
         const uint32_t api = firstApi + i / exponentCount;
         const uint32_t exponent = ctx->minExponent + i % exponentCount;
         if (results[i].result != device + 1U || results[i].api != api || results[i].exponent != exponent) {
-            std::cerr << "rank " << device << " invalid timing record " << i << ": expected API " << ApiName(api)
-                      << ", exponent " << exponent << ", marker " << device + 1U << "; got API " << results[i].api
-                      << ", exponent " << results[i].exponent << ", marker " << results[i].result << std::endl;
+            HCCL_ERROR(
+                "rank %u invalid timing record %u: expected API %s, exponent %u, marker %u; got API %u, exponent %u, "
+                "marker %u",
+                device, i, ApiName(api), exponent, device + 1U, results[i].api, results[i].exponent, results[i].result);
             passed = false;
             break;
         }
@@ -144,14 +129,14 @@ static int RunSample(ThreadContext* ctx)
 
     csv.close();
     if (dirError || !csv) {
-        std::cerr << "rank " << device << " failed to write " << csvPath << std::endl;
+        HCCL_ERROR("rank %u failed to write %s", device, csvPath.c_str());
         passed = false;
     }
-    std::cout << "rankId: " << device << ", sdma perftest records: " << (passed ? "(passed)" : "(failed)") << std::endl;
+    AICPU_EXAMPLE_INFO("rankId: %u, sdma perftest records: %s", device, passed ? "(passed)" : "(failed)");
 
     ACLCHECK(aclrtFreeHost(resultBuf));
     ACLCHECK(aclrtFreeHost(hostBuf));
-    HCCLCHECK(HcclCommDestroy(hcclComm));
+    CHK_RET(HcclCommDestroy(hcclComm));
     ACLCHECK(aclrtFree(sendBuf));
     ACLCHECK(aclrtFree(recvBuf));
     ACLCHECK(aclrtDestroyStream(stream));
@@ -170,7 +155,7 @@ static uint32_t ParseTestType(const std::string& value)
     if (value == "all") {
         return SDMA_PERFTEST_ALL;
     }
-    std::cerr << "Unsupported test type: " << value << std::endl;
+    HCCL_ERROR("Unsupported test type: %s, valid types: copy|reduce|all", value.c_str());
     exit(1);
 }
 
@@ -183,21 +168,25 @@ static uint32_t ParseUint(const std::string& name, const std::string& value)
         }
         return static_cast<uint32_t>(parsed);
     } catch (const std::exception&) {
-        std::cerr << "Invalid " << name << ": " << value << std::endl;
+        HCCL_ERROR(
+            "Invalid %s: %s, valid range [0, %u]", name.c_str(), value.c_str(), static_cast<uint32_t>(UINT32_MAX));
         exit(1);
     }
 }
 
 static void PrintUsage()
 {
-    std::cout << "Usage: custom_sdma_perftest [options]\n"
-              << "  -t, --test-type <type>       copy|reduce|all (default: all)\n"
-              << "      --exponent-range <min> <max> Payload size range, 2^min to 2^max bytes (exponents "
-              << SDMA_PERFTEST_MIN_EXPONENT << ".." << SDMA_PERFTEST_MAX_EXPONENT << ", default: 3 17)\n"
-              << "      --warmup <count>         Warmup iterations per data point (default: 100)\n"
-              << "      --loop-count <count>     Timed iterations per data point (default: 1000)\n"
-              << "      --drain                 Include completion wait and report bandwidth (default: off)\n"
-              << "  -h, --help                   Show this help\n";
+    const std::string usage =
+        "Usage: custom_sdma_perftest [options]\n"
+        "  -t, --test-type <type>       copy|reduce|all (default: all)\n"
+        "      --exponent-range <min> <max> Payload size range, 2^min to 2^max bytes (exponents " +
+        std::to_string(SDMA_PERFTEST_MIN_EXPONENT) + ".." + std::to_string(SDMA_PERFTEST_MAX_EXPONENT) +
+        ", default: 3 17)\n"
+        "      --warmup <count>         Warmup iterations per data point (default: 100)\n"
+        "      --loop-count <count>     Timed iterations per data point (default: 1000)\n"
+        "      --drain                 Include completion wait and report bandwidth (default: off)\n"
+        "  -h, --help                   Show this help\n";
+    AICPU_EXAMPLE_INFO("%s", usage.c_str());
 }
 
 int main(int argc, char** argv)
@@ -225,31 +214,35 @@ int main(int argc, char** argv)
             PrintUsage();
             return 0;
         } else {
-            std::cerr << "Unknown or incomplete option: " << arg << std::endl;
+            HCCL_ERROR("Unknown or incomplete option: %s", arg.c_str());
             PrintUsage();
             return 1;
         }
     }
     if (minExponent > maxExponent || minExponent < SDMA_PERFTEST_MIN_EXPONENT ||
         maxExponent > SDMA_PERFTEST_MAX_EXPONENT) {
-        std::cerr << "Invalid exponent range: " << minExponent << " " << maxExponent << std::endl;
+        HCCL_ERROR(
+            "Invalid exponent range: %u %u, valid range [%u, %u] with min <= max", minExponent, maxExponent,
+            static_cast<uint32_t>(SDMA_PERFTEST_MIN_EXPONENT), static_cast<uint32_t>(SDMA_PERFTEST_MAX_EXPONENT));
         return 1;
     }
     if (warmup > 1000000 || loopCount == 0 || loopCount > 1000000) {
-        std::cerr << "Invalid warmup or loop count" << std::endl;
+        HCCL_ERROR(
+            "Invalid warmup or loop count: warmup %u (valid [0, 1000000]), loop count %u (valid [1, 1000000])", warmup,
+            loopCount);
         return 1;
     }
     if (drain > 1U) {
-        std::cerr << "Invalid drain flag" << std::endl;
+        HCCL_ERROR("Invalid drain flag: %u (valid [0, 1])", drain);
         return 1;
     }
 
     ACLCHECK(aclInit(nullptr));
     uint32_t devCount = 0;
     ACLCHECK(aclrtGetDeviceCount(&devCount));
-    std::cout << "Found " << devCount << " NPU device(s) available" << std::endl;
+    AICPU_EXAMPLE_INFO("Found %u NPU device(s) available", devCount);
     if (devCount < 2) {
-        std::cerr << "This SDMA perftest sample requires at least 2 NPU devices" << std::endl;
+        HCCL_ERROR("This SDMA perftest sample requires at least 2 NPU devices, found %u", devCount);
         ACLCHECK(aclFinalize());
         return 1;
     }
@@ -258,7 +251,7 @@ int main(int argc, char** argv)
     void* rootInfoBuf = nullptr;
     ACLCHECK(aclrtMallocHost(&rootInfoBuf, sizeof(HcclRootInfo)));
     auto* rootInfo = static_cast<HcclRootInfo*>(rootInfoBuf);
-    HCCLCHECK(HcclGetRootInfo(rootInfo));
+    CHK_RET(HcclGetRootInfo(rootInfo));
 
     std::vector<ThreadContext> contexts(devCount);
     std::vector<std::thread> threads;
@@ -283,10 +276,10 @@ int main(int argc, char** argv)
     ACLCHECK(aclFinalize());
     for (uint32_t i = 0; i < devCount; ++i) {
         if (results[i] != 0) {
-            std::cerr << "rankId: " << i << " failed" << std::endl;
+            HCCL_ERROR("rankId: %u failed, ret: %d", i, results[i]);
             return results[i];
         }
     }
-    std::cout << "SdmaPerftest test completed successfully" << std::endl;
+    AICPU_EXAMPLE_INFO("SdmaPerftest test completed successfully");
     return 0;
 }

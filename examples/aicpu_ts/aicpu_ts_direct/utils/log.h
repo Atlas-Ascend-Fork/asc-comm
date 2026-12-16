@@ -33,6 +33,10 @@ typedef enum {
 
 #ifdef HOST_COMPILE
 
+#include <cstdint>
+#include <sstream>
+#include <string>
+
 #define HCCL_DEBUG(format, ...)                                                                    \
     do {                                                                                           \
         if (LOG_LEVEL <= LOG_LEVEL_DEBUG) {                                                        \
@@ -60,6 +64,29 @@ typedef enum {
             printf("[ERROR][%s][%s:%d]" format "\n", __func__, __FILE__, __LINE__, ##__VA_ARGS__); \
         }                                                                                          \
     } while (0)
+
+// 样例打屏宏：不受 LOG_LEVEL 门禁，统一代替样例代码中的裸 printf，输出附带代码位置并自动补换行。
+#define AICPU_EXAMPLE_INFO(format, ...)                                                        \
+    do {                                                                                       \
+        printf("[INFO][%s][%s:%d] " format "\n", __func__, __FILE__, __LINE__, ##__VA_ARGS__); \
+    } while (0)
+
+// 将数组格式化为 "[ v0 v1 ... ]" 形式的文本，供样例打印 input/output 等具体数据。
+template <typename T>
+inline std::string FormatExampleArray(const T* data, uint64_t count)
+{
+    std::ostringstream oss;
+    oss << "[";
+    for (uint64_t i = 0; i < count; ++i) {
+        oss << " " << data[i];
+    }
+    oss << " ]";
+    return oss.str();
+}
+
+// 样例打印数组宏：输出 "rankId: X, <name>: [ ... ]"，复用 AICPU_EXAMPLE_INFO，样例中无需裸 std::cout。
+#define AICPU_EXAMPLE_DUMP_ARRAY(name, rank, data, count) \
+    AICPU_EXAMPLE_INFO("rankId: %u, %s: %s", (rank), (name), FormatExampleArray((data), (count)).c_str())
 
 /* Host 侧保持 HCCL 错误日志。 */
 #define CHK_RET(call)                                                              \

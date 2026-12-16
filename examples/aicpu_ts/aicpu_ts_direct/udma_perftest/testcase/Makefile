@@ -12,6 +12,7 @@ ifndef ASCEND_HOME_PATH
 endif
 
 CXXFLAGS := -std=c++17 \
+-DHOST_COMPILE \
     -Werror \
     -fstack-protector-strong \
     -fPIE -pie \
@@ -32,7 +33,7 @@ LIBS = -L$(ASCEND_LIB_DIR) -lacl_rt \
     -L${CUSTOM_UDMA_PERFTEST_LIB_DIR} -lasccomm_custom_udma_perftest \
     -lhcomm \
     -L${ASCEND_HOME_PATH}/asc/lib64 -lasccomm_cpu
-INCS = -I$(ASCEND_INC_DIR) -I${CUSTOM_UDMA_PERFTEST_INC_DIR}
+INCS = -I$(ASCEND_INC_DIR) -I${CUSTOM_UDMA_PERFTEST_INC_DIR} -I$(CURDIR)/../../utils
 TARGET = custom_udma_perftest
 
 all:

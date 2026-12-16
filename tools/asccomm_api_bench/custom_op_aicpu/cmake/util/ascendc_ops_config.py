@@ -253,7 +253,7 @@ def check_single_op_is_void(root_dir):
         for sub_dir in dirs:
             dir_path = os.path.join(root, sub_dir)
             if len(os.listdir(dir_path)) == 0:
-                print(f"[ERROR] op {sub_dir}: not any obj compile success")
+                print(f"[ERROR] op {sub_dir}: no object compiled successfully")
                 sys.exit(1)
 
 

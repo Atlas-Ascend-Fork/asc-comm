@@ -59,7 +59,9 @@ asccomm_result acquire_task_id(HcommThreadSqContext& contextOuter, uint32_t& tas
         ASCCOMM_ERROR("[%s] invalid local SQE buffer.", __func__), ASCCOMM_E_PTR);
     CHK_PRT_RET(
         rtsq.pendingSqeCnt >= HCOMM_RESOURCE_RTSQ_BATCH_SIZE,
-        ASCCOMM_ERROR("[%s] pending SQE count[%u] exceeds buffer capacity.", __func__, rtsq.pendingSqeCnt),
+        ASCCOMM_ERROR(
+            "[%s] pending SQE count[%u] exceeds buffer capacity[%u].", __func__, rtsq.pendingSqeCnt,
+            HCOMM_RESOURCE_RTSQ_BATCH_SIZE),
         ASCCOMM_E_INTERNAL);
     if (rtsq.taskId >= rtsq.taskIdEnd) {
         CHK_PRT_RET(
@@ -67,7 +69,9 @@ asccomm_result acquire_task_id(HcommThreadSqContext& contextOuter, uint32_t& tas
         aicpu::GetSqeId(HCOMM_RESOURCE_RTSQ_TASK_ID_BATCH_SIZE, rtsq.taskId, rtsq.taskIdEnd);
         CHK_PRT_RET(
             rtsq.taskId >= rtsq.taskIdEnd || rtsq.taskIdEnd - rtsq.taskId > HCOMM_RESOURCE_RTSQ_TASK_ID_BATCH_SIZE,
-            ASCCOMM_ERROR("[%s] invalid Task ID range[%u, %u).", __func__, rtsq.taskId, rtsq.taskIdEnd),
+            ASCCOMM_ERROR(
+                "[%s] invalid Task ID range[%u, %u), max batch size[%u].", __func__, rtsq.taskId, rtsq.taskIdEnd,
+                HCOMM_RESOURCE_RTSQ_TASK_ID_BATCH_SIZE),
             ASCCOMM_E_INTERNAL);
     }
     taskId = rtsq.taskId;
@@ -248,6 +252,7 @@ asccomm_result check_ub_slots(ThreadEntity& thread, uint32_t device, HcommRtsqCo
     if (!ledger) {
         return ASCCOMM_SUCCESS;
     }
+    uint32_t staleSettled = 0;
     for (uint32_t i = 0; i < q.pendingSqeCnt; ++i) {
         const uint32_t slot = (q.sqTail + i) % q.sqDepth;
         auto tag = ledger->slots[slot];
@@ -261,16 +266,20 @@ asccomm_result check_ub_slots(ThreadEntity& thread, uint32_t device, HcommRtsqCo
             if (ahead >= freeDist) {
                 ASCCOMM_ERROR(
                     "[check_ub_slots] in-flight UB tag in write window, sqId[%u], slot[%u], head[%u], tail[%u], "
-                    "pendCnt[%u].",
-                    q.sqId, slot, q.sqHead, q.sqTail, q.pendingSqeCnt);
+                    "pendCnt[%u], ahead[%u], freeDist[%u].",
+                    q.sqId, slot, q.sqHead, q.sqTail, q.pendingSqeCnt, ahead, freeDist);
                 return ASCCOMM_E_INTERNAL;
             }
-            ASCCOMM_WARNING(
-                "[check_ub_slots] settle stale UB doorbell tag, sqId[%u], slot[%u], head[%u], tail[%u], pendCnt[%u].",
-                q.sqId, slot, q.sqHead, q.sqTail, q.pendingSqeCnt);
+            ++staleSettled;
             tag.Complete();
         }
         ledger->slots[slot] = {};
+    }
+    // 汇聚成一条 WARNING，避免在 pending 循环内逐个 tag 打日志刷屏。
+    if (staleSettled != 0) {
+        ASCCOMM_WARNING(
+            "[check_ub_slots] settle stale UB doorbell tag, sqId[%u], head[%u], tail[%u], pendCnt[%u], count[%u].",
+            q.sqId, q.sqHead, q.sqTail, q.pendingSqeCnt, staleSettled);
     }
     return ASCCOMM_SUCCESS;
 }
@@ -351,8 +360,9 @@ asccomm_result ensure_queue_space(uint32_t localDevId, ThreadEntity& thread, Hco
         CHK_PRT_RET(
             timeout,
             ASCCOMM_ERROR(
-                "[%s] RTSQ full timeout, sqId[%u], head[%u], tail[%u], pending[%u].", __func__, context.sqId,
-                context.sqHead, context.sqTail, context.pendingSqeCnt),
+                "[%s] RTSQ full timeout, sqId[%u], head[%u], tail[%u], pending[%u], space[%u], fullTimeout[%us].",
+                __func__, context.sqId, context.sqHead, context.sqTail, context.pendingSqeCnt, availableSpace,
+                sqFullTimeout),
             ASCCOMM_E_TIMEOUT);
         CHK_RET(asccomm_try_launch_registered_threads());
     }
@@ -757,7 +767,7 @@ asccomm_result asccomm_rtsq_wait_ub(ThreadEntity& thread, AsccommUbCompletion& c
             return ASCCOMM_E_INTERNAL;
         }
         if (timeout && std::chrono::steady_clock::now() - start >= std::chrono::seconds(timeout)) {
-            ASCCOMM_ERROR("UB space wait timed out: sqId[%u] head[%u]", q.sqId, q.sqHead);
+            ASCCOMM_ERROR("UB space wait timed out, sqId[%u], head[%u], timeout[%us]", q.sqId, q.sqHead, timeout);
             return ASCCOMM_E_TIMEOUT;
         }
         CHK_RET(asccomm_try_launch_registered_threads());
@@ -971,7 +981,8 @@ asccomm_result asccomm_task_launch(ThreadHandle* threads, uint32_t threadNum)
         return ASCCOMM_SUCCESS;
     }
     for (uint32_t index = 0; index < threadNum; ++index) {
-        CHK_PRT_RET(threads[index] == 0, ASCCOMM_ERROR("[%s] thread handle is 0.", __func__), ASCCOMM_E_PTR);
+        CHK_PRT_RET(
+            threads[index] == 0, ASCCOMM_ERROR("[%s] thread handle is 0, index[%u].", __func__, index), ASCCOMM_E_PTR);
         ThreadEntity* thread = reinterpret_cast<ThreadEntity*>(static_cast<uintptr_t>(threads[index]));
         CHK_RET(asccomm_resolve_thread_rtsq(thread));
         CHK_RET(validate_thread_entity(thread));
@@ -987,7 +998,8 @@ asccomm_result asccomm_try_launch(ThreadHandle* threads, uint32_t threadNum)
         return ASCCOMM_SUCCESS;
     }
     for (uint32_t index = 0; index < threadNum; ++index) {
-        CHK_PRT_RET(threads[index] == 0, ASCCOMM_ERROR("[%s] thread handle is 0.", __func__), ASCCOMM_E_PTR);
+        CHK_PRT_RET(
+            threads[index] == 0, ASCCOMM_ERROR("[%s] thread handle is 0, index[%u].", __func__, index), ASCCOMM_E_PTR);
         ThreadEntity* thread = reinterpret_cast<ThreadEntity*>(static_cast<uintptr_t>(threads[index]));
         CHK_RET(asccomm_resolve_thread_rtsq(thread));
         CHK_RET(validate_thread_entity(thread));
@@ -1669,17 +1681,31 @@ int32_t asccomm_diag_dump_sq(uint64_t threadHandle)
             marker = "<-TAIL";
         }
         const uint64_t sqeBase = rtsq.sqBaseAddr + static_cast<uint64_t>(pos) * HCOMM_RESOURCE_RTSQ_SQE_SIZE;
+        // 每条 SQE 聚合成一行打印，避免在 16 words 内层循环中逐字打日志刷屏。
+        uint32_t words[16] = {0};
+        bool readFail = false;
         for (uint32_t w = 0; w < 16U; ++w) {
             const uint64_t wordAddr = sqeBase + static_cast<uint64_t>(w) * sizeof(uint32_t);
             if (wordAddr == 0) {
-                ASCCOMM_INFO("[SQ_DUMP] read fail pos=%u w=%u", pos, w);
-                continue;
+                readFail = true;
+                break;
             }
             const uint32_t val = *reinterpret_cast<volatile const uint32_t*>(static_cast<uintptr_t>(wordAddr));
-            ASCCOMM_INFO("[SQ_DUMP] sqId[%u] pos[%u] %s w%02u=0x%08x", rtsq.sqId, pos, marker, w, val);
+            words[w] = val;
             if (pos == hwHead && w < 8U) {
                 headSqe[w] = val;
             }
+        }
+        if (readFail) {
+            ASCCOMM_INFO(
+                "[SQ_DUMP] read fail, sqId[%u], pos[%u], base[0x%llx].", rtsq.sqId, pos,
+                static_cast<unsigned long long>(sqeBase));
+        } else {
+            ASCCOMM_INFO(
+                "[SQ_DUMP] sqId[%u] pos[%u] %s w[%08x %08x %08x %08x %08x %08x %08x %08x "
+                "%08x %08x %08x %08x %08x %08x %08x %08x]",
+                rtsq.sqId, pos, marker, words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7],
+                words[8], words[9], words[10], words[11], words[12], words[13], words[14], words[15]);
         }
         pos = (pos + 1U) % depth;
     }

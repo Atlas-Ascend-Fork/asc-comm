@@ -202,7 +202,7 @@ void UbConnLite::process_slices(
         uint64_t rmtAddr = rmt.get_addr() + offset;
 
         ASCCOMM_INFO(
-            "[UbConnLite::%s] Slice[%llu]: offset=0x%llx, locAddr=0x%llx, rmtAddr=0x%llx, size=0x%llx", __func__,
+            "[UbConnLite::%s] Slice[%llu]: offset=0x%llx, locAddr=0x%llx, rmtAddr=0x%llx, size=0x%llx bytes", __func__,
             sliceIdx, offset, locAddr, rmtAddr, sliceSize);
 
         RmaBufSliceLite locSlice(locAddr, sliceSize, 0, loc.get_token_id());
@@ -230,8 +230,9 @@ void UbConnLite::process_slices(
     }
 
     ASCCOMM_INFO(
-        "[UbConnLite::%s] end, locBufSize[%u], sliceNUm[%u], sliceSize[%u], lastSliceSize[%u]", __func__, locBufSize,
-        sliceNum, sliceSize, lastSliceSize);
+        "[UbConnLite::%s] end, locBufSize[%llu bytes], sliceNUm[%llu], sliceSize[%llu bytes], lastSliceSize[%llu "
+        "bytes]",
+        __func__, locBufSize, sliceNum, sliceSize, lastSliceSize);
 }
 
 void UbConnLite::process_slices_with_notify(
@@ -288,15 +289,15 @@ void UbConnLite::process_slices_with_notify(
     }
 
     ASCCOMM_INFO(
-        "[UbConnLite::%s] end, locBufSize[%llu], sliceNUm[%llu], sliceSize[%u], lastSliceSize[%llu]", __func__,
-        locBufSize, sliceNum, sliceSize, lastSliceSize);
+        "[UbConnLite::%s] end, locBufSize[%llu bytes], sliceNUm[%llu], sliceSize[%u bytes], lastSliceSize[%llu bytes]",
+        __func__, locBufSize, sliceNum, sliceSize, lastSliceSize);
 }
 
 void UbConnLite::fill_one_sqe_write(
     const RmaBufSliceLite& loc, const RmtRmaBufSliceLite& rmt, const SqeConfigLite& cfg, UdmaSqeWrite* sqe,
     UdmaSqOpcode opCode, SlicePosition slicePos)
 {
-    ASCCOMM_INFO("[UbConnLite::%s] start, loc size[%llu]", __func__, loc.get_size());
+    ASCCOMM_INFO("[UbConnLite::%s] start, loc size[%llu bytes]", __func__, loc.get_size());
 
     sqe->comm.inlineEn = 0;
     const uint32_t sqOffset = (sqDepth_ != 0) ? (pi % sqDepth_) : 0;
@@ -314,7 +315,8 @@ void UbConnLite::fill_one_sqe_send(
     UdmaSqOpcode opCode, uint64_t immData, SlicePosition slicePos)
 {
     ASCCOMM_INFO(
-        "[UbConnLite::%s] start, loc size[%llu], remoteJettyId[%u]", __func__, loc.get_size(), target.get_token_id());
+        "[UbConnLite::%s] start, loc size[%llu bytes], remoteJettyId[%u]", __func__, loc.get_size(),
+        target.get_token_id());
 
     sqe->comm.inlineEn = 0;
     const uint32_t sqOffset = (sqDepth_ != 0) ? (pi % sqDepth_) : 0;
@@ -336,8 +338,8 @@ void UbConnLite::fill_one_sqe_send(
     }
 
     ASCCOMM_INFO(
-        "[UbConnLite::%s] end, opCode[%u], tokenEn[%u], remoteJettyId[%u], tokenValue[%u]", __func__,
-        static_cast<uint32_t>(opCode), sqe->comm.tokenEn, sqe->comm.rmtObjId, sqe->comm.rmtTokenValue);
+        "[UbConnLite::%s] end, opCode[%u], tokenEn[%u], remoteJettyId[%u]", __func__, static_cast<uint32_t>(opCode),
+        sqe->comm.tokenEn, sqe->comm.rmtObjId);
 }
 
 void UbConnLite::process_one_wqe(UdmaSqeWrite* sqe, UdmaSqOpcode opCode)
@@ -370,7 +372,7 @@ void UbConnLite::process_one_wqe_with_notify(
     const RmaBufSliceLite& loc, const RmtRmaBufSliceLite& rmt, const SqeConfigLite& cfg, UdmaSqeWriteWithNotify* sqe,
     const RmtRmaBufSliceLite& notify, uint64_t notifyData, uint32_t opCode, SlicePosition slicePos)
 {
-    ASCCOMM_INFO("[UbConnLite::%s] start, locSize[%u], opCode[%u]", __func__, loc.get_size(), opCode);
+    ASCCOMM_INFO("[UbConnLite::%s] start, locSize[%llu bytes], opCode[%u]", __func__, loc.get_size(), opCode);
 
     // sqOffset是用于计算Ubjetty中下wqe位置的偏移，小于sqDepth
     reserve_space(2);
@@ -487,7 +489,7 @@ void UbConnLite::fill_local_sge_sqe(UdmaNormalSge* sqe, const RmaBufSliceLite& l
     sqe->dataAddrLow = loc.get_addr() & ADDR_BIT_LOW;
     sqe->dataAddrHigh = loc.get_addr() >> ADDR_BIT_OFFSET;
     ASCCOMM_INFO(
-        "UbConnLite fill_local_sge_sqe sqe->length = %u, sqe->dataAddrLow = %u "
+        "UbConnLite fill_local_sge_sqe sqe->length = %u bytes, sqe->dataAddrLow = %u "
         "sqe->dataAddrHigh = %u",
         sqe->length, sqe->dataAddrLow, sqe->dataAddrHigh);
 }
@@ -611,7 +613,7 @@ void UbConnLite::write_reduce_with_notify(
 void UbConnLite::send(
     const RmaBufSliceLite& loc, const RmtRmaBufSliceLite& target, const SqeConfigLite& cfg, ConnLiteOperationOut& out)
 {
-    ASCCOMM_INFO("[UbConnLite::%s] start, loc size[%llu]", __func__, loc.get_size());
+    ASCCOMM_INFO("[UbConnLite::%s] start, loc size[%llu bytes]", __func__, loc.get_size());
 
     // UB_CTP（4KB）/UB_RTP（64KB）单条消息上限与hcomm下发的maxWriteSize不配套，send不支持按maxWriteSize拆包，
     // 每次调用仅下发一条WQE；零长度消息同样下发一条sgeNum=0的WQE，保证对端可感知本次消息且PI推进
@@ -627,7 +629,7 @@ void UbConnLite::send_with_imm(
     const RmaBufSliceLite& loc, const RmtRmaBufSliceLite& target, uint64_t immData, const SqeConfigLite& cfg,
     ConnLiteOperationOut& out)
 {
-    ASCCOMM_INFO("[UbConnLite::%s] start, loc size[%llu], immData[%llu]", __func__, loc.get_size(), immData);
+    ASCCOMM_INFO("[UbConnLite::%s] start, loc size[%llu bytes], immData[%llu]", __func__, loc.get_size(), immData);
 
     // UB_CTP（4KB）/UB_RTP（64KB）单条消息上限与hcomm下发的maxWriteSize不配套，send不支持按maxWriteSize拆包，
     // 每次调用仅下发一条WQE；零长度消息同样下发一条sgeNum=0的WQE，immData随该WQE正常传递给对端
