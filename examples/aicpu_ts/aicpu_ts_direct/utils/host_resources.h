@@ -129,7 +129,7 @@ static HcclResult HcclGetChannelAICPU(
     return HCCL_SUCCESS;
 }
 
-// 注册通信域内存。host模式下，调用方已通过aclrtHostRegisterV2拿到device VA，
+// 注册通信域内存。host模式下，调用方已通过aclrtHostRegister拿到device VA，
 // 这里以device VA注册到通信域，使kernel可以像访问device内存一样访问host内存。
 static HcclResult RegisterHostMemory(HcclComm comm, const char* memTag, CommBuffer& cclMem)
 {

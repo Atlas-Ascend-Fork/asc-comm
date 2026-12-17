@@ -85,14 +85,13 @@ static int RunSample(ThreadContext* ctx)
     void* recvBuf = nullptr;
     void* hostSendBuf = nullptr;
     if (ctx->memoryType == SDMA_PERFTEST_MEM_HOST) {
-        // 申请页对齐的host内存并注册，取得device VA供SDMA直接访问。
+        // 申请页对齐的host内存并通过aclrtHostRegister注册，取得device VA供SDMA直接访问。
         const int allocRet = posix_memalign(&hostSendBuf, static_cast<size_t>(sysconf(_SC_PAGESIZE)), workMemSize);
         if (allocRet != 0 || hostSendBuf == nullptr) {
             HCCL_ERROR("rank %u failed to allocate %zu bytes host memory, ret: %d", device, workMemSize, allocRet);
             return 1;
         }
-        ACLCHECK(aclrtHostRegisterV2(hostSendBuf, workMemSize, ACL_HOST_REG_MAPPED | ACL_HOST_REG_PINNED));
-        ACLCHECK(aclrtHostGetDevicePointer(hostSendBuf, &sendBuf, 0));
+        ACLCHECK(aclrtHostRegister(hostSendBuf, workMemSize, ACL_HOST_REGISTER_MAPPED, &sendBuf));
     } else {
         ACLCHECK(aclrtMalloc(&sendBuf, inputSize, ACL_MEM_MALLOC_HUGE_ONLY));
     }

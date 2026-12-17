@@ -4,7 +4,7 @@
 
 通过ASCCOMM AICPU C ABI测量本地copy和reduce的下发时延和带宽。
 
-`--memory-type`选择测试内存：`device`使用通信域CCL buffer，`host`使用页锁定的host内存。host模式下，Host申请页对齐内存并调用`aclrtHostRegisterV2`注册，再通过`aclrtHostGetDevicePointer`得到device VA，注册到通信域后交给AICPU kernel执行SDMA copy/reduce。
+`--memory-type`选择测试内存：`device`使用通信域CCL buffer，`host`使用页锁定的host内存。host模式下，Host申请页对齐内存并调用`aclrtHostRegister`注册，同时得到device VA，注册到通信域后交给AICPU kernel执行SDMA copy/reduce。
 
 | 测试类型 | AICPU接口 |
 | --- | --- |
@@ -136,7 +136,7 @@ export LD_LIBRARY_PATH="${ASCEND_HOME_PATH}/opp/vendors/cust/lib64:${ASCEND_HOME
 | 参数 | 缩写 | 取值范围 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `--test-type <type>` | `-t` | `copy` / `reduce` / `all` | `all` | 选择AICPU本地SDMA接口 |
-| `--memory-type <type>` | - | `device` / `host` | `device` | 选择SDMA源和目的缓冲区所在内存。`host`模式通过`aclrtHostRegisterV2`注册host内存并使用其device VA |
+| `--memory-type <type>` | - | `device` / `host` | `device` | 选择SDMA源和目的缓冲区所在内存。`host`模式通过`aclrtHostRegister`注册host内存并使用其device VA |
 | `--exponent-range <min> <max>` | - | `2 <= min <= max <= 28` | `3 17` | 每笔传输`2^exp`字节。指数28时，每个rank的本地CCL buffer至少需要512MiB，源和目的区域各占256MiB。CCL buffer容量为`HCCL_BUFFSIZE`配置值的两倍，运行前执行`export HCCL_BUFFSIZE=256`可获得512MiB。 |
 | `--warmup <count>` | - | 0～1000000 | `100` | 每个数据点预热次数，不计入性能窗口 |
 | `--loop-count <count>` | - | 1～1000000 | `1000` | 每个数据点计时次数 |

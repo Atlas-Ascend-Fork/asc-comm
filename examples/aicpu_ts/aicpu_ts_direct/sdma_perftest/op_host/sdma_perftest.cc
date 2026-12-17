@@ -59,7 +59,7 @@ HcclResult SdmaPerftestCustom(
             static_cast<uint32_t>(SDMA_PERFTEST_MEM_DEVICE), static_cast<uint32_t>(SDMA_PERFTEST_MEM_HOST));
         return HCCL_E_PARA;
     }
-    // host模式下sendBuf是aclrtHostRegisterV2映射得到的device VA，大小由maxExponent决定。
+    // host模式下sendBuf是aclrtHostRegister映射得到的device VA，大小由maxExponent决定。
     CommBuffer cclMem{};
     const CommBuffer* hostCclMem = nullptr;
     if (param.memoryType == SDMA_PERFTEST_MEM_HOST) {
