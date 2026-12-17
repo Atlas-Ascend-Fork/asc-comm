@@ -4,7 +4,7 @@
 
 通过ASCCOMM AICPU C ABI测量本地copy和reduce的下发时延和带宽。
 
-`--memory-type`选择测试内存：`device`使用通信域CCL buffer，`host`使用页锁定的host内存。host模式下，Host申请页对齐内存并调用`aclrtHostRegister`注册，同时得到device VA，注册到通信域后交给AICPU kernel执行SDMA copy/reduce。
+`--memory-type`选择测试内存：`device`使用通信域CCL buffer，`host`使用页锁定的host内存。host模式下，Host申请页对齐内存并调用`aclrtHostRegister`注册，同时得到device VA，再注册到通信域并随channel交换给对端。AICPU kernel通过`asccomm_read_on_thread`从对端host内存读取数据到本端device内存，验证PCIE SDMA读取host内存的通路。
 
 | 测试类型 | AICPU接口 |
 | --- | --- |

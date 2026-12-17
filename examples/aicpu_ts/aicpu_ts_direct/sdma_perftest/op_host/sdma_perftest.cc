@@ -60,12 +60,13 @@ HcclResult SdmaPerftestCustom(
         return HCCL_E_PARA;
     }
     // host模式下sendBuf是aclrtHostRegister映射得到的device VA，大小由maxExponent决定。
-    CommBuffer cclMem{};
-    const CommBuffer* hostCclMem = nullptr;
+    HcclMemHandle hostMemHandle = nullptr;
     if (param.memoryType == SDMA_PERFTEST_MEM_HOST) {
-        cclMem.addr = sendBuf;
-        cclMem.size = 2ULL << maxExponent;
-        hostCclMem = &cclMem;
+        CommMem mem{};
+        mem.type = COMM_MEM_TYPE_HOST;
+        mem.addr = sendBuf;
+        mem.size = 2ULL << maxExponent;
+        CHK_RET(HcclCommMemReg(comm, "asccomm_custom_sdma_perftest_host_mem", &mem, &hostMemHandle));
     }
 
     // ==============================================
@@ -85,7 +86,9 @@ HcclResult SdmaPerftestCustom(
     // ==============================================
     // STEP 3: 创建/复用资源
     // ==============================================
-    CHK_RET(asccomm_perftest::InitAicpuResource(comm, param, hostCclMem));
+    CHK_RET(asccomm_perftest::InitAicpuResource(
+        comm, param, nullptr, hostMemHandle,
+        param.memoryType == SDMA_PERFTEST_MEM_HOST ? "asccomm_custom_sdma_perftest_host_mem" : nullptr));
     // STEP 4: 下发 AICPU Kernel
     // ==============================================
     CHK_RET(asccomm_perftest::LaunchKernel(

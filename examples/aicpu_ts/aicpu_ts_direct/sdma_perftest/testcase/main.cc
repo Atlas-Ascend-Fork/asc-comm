@@ -52,6 +52,8 @@ static const char* ApiName(uint32_t api)
             return "asccomm_local_copy_on_thread";
         case 1U:
             return "asccomm_local_reduce_on_thread";
+        case 2U:
+            return "asccomm_read_on_thread";
         default:
             return "unknown";
     }
@@ -64,7 +66,10 @@ static int RunSample(ThreadContext* ctx)
     const bool testAll = ctx->testType == SDMA_PERFTEST_ALL;
     const uint32_t firstApi = testAll ? 0U : ctx->testType;
     const uint32_t exponentCount = ctx->maxExponent - ctx->minExponent + 1U;
-    const uint32_t resultCount = (testAll ? static_cast<uint32_t>(SDMA_PERFTEST_ALL) : 1U) * exponentCount;
+    // host模式只跑一次对端host内存读取，结果记录数固定为数据点数。
+    const uint32_t apiCount = ctx->memoryType == SDMA_PERFTEST_MEM_HOST ?
+        1U : (testAll ? static_cast<uint32_t>(SDMA_PERFTEST_ALL) : 1U);
+    const uint32_t resultCount = apiCount * exponentCount;
     constexpr size_t inputSize = count * sizeof(uint32_t);
     const size_t outputSize = resultCount * sizeof(PerfResult);
     // host模式使用host内存作为SDMA源和目的缓冲区，源和目的各占2^maxExponent字节。
@@ -129,7 +134,7 @@ static int RunSample(ThreadContext* ctx)
     std::ofstream csv(csvPath);
     csv << "API,DataSize/B,Npus,Blocks,UBsize/KiB,Loop,Drain,Bandwidth/GB/s,SingleCoreTime/us\n";
     for (uint32_t i = 0; i < resultCount; ++i) {
-        const uint32_t api = firstApi + i / exponentCount;
+        const uint32_t api = ctx->memoryType == SDMA_PERFTEST_MEM_HOST ? 2U : firstApi + i / exponentCount;
         const uint32_t exponent = ctx->minExponent + i % exponentCount;
         if (results[i].result != device + 1U || results[i].api != api || results[i].exponent != exponent) {
             HCCL_ERROR(

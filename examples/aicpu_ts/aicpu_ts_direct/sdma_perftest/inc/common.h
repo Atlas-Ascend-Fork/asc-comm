@@ -18,7 +18,7 @@
 #include <asccomm/asccomm_primitives.h>
 #include "common_resource.h"
 
-constexpr bool NEEDS_PEER_CHANNELS = false;
+constexpr bool NEEDS_PEER_CHANNELS = true;
 constexpr uint32_t CHANNEL_NOTIFY_NUM = 3;
 constexpr uint32_t CUSTOM_TIMEOUT = 1836;
 
@@ -37,6 +37,8 @@ struct ChannelInfo {
 
 struct AlgResourceCtx {
     CommBuffer cclMem;
+    // 对端通过HcclCommMemReg注册的host内存，仅host模式使用。
+    CommBuffer remoteHostMem;
     uint32_t notifyNumOnMainThread;
     uint32_t slaveThreadNum;
     std::vector<uint32_t> notifyNumPerThread;

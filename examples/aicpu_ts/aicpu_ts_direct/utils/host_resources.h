@@ -11,6 +11,7 @@
 #ifndef ASCCOMM_PERFTEST_HOST_RESOURCES_H
 #define ASCCOMM_PERFTEST_HOST_RESOURCES_H
 
+#include <cstring>
 #include <string>
 #include <acl/acl_rt.h>
 #include <hccl/hccl_rank_graph.h>
@@ -20,7 +21,9 @@
 #include "log.h"
 
 namespace asccomm_perftest {
-static HcclResult FillChannelDesc(HcclComm comm, uint32_t srcRank, uint32_t dstRank, HcclChannelDesc& desc)
+static HcclResult FillChannelDesc(
+    HcclComm comm, uint32_t srcRank, uint32_t dstRank, HcclChannelDesc& desc, HcclMemHandle* memHandles = nullptr,
+    uint32_t memHandleNum = 0)
 {
     uint32_t netLayer = 0;
     uint32_t listSize = 0;
@@ -42,6 +45,8 @@ static HcclResult FillChannelDesc(HcclComm comm, uint32_t srcRank, uint32_t dstR
             desc.remoteEndpoint.protocol = link.dstEndpointDesc.protocol;
             desc.remoteEndpoint.commAddr = link.dstEndpointDesc.commAddr;
             desc.remoteEndpoint.loc = link.dstEndpointDesc.loc;
+            desc.memHandles = memHandles;
+            desc.memHandleNum = memHandleNum;
             protocolExists = true;
             break;
         }
@@ -90,8 +95,9 @@ static HcclResult HcclGetThreadAICPU(
     return HCCL_SUCCESS;
 }
 
-static HcclResult HcclGetChannelAICPU(
-    HcclComm comm, const OpParam& param, AlgResourceCtx& resCtxHost, std::vector<ChannelHandle>& channelHandles)
+static HcclResult HcclGetChannelAICPU(HcclComm comm, const OpParam& param, AlgResourceCtx& resCtxHost,
+    std::vector<ChannelHandle>& channelHandles, HcclMemHandle* memHandles = nullptr, uint32_t memHandleNum = 0,
+    const char* remoteHostMemTag = nullptr)
 {
     if constexpr (!NEEDS_PEER_CHANNELS) {
         return HCCL_SUCCESS;
@@ -105,7 +111,7 @@ static HcclResult HcclGetChannelAICPU(
         if (remoteRank == param.myRank) {
             continue;
         }
-        CHK_RET(FillChannelDesc(comm, param.myRank, remoteRank, descs[idx]));
+        CHK_RET(FillChannelDesc(comm, param.myRank, remoteRank, descs[idx], memHandles, memHandleNum));
         remoteRanks[idx] = remoteRank;
         idx++;
     }
@@ -121,6 +127,23 @@ static HcclResult HcclGetChannelAICPU(
         uint64_t cclBufSize;
         CHK_RET(HcclChannelGetHcclBuffer(comm, channelHandles[i], &cclBuf, &cclBufSize));
         channel.remoteCclMem = CommBuffer{cclBuf, cclBufSize};
+        if (remoteHostMemTag != nullptr) {
+            // 按tag查找对端通过HcclCommMemReg注册的host内存。
+            uint32_t remoteMemNum = 0;
+            CommMem* remoteMems = nullptr;
+            char** remoteMemTags = nullptr;
+            if (HcclChannelGetRemoteMems(comm, channelHandles[i], &remoteMemNum, &remoteMems, &remoteMemTags) ==
+                HCCL_SUCCESS) {
+                for (uint32_t memIdx = 0; memIdx < remoteMemNum; ++memIdx) {
+                    if (remoteMemTags != nullptr && remoteMemTags[memIdx] != nullptr &&
+                        std::strcmp(remoteMemTags[memIdx], remoteHostMemTag) == 0) {
+                        resCtxHost.remoteHostMem =
+                            CommBuffer{remoteMems[memIdx].addr, remoteMems[memIdx].size};
+                        break;
+                    }
+                }
+            }
+        }
         resCtxHost.channels.push_back(channel);
     }
     for (size_t i = 0; i < channelHandles.size(); ++i) {
@@ -131,19 +154,20 @@ static HcclResult HcclGetChannelAICPU(
 
 // 注册通信域内存。host模式下，调用方已通过aclrtHostRegister拿到device VA，
 // 这里以device VA注册到通信域，使kernel可以像访问device内存一样访问host内存。
-static HcclResult RegisterHostMemory(HcclComm comm, const char* memTag, CommBuffer& cclMem)
+static HcclResult RegisterHostMemory(
+    HcclComm comm, const char* memTag, CommBuffer& cclMem, HcclMemHandle& memHandle)
 {
     CommMem mem{};
     mem.type = COMM_MEM_TYPE_HOST;
     mem.addr = cclMem.addr;
     mem.size = cclMem.size;
-    HcclMemHandle memHandle = nullptr;
     CHK_RET(HcclCommMemReg(comm, memTag, &mem, &memHandle));
     return HCCL_SUCCESS;
 }
 
 static HcclResult HcclAllocAlgResourceAICPU(
-    HcclComm comm, const OpParam& param, AlgResourceCtx& resCtxHost, const CommBuffer* hostCclMem = nullptr)
+    HcclComm comm, const OpParam& param, AlgResourceCtx& resCtxHost, const CommBuffer* hostCclMem = nullptr,
+    HcclMemHandle hostMemHandle = nullptr, const char* remoteHostMemTag = nullptr)
 {
     CommBuffer cclMem{};
     if (hostCclMem == nullptr) {
@@ -154,7 +178,6 @@ static HcclResult HcclAllocAlgResourceAICPU(
         cclMem = CommBuffer{cclBufferAddr, cclBufferSize};
     } else {
         cclMem = *hostCclMem;
-        CHK_RET(RegisterHostMemory(comm, param.tag, cclMem));
     }
     resCtxHost.cclMem = cclMem;
     uint32_t threadNum = param.rankSize > 1 ? param.rankSize - 1 : 1;
@@ -167,7 +190,9 @@ static HcclResult HcclAllocAlgResourceAICPU(
     std::vector<ChannelHandle> channelHandles;
     ThreadHandle originalMainThread = 0;
     CHK_RET(HcclGetThreadAICPU(comm, param, threadHandles, &originalMainThread));
-    CHK_RET(HcclGetChannelAICPU(comm, param, resCtxHost, channelHandles));
+    HcclMemHandle* memHandles = hostMemHandle != nullptr ? &hostMemHandle : nullptr;
+    CHK_RET(HcclGetChannelAICPU(
+        comm, param, resCtxHost, channelHandles, memHandles, memHandles != nullptr ? 1U : 0U, remoteHostMemTag));
 
     // helper返回的线程/通道句柄已经是POD地址句柄；仅保留原始主线程句柄供控制面导出。
     resCtxHost.threads = threadHandles;
@@ -181,7 +206,9 @@ struct AicpuMainThreadCache {
     uint32_t notifyNum;
 };
 
-static HcclResult InitAicpuResource(HcclComm comm, OpParam& param, const CommBuffer* hostCclMem = nullptr)
+static HcclResult InitAicpuResource(
+    HcclComm comm, OpParam& param, const CommBuffer* hostCclMem = nullptr, HcclMemHandle hostMemHandle = nullptr,
+    const char* remoteHostMemTag = nullptr)
 {
     CommEngine engine = CommEngine::COMM_ENGINE_AICPU_TS;
 
@@ -206,7 +233,7 @@ static HcclResult InitAicpuResource(HcclComm comm, OpParam& param, const CommBuf
         AlgResourceCtx resCtxHost;
 
         // 申请资源Thread和Channel (comm级资源，可随context复用)
-        CHK_RET(HcclAllocAlgResourceAICPU(comm, param, resCtxHost, hostCclMem));
+        CHK_RET(HcclAllocAlgResourceAICPU(comm, param, resCtxHost, hostCclMem, hostMemHandle, remoteHostMemTag));
 
         // 使用threads[0]作为主AICPU thread，同时负责算法执行和host/device同步
         // 将aicpu主thread导出到cpu引擎，供host侧通知device使用

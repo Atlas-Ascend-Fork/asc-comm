@@ -21,11 +21,14 @@ using asccomm_perftest::WaitForLocalRtsq;
 
 constexpr uint32_t UB_SIZE_KIB = 16U;
 
-enum class SdmaApi : uint32_t { COPY = 0U, REDUCE = 1U };
+enum class SdmaApi : uint32_t { COPY = 0U, REDUCE = 1U, READ = 2U };
 
 const char* ApiName(SdmaApi api)
 {
-    return api == SdmaApi::COPY ? "asccomm_local_copy_on_thread" : "asccomm_local_reduce_on_thread";
+    if (api == SdmaApi::COPY) {
+        return "asccomm_local_copy_on_thread";
+    }
+    return api == SdmaApi::REDUCE ? "asccomm_local_reduce_on_thread" : "asccomm_read_on_thread";
 }
 
 asccomm_result CheckResult(int32_t ret, const char* stage)
@@ -80,11 +83,16 @@ asccomm_result MeasureApi(const OpParam& param, const HcommThreadEntity& entity,
 }
 
 asccomm_result RunOperation(
-    SdmaApi api, ThreadHandle thread, void* src, void* dst, uint64_t bytes, const OpParam& param, PerfResult* result)
+    SdmaApi api, ThreadHandle thread, ChannelHandle channel, void* src, void* dst, uint64_t bytes, const OpParam& param,
+    PerfResult* result)
 {
     const auto& entity = *reinterpret_cast<const HcommThreadEntity*>(static_cast<uintptr_t>(thread));
     uint64_t elapsedTicks = 0;
-    if (api == SdmaApi::COPY) {
+    if (api == SdmaApi::READ) {
+        // 从对端host内存读到本端device buffer，走PCIE SDMA通路。
+        auto read = [&] { return asccomm_read_on_thread(thread, channel, dst, src, bytes); };
+        CHK_RET(MeasureApi(param, entity, read, elapsedTicks));
+    } else if (api == SdmaApi::COPY) {
         auto copy = [&] { return asccomm_local_copy_on_thread(thread, dst, src, bytes); };
         CHK_RET(MeasureApi(param, entity, copy, elapsedTicks));
     } else {
@@ -153,16 +161,36 @@ asccomm_result ExecOp(const OpParam& param, const AlgResourceCtx& resCtx)
 
     const uint32_t beginApi = param.testType == SDMA_PERFTEST_ALL ? 0U : param.testType;
     const uint32_t endApi = param.testType == SDMA_PERFTEST_ALL ? 1U : param.testType;
+    // host模式只验证从对端host内存读取到本端device内存的PCIE SDMA通路。
+    const bool isHostRead = param.memoryType == SDMA_PERFTEST_MEM_HOST;
+    const uint32_t firstApi = isHostRead ? static_cast<uint32_t>(SdmaApi::READ) : beginApi;
+    const uint32_t lastApi = isHostRead ? static_cast<uint32_t>(SdmaApi::READ) : endApi;
+    ChannelHandle channel = 0;
+    uint8_t* remoteBase = localBase;
+    if (isHostRead) {
+        if (resCtx.channels.empty()) {
+            HCCL_ERROR("[SDMA_PERFTEST] host read requires a peer channel");
+            return ASCCOMM_E_PARA;
+        }
+        channel = resCtx.channels[0].handle;
+        remoteBase = static_cast<uint8_t*>(resCtx.remoteHostMem.addr);
+        if (remoteBase == nullptr) {
+            HCCL_ERROR("[SDMA_PERFTEST] remote host memory is not registered on the peer channel");
+            return ASCCOMM_E_PARA;
+        }
+    }
     auto* results = static_cast<PerfResult*>(param.outputPtr);
     uint64_t resultIndex = 0U;
     const uint64_t maxResults = param.resultCount;
-    for (uint32_t apiValue = beginApi; apiValue <= endApi; ++apiValue) {
+    for (uint32_t apiValue = firstApi; apiValue <= lastApi; ++apiValue) {
         const SdmaApi api = static_cast<SdmaApi>(apiValue);
         for (uint32_t exponent = param.minExponent; exponent <= param.maxExponent; ++exponent) {
             const uint64_t bytes = 1ULL << exponent;
             if (resultIndex < maxResults) {
                 results[resultIndex] = {};
-                CHK_RET(RunOperation(api, thread, localBase, reduceBase, bytes, param, &results[resultIndex]));
+                CHK_RET(RunOperation(
+                    api, thread, channel, isHostRead ? remoteBase : localBase, reduceBase, bytes, param,
+                    &results[resultIndex]));
                 results[resultIndex].result = static_cast<uint32_t>(param.myRank + 1U);
                 ++resultIndex;
             }

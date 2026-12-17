@@ -4,7 +4,7 @@
 
 Measure issue latency and bandwidth for local copy and reduce through the ASCCOMM AICPU C ABI.
 
-`--memory-type` selects the memory under test. `device` uses the communicator CCL buffer. `host` uses page-locked host memory: the host allocates page-aligned memory, registers it with `aclrtHostRegister`, which returns the device VA, and registers that VA with the communicator before the AICPU kernel runs SDMA copy/reduce.
+`--memory-type` selects the memory under test. `device` uses the communicator CCL buffer. `host` uses page-locked host memory: the host allocates page-aligned memory, registers it with `aclrtHostRegister`, which returns the device VA, and registers that VA with the communicator so it is exchanged with the peer over the channel. The AICPU kernel then calls `asccomm_read_on_thread` to read from the peer host memory into local device memory, exercising the PCIE SDMA path to host memory.
 
 | Test type | AICPU interface |
 | --- | --- |
