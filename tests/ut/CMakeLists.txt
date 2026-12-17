@@ -399,6 +399,7 @@ run_llt_test(
 # external预约/绑定/生命周期与JIT缓存共用真实runtime实现和测试替身。
 add_executable(asccomm_ut_ccu_runtime_external
     ${ASCCOMM_UT_ROOT}/ccu/experimental/ut_ccu_runtime_external.cpp
+    ${ASCCOMM_ROOT}/src/ccu/experimental/ccu_launch_profiling.cc
 )
 target_include_directories(asccomm_ut_ccu_runtime_external PRIVATE
     ${ASCCOMM_ROOT}/include
@@ -417,7 +418,7 @@ target_compile_features(asccomm_ut_ccu_runtime_external PRIVATE cxx_std_17)
 target_compile_definitions(asccomm_ut_ccu_runtime_external PRIVATE
     $<$<BOOL:${ASCCOMM_GTEST_USES_CXX11_ABI0}>:_GLIBCXX_USE_CXX11_ABI=0>
 )
-target_link_libraries(asccomm_ut_ccu_runtime_external PRIVATE ${ASCCOMM_GTEST_TARGET} pthread)
+target_link_libraries(asccomm_ut_ccu_runtime_external PRIVATE ${ASCCOMM_GTEST_TARGET} pthread ${CMAKE_DL_LIBS})
 run_llt_test(
     TARGET asccomm_ut_ccu_runtime_external
     TASK_NUM 1
@@ -453,3 +454,6 @@ add_subdirectory(aicore/ain)
 add_subdirectory(aicpu/asccomm aicpu_asccomm)
 add_subdirectory(ccu/ccu_api ccu_api)
 add_subdirectory(cpu)
+set(ASCCOMM_UT_CCU_COMMON_DFX_BINARY "${CMAKE_BINARY_DIR}/ccu_common_dfx")
+add_subdirectory(ccu/common/dfx ccu_common_dfx)
+add_subdirectory(ccu/experimental ccu_experimental)

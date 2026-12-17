@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include "ccu_launch_profiling.h"
 #include "detail/ccu_elf_resources.h"
 #include "detail/jit_plan.h"
 #include "detail/ccu_elf_metadata.h"
@@ -88,6 +89,7 @@ struct OwnedDescriptor {
     uint32_t selectedKernelIndex = 0;
     uint32_t selectedDieId = 0;
     uint32_t selectedInstructionCount = 0;
+    std::string selectedKernelName;
     std::string target;
     std::vector<uint32_t> kernelIndices;
 
@@ -101,6 +103,7 @@ struct OwnedDescriptor {
 
 struct ValidatedDescriptor {
     struct KernelData {
+        std::string name;
         const uint8_t* microcode = nullptr;
         uint32_t taskArgCount = 0;
         uint32_t instrCount = 0;
@@ -188,9 +191,10 @@ ccu_status_t validateElfKernelTable(
         kernel.missionInstrCount = metadata.missionCount;
         kernel.channelArgCount = resources.channelCount;
         if (entry.die_id == selectedDieId) {
+            kernel.name = std::move(resources.name);
             kernel.microcode = entry.instructions;
             kernel.instrCount = metadata.instructionCount;
-            if (!validated.elfKernels.emplace(entry.kernel_index, kernel).second)
+            if (!validated.elfKernels.emplace(entry.kernel_index, std::move(kernel)).second)
                 return invalidObject("elf-kernel-table-duplicate-selected-entry");
         }
     }
@@ -286,17 +290,17 @@ void copyOwnedArrays(
 }
 
 ccu_status_t makeOwnedDescriptor(
-    const ccu_kernel_descriptor_t* source, const ccu_image_descriptor_t& image, const ValidatedDescriptor& validated,
+    const ccu_kernel_descriptor_t* source, const ccu_image_descriptor_t& image, ValidatedDescriptor& validated,
     std::unique_ptr<OwnedDescriptor>& owned)
 {
     try {
         auto result = std::make_unique<OwnedDescriptor>();
         copyOwnedArrays(*result, source, image, validated.selectedKernelIndex, validated.selectedDieId);
-        const ValidatedDescriptor::KernelData* selectedKernel =
-            findValidatedKernel(validated, validated.selectedKernelIndex);
-        if (!selectedKernel)
+        auto selected = validated.elfKernels.find(validated.selectedKernelIndex);
+        if (selected == validated.elfKernels.end())
             return CCU_STATUS_SCHEMA_MISMATCH;
-        result->selectedInstructionCount = selectedKernel->instrCount;
+        result->selectedInstructionCount = selected->second.instrCount;
+        result->selectedKernelName = std::move(selected->second.name);
         result->finalizePointers();
         owned = std::move(result);
     } catch (const std::bad_alloc&) {
@@ -373,6 +377,7 @@ struct ccu_context {
     std::mutex mutex;
     rt::Backend* backend = nullptr;
     void* backendContext = nullptr;
+    uint32_t profilingDevice = UINT32_MAX;
     uint32_t rank = 0;
     uint32_t rankSize = 0;
     uint64_t defaultSyncTimeoutMs = 0;
@@ -662,6 +667,7 @@ ccu_status_t ccu_context_create(const ccu_context_options_t* options, ccu_contex
         result->backend = &rt::systemBackend();
         result->defaultSyncTimeoutMs = options->default_sync_timeout_ms;
         result->abortTimeoutMs = options->abort_timeout_ms;
+        rt::profiling::DeviceCapture capture;
         const ccu_status_t status = normalizeStatus(result->backend->contextCreate(
             options->communicator, &result->backendContext, &result->rank, &result->rankSize));
         if (status != CCU_STATUS_SUCCESS) {
@@ -676,6 +682,9 @@ ccu_status_t ccu_context_create(const ccu_context_options_t* options, ccu_contex
                 return CCU_STATUS_RECOVERY_FAILED;
             return CCU_STATUS_RUNTIME_ERROR;
         }
+        // 提前挂接订阅者，复用 broker 已收到的设备采集状态。
+        result->profilingDevice = capture.device();
+        (void)rt::profiling::currentSession(result->profilingDevice);
         ccu_context* created = result.release();
         {
             std::lock_guard<std::mutex> instanceLock(instanceRegistryMutex);
@@ -970,6 +979,11 @@ ccu_status_t ccu_compiler_submit_with_schedule(
         launch->context = context;
         launch->kernel = kernel.get();
         launch->stream = stream;
+
+        const auto& kernelName = kernel->owned->selectedKernelName;
+        rt::profiling::LaunchScope profile(
+            context->profilingDevice, stream, kernelName.data(), static_cast<uint32_t>(kernelName.size()), selectedRank,
+            selectedRankSize);
         status = normalizeStatus(context->backend->launch(
             context->backendContext, &kernel->owned->descriptor, kernel->owned->selectedKernelIndex, stream, schd,
             selectedDieId, arguments, argumentCount,
@@ -979,6 +993,9 @@ ccu_status_t ccu_compiler_submit_with_schedule(
         if (!launch->backendLaunch) {
             return status == CCU_STATUS_SUCCESS ? CCU_STATUS_RUNTIME_ERROR : status;
         }
+
+        if (status == CCU_STATUS_SUCCESS)
+            profile.report();
 
         if (schd.cacheTag != 0)
             context->hasCachedKernel = true;

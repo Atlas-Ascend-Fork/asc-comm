@@ -51,13 +51,16 @@ struct ccu_prof_report_context {
     uint32_t die_id = 0;
     uint64_t begin_time = 0;
     uint64_t end_time = 0;
+    uint32_t device = 0;
+    uint64_t session = 0;
     bool task_info_valid = false;
     uint32_t task_id = 0;
     uint32_t stream_id = 0;
 };
 
 bool init_ccu_profiling_once();
-bool is_ccu_prof_report_ready();
+bool data_plane_active();
+uint64_t data_plane_session(uint32_t device);
 uint64_t msprof_sys_cycle_time();
 
 bool query_ccu_task_id_and_stream_id(uint32_t& task_id, uint32_t& stream_id);

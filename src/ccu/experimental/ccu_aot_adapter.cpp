@@ -16,6 +16,7 @@
  */
 
 #include "ccu_aot_adapter.h"
+#include "ccu_launch_profiling.h"
 
 #include <cctype>
 #include <cstring>
@@ -233,6 +234,7 @@ struct CcuAotResourceBase {
     uint32_t mission = 0;
     uint32_t instr = 0;
     int32_t die = -1;
+    bool hasMission = false;
     uint64_t xnLeaseHandle = 0;
     uint64_t ckeLeaseHandle = 0;
 };
@@ -858,6 +860,7 @@ CcuAotError ccu_aot_attach_current(CcuAotContext** outCtx, uint32_t* rank, uint3
     // creation must not query communicator-specific HCCL rank APIs.
     *rank = 0;
     *worldSize = 1;
+    ccu::runtime::profiling::DeviceCapture::record(device);
     return ccuAotAttach(outCtx, device, *rank, *worldSize);
 }
 
@@ -1182,6 +1185,7 @@ static bool materializeAotResourceBase(
     out.cke = materialized.cke;
     out.ms = materialized.ms;
     out.mission = hasMission ? missionStart : 0;
+    out.hasMission = hasMission;
     // Instruction space is leased immediately before the bytes are submitted.
     // The snapshot only supplies the allocator callback.
     out.instr = 0;
@@ -1872,7 +1876,7 @@ static rtError_t submitTaskParam(const rtCcuTaskInfo_t& taskInfo, void* executio
 
 static CcuAotError launchMaterializedKernel(
     CcuAotContext* ctx, uint32_t rank, CcuKernelHandle handle, const uint64_t* taskArgs, uint32_t argCount,
-    uint32_t timeoutSec, const char* label, void* executionStream)
+    uint32_t timeoutSec, const char* label, void* executionStream, ccu::runtime::profiling::LaunchContext* profile)
 {
     if (!ctx || rank >= ctx->ndev || handle == 0 || !executionStream || (argCount != 0 && !taskArgs))
         return CCU_AOT_E_PARAM;
@@ -1912,13 +1916,21 @@ static CcuAotError launchMaterializedKernel(
             CCU_AOT_LOGE("%s rank=%u AOT rtCCULaunch failed: %d\n", label, logRank, static_cast<int>(launchRc));
             return CCU_AOT_E_LAUNCH;
         }
+        if (profile) {
+            // End the batch before querying the last task's profiling metadata.
+            if (index + 1 == record->taskParams.size())
+                profile->finishSubmission();
+            // Match CCU 1.0: report the kernel base, excluding mission and SQE offsets.
+            const auto& base = record->base;
+            profile->captureTask(param.dieId, base.hasMission ? base.mission : UINT32_MAX, base.instr);
+        }
     }
     return CCU_AOT_SUCCESS;
 }
 
 static CcuAotError launchKernelHandleOnStream(
     CcuAotContext* ctx, uint32_t rank, CcuKernelHandle handle, const uint64_t* taskArgs, uint32_t argCount,
-    const char* label, void* executionStream = nullptr)
+    const char* label, void* executionStream, ccu::runtime::profiling::LaunchContext* profile)
 {
     if (!ctx || rank >= ctx->ndev || handle == 0)
         return CCU_AOT_E_PARAM;
@@ -1934,7 +1946,7 @@ static CcuAotError launchKernelHandleOnStream(
     // The public POD launch contract does not expose a private launch-context
     // object. Runtime synchronization supplies the bounded wait; zero here
     // leaves the device task timeout at the HComm/runtime default.
-    return launchMaterializedKernel(ctx, rank, handle, taskArgs, argCount, 0, label, stream);
+    return launchMaterializedKernel(ctx, rank, handle, taskArgs, argCount, 0, label, stream, profile);
 }
 
 static CcuAotError launchKernelHandle(
@@ -1943,8 +1955,13 @@ static CcuAotError launchKernelHandle(
 {
     if (!ctx || rank >= ctx->ndev || !executionStream)
         return CCU_AOT_E_PARAM;
+    auto* profile = ccu::runtime::profiling::LaunchScope::take(ctx->devices[rank], executionStream);
     return runOnFreshDeviceThread(ctx->devices[rank], CCU_AOT_E_LAUNCH, [&]() {
-        return launchKernelHandleOnStream(ctx, rank, handle, taskArgs, argCount, label, executionStream);
+        // Match 1.0: time registered-kernel lookup, argument preparation and all submissions.
+        // Device binding and worker creation/join are outside Node@launch.
+        if (profile)
+            profile->beginSubmission();
+        return launchKernelHandleOnStream(ctx, rank, handle, taskArgs, argCount, label, executionStream, profile);
     });
 }
 

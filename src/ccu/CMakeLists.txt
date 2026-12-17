@@ -79,10 +79,10 @@ asccomm_collect_header_dirs(ASCCOMM_CANN_HEADER_DIRS ${ASCCOMM_CANN_BASE_INCLUDE
 
 add_library(asccomm_ccu_headers INTERFACE)
 target_include_directories(asccomm_ccu_headers INTERFACE
-    ${ASCCOMM_ROOT}/include
-    ${ASCCOMM_ROOT}/src
-    ${ASCCOMM_CCU_ROOT}
-    ${ASCCOMM_ROOT}/pkg_inc
+    "${ASCCOMM_ROOT}/include"
+    "${ASCCOMM_ROOT}/src"
+    "${ASCCOMM_CCU_ROOT}"
+    "${ASCCOMM_ROOT}/pkg_inc"
 )
 
 add_library(asccomm_ccu_obj OBJECT)
@@ -127,10 +127,12 @@ if(ASCCOMM_BUILD_CCU_RUNTIME)
     add_subdirectory(experimental)
 endif()
 
-# 单一交付物：libasccomm_ccu.so 同时承载 CCU 数据面实现与 host-launch 兼容 wrapper。
+# 单一交付物：libasccomm_ccu.so 同时承载 CCU 数据面实现、host-launch 兼容 wrapper
+# 与 profiling broker。broker 源码直接编入本目标，不产出独立的共享库。
 add_library(asccomm_ccu_host_obj OBJECT
     ${ASCCOMM_CCU_ROOT}/ccu_host_launch.cpp
     ${ASCCOMM_CCU_ROOT}/ccu_api/dfx/ccu_profiling.cc
+    ${ASCCOMM_CCU_ROOT}/common/dfx/ccu_profiling_broker.cc
 )
 target_link_libraries(asccomm_ccu_host_obj PRIVATE
     asccomm_ccu_headers
@@ -158,6 +160,7 @@ target_include_directories(asccomm_ccu_host_obj SYSTEM PRIVATE
     ${ASCCOMM_CANN_HEADER_DIRS}
 )
 target_compile_definitions(asccomm_ccu_host_obj PRIVATE
+    ASCCOMM_CCU_EARLY_PROFILING
     BUILD_OPEN_PROJECT
     CANN_VERSION_NUM=90100000
 )
@@ -194,6 +197,8 @@ target_link_libraries(asccomm_ccu PRIVATE
 )
 target_link_options(asccomm_ccu PRIVATE
     -Wl,--no-undefined
+    # profapi can retain an asynchronous callback snapshot past dlclose.
+    -Wl,-z,nodelete
     -Wl,-z,relro -Wl,-z,now
     $<$<CONFIG:Release>:-s>
     $<$<CONFIG:Release>:-Wl,--build-id=none>
