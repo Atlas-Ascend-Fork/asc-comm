@@ -654,11 +654,10 @@ __aicore__ inline void asccomm_impl<COMM_PROTOCOL_UB_CTP>::poll_cq_when_cq_overf
 {
     __gm__ ChannelEntity* channel_entity = (__gm__ ChannelEntity*)channel;
     uint32_t cq_tail = channel_entity->cqContextAddr[ASCCOMM_URMA_DEFAULT_QP_IDX].contextInfo.ubJfc.cqTail;
-    constexpr uint32_t POLL_CQ_THRESHOLD = 10;
     constexpr uint32_t NUM_CQE_PER_POLL_CQ = 100;
     uint32_t cq_depth = cq_ctx.contextInfo.ubJfc.cqDepth;
     uint32_t sq_depth = sq_ctx.contextInfo.ubJfs.sqDepth;
-    if (((cqe_cnt + POLL_CQ_THRESHOLD) & (cq_depth - 1U)) == (cq_tail & (cq_depth - 1U))) {
+    if ((cqe_cnt & (cq_depth - 1U)) == (cq_tail & (cq_depth - 1U))) {
         uint32_t idx = (cq_tail + NUM_CQE_PER_POLL_CQ) > cqe_cnt ? cqe_cnt : cq_tail + NUM_CQE_PER_POLL_CQ;
         ASCCOMM_KERNEL_LOG(
             KERNEL_INFO,
@@ -673,13 +672,12 @@ __aicore__ inline void asccomm_impl<COMM_PROTOCOL_UB_CTP>::poll_cq_when_sq_overf
 {
     __gm__ ChannelEntity* channel_entity = (__gm__ ChannelEntity*)channel;
     uint32_t sq_tail = channel_entity->sqContextAddr[ASCCOMM_URMA_DEFAULT_QP_IDX].contextInfo.ubJfs.sqTail;
-    constexpr uint32_t POLL_CQ_THRESHOLD = 10;
     uint32_t sq_depth = sq_ctx.contextInfo.ubJfs.sqDepth;
     uint16_t outstanding = (uint16_t)((uint16_t)(sq_head & 0xFFFFU) - (uint16_t)(sq_tail & 0xFFFFU));
-    if ((uint32_t)outstanding + POLL_CQ_THRESHOLD >= sq_depth) {
+    if (outstanding >= sq_depth) {
         (void)poll_cq<true>(
             channel, channel_entity->cqContextAddr[ASCCOMM_URMA_DEFAULT_QP_IDX].contextInfo.ubJfc.cqHead, sq_head,
-            sq_depth, POLL_CQ_THRESHOLD);
+            sq_depth);
     }
 }
 
@@ -870,7 +868,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::post_send(
 template <bool sq_safe_mode>
 __aicore__ inline uint32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::poll_cq_impl(
     uint64_t cq_base_addr, uint32_t cqe_size, uint32_t cq_depth, uint32_t expect_idx, uint32_t& cur_tail,
-    uint32_t& sq_tail, uint32_t sq_head, uint32_t sq_depth, uint32_t threshold)
+    uint32_t& sq_tail, uint32_t sq_head, uint32_t sq_depth)
 {
     ASCCOMM_KERNEL_LOG(
         KERNEL_INFO, "ASCCOMM URMA poll_cq enter expect_idx=%u cur_tail=%u cq_depth=%u \n", expect_idx, cur_tail,
@@ -885,8 +883,8 @@ __aicore__ inline uint32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::poll_cq_impl(
         bool should_continue = false;
         if constexpr (sq_safe_mode) {
             uint16_t outstanding = (uint16_t)((uint16_t)(sq_head & 0xFFFFU) - (uint16_t)(sq_tail & 0xFFFFU));
-            // Poll early when SQ is near-full, but only while CQEs remain un-consumed (cur_tail != expect_idx).
-            should_continue = (uint32_t)outstanding + threshold >= sq_depth && cur_tail != expect_idx;
+            // Poll while the SQ is full and unconsumed CQEs remain.
+            should_continue = outstanding >= sq_depth && cur_tail != expect_idx;
         } else {
             // Keep polling while CQEs remain, until reaching expect_idx.
             should_continue = cur_tail != expect_idx;
@@ -945,7 +943,7 @@ __aicore__ inline uint32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::poll_cq_impl(
 
 template <bool sq_safe_mode>
 __aicore__ inline uint32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::poll_cq(
-    ChannelHandle channel, uint32_t expect_idx, uint32_t sq_head, uint32_t sq_depth, uint32_t threshold)
+    ChannelHandle channel, uint32_t expect_idx, uint32_t sq_head, uint32_t sq_depth)
 {
     if (expect_idx == 0) {
         return ASCCOMM_SUCCESS;
@@ -957,7 +955,7 @@ __aicore__ inline uint32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::poll_cq(
 
     uint32_t ret = poll_cq_impl<sq_safe_mode>(
         cq_ctx.contextInfo.ubJfc.scqVa, cq_ctx.contextInfo.ubJfc.cqeSize, cq_ctx.contextInfo.ubJfc.cqDepth, expect_idx,
-        cur_tail, sq_tail, sq_head, sq_depth, threshold);
+        cur_tail, sq_tail, sq_head, sq_depth);
     if (ret != ASCCOMM_SUCCESS) {
         return ret;
     }
@@ -983,7 +981,7 @@ __aicore__ inline uint32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::poll_batch_cq(
     uint32_t ret = poll_cq_impl<false>(
         batch_handle.cq_context.contextInfo.ubJfc.scqVa, batch_handle.cq_context.contextInfo.ubJfc.cqeSize,
         batch_handle.cq_context.contextInfo.ubJfc.cqDepth, expect_idx, cur_tail, batch_handle.cursor.sq_tail, 0U,
-        batch_handle.sq_context.contextInfo.ubJfs.sqDepth, 0U);
+        batch_handle.sq_context.contextInfo.ubJfs.sqDepth);
     if (ret != ASCCOMM_SUCCESS) {
         return ret;
     }
