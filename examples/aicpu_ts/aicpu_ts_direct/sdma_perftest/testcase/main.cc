@@ -30,6 +30,7 @@ struct ThreadContext {
     uint32_t devCount = 0;
     uint32_t testType = SDMA_PERFTEST_ALL;
     uint32_t memoryType = SDMA_PERFTEST_MEM_DEVICE;
+    uint32_t target = SDMA_PERFTEST_TARGET_PEER;
     uint32_t minExponent = 3;
     uint32_t maxExponent = 17;
     uint32_t warmup = 100;
@@ -66,7 +67,7 @@ static int RunSample(ThreadContext* ctx)
     const bool testAll = ctx->testType == SDMA_PERFTEST_ALL;
     const uint32_t firstApi = testAll ? 0U : ctx->testType;
     const uint32_t exponentCount = ctx->maxExponent - ctx->minExponent + 1U;
-    // host模式只跑一次对端host内存读取，结果记录数固定为数据点数。
+    // host模式只跑一次host内存访问，结果记录数固定为数据点数。
     const uint32_t apiCount = ctx->memoryType == SDMA_PERFTEST_MEM_HOST ?
         1U : (testAll ? static_cast<uint32_t>(SDMA_PERFTEST_ALL) : 1U);
     const uint32_t resultCount = apiCount * exponentCount;
@@ -116,7 +117,7 @@ static int RunSample(ThreadContext* ctx)
     }
 
     CHK_RET(SdmaPerftestCustom(
-        sendBuf, recvBuf, count, HCCL_DATA_TYPE_UINT32, hcclComm, stream, ctx->testType, ctx->memoryType,
+        sendBuf, recvBuf, count, HCCL_DATA_TYPE_UINT32, hcclComm, stream, ctx->testType, ctx->memoryType, ctx->target,
         ctx->minExponent, ctx->maxExponent, ctx->warmup, ctx->loopCount, ctx->drain, resultCount));
     ACLCHECK(aclrtSynchronizeStream(stream));
 
@@ -134,7 +135,8 @@ static int RunSample(ThreadContext* ctx)
     std::ofstream csv(csvPath);
     csv << "API,DataSize/B,Npus,Blocks,UBsize/KiB,Loop,Drain,Bandwidth/GB/s,SingleCoreTime/us\n";
     for (uint32_t i = 0; i < resultCount; ++i) {
-        const uint32_t api = ctx->memoryType == SDMA_PERFTEST_MEM_HOST ? 2U : firstApi + i / exponentCount;
+    const uint32_t hostApi = ctx->target == SDMA_PERFTEST_TARGET_PEER ? 2U : 0U;
+        const uint32_t api = ctx->memoryType == SDMA_PERFTEST_MEM_HOST ? hostApi : firstApi + i / exponentCount;
         const uint32_t exponent = ctx->minExponent + i % exponentCount;
         if (results[i].result != device + 1U || results[i].api != api || results[i].exponent != exponent) {
             HCCL_ERROR(
@@ -203,6 +205,18 @@ static uint32_t ParseMemoryType(const std::string& value)
     exit(1);
 }
 
+static uint32_t ParseTarget(const std::string& value)
+{
+    if (value == "local") {
+        return SDMA_PERFTEST_TARGET_LOCAL;
+    }
+    if (value == "peer") {
+        return SDMA_PERFTEST_TARGET_PEER;
+    }
+    HCCL_ERROR("Unsupported target: %s, valid values: local|peer", value.c_str());
+    exit(1);
+}
+
 static uint32_t ParseUint(const std::string& name, const std::string& value)
 {
     try {
@@ -224,6 +238,7 @@ static void PrintUsage()
         "Usage: custom_sdma_perftest [options]\n"
         "  -t, --test-type <type>       copy|reduce|all (default: all)\n"
         "      --memory-type <type>    device|host (default: device)\n"
+        "      --target <type>        local|peer, only for host memory (default: peer)\n"
         "      --exponent-range <min> <max> Payload size range, 2^min to 2^max bytes (exponents " +
         std::to_string(SDMA_PERFTEST_MIN_EXPONENT) + ".." + std::to_string(SDMA_PERFTEST_MAX_EXPONENT) +
         ", default: 3 17)\n"
@@ -238,6 +253,7 @@ int main(int argc, char** argv)
 {
     uint32_t testType = SDMA_PERFTEST_ALL;
     uint32_t memoryType = SDMA_PERFTEST_MEM_DEVICE;
+    uint32_t target = SDMA_PERFTEST_TARGET_PEER;
     uint32_t minExponent = 3;
     uint32_t maxExponent = 17;
     uint32_t warmup = 100;
@@ -249,6 +265,8 @@ int main(int argc, char** argv)
             testType = ParseTestType(argv[++i]);
         } else if (arg == "--memory-type" && i + 1 < argc) {
             memoryType = ParseMemoryType(argv[++i]);
+        } else if (arg == "--target" && i + 1 < argc) {
+            target = ParseTarget(argv[++i]);
         } else if (arg == "--exponent-range" && i + 2 < argc) {
             minExponent = ParseUint("min exponent", argv[++i]);
             maxExponent = ParseUint("max exponent", argv[++i]);
@@ -310,6 +328,7 @@ int main(int argc, char** argv)
         contexts[i].devCount = devCount;
         contexts[i].testType = testType;
         contexts[i].memoryType = memoryType;
+        contexts[i].target = target;
         contexts[i].minExponent = minExponent;
         contexts[i].maxExponent = maxExponent;
         contexts[i].warmup = warmup;

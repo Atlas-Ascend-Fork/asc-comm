@@ -161,23 +161,27 @@ asccomm_result ExecOp(const OpParam& param, const AlgResourceCtx& resCtx)
 
     const uint32_t beginApi = param.testType == SDMA_PERFTEST_ALL ? 0U : param.testType;
     const uint32_t endApi = param.testType == SDMA_PERFTEST_ALL ? 1U : param.testType;
-    // host模式只验证从对端host内存读取到本端device内存的PCIE SDMA通路。
-    const bool isHostRead = param.memoryType == SDMA_PERFTEST_MEM_HOST;
-    const uint32_t firstApi = isHostRead ? static_cast<uint32_t>(SdmaApi::READ) : beginApi;
-    const uint32_t lastApi = isHostRead ? static_cast<uint32_t>(SdmaApi::READ) : endApi;
+    // host模式支持两种目标：local为本端device访问本端host，peer为本端device访问对端host。
+    const bool isHostMode = param.memoryType == SDMA_PERFTEST_MEM_HOST;
+    const bool isHostPeerRead = isHostMode && param.target == SDMA_PERFTEST_TARGET_PEER;
+    const uint32_t firstApi = isHostMode ? static_cast<uint32_t>(isHostPeerRead ? SdmaApi::READ : SdmaApi::COPY) : beginApi;
+    const uint32_t lastApi = isHostMode ? static_cast<uint32_t>(isHostPeerRead ? SdmaApi::READ : SdmaApi::COPY) : endApi;
     ChannelHandle channel = 0;
-    uint8_t* remoteBase = localBase;
-    if (isHostRead) {
+    uint8_t* srcBase = localBase;
+    if (isHostPeerRead) {
         if (resCtx.channels.empty()) {
             HCCL_ERROR("[SDMA_PERFTEST] host read requires a peer channel");
             return ASCCOMM_E_PARA;
         }
         channel = resCtx.channels[0].handle;
-        remoteBase = static_cast<uint8_t*>(resCtx.remoteHostMem.addr);
-        if (remoteBase == nullptr) {
+        srcBase = static_cast<uint8_t*>(resCtx.remoteHostMem.addr);
+        if (srcBase == nullptr) {
             HCCL_ERROR("[SDMA_PERFTEST] remote host memory is not registered on the peer channel");
             return ASCCOMM_E_PARA;
         }
+    } else if (isHostMode) {
+        // local模式：源是本端host内存的device VA，目的是本端device buffer。
+        srcBase = static_cast<uint8_t*>(param.inputPtr);
     }
     auto* results = static_cast<PerfResult*>(param.outputPtr);
     uint64_t resultIndex = 0U;
@@ -189,8 +193,7 @@ asccomm_result ExecOp(const OpParam& param, const AlgResourceCtx& resCtx)
             if (resultIndex < maxResults) {
                 results[resultIndex] = {};
                 CHK_RET(RunOperation(
-                    api, thread, channel, isHostRead ? remoteBase : localBase, reduceBase, bytes, param,
-                    &results[resultIndex]));
+                    api, thread, channel, srcBase, reduceBase, bytes, param, &results[resultIndex]));
                 results[resultIndex].result = static_cast<uint32_t>(param.myRank + 1U);
                 ++resultIndex;
             }

@@ -15,8 +15,8 @@
 
 HcclResult SdmaPerftestCustom(
     void* sendBuf, void* recvBuf, uint64_t sendCount, HcclDataType dataType, HcclComm comm, aclrtStream stream,
-    uint32_t testType, uint32_t memoryType, uint32_t minExponent, uint32_t maxExponent, uint32_t warmup,
-    uint32_t loopCount, uint32_t drain, uint64_t resultCount)
+    uint32_t testType, uint32_t memoryType, uint32_t target, uint32_t minExponent, uint32_t maxExponent,
+    uint32_t warmup, uint32_t loopCount, uint32_t drain, uint64_t resultCount)
 {
     CHK_PTR_NULL(sendBuf);
     CHK_PTR_NULL(recvBuf);
@@ -46,6 +46,7 @@ HcclResult SdmaPerftestCustom(
     param.opType = HcclCMDType::HCCL_CMD_ALLGATHER;
     param.testType = testType;
     param.memoryType = memoryType;
+    param.target = target;
     param.minExponent = minExponent;
     param.maxExponent = maxExponent;
     param.warmup = warmup;
@@ -59,9 +60,17 @@ HcclResult SdmaPerftestCustom(
             static_cast<uint32_t>(SDMA_PERFTEST_MEM_DEVICE), static_cast<uint32_t>(SDMA_PERFTEST_MEM_HOST));
         return HCCL_E_PARA;
     }
+    if (param.target != SDMA_PERFTEST_TARGET_LOCAL && param.target != SDMA_PERFTEST_TARGET_PEER) {
+        HCCL_ERROR(
+            "[SdmaPerftestCustom] invalid target [%u], valid range [%u, %u]", param.target,
+            static_cast<uint32_t>(SDMA_PERFTEST_TARGET_LOCAL), static_cast<uint32_t>(SDMA_PERFTEST_TARGET_PEER));
+        return HCCL_E_PARA;
+    }
     // host模式下sendBuf是aclrtHostRegister映射得到的device VA，大小由maxExponent决定。
+    // peer模式需要注册到通信域并随channel交换；local模式直接用该VA做本端拷贝。
     HcclMemHandle hostMemHandle = nullptr;
-    if (param.memoryType == SDMA_PERFTEST_MEM_HOST) {
+    const bool isHostPeerRead = param.memoryType == SDMA_PERFTEST_MEM_HOST && param.target == SDMA_PERFTEST_TARGET_PEER;
+    if (isHostPeerRead) {
         CommMem mem{};
         mem.type = COMM_MEM_TYPE_HOST;
         mem.addr = sendBuf;
@@ -87,8 +96,8 @@ HcclResult SdmaPerftestCustom(
     // STEP 3: 创建/复用资源
     // ==============================================
     CHK_RET(asccomm_perftest::InitAicpuResource(
-        comm, param, nullptr, hostMemHandle,
-        param.memoryType == SDMA_PERFTEST_MEM_HOST ? "asccomm_custom_sdma_perftest_host_mem" : nullptr));
+        comm, param, nullptr, hostMemHandle, isHostPeerRead ? "asccomm_custom_sdma_perftest_host_mem" : nullptr,
+        param.memoryType == SDMA_PERFTEST_MEM_HOST && param.target == SDMA_PERFTEST_TARGET_LOCAL));
     // STEP 4: 下发 AICPU Kernel
     // ==============================================
     CHK_RET(asccomm_perftest::LaunchKernel(

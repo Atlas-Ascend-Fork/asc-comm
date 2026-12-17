@@ -167,7 +167,7 @@ static HcclResult RegisterHostMemory(
 
 static HcclResult HcclAllocAlgResourceAICPU(
     HcclComm comm, const OpParam& param, AlgResourceCtx& resCtxHost, const CommBuffer* hostCclMem = nullptr,
-    HcclMemHandle hostMemHandle = nullptr, const char* remoteHostMemTag = nullptr)
+    HcclMemHandle hostMemHandle = nullptr, const char* remoteHostMemTag = nullptr, bool skipPeerChannels = false)
 {
     CommBuffer cclMem{};
     if (hostCclMem == nullptr) {
@@ -190,9 +190,11 @@ static HcclResult HcclAllocAlgResourceAICPU(
     std::vector<ChannelHandle> channelHandles;
     ThreadHandle originalMainThread = 0;
     CHK_RET(HcclGetThreadAICPU(comm, param, threadHandles, &originalMainThread));
-    HcclMemHandle* memHandles = hostMemHandle != nullptr ? &hostMemHandle : nullptr;
-    CHK_RET(HcclGetChannelAICPU(
-        comm, param, resCtxHost, channelHandles, memHandles, memHandles != nullptr ? 1U : 0U, remoteHostMemTag));
+    if (!skipPeerChannels) {
+        HcclMemHandle* memHandles = hostMemHandle != nullptr ? &hostMemHandle : nullptr;
+        CHK_RET(HcclGetChannelAICPU(
+            comm, param, resCtxHost, channelHandles, memHandles, memHandles != nullptr ? 1U : 0U, remoteHostMemTag));
+    }
 
     // helper返回的线程/通道句柄已经是POD地址句柄；仅保留原始主线程句柄供控制面导出。
     resCtxHost.threads = threadHandles;
@@ -208,7 +210,7 @@ struct AicpuMainThreadCache {
 
 static HcclResult InitAicpuResource(
     HcclComm comm, OpParam& param, const CommBuffer* hostCclMem = nullptr, HcclMemHandle hostMemHandle = nullptr,
-    const char* remoteHostMemTag = nullptr)
+    const char* remoteHostMemTag = nullptr, bool skipPeerChannels = false)
 {
     CommEngine engine = CommEngine::COMM_ENGINE_AICPU_TS;
 
@@ -233,7 +235,8 @@ static HcclResult InitAicpuResource(
         AlgResourceCtx resCtxHost;
 
         // 申请资源Thread和Channel (comm级资源，可随context复用)
-        CHK_RET(HcclAllocAlgResourceAICPU(comm, param, resCtxHost, hostCclMem, hostMemHandle, remoteHostMemTag));
+        CHK_RET(HcclAllocAlgResourceAICPU(
+            comm, param, resCtxHost, hostCclMem, hostMemHandle, remoteHostMemTag, skipPeerChannels));
 
         // 使用threads[0]作为主AICPU thread，同时负责算法执行和host/device同步
         // 将aicpu主thread导出到cpu引擎，供host侧通知device使用

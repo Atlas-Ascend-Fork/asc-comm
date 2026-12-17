@@ -14,6 +14,7 @@ SCRIPT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 INSTALL_PATH=""
 TEST_TYPE="all"
 MEMORY_TYPE="device"
+TARGET="peer"
 MIN_EXP=3
 MAX_EXP=17
 WARMUP=100
@@ -27,6 +28,7 @@ usage() {
     echo "  --install-path=<PATH>  CANN installation path (required)"
     echo "  -t, --test-type <type> copy|reduce|all (default: all)"
     echo "  --memory-type <type>    device|host (default: device)"
+    echo "  --target <type>        local|peer, only for host memory (default: peer)"
     echo "  --exponent-range <min> <max> Payload size range, 2^min to 2^max bytes (exponents 2..28, default: 3 17)"
     echo "  --warmup <count>       Warmup iterations per data point (default: 100)"
     echo "  --loop-count <count>   Timed iterations per data point (default: 1000)"
@@ -48,6 +50,11 @@ while [ $# -gt 0 ]; do
         --memory-type)
             [ $# -ge 2 ] || { usage; exit 1; }
             MEMORY_TYPE="$2"
+            shift 2
+            ;;
+        --target)
+            [ $# -ge 2 ] || { usage; exit 1; }
+            TARGET="$2"
             shift 2
             ;;
         --exponent-range)
@@ -91,6 +98,10 @@ case "${MEMORY_TYPE}" in
     device|host) ;;
     *) echo "Invalid memory type: ${MEMORY_TYPE}" >&2; exit 1 ;;
 esac
+case "${TARGET}" in
+    local|peer) ;;
+    *) echo "Invalid target: ${TARGET}" >&2; exit 1 ;;
+esac
 
 source "${INSTALL_PATH}/cann/set_env.sh"
 cd "${SCRIPT_DIR}/.."
@@ -128,6 +139,6 @@ export LD_LIBRARY_PATH="${ASCEND_HOME_PATH}/opp/vendors/cust/lib64:${ASCEND_HOME
 if [ "${DRAIN}" -eq 1 ]; then
     PERF_ARGS+=(--drain)
 fi
-./custom_sdma_perftest -t "${TEST_TYPE}" --memory-type "${MEMORY_TYPE}" \
+./custom_sdma_perftest -t "${TEST_TYPE}" --memory-type "${MEMORY_TYPE}" --target "${TARGET}" \
     --exponent-range "${MIN_EXP}" "${MAX_EXP}" \
     --warmup "${WARMUP}" --loop-count "${LOOP}" "${PERF_ARGS[@]}"
