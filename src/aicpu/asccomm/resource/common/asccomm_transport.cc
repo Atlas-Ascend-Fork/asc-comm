@@ -1437,7 +1437,8 @@ asccomm_result asccomm_notify_wait(
         notify.type != HCOMM_REGED_NOTIFY_IPC_RT,
         ASCCOMM_ERROR("[%s] local notify type[%u] is not IPC_RT.", __func__, notify.type), ASCCOMM_E_PARA);
     const int32_t notifyId = notify.notifyInfo.ipcRt.notifyId;
-    CHK_PRT_RET(notifyId < 0, ASCCOMM_ERROR("[%s] invalid notify id[%d].", __func__, notifyId), ASCCOMM_E_PARA);
+    CHK_PRT_RET(
+        notifyId < 0, ASCCOMM_ERROR("[%s] invalid notify id[%d], must be >= 0.", __func__, notifyId), ASCCOMM_E_PARA);
     const uint64_t binding[2] = {localNotifyIdx + 1U, static_cast<uint32_t>(notifyId)};
     AsccommBinaryCache::CaptureTask(
         AsccommBinaryCache::Kind::ChannelNotifyGuard, reinterpret_cast<uint64_t>(&channel), binding, sizeof(binding));
