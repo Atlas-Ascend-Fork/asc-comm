@@ -137,3 +137,11 @@ CommRW接口命名已调整，原接口名已标记为废弃（自9.3.0起，计
 - `HcommCcuGetLaunchHashTag（废弃）`接口
 
     此接口已标记为废弃，请使用[asccomm_ccu_get_launch_hash_tag](./ccu/host/asccomm_ccu_get_launch_hash_tag.md)接口。
+
+## MC2 API
+
+以下MC2接口已标记为废弃（自9.3.0起，计划2027年12月31日之后的版本移除）。
+
+- `AlltoAllvWrite（废弃）`接口
+
+    此接口已标记为废弃。
