@@ -8,14 +8,8 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 //
-// RELOCATION section structures and pool/kind enums.
-//
-// Split out of CcuobjFormat.h so consumers can use the relocation table types
-// and table-driven applier without pulling in instruction layout definitions.
-// These structs are fixed-width integers with no CcuInstr dependency.
-//
-// CcuobjFormat.h includes this header, so the `ccu::ccuobj` reloc symbols stay
-// in their original namespace and every existing include keeps working.
+// CCU resource relocation records and pool/kind enums shared by the ELF reader
+// and the runtime relocation applier.
 //
 //===----------------------------------------------------------------------===//
 
@@ -24,11 +18,7 @@
 
 #include <cstdint>
 
-namespace ccu::ccuobj {
-
-// - Relocation section -------------------------------------------
-
-inline constexpr uint32_t kRelocAbiRev = 4u;
+namespace ccu::reloc {
 
 /// The writer emits microcode with *pool-local 0-indexed* resource ids
 /// (xn/gsa/cke/ms) and *logical* channel / notify indices. The runtime
@@ -41,27 +31,6 @@ inline constexpr uint32_t kRelocAbiRev = 4u;
 /// Loaders apply entries mechanically by reading `byteOff`, selecting the
 /// physical base for the pool, and applying the relocation kind.
 ///
-/// Section body layout:
-///   RelocSectionHeader
-///   RelocKernelHeader[kernelCount]   // KernelTable order; indexes into entries
-///   RelocEntry[totalEntryCount]      // all kernels' entries concatenated
-///
-/// Per-kernel slicing lives in this section so the 64-byte `KernelEntry`
-/// remains independent of relocation storage.
-
-struct RelocSectionHeader {
-    uint32_t kernelCount;     // == KernelTable entry count
-    uint32_t entrySize;       // == sizeof(RelocEntry); forward-compat self-check
-    uint64_t totalEntryCount; // total RelocEntry count across all kernels
-};
-static_assert(sizeof(RelocSectionHeader) == 16, ".ccuobj RelocSectionHeader layout");
-
-struct RelocKernelHeader {
-    uint64_t entryOff;   // starting RelocEntry index (not a byte offset)
-    uint64_t entryCount; // number of entries for this kernel
-};
-static_assert(sizeof(RelocKernelHeader) == 16, ".ccuobj RelocKernelHeader layout");
-
 /// Which physical base/table a relocated field belongs to.
 enum class RelocPool : uint8_t {
     Xn = 0,  // += physical xn pool base
@@ -139,6 +108,6 @@ inline bool hasValidChannelSelector(const RelocEntry& r, uint32_t channelArgCoun
     return r.channelArg <= channelArgCount;
 }
 
-} // namespace ccu::ccuobj
+} // namespace ccu::reloc
 
 #endif // CCU_WRITER_CCU_RELOC_FORMAT_H

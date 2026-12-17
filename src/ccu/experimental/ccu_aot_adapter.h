@@ -10,14 +10,14 @@
 
 /**
  * @file ccu_aot_adapter.h
- * @brief CcuAotKernel AOT adapter — 让 AOT .ccuobj 走 HComm 正式路径
+ * @brief CcuAotKernel AOT adapter — 将 Host ELF kernel 注册到 HComm
  *
  * 用法：
  *   #include "ccu_aot_adapter.h"
  *
  *   CcuAotContext *ctx = nullptr;
  *   ccu_aot_attach_current(&ctx, &rank, &worldSize);
- *   ccu_aot_register_kernel_with_external(...); // Register + relocation
+ *   ccu_aot_register_kernel(...); // Register + relocation
  *   ccu_aot_launch_registered_on_stream(...);   // Launch
  *   ccu_aot_finalize(ctx);                      // Destroy
  *
@@ -87,30 +87,12 @@ CcuAotError ccu_aot_bind_instance(CcuAotContext* ctx, uint32_t rank, uint64_t in
 /** Select the first enabled die from the bound HComm instance snapshot. */
 CcuAotError ccu_aot_select_enabled_die(CcuAotContext* ctx, uint32_t* dieId);
 
-/**
- * Append a kernel from a .ccuobj to the context and return a context-local
- * kernel id. This entry performs registration, relocation, and instruction
- * loading without launching; finalize unregisters all registered kernels.
- *
- * 注册后的第一个 kernel 会成为 context 的默认目标。
- */
-CcuAotError ccu_aot_register_kernel_with_external(
-    CcuAotContext* ctx, const void* ccuobj, size_t size, uint32_t kernelIndex, const CcuAotExternalArg* externalArgs,
-    uint32_t externalArgCount, uint32_t dieId, uint32_t* kernelId);
-
-/** Register one kernel and apply launch-specific JIT actions before instruction
- * relocation and loading. Actions and taskArgs are borrowed only for this call. */
-CcuAotError ccu_aot_register_kernel_with_jit(
-    CcuAotContext* ctx, const void* ccuobj, size_t size, uint32_t kernelIndex, const CcuAotExternalArg* externalArgs,
-    uint32_t externalArgCount, const uint64_t* taskArgs, uint32_t taskArgCount, const ccu_jit_action_t* jitActions,
-    uint32_t jitActionCount, uint32_t dieId, uint32_t* kernelId);
-
-/** Register with ELF-resident instruction and metadata sections while keeping
- * the .ccuobj as the source of resource relocation records. */
-CcuAotError ccu_aot_register_kernel_with_elf(
-    CcuAotContext* ctx, const void* ccuobj, size_t size, uint32_t kernelIndex, const CcuAotExternalArg* externalArgs,
-    uint32_t externalArgCount, const uint64_t* taskArgs, uint32_t taskArgCount, const ccu_jit_action_t* jitActions,
-    uint32_t jitActionCount, const ccu_elf_kernel_entry_t* elfKernel, uint32_t dieId, uint32_t* kernelId);
+/** Register one kernel from its ELF entry, then apply launch JIT actions and
+ * resource relocations before loading instructions. */
+CcuAotError ccu_aot_register_kernel(
+    CcuAotContext* ctx, uint32_t kernelIndex, const CcuAotExternalArg* externalArgs, uint32_t externalArgCount,
+    const uint64_t* taskArgs, uint32_t taskArgCount, const ccu_jit_action_t* jitActions, uint32_t jitActionCount,
+    const ccu_elf_kernel_entry_t* elfKernel, uint32_t dieId, uint32_t* kernelId);
 
 /** Unregister one terminal kernel and release its instruction/resource lease. */
 CcuAotError ccu_aot_unregister_kernel(CcuAotContext* ctx, uint32_t kernelId);

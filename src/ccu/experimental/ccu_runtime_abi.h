@@ -21,8 +21,6 @@ extern "C" {
 
 typedef struct ccu_image_descriptor_t {
     const char* target;
-    const uint8_t* ccuobj;
-    uint64_t ccuobj_size;
 } ccu_image_descriptor_t;
 
 typedef struct ccu_kernel_descriptor_t {
@@ -50,17 +48,21 @@ typedef struct ccu_elf_kernel_entry_t {
     const uint8_t* metadata;
     uint32_t die_id;
     uint32_t reserved;
+    const uint8_t* resources;
+    uint32_t resources_size;
+    uint32_t resources_reserved;
 } ccu_elf_kernel_entry_t;
 
 enum { CCU_KERNEL_DESCRIPTOR_FLAG_ELF_KERNEL_DATA = 1u << 1 };
 enum { CCU_KERNEL_DESCRIPTOR_FLAG_DIE_KERNEL_DATA = 1u << 2 };
+enum { CCU_KERNEL_DESCRIPTOR_FLAG_ELF_RESOURCES = 1u << 3 };
 
 #ifdef __cplusplus
 static_assert(
     offsetof(ccu_elf_kernel_entry_t, plan) == offsetof(ccu_elf_kernel_entry_t, plan_size) + sizeof(uint32_t),
     "ELF entry plan field offset mismatch");
 static_assert(
-    sizeof(ccu_elf_kernel_entry_t) == offsetof(ccu_elf_kernel_entry_t, reserved) + sizeof(uint32_t),
+    sizeof(ccu_elf_kernel_entry_t) == offsetof(ccu_elf_kernel_entry_t, resources_reserved) + sizeof(uint32_t),
     "ELF kernel entry layout changed");
 #endif
 

@@ -16,7 +16,7 @@
 TEST(JitArgumentPlan, RejectConflictingRelocation)
 {
     namespace jit = ccu::runtime::detail;
-    namespace reloc = ccu::ccuobj;
+    namespace reloc = ccu::reloc;
     constexpr uint16_t registerId = 7;
     constexpr uint64_t argumentValue = 12;
     std::vector<uint8_t> original(jit::kJitInstructionBytes, 0);

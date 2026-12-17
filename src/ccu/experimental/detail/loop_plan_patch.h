@@ -21,7 +21,7 @@
 
 namespace ccu::experimental::detail {
 
-// 每条 entry 的 64 字节磁盘布局，与 ccuc 的 CcuobjFormat.h JitLoopPlanEntry 一致。
+// 每条 entry 的 64 字节布局，与 ccuc 的 CcuElfAbi.h JitLoopPlanEntry 一致。
 // 字段全按小端读取（byte_order.h 的 read16/read32/read64）；位宽和移位全部
 // 来自编译器写入的逐字段说明，这里不含任何 loop 专属的位表。
 namespace loop_plan_detail {

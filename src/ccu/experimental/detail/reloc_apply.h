@@ -7,10 +7,9 @@
  * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
  * See LICENSE in the root of the software repository for the full text of the License.
  */
-// Step 4: table-driven `.ccuobj` microcode relocation.
-// The writer emits a RELOCATION section that
-// records, per id-typed CcuInstr field, which physical resource pool it belongs
-// to and how to apply the base. A loader replays that table mechanically — no
+// Apply ELF resource relocation records to CCU microcode.
+// The writer records, per id-typed CcuInstr field, which physical resource
+// pool it belongs to and how to apply the base. A loader replays the table — no
 // per-opcode knowledge — replacing the hand-written `relocateMicrocode` switch
 // in lib/Runtime/ccu_aot_adapter.cpp (the B-plan that silently drifts when the
 // writer's field layout changes).
@@ -28,7 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace ccu::ccuobj {
+namespace ccu::reloc {
 
 /// Physical pool base ids, indexed by RelocPool. hcomm allocates each resource
 /// pool as a contiguous segment whose base is generally non-zero (observed on
@@ -54,7 +53,7 @@ struct PhysBases {
 /// `instrCount` bounds the target field within the microcode buffer: an entry
 /// whose `instrIdx >= instrCount` (or whose 2-byte field would not fit in its
 /// 32-byte instruction) is skipped instead of writing out of bounds — a crafted
-/// or corrupt .ccuobj must not turn relocation into an OOB heap write. The
+/// or corrupt ELF resource record must not turn relocation into an OOB heap write. The
 /// default (SIZE_MAX) keeps the instrIdx bound off for callers that pass only a
 /// known-good table; the byteOff bound always applies (valid tables never
 /// exceed it, so behaviour is unchanged for well-formed input). In-repo callers
@@ -270,6 +269,6 @@ inline void applyImmediateRelocs(
     }
 }
 
-} // namespace ccu::ccuobj
+} // namespace ccu::reloc
 
 #endif // CCU_WRITER_RELOC_APPLY_H

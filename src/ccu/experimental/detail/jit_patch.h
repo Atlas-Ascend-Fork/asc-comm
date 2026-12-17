@@ -60,7 +60,7 @@ inline bool jitLoadImmediatePlaceholder(const uint8_t* instruction, uint16_t exp
 }
 
 // 参数入口只允许目标Xn的基址修正；其他记录可能覆盖立即数或改坏指令。
-inline bool validJitLoadRelocations(uint32_t instruction, const ccu::ccuobj::RelocEntry* relocs, size_t relocCount)
+inline bool validJitLoadRelocations(uint32_t instruction, const ccu::reloc::RelocEntry* relocs, size_t relocCount)
 {
     if (relocCount != 0 && !relocs)
         return false;
@@ -68,9 +68,8 @@ inline bool validJitLoadRelocations(uint32_t instruction, const ccu::ccuobj::Rel
         const auto& reloc = relocs[index];
         if (reloc.instrIdx != instruction)
             continue;
-        if (reloc.byteOff != kJitRegisterFieldOffset ||
-            reloc.pool != static_cast<uint8_t>(ccu::ccuobj::RelocPool::Xn) ||
-            reloc.kind != static_cast<uint8_t>(ccu::ccuobj::RelocKind::AddBase))
+        if (reloc.byteOff != kJitRegisterFieldOffset || reloc.pool != static_cast<uint8_t>(ccu::reloc::RelocPool::Xn) ||
+            reloc.kind != static_cast<uint8_t>(ccu::reloc::RelocKind::AddBase))
             return false;
     }
     return true;
@@ -79,7 +78,7 @@ inline bool validJitLoadRelocations(uint32_t instruction, const ccu::ccuobj::Rel
 // 将每个 JIT 参数装入它原本对应的 Xn。参数后续的 CCU 运算保持原指令和原顺序。
 inline bool applyJitArgLoadActions(
     std::vector<uint8_t>& instructions, uint32_t kernelIndex, const ccu_jit_action_t* actions, uint32_t actionCount,
-    const uint64_t* arguments, uint32_t argumentCount, const ccu::ccuobj::RelocEntry* relocs, size_t relocCount)
+    const uint64_t* arguments, uint32_t argumentCount, const ccu::reloc::RelocEntry* relocs, size_t relocCount)
 {
     if ((actionCount != 0 && (!actions || !arguments)) || instructions.size() % kJitInstructionBytes != 0)
         return false;

@@ -371,6 +371,7 @@ add_executable(asccomm_ut_ccu_jit_plan
     ${ASCCOMM_UT_ROOT}/ccu/experimental/ut_loop_plan_patch.cc
     ${ASCCOMM_UT_ROOT}/ccu/experimental/jit_plan_validation_test.cpp
     ${ASCCOMM_UT_ROOT}/ccu/experimental/jit_load_relocation_test.cpp
+    ${ASCCOMM_UT_ROOT}/ccu/experimental/ut_elf_kernel_resources.cc
 )
 target_include_directories(asccomm_ut_ccu_jit_plan PRIVATE
     ${ASCCOMM_ROOT}
@@ -392,7 +393,7 @@ target_link_libraries(asccomm_ut_ccu_jit_plan PRIVATE
 run_llt_test(
     TARGET asccomm_ut_ccu_jit_plan
     TASK_NUM 1
-    FILTERS LoopPlanPatch.* JitArgumentPlan.*
+    FILTERS LoopPlanPatch.* JitArgumentPlan.* ElfKernelResources.*
 )
 
 # external预约/绑定/生命周期与JIT缓存共用真实runtime实现和测试替身。

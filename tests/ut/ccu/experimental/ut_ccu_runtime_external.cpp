@@ -427,9 +427,9 @@ CcuAotError ccu_aot_select_enabled_die(CcuAotContext*, uint32_t* die)
 }
 CcuAotError ccu_aot_unregister_kernel(CcuAotContext*, uint32_t) { return CCU_AOT_SUCCESS; }
 CcuAotError ccu_aot_finalize(CcuAotContext*) { return CCU_AOT_SUCCESS; }
-CcuAotError ccu_aot_register_kernel_with_elf(
-    CcuAotContext*, const void*, size_t, uint32_t, const CcuAotExternalArg*, uint32_t, const uint64_t*, uint32_t,
-    const ccu_jit_action_t*, uint32_t, const ccu_elf_kernel_entry_t*, uint32_t, uint32_t* id)
+CcuAotError ccu_aot_register_kernel(
+    CcuAotContext*, uint32_t, const CcuAotExternalArg*, uint32_t, const uint64_t*, uint32_t, const ccu_jit_action_t*,
+    uint32_t, const ccu_elf_kernel_entry_t*, uint32_t, uint32_t* id)
 {
     *id = ++registrations;
     return CCU_AOT_SUCCESS;
@@ -461,15 +461,13 @@ TEST(CcuRuntimeExternal, CacheValuesAndInstanceIsolation)
     second.instance = 2;
     const uint8_t payload[] = {0};
     ccu_image_descriptor_t image{};
-    image.ccuobj = payload;
-    image.ccuobj_size = sizeof(payload);
     ccu_elf_kernel_entry_t entry{};
     ccu_kernel_descriptor_t descriptor{};
     descriptor.image = &image;
     descriptor.jit_plans = &entry;
     descriptor.jit_plan_count = 1;
     descriptor.descriptor_flags = CCU_KERNEL_DESCRIPTOR_FLAG_JIT_PLAN | CCU_KERNEL_DESCRIPTOR_FLAG_ELF_KERNEL_DATA |
-                                  CCU_KERNEL_DESCRIPTOR_FLAG_DIE_KERNEL_DATA;
+                                  CCU_KERNEL_DESCRIPTOR_FLAG_DIE_KERNEL_DATA | CCU_KERNEL_DESCRIPTOR_FLAG_ELF_RESOURCES;
     HcomCcuSchd schedule{};
     schedule.cacheTag = 7;
     int stream = 0;
@@ -496,14 +494,86 @@ TEST(CcuRuntimeExternal, CacheValuesAndInstanceIsolation)
     auto otherDescriptor = descriptor;
     ccu_image_descriptor_t otherImage = image;
     const uint8_t otherPayload[] = {1};
-    otherImage.ccuobj = otherPayload;
     otherDescriptor.image = &otherImage;
+    ccu_elf_kernel_entry_t otherEntry = entry;
+    otherDescriptor.jit_plans = &otherEntry;
     const uint64_t args[] = {12, 500};
     void* launch = nullptr;
     EXPECT_TRUE(
         backend.launch(&first, &otherDescriptor, 0, &stream, schedule, 0, args, 2, nullptr, 0, &action, 1, &launch) ==
         CCU_STATUS_INVALID_ARGUMENT);
     EXPECT_TRUE(registrations == 3 && launch == nullptr);
+}
+
+// 直接用ELF代码、metadata及资源节完成descriptor校验。
+TEST(CcuRuntimeExternal, ElfDescriptorWithoutPayload)
+{
+    namespace resource = ccu::experimental::detail::resource_detail;
+    namespace metadata = ccu::experimental::detail::ccuElfMetadataDetail;
+    using ccu::experimental::detail::write16;
+    auto write32 = [](uint8_t* output, uint32_t value) {
+        for (size_t byte = 0; byte < sizeof(value); ++byte)
+            output[byte] = static_cast<uint8_t>(value >> (byte * CHAR_BIT));
+    };
+    std::vector<uint8_t> resources(resource::kHeaderSize + 1, 0);
+    write32(resources.data() + resource::Version * resource::kWordSize, resource::kVersion);
+    write32(resources.data() + resource::NameSize * resource::kWordSize, 1);
+    write32(resources.data() + resource::RelocationSize * resource::kWordSize, resource::kRecordSize);
+    resources.back() = 'k';
+    std::vector<uint8_t> metadataBytes;
+    auto appendMetadata = [&](uint16_t type, uint32_t value) {
+        const size_t offset = metadataBytes.size();
+        metadataBytes.resize(offset + metadata::kTlvHeaderSize + metadata::kU32Size);
+        write16(metadataBytes.data() + offset, type);
+        write16(metadataBytes.data() + offset + sizeof(type), metadata::kU32Size);
+        write32(metadataBytes.data() + offset + metadata::kTlvHeaderSize, value);
+    };
+    appendMetadata(metadata::kKernelType, metadata::kCcuKernelType);
+    appendMetadata(metadata::kInstructionCount, 1);
+    appendMetadata(metadata::kMissionStart, 0);
+    appendMetadata(metadata::kMissionCount, 1);
+    appendMetadata(metadata::kMaxArgs, 0);
+    std::vector<uint8_t> plan(ccu::experimental::detail::kJitPlanHeaderSize, 0);
+    std::copy(
+        std::begin(ccu::experimental::detail::kJitPlanMagic), std::end(ccu::experimental::detail::kJitPlanMagic),
+        plan.begin());
+    constexpr size_t versionOffset = 8;
+    constexpr size_t recordSizeOffset = 20;
+    write32(plan.data() + versionOffset, ccu::experimental::detail::kJitPlanVersion);
+    write32(plan.data() + recordSizeOffset, ccu::experimental::detail::kJitPlanRecordSize);
+    uint8_t instructions[resource::kInstructionBytes] = {};
+    ccu_elf_kernel_entry_t entries[2] = {};
+    for (uint32_t die = 0; die < 2; ++die) {
+        auto& entry = entries[die];
+        entry.plan = plan.data();
+        entry.plan_size = plan.size();
+        entry.instructions = instructions;
+        entry.instruction_size = sizeof(instructions);
+        entry.metadata = metadataBytes.data();
+        entry.metadata_size = metadataBytes.size();
+        entry.die_id = die;
+        entry.resources = resources.data();
+        entry.resources_size = resources.size();
+    }
+    ccu_image_descriptor_t image{};
+    image.target = "dav-3510";
+    const uint32_t kernelIndex = 0;
+    ccu_kernel_descriptor_t descriptor{};
+    descriptor.image = &image;
+    descriptor.communicator_size = 1;
+    descriptor.kernel_indices = &kernelIndex;
+    descriptor.descriptor_flags = kDescriptorElfDieJitFlags;
+    descriptor.jit_plans = entries;
+    descriptor.jit_plan_count = 2;
+    std::unique_ptr<OwnedDescriptor> owned;
+    EXPECT_EQ(copyAndValidateDescriptor(&descriptor, 0, 1, 0, owned), CCU_STATUS_SUCCESS);
+    ASSERT_TRUE(owned);
+    EXPECT_STREQ(owned->image.target, "dav-3510");
+    --entries[0].resources_size;
+    EXPECT_EQ(copyAndValidateDescriptor(&descriptor, 0, 1, 0, owned), CCU_STATUS_INVALID_OBJECT);
+    ++entries[0].resources_size;
+    write32(resources.data() + resource::RelocationCount * resource::kWordSize, UINT32_MAX);
+    EXPECT_EQ(copyAndValidateDescriptor(&descriptor, 0, 1, 0, owned), CCU_STATUS_INVALID_OBJECT);
 }
 
 int main(int argc, char** argv)

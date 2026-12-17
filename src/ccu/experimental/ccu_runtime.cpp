@@ -8,7 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#include "detail/ccuobj_reader.h"
+#include "detail/ccu_elf_resources.h"
 #include "detail/jit_plan.h"
 #include "detail/ccu_elf_metadata.h"
 #include "ccu_runtime_backend.h"
@@ -41,12 +41,10 @@ struct ccu_external_var_set;
 
 namespace {
 
-constexpr uint32_t kCcuobjVersion = 1;
-constexpr uint32_t kCcuobjAbiRevision = 4;
 constexpr uint32_t kCcuPhysicalDieCount = 2;
-constexpr uint32_t kDescriptorElfDieJitFlags = CCU_KERNEL_DESCRIPTOR_FLAG_JIT_PLAN |
-                                               CCU_KERNEL_DESCRIPTOR_FLAG_ELF_KERNEL_DATA |
-                                               CCU_KERNEL_DESCRIPTOR_FLAG_DIE_KERNEL_DATA;
+constexpr uint32_t kDescriptorElfDieJitFlags =
+    CCU_KERNEL_DESCRIPTOR_FLAG_JIT_PLAN | CCU_KERNEL_DESCRIPTOR_FLAG_ELF_KERNEL_DATA |
+    CCU_KERNEL_DESCRIPTOR_FLAG_DIE_KERNEL_DATA | CCU_KERNEL_DESCRIPTOR_FLAG_ELF_RESOURCES;
 constexpr size_t kCcuInstructionSize = 32;
 constexpr const char* kNpuArch = "dav-3510";
 constexpr uint64_t kDefaultSyncTimeoutMs = 30000;
@@ -84,8 +82,6 @@ ccu_status_t invalidObject(const char* reason)
     return CCU_STATUS_INVALID_OBJECT;
 }
 
-constexpr uint32_t kBitsPerByte = 8;
-constexpr size_t kCcuobjHeaderSize = 64;
 struct OwnedDescriptor {
     ccu_image_descriptor_t image{};
     ccu_kernel_descriptor_t descriptor{};
@@ -93,21 +89,26 @@ struct OwnedDescriptor {
     uint32_t selectedDieId = 0;
     uint32_t selectedInstructionCount = 0;
     std::string target;
-    std::vector<uint8_t> blob;
     std::vector<uint32_t> kernelIndices;
 
     void finalizePointers()
     {
         image.target = target.c_str();
-        image.ccuobj = blob.empty() ? nullptr : blob.data();
         descriptor.image = &image;
         descriptor.kernel_indices = kernelIndices.data();
     }
 };
 
 struct ValidatedDescriptor {
-    ccu::ccuobj::ParsedModule parsed;
-    std::unordered_map<uint32_t, ccu::ccuobj::ParsedKernel> elfKernels;
+    struct KernelData {
+        const uint8_t* microcode = nullptr;
+        uint32_t taskArgCount = 0;
+        uint32_t instrCount = 0;
+        uint32_t missionStartInstrId = 0;
+        uint32_t missionInstrCount = 0;
+        uint32_t channelArgCount = 0;
+    };
+    std::unordered_map<uint32_t, KernelData> elfKernels;
     uint32_t selectedKernelIndex = 0;
     uint32_t selectedDieId = 0;
 };
@@ -118,7 +119,7 @@ void readElfKernelEntry(const ccu_kernel_descriptor_t* source, uint32_t index, c
     entry = entries[index];
 }
 
-const ccu::ccuobj::ParsedKernel* findValidatedKernel(const ValidatedDescriptor& validated, uint32_t kernelIndex)
+const ValidatedDescriptor::KernelData* findValidatedKernel(const ValidatedDescriptor& validated, uint32_t kernelIndex)
 {
     const auto it = validated.elfKernels.find(kernelIndex);
     return it == validated.elfKernels.end() ? nullptr : &it->second;
@@ -132,20 +133,8 @@ ccu_status_t validateDescriptorHeader(const ccu_kernel_descriptor_t* source)
 }
 ccu_status_t validateImageHeader(const ccu_image_descriptor_t& image)
 {
-    if (!image.target || std::strcmp(image.target, kNpuArch) != 0 || !image.ccuobj ||
-        image.ccuobj_size < kCcuobjHeaderSize || image.ccuobj_size > static_cast<uint64_t>(SIZE_MAX) ||
-        image.ccuobj_size > UINT64_MAX / kBitsPerByte)
-        return invalidObject("image-header");
-    return CCU_STATUS_SUCCESS;
-}
-
-ccu_status_t validatePayload(const ccu_image_descriptor_t& image, ValidatedDescriptor& validated)
-{
-    if (!ccu::ccuobj::parseCcuobj(image.ccuobj, static_cast<size_t>(image.ccuobj_size), validated.parsed))
-        return invalidObject("ccuobj-parse");
-    if (validated.parsed.version != kCcuobjVersion || validated.parsed.abiRev != kCcuobjAbiRevision)
-        return CCU_STATUS_VERSION_MISMATCH;
-
+    if (!image.target || std::strcmp(image.target, kNpuArch) != 0)
+        return invalidObject("image-target");
     return CCU_STATUS_SUCCESS;
 }
 
@@ -187,12 +176,17 @@ ccu_status_t validateElfKernelTable(
         if (metadata.maxArgs != source->task_arg_count)
             return invalidObject("elf-kernel-metadata-task-argument-count");
 
-        if (entry.kernel_index >= validated.parsed.kernels.size())
-            return invalidObject("elf-kernel-ccuobj-index");
-        ccu::ccuobj::ParsedKernel kernel = validated.parsed.kernels[entry.kernel_index];
-        if (kernel.taskArgCount != metadata.maxArgs || kernel.instrCount != metadata.instructionCount ||
-            kernel.missionStartInstrId != metadata.missionStart || kernel.missionInstrCount != metadata.missionCount)
-            return invalidObject("elf-kernel-ccuobj-metadata-mismatch");
+        ccu::experimental::detail::KernelResources resources;
+        if (entry.resources_reserved != 0 ||
+            !ccu::experimental::detail::parseKernelResources(
+                entry.resources, entry.resources_size, metadata.instructionCount, resources))
+            return invalidObject("elf-kernel-resources");
+        ValidatedDescriptor::KernelData kernel{};
+        kernel.taskArgCount = metadata.maxArgs;
+        kernel.instrCount = metadata.instructionCount;
+        kernel.missionStartInstrId = metadata.missionStart;
+        kernel.missionInstrCount = metadata.missionCount;
+        kernel.channelArgCount = resources.channelCount;
         if (entry.die_id == selectedDieId) {
             kernel.microcode = entry.instructions;
             kernel.instrCount = metadata.instructionCount;
@@ -221,7 +215,7 @@ ccu_status_t validateRanks(const ccu_kernel_descriptor_t* source, uint32_t conte
 {
     for (uint32_t index = 0; index < source->communicator_size; ++index) {
         const uint32_t kernelIndex = source->kernel_indices[index];
-        const ccu::ccuobj::ParsedKernel* kernel = findValidatedKernel(validated, kernelIndex);
+        const ValidatedDescriptor::KernelData* kernel = findValidatedKernel(validated, kernelIndex);
         if (!kernel || !kernel->microcode || kernel->instrCount == 0 ||
             kernel->taskArgCount != source->task_arg_count || kernel->channelArgCount > source->communicator_size - 1)
             return CCU_STATUS_SCHEMA_MISMATCH;
@@ -245,9 +239,9 @@ ccu_status_t validateJitPlanTable(const ccu_kernel_descriptor_t* source, const V
             entry.instruction_size % kCcuInstructionSize != 0 || !entry.metadata || entry.metadata_size == 0)
             return invalidObject("elf-kernel-data-entry");
         if (!entry.plan || entry.plan_size < ccu::experimental::detail::kJitPlanHeaderSize ||
-            entry.kernel_index >= validated.parsed.kernels.size())
+            !findValidatedKernel(validated, entry.kernel_index))
             return invalidObject("jit-plan-table-entry");
-        const ccu::ccuobj::ParsedKernel& kernel = validated.parsed.kernels[entry.kernel_index];
+        const ValidatedDescriptor::KernelData& kernel = *findValidatedKernel(validated, entry.kernel_index);
         const uint64_t expectedInstructionSize = static_cast<uint64_t>(kernel.instrCount) * kCcuInstructionSize;
         if (entry.instruction_size != expectedInstructionSize)
             return invalidObject("elf-kernel-data-instruction-count");
@@ -274,10 +268,9 @@ void copyOwnedArrays(
     OwnedDescriptor& result, const ccu_kernel_descriptor_t* source, const ccu_image_descriptor_t& image,
     uint32_t selectedKernelIndex, uint32_t selectedDieId)
 {
-    result.blob.assign(image.ccuobj, image.ccuobj + static_cast<size_t>(image.ccuobj_size));
+    // 所有kernel数据由descriptor引用的只读ELF节持有，不复制旧容器。
     result.target = image.target;
     result.image = image;
-    result.image.ccuobj_size = result.blob.size();
     result.descriptor.image = source->image;
     result.descriptor.communicator_size = source->communicator_size;
     result.descriptor.kernel_indices = source->kernel_indices;
@@ -299,7 +292,8 @@ ccu_status_t makeOwnedDescriptor(
     try {
         auto result = std::make_unique<OwnedDescriptor>();
         copyOwnedArrays(*result, source, image, validated.selectedKernelIndex, validated.selectedDieId);
-        const ccu::ccuobj::ParsedKernel* selectedKernel = findValidatedKernel(validated, validated.selectedKernelIndex);
+        const ValidatedDescriptor::KernelData* selectedKernel =
+            findValidatedKernel(validated, validated.selectedKernelIndex);
         if (!selectedKernel)
             return CCU_STATUS_SCHEMA_MISMATCH;
         result->selectedInstructionCount = selectedKernel->instrCount;
@@ -326,9 +320,7 @@ ccu_status_t copyAndValidateDescriptorImpl(
 
     ValidatedDescriptor validated;
     validated.selectedDieId = selectedDieId;
-    status = validatePayload(image, validated);
-    if (status == CCU_STATUS_SUCCESS)
-        status = validateElfKernelTable(source, validated, selectedDieId);
+    status = validateElfKernelTable(source, validated, selectedDieId);
     if (status != CCU_STATUS_SUCCESS)
         return status;
 
