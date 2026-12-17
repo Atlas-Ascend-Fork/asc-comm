@@ -457,7 +457,7 @@ def parse_arguments(argv, *, backend_override=None, output_override=None):
             "  -d TYPE, TYPE1,TYPE2,... or all (default: fp16; bfp16 aliases bf16)\n"
             "     AICPU: int8,int64,uint64,fp16,fp32,fp64,bf16; CCU: int8,fp16,fp32,bf16\n"
             "  -o sum|prod|max|min (default: sum; SDK support required)\n"
-            "  -b BEGIN -e END (default: 32K to 256M) or --size SIZE for a single point\n"
+            "  -b BEGIN -e END (default: 32K to 256M) or --size SIZE|BEGIN:END\n"
             "  -f FACTOR (default: 2) or -i BYTE_STEP; mutually exclusive\n"
             "  --alg 'complete-candidate-name' (repeatable; omit to test all candidates)\n\n"
             "Example:\n"
@@ -553,7 +553,7 @@ def parse_arguments(argv, *, backend_override=None, output_override=None):
     parser.add_argument("--ssh-user", help=argparse.SUPPRESS)
     parser.add_argument(
         "--size",
-        help="single data size shorthand for -b SIZE -e SIZE",
+        help="data size shorthand: SIZE (-b SIZE -e SIZE) or BEGIN:END (-b BEGIN -e END)",
     )
     parser.add_argument(
         "--output-dir",
@@ -699,7 +699,19 @@ def parse_arguments(argv, *, backend_override=None, output_override=None):
             for value in backend_args
         ):
             raise ValueError("--size cannot be combined with -b or -e")
-        backend_args = backend_args + ["-b", args.size, "-e", args.size]
+        raw_size = args.size.strip()
+        if ":" in raw_size:
+            parts = [part.strip() for part in raw_size.split(":")]
+            if len(parts) != 2 or not parts[0] or not parts[1]:
+                raise ValueError(
+                    "--size expects SIZE or BEGIN:END (for example --size 32K or --size 16:32M)"
+                )
+            begin_size, end_size = parts
+        else:
+            if not raw_size:
+                raise ValueError("--size must not be empty")
+            begin_size = end_size = raw_size
+        backend_args = backend_args + ["-b", begin_size, "-e", end_size]
     if backend_override is None and not (
         args.executable or args.check_topology or args.check_env
     ):

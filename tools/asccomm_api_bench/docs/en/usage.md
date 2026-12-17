@@ -49,7 +49,7 @@ bash run_alg_bench.sh -n 8 -p 8 --op allreduce -a ccu_sched -b 1M -e 1M
 | `-a` | Engine: `aicpu_ts` or `ccu_sched`, defaulting to `aicpu_ts` |
 | `-d` | Data type, defaulting to `fp16` (16-bit floating-point); accepts a comma-separated list or `-d all` for batch tests |
 | `-o` | Reduction: `sum`, `prod`, `max`, or `min`, defaulting to `sum`; actual support depends on the SDK |
-| `-b`, `-e`, or `--size` | Starting and target ending byte lengths (defaulting to 32KiB and 256MiB), or `--size SIZE` shorthand for a single point |
+| `-b`, `-e`, or `--size` | Starting and target ending byte lengths (defaulting to 32KiB and 256MiB), or `--size SIZE` / `--size BEGIN:END` shorthand |
 | `-f` or `-i` | Multiplicative factor or linear byte step, mutually exclusive; the default is `-f 2` |
 | `--sync` | Measured-loop sync mode: `mpi` (default, host release) or `device` (NPU-side align to reduce launch skew) |
 | `--alg` | Complete algorithm name returned by the query; repeatable, or omit to test all candidates |

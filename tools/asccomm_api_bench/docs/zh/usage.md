@@ -49,7 +49,7 @@ bash run_alg_bench.sh -n 8 -p 8 --op allreduce -a ccu_sched -b 1M -e 1M
 | `-a` | 引擎：`aicpu_ts`或`ccu_sched`，默认`aicpu_ts` |
 | `-d` | 数据类型，默认`fp16`（16位浮点），批跑可用逗号分隔或`-d all`，支持范围见下表 |
 | `-o` | 归约类型：`sum`、`prod`、`max`、`min`，默认`sum`；实际支持范围由SDK决定 |
-| `-b`、`-e`或`--size` | 起始和目标结束字节数（默认32KiB和256MiB），单点可用`--size 32K`简写 |
+| `-b`、`-e`或`--size` | 起始和目标结束字节数（默认32KiB和256MiB），支持`--size 32K`单点或`--size 16:32M`范围简写 |
 | `-f`或`-i` | 倍增因子或线性字节步长，二者互斥，默认`-f 2` |
 | `--sync` | 计时轮同步方式：`mpi`（默认，Host侧放行）或`device`（设备侧对齐，降低多机/小包启动偏差） |
 | `--alg` | 查询返回的完整算法名，省略时测试全部候选，可重复指定 |

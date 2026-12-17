@@ -968,7 +968,7 @@ def build_report(records):
             [
                 options["op"],
                 options["dtype"],
-                record["entry"]["requested_bytes"],
+                format_bytes(record["entry"]["requested_bytes"]),
                 options["ranks"],
             ]
             + values
@@ -1105,6 +1105,15 @@ def build_report(records):
         summary,
         diagnostics,
     )
+
+
+def format_bytes(length):
+    if isinstance(length, int) and length > 0:
+        for unit, factor in (("G", 1024**3), ("M", 1024**2), ("K", 1024)):
+            if length >= factor and length % factor == 0:
+                return "{}{}".format(length // factor, unit)
+        return "{}B".format(length)
+    return str(length)
 
 
 def write_report(records, output_dir):
