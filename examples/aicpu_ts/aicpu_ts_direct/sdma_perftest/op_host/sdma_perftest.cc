@@ -60,16 +60,17 @@ HcclResult SdmaPerftestCustom(
             static_cast<uint32_t>(SDMA_PERFTEST_MEM_DEVICE), static_cast<uint32_t>(SDMA_PERFTEST_MEM_HOST));
         return HCCL_E_PARA;
     }
-    if (param.target != SDMA_PERFTEST_TARGET_LOCAL && param.target != SDMA_PERFTEST_TARGET_PEER) {
+    if (param.target > SDMA_PERFTEST_TARGET_MTE) {
         HCCL_ERROR(
             "[SdmaPerftestCustom] invalid target [%u], valid range [%u, %u]", param.target,
-            static_cast<uint32_t>(SDMA_PERFTEST_TARGET_LOCAL), static_cast<uint32_t>(SDMA_PERFTEST_TARGET_PEER));
+            static_cast<uint32_t>(SDMA_PERFTEST_TARGET_LOCAL), static_cast<uint32_t>(SDMA_PERFTEST_TARGET_MTE));
         return HCCL_E_PARA;
     }
     // host模式下sendBuf是aclrtHostRegister映射得到的device VA，大小由maxExponent决定。
     // peer模式需要注册到通信域并随channel交换；local模式直接用该VA做本端拷贝。
     HcclMemHandle hostMemHandle = nullptr;
     const bool isHostPeerRead = param.memoryType == SDMA_PERFTEST_MEM_HOST && param.target == SDMA_PERFTEST_TARGET_PEER;
+    const bool needsPeerChannels = param.memoryType != SDMA_PERFTEST_MEM_HOST || isHostPeerRead;
     if (isHostPeerRead) {
         CommMem mem{};
         mem.type = COMM_MEM_TYPE_HOST;
@@ -97,7 +98,7 @@ HcclResult SdmaPerftestCustom(
     // ==============================================
     CHK_RET(asccomm_perftest::InitAicpuResource(
         comm, param, nullptr, hostMemHandle, isHostPeerRead ? "asccomm_custom_sdma_perftest_host_mem" : nullptr,
-        param.memoryType == SDMA_PERFTEST_MEM_HOST && param.target == SDMA_PERFTEST_TARGET_LOCAL));
+        !needsPeerChannels));
     // STEP 4: 下发 AICPU Kernel
     // ==============================================
     CHK_RET(asccomm_perftest::LaunchKernel(

@@ -6,7 +6,7 @@
 
 `--memory-type`选择测试内存：`device`使用通信域CCL buffer，`host`使用页锁定的host内存。host模式下，Host申请页对齐内存并调用`aclrtHostRegister`注册，同时得到device VA，再注册到通信域并随channel交换给对端。AICPU kernel通过`asccomm_read_on_thread`从对端host内存读取数据到本端device内存，验证PCIE SDMA读取host内存的通路。
 
-`--target`选择host内存的访问目标：`local`为本端device访问本端host（用`asccomm_local_copy_on_thread`，单卡可跑），`peer`为本端device访问对端host（用`asccomm_read_on_thread`，需要至少2张卡）。
+`--target`选择host内存的访问方式：`local`为本端SDMA访问本端host（用`asccomm_local_copy_on_thread`，单卡可跑），`peer`为本端SDMA访问对端host（用`asccomm_read_on_thread`，需要至少2张卡），`mte`为本端device按指针直接访问本端host（单卡可跑）。`mte`用于和SDMA对比：若`mte`能读到正确数据而SDMA读不到，说明问题在SDMA的地址寻址而非host内存映射。
 
 | 测试类型 | AICPU接口 |
 | --- | --- |
@@ -115,6 +115,13 @@ bash examples/aicpu_ts/aicpu_ts_direct/sdma_perftest/run.sh --install-path=/usr/
   -t copy --memory-type host --target local --exponent-range 3 17 --warmup 100 --loop-count 1000 --drain
 ```
 
+用指针直接访问做对比：
+
+```bash
+bash examples/aicpu_ts/aicpu_ts_direct/sdma_perftest/run.sh --install-path=/usr/local/Ascend \
+  -t copy --memory-type host --target mte --exponent-range 3 17 --warmup 100 --loop-count 1000 --drain
+```
+
 ### 手动配置AICPU白名单
 
 在`${ASCEND_HOME_PATH}/conf/ascend_package_load.ini`中加入以下条目，使运行时能加载SDMA kernel包。同名条目已有时无需重复添加。
@@ -146,7 +153,7 @@ export LD_LIBRARY_PATH="${ASCEND_HOME_PATH}/opp/vendors/cust/lib64:${ASCEND_HOME
 | --- | --- | --- | --- | --- |
 | `--test-type <type>` | `-t` | `copy` / `reduce` / `all` | `all` | 选择AICPU本地SDMA接口 |
 | `--memory-type <type>` | - | `device` / `host` | `device` | 选择SDMA源和目的缓冲区所在内存。`host`模式通过`aclrtHostRegister`注册host内存并使用其device VA |
-| `--target <type>` | - | `local` / `peer` | `peer` | 仅host模式生效。`local`为本端device访问本端host，`peer`为本端device访问对端host |
+| `--target <type>` | - | `local` / `peer` / `mte` | `peer` | 仅host模式生效。`local`为本端SDMA访问本端host，`peer`为本端SDMA访问对端host，`mte`为本端device按指针直接访问本端host |
 | `--exponent-range <min> <max>` | - | `2 <= min <= max <= 28` | `3 17` | 每笔传输`2^exp`字节。指数28时，每个rank的本地CCL buffer至少需要512MiB，源和目的区域各占256MiB。CCL buffer容量为`HCCL_BUFFSIZE`配置值的两倍，运行前执行`export HCCL_BUFFSIZE=256`可获得512MiB。 |
 | `--warmup <count>` | - | 0～1000000 | `100` | 每个数据点预热次数，不计入性能窗口 |
 | `--loop-count <count>` | - | 1～1000000 | `1000` | 每个数据点计时次数 |

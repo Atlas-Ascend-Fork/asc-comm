@@ -55,6 +55,8 @@ static const char* ApiName(uint32_t api)
             return "asccomm_local_reduce_on_thread";
         case 2U:
             return "asccomm_read_on_thread";
+        case 3U:
+            return "mte_direct_read";
         default:
             return "unknown";
     }
@@ -135,7 +137,8 @@ static int RunSample(ThreadContext* ctx)
     std::ofstream csv(csvPath);
     csv << "API,DataSize/B,Npus,Blocks,UBsize/KiB,Loop,Drain,Bandwidth/GB/s,SingleCoreTime/us\n";
     for (uint32_t i = 0; i < resultCount; ++i) {
-    const uint32_t hostApi = ctx->target == SDMA_PERFTEST_TARGET_PEER ? 2U : 0U;
+        const uint32_t hostApi = ctx->target == SDMA_PERFTEST_TARGET_PEER ?
+            2U : (ctx->target == SDMA_PERFTEST_TARGET_MTE ? 3U : 0U);
         const uint32_t api = ctx->memoryType == SDMA_PERFTEST_MEM_HOST ? hostApi : firstApi + i / exponentCount;
         const uint32_t exponent = ctx->minExponent + i % exponentCount;
         if (results[i].result != device + 1U || results[i].api != api || results[i].exponent != exponent) {
@@ -213,7 +216,10 @@ static uint32_t ParseTarget(const std::string& value)
     if (value == "peer") {
         return SDMA_PERFTEST_TARGET_PEER;
     }
-    HCCL_ERROR("Unsupported target: %s, valid values: local|peer", value.c_str());
+    if (value == "mte") {
+        return SDMA_PERFTEST_TARGET_MTE;
+    }
+    HCCL_ERROR("Unsupported target: %s, valid values: local|peer|mte", value.c_str());
     exit(1);
 }
 
@@ -238,7 +244,7 @@ static void PrintUsage()
         "Usage: custom_sdma_perftest [options]\n"
         "  -t, --test-type <type>       copy|reduce|all (default: all)\n"
         "      --memory-type <type>    device|host (default: device)\n"
-        "      --target <type>        local|peer, only for host memory (default: peer)\n"
+        "      --target <type>        local|peer|mte, only for host memory (default: peer)\n"
         "      --exponent-range <min> <max> Payload size range, 2^min to 2^max bytes (exponents " +
         std::to_string(SDMA_PERFTEST_MIN_EXPONENT) + ".." + std::to_string(SDMA_PERFTEST_MAX_EXPONENT) +
         ", default: 3 17)\n"

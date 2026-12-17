@@ -8,6 +8,8 @@ Measure issue latency and bandwidth for local copy and reduce through the ASCCOM
 
 `--target` selects where the host memory lives: `local` reads the local host memory into the local device through `asccomm_local_copy_on_thread` and runs on a single NPU, while `peer` reads the peer host memory through `asccomm_read_on_thread` and requires at least two NPUs.
 
+`mte` reads the local host memory through plain pointer access on a single NPU. Compare it with `local`: if `mte` returns correct data while `local` fails, the host mapping works and the problem is in SDMA address decoding.
+
 | Test type | AICPU interface |
 | --- | --- |
 | `copy` | `asccomm_local_copy_on_thread` |
@@ -127,7 +129,7 @@ export LD_LIBRARY_PATH="${ASCEND_HOME_PATH}/opp/vendors/cust/lib64:${ASCEND_HOME
 | --- | --- | --- | --- | --- |
 | `--test-type <type>` | `-t` | `copy` / `reduce` / `all` | `all` | Select the local SDMA interface |
 | `--memory-type <type>` | - | `device` / `host` | `device` | Select where the SDMA source and destination buffers live. `host` registers host memory with `aclrtHostRegister` and uses its device VA |
-| `--target <type>` | - | `local` / `peer` | `peer` | Host memory only. `local` reads local host memory into the local device, `peer` reads peer host memory into the local device |
+| `--target <type>` | - | `local` / `peer` / `mte` | `peer` | Host memory only. `local` reads local host memory into the local device through SDMA, `peer` reads peer host memory into the local device through SDMA, `mte` reads local host memory through plain pointer access |
 | `--exponent-range <min> <max>` | - | `2 <= min <= max <= 28` | `3 17` | Each operation transfers `2^exp` bytes. Exponent 28 requires at least 512MiB of local CCL buffer per rank for the 256MiB source and destination regions. The CCL buffer is twice the configured `HCCL_BUFFSIZE`. Run `export HCCL_BUFFSIZE=256` before starting the test to allocate 512MiB. |
 | `--warmup <count>` | - | 0–1000000 | `100` | Warmup calls per data point, excluded from timing |
 | `--loop-count <count>` | - | 1–1000000 | `1000` | Timed calls per data point |
