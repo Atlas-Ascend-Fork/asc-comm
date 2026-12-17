@@ -23,7 +23,13 @@
 #include "asccomm_launch.h"
 #include "asccomm_runtime_stub.h"
 #include "asccomm_ut_fixture.h"
+#include "asccomm_adpt_internal.h"
 #include "sqe_build_a5.h"
+
+#include <stdexcept>
+#include "exception_util.h"
+#include "invalid_params_exception.h"
+#include "internal_exception.h"
 
 using namespace asccomm_ut;
 
@@ -73,6 +79,26 @@ TEST_F(AsccommPrimitivesTest, LocalCopyRejectsOverflowLenWithoutSubmit)
         asccomm_local_copy_on_thread(handle, &buffer, &buffer, std::numeric_limits<uint64_t>::max() - 1),
         ASCCOMM_E_PARA);
     EXPECT_TRUE(g_runtimeStubState.copyCalls.empty());
+}
+
+TEST_F(AsccommPrimitivesTest, ExecuteApiPreservesExceptionErrorCode)
+{
+    EXPECT_EQ(
+        asccomm_adpt::execute_api(
+            []() -> asccomm_result { Asc::throw_exception<Asc::InvalidParamsException>("ut invalid params"); }),
+        ASCCOMM_E_PARA);
+    EXPECT_EQ(
+        asccomm_adpt::execute_api(
+            []() -> asccomm_result { Asc::throw_exception<Asc::InternalException>("ut internal"); }),
+        ASCCOMM_E_INTERNAL);
+}
+
+TEST_F(AsccommPrimitivesTest, ExecuteApiDegradesNonAsccommExceptionsToInternal)
+{
+    EXPECT_EQ(
+        asccomm_adpt::execute_api([]() -> asccomm_result { throw std::runtime_error("ut std exception"); }),
+        ASCCOMM_E_INTERNAL);
+    EXPECT_EQ(asccomm_adpt::execute_api([]() -> asccomm_result { throw 7; }), ASCCOMM_E_INTERNAL);
 }
 
 TEST_F(AsccommPrimitivesTest, LocalCopyZeroLenGeneratesNoTask)

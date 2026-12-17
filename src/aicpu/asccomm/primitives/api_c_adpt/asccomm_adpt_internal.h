@@ -12,6 +12,7 @@
 #define ASCCOMM_ADPT_INTERNAL_H
 
 #include "../task_cache/binary_capture.h"
+#include "../../common/exception/asccomm_exception.h"
 #include "asccomm_res_defs.h"
 #include "hcomm_res_entity_defs.h"
 #include "asccomm_launch.h"
@@ -79,7 +80,19 @@ template <typename Operation>
 asccomm_result execute_api(Operation operation)
 {
     asccomm_result ret = ASCCOMM_SUCCESS;
-    EXCEPTION_CATCH(ret = operation(), ret = ASCCOMM_E_INTERNAL);
+    try {
+        ret = operation();
+    } catch (const Asc::AsccommException& exception) {
+        // 原样保留异常携带的错误码，不再统一降级为 E_INTERNAL。
+        ret = exception.get_error_code();
+        ASCCOMM_ERROR("exception caught: %s, ret[%d].", exception.what(), ret);
+    } catch (const std::exception& exception) {
+        ret = ASCCOMM_E_INTERNAL;
+        ASCCOMM_ERROR("exception caught: %s", exception.what());
+    } catch (...) {
+        ret = ASCCOMM_E_INTERNAL;
+        ASCCOMM_ERROR("unknown exception caught.");
+    }
     if (ret != ASCCOMM_SUCCESS) {
         AsccommBinaryCapture::Invalidate();
     }
