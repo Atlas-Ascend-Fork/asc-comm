@@ -66,7 +66,7 @@ HcclResult SdmaPerftestCustom(
             static_cast<uint32_t>(SDMA_PERFTEST_TARGET_LOCAL), static_cast<uint32_t>(SDMA_PERFTEST_TARGET_MTE));
         return HCCL_E_PARA;
     }
-    // host模式下sendBuf是aclrtHostRegister映射得到的device VA，大小由maxExponent决定。
+    // host模式下sendBuf是HcommMemHostMap2Dev映射得到的device VA，大小由maxExponent决定。
     // peer模式需要注册到通信域并随channel交换；local模式直接用该VA做本端拷贝。
     HcclMemHandle hostMemHandle = nullptr;
     const bool isHostPeerRead = param.memoryType == SDMA_PERFTEST_MEM_HOST && param.target == SDMA_PERFTEST_TARGET_PEER;

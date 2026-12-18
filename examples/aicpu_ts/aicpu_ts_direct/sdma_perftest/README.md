@@ -4,7 +4,9 @@
 
 通过ASCCOMM AICPU C ABI测量本地copy和reduce的下发时延和带宽。
 
-`--memory-type`选择测试内存：`device`使用通信域CCL buffer，`host`使用页锁定的host内存。host模式下，Host申请页对齐内存并调用`aclrtHostRegister`注册，同时得到device VA，再注册到通信域并随channel交换给对端。AICPU kernel通过`asccomm_read_on_thread`从对端host内存读取数据到本端device内存，验证PCIE SDMA读取host内存的通路。
+`--memory-type`选择测试内存：`device`使用通信域CCL buffer，`host`使用页锁定的host内存。host模式下，Host申请4K对齐内存并调用`HcommMemHostMap2Dev`映射为device VA。该接口在950 PCIe场景下走`rtHostRegisterByPciAtu`（PCIe ATU方式），普通`aclrtHostRegister`不经过ATU，SDMA无法寻址其返回的地址。AICPU kernel用该device VA做本端拷贝，验证PCIe SDMA访问host内存的通路。
+
+样例通过`dlopen`动态加载`HcommMemHostMap2Dev`/`HcommMemHostUnmapFromDev`，需要配套的新版本CANN。旧版本会报符号缺失并退出。
 
 `--target`选择host内存的访问方式：`local`为本端SDMA访问本端host（用`asccomm_local_copy_on_thread`，单卡可跑），`peer`为本端SDMA访问对端host（用`asccomm_read_on_thread`，需要至少2张卡），`mte`为本端device按指针直接访问本端host（单卡可跑）。`mte`用于和SDMA对比：若`mte`能读到正确数据而SDMA读不到，说明问题在SDMA的地址寻址而非host内存映射。
 

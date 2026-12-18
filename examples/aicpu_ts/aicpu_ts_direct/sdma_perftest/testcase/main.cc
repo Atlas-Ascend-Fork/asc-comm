@@ -9,6 +9,7 @@
  */
 
 #include <cstdio>
+#include <dlfcn.h>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -23,6 +24,34 @@
 #include <hccl/hccl_types.h>
 #include <asccomm_custom_sdma_perftest.h>
 #include "log.h"
+
+// HcommMemHostMap2Dev在950 PCIe场景下走rtHostRegisterByPciAtu，SDMA才能寻址该dVA。
+// 该接口仅新版本CANN提供，这里动态加载以保持旧版本可编译。
+using HostMap2DevFn = int32_t (*)(const void*, void*, int32_t);
+using HostUnmapFromDevFn = int32_t (*)(const void*);
+
+struct HostMapApi {
+    HostMap2DevFn map2Dev = nullptr;
+    HostUnmapFromDevFn unmapFromDev = nullptr;
+};
+
+static bool LoadHostMapApi(HostMapApi& api)
+{
+    void* handle = dlopen("libhcomm.so", RTLD_NOW | RTLD_GLOBAL);
+    if (handle == nullptr) {
+        HCCL_ERROR("failed to dlopen libhcomm.so: %s", dlerror());
+        return false;
+    }
+    api.map2Dev = reinterpret_cast<HostMap2DevFn>(dlsym(handle, "HcommMemHostMap2Dev"));
+    api.unmapFromDev = reinterpret_cast<HostUnmapFromDevFn>(dlsym(handle, "HcommMemHostUnmapFromDev"));
+    if (api.map2Dev == nullptr || api.unmapFromDev == nullptr) {
+        HCCL_ERROR(
+            "HcommMemHostMap2Dev/HcommMemHostUnmapFromDev not found in libhcomm.so, require a CANN build with PCIe ATU "
+            "host mapping");
+        return false;
+    }
+    return true;
+}
 
 struct ThreadContext {
     HcclRootInfo* rootInfo = nullptr;
@@ -92,14 +121,31 @@ static int RunSample(ThreadContext* ctx)
     void* sendBuf = nullptr;
     void* recvBuf = nullptr;
     void* hostSendBuf = nullptr;
+    HostMapApi hostMapApi;
+    CommMem hostMemDesc{};
+    CommMem devMemDesc{};
     if (ctx->memoryType == SDMA_PERFTEST_MEM_HOST) {
-        // 申请页对齐的host内存并通过aclrtHostRegister注册，取得device VA供SDMA直接访问。
+        // 申请4K对齐的host内存，用HcommMemHostMap2Dev映射为device VA供SDMA访问。
+        // 950 PCIe场景下该接口走rtHostRegisterByPciAtu，普通aclrtHostRegister不经过ATU。
         const int allocRet = posix_memalign(&hostSendBuf, static_cast<size_t>(sysconf(_SC_PAGESIZE)), workMemSize);
         if (allocRet != 0 || hostSendBuf == nullptr) {
             HCCL_ERROR("rank %u failed to allocate %zu bytes host memory, ret: %d", device, workMemSize, allocRet);
             return 1;
         }
-        ACLCHECK(aclrtHostRegister(hostSendBuf, workMemSize, ACL_HOST_REGISTER_MAPPED, &sendBuf));
+        if (!LoadHostMapApi(hostMapApi)) {
+            free(hostSendBuf);
+            return 1;
+        }
+        hostMemDesc.type = COMM_MEM_TYPE_HOST;
+        hostMemDesc.addr = hostSendBuf;
+        hostMemDesc.size = workMemSize;
+        const int32_t mapRet = hostMapApi.map2Dev(&hostMemDesc, &devMemDesc, 0);
+        if (mapRet != 0 || devMemDesc.addr == nullptr) {
+            HCCL_ERROR("rank %u HcommMemHostMap2Dev failed, ret: %d", device, mapRet);
+            free(hostSendBuf);
+            return 1;
+        }
+        sendBuf = devMemDesc.addr;
     } else {
         ACLCHECK(aclrtMalloc(&sendBuf, inputSize, ACL_MEM_MALLOC_HUGE_ONLY));
     }
@@ -170,7 +216,11 @@ static int RunSample(ThreadContext* ctx)
     ACLCHECK(aclrtFreeHost(hostBuf));
     CHK_RET(HcclCommDestroy(hcclComm));
     if (ctx->memoryType == SDMA_PERFTEST_MEM_HOST) {
-        ACLCHECK(aclrtHostUnregister(hostSendBuf));
+        const int32_t unmapRet = hostMapApi.unmapFromDev(&hostMemDesc);
+        if (unmapRet != 0) {
+            HCCL_ERROR("rank %u HcommMemHostUnmapFromDev failed, ret: %d", device, unmapRet);
+            passed = false;
+        }
         free(hostSendBuf);
     } else {
         ACLCHECK(aclrtFree(sendBuf));

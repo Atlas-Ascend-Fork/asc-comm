@@ -6,6 +6,8 @@ Measure issue latency and bandwidth for local copy and reduce through the ASCCOM
 
 `--memory-type` selects the memory under test. `device` uses the communicator CCL buffer. `host` uses page-locked host memory: the host allocates page-aligned memory, registers it with `aclrtHostRegister`, which returns the device VA, and registers that VA with the communicator so it is exchanged with the peer over the channel. The AICPU kernel then calls `asccomm_read_on_thread` to read from the peer host memory into local device memory, exercising the PCIE SDMA path to host memory.
 
+The host memory is mapped with `HcommMemHostMap2Dev`. On Ascend 950 with a PCIe H2D connection this interface registers through `rtHostRegisterByPciAtu` (PCIe ATU), while plain `aclrtHostRegister` bypasses the ATU and returns an address that SDMA cannot decode. The sample loads `HcommMemHostMap2Dev`/`HcommMemHostUnmapFromDev` with `dlopen`, so it requires a matching new CANN build and exits with a missing-symbol error on older ones.
+
 `--target` selects where the host memory lives: `local` reads the local host memory into the local device through `asccomm_local_copy_on_thread` and runs on a single NPU, while `peer` reads the peer host memory through `asccomm_read_on_thread` and requires at least two NPUs.
 
 `mte` reads the local host memory through plain pointer access on a single NPU. Compare it with `local`: if `mte` returns correct data while `local` fails, the host mapping works and the problem is in SDMA address decoding.
