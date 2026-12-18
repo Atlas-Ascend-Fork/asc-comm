@@ -19,6 +19,8 @@ Low-level point-to-point communication interfaces on the AI Core side based on w
   - [asccomm_work_queue](../../../../zh/api/aicore/asccomm_work_queue/simt_asccomm_work_queue.md)
   - [asccomm_peer](../../../../zh/api/aicore/asccomm_work_queue/simt_asccomm_peer.md)
   - [write_nbi](../../../../zh/api/aicore/asccomm_work_queue/simt_write_nbi.md)
+  - [read_nbi](../../../../zh/api/aicore/asccomm_work_queue/simt_read_nbi.md)
+  - [atomic_faa_nbi](../../../../zh/api/aicore/asccomm_work_queue/simt_atomic_faa_nbi.md)
   - [num_slots](../../../../zh/api/aicore/asccomm_work_queue/simt_num_slots.md)
   - [get_sq_pi](../../../../zh/api/aicore/asccomm_work_queue/simt_get_sq_pi.md)
   - [get_sq_ci](../../../../zh/api/aicore/asccomm_work_queue/simt_get_sq_ci.md)

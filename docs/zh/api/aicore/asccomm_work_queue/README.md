@@ -21,6 +21,8 @@ AI Core侧基于工作队列的底层点对点通信接口，通过`asccomm_peer
   - [asccomm_work_queue](./simt_asccomm_work_queue.md)
   - [asccomm_peer](./simt_asccomm_peer.md)
   - [write_nbi](./simt_write_nbi.md)
+  - [read_nbi](./simt_read_nbi.md)
+  - [atomic_faa_nbi](./simt_atomic_faa_nbi.md)
   - [num_slots](./simt_num_slots.md)
   - [get_sq_pi](./simt_get_sq_pi.md)
   - [get_sq_ci](./simt_get_sq_ci.md)

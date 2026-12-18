@@ -110,36 +110,55 @@ __simt_callee__ __forceinline__ int32_t asccomm_work_queue<comm_protocol>::enfor
 }
 
 template <CommProtocol comm_protocol>
-template <uint32_t sge_num, bool do_commit, typename coop_group>
+template <uint32_t sge_num, bool do_commit, typename coop_group, auto const& config>
 __simt_callee__ __forceinline__ int32_t asccomm_work_queue<comm_protocol>::write_nbi(
     const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, const asccomm_sge* sges) const
 {
-    return impl.template write_nbi<sge_num, do_commit>(group, peer, dst_addr, sges);
+    return impl.template write_nbi<sge_num, do_commit, coop_group, config>(group, peer, dst_addr, sges);
 }
 
 template <CommProtocol comm_protocol>
-template <bool do_commit, typename coop_group>
+template <bool do_commit, typename coop_group, auto const& config>
 __simt_callee__ __forceinline__ int32_t asccomm_work_queue<comm_protocol>::write_nbi(
     const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes) const
 {
-    return impl.template write_nbi<do_commit>(group, peer, dst_addr, src_addr, num_bytes);
+    return impl.template write_nbi<do_commit, coop_group, config>(group, peer, dst_addr, src_addr, num_bytes);
 }
 
 template <CommProtocol comm_protocol>
-template <typename T, bool do_commit, typename coop_group>
+template <bool do_commit, typename coop_group, auto const& config>
+__simt_callee__ __forceinline__ int32_t asccomm_work_queue<comm_protocol>::read_nbi(
+    const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes) const
+{
+    return impl.template read_nbi<do_commit, coop_group, config>(group, peer, dst_addr, src_addr, num_bytes);
+}
+
+template <CommProtocol comm_protocol>
+template <typename T, bool do_commit, typename coop_group, auto const& config>
+__simt_callee__ __forceinline__ int32_t asccomm_work_queue<comm_protocol>::atomic_faa_nbi(
+    const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR fetch_addr, T add_val) const
+{
+    // One FAA call must enqueue at most one request.
+    if (group.size() > static_cast<int>(ASCCOMM_SIMT_WARP_SIZE))
+        return -1;
+    return impl.template atomic_faa_nbi<T, do_commit, coop_group, config>(group, peer, dst_addr, fetch_addr, add_val);
+}
+
+template <CommProtocol comm_protocol>
+template <typename T, bool do_commit, typename coop_group, auto const& config>
 __simt_callee__ __forceinline__ int32_t asccomm_work_queue<comm_protocol>::write_value_nbi(
     const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, T value) const
 {
-    return impl.template write_value_nbi<T, do_commit>(group, peer, dst_addr, value);
+    return impl.template write_value_nbi<T, do_commit, coop_group, config>(group, peer, dst_addr, value);
 }
 
 template <CommProtocol comm_protocol>
-template <bool do_commit, typename coop_group>
+template <bool do_commit, typename coop_group, auto const& config>
 __simt_callee__ __forceinline__ int32_t asccomm_work_queue<comm_protocol>::write_with_notify_nbi(
     const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes,
     GM_ADDR notify_addr, uint64_t notify_value) const
 {
-    return impl.template write_with_notify_nbi<do_commit>(
+    return impl.template write_with_notify_nbi<do_commit, coop_group, config>(
         group, peer, dst_addr, src_addr, num_bytes, notify_addr, notify_value);
 }
 

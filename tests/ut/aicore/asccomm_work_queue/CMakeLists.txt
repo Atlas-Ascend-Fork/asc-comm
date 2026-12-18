@@ -16,6 +16,13 @@ add_asccomm_ut(
     Ascend950PR_9599
     SOURCES test_asccomm_work_queue_950.cpp
     FILTERS
+        asccomm_jetty_test_suite.SIMT_CONFIG_NOTIFY_AND_MULTI_SGE
+        asccomm_jetty_test_suite.SIMT_FETCH_WORDS_MATCH_ACROSS_WRAP
+        asccomm_jetty_test_suite.SIMT_IMMEDIATE_TAIL_PRESERVES_DEFERRED_SCALAR_CQE
+        asccomm_jetty_test_suite.SIMT_CONFIG_AUTO_POLL_DRAINS_PREVIOUS_CQES
+        asccomm_jetty_test_suite.SIMT_CONFIG_SCALAR_TAIL_ACK
+        asccomm_jetty_test_suite.SIMT_INDEXED_CONFIG_CALLER_OWNS_PUBLICATION
+        asccomm_jetty_test_suite.SIMT_CONFIG_DEFAULTS_PRESERVE_LEGACY_SUBMISSION
         asccomm_jetty_test_suite.SIMT_JETTY_COMPLETE_DWQE
         asccomm_jetty_test_suite.INDEXED_WRITE_PUBLISH_AND_RECLAIM_ACROSS_WRAP
         asccomm_jetty_test_suite.INDEXED_NOP_AND_UNREACHABLE_CAPACITY
@@ -36,3 +43,24 @@ add_asccomm_ut(
         asccomm_jetty_test_suite.SIMT_JETTY_NOTIFY_OPCODE_AND_COMMIT
         asccomm_jetty_test_suite.SIMT_JETTY_RESERVE_CROSSES_UINT32_MAX
 )
+
+# CPU simulation cannot exercise device-side static_assert failures.
+if(TARGET asccomm_ut_asccomm_ascend950pr_9599_AIV_work_queue_run)
+    find_program(ASCCOMM_BISHENG bisheng HINTS "${ASCEND_CANN_PACKAGE_PATH}/bin")
+    if(ASCCOMM_BISHENG)
+        set(config_stamp "${CMAKE_CURRENT_BINARY_DIR}/config_constraints.stamp")
+        add_custom_command(
+            OUTPUT "${config_stamp}"
+            COMMAND ${CMAKE_COMMAND} -E env "BISHENG=${ASCCOMM_BISHENG}"
+                bash "${CMAKE_CURRENT_SOURCE_DIR}/check_config_constraints.sh" "${ASCCOMM_UT_STAGE_INCLUDE_DIR}"
+            COMMAND ${CMAKE_COMMAND} -E touch "${config_stamp}"
+            DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/check_config_constraints.sh" "${ASCCOMM_UT_STAGE_STAMP}"
+            VERBATIM
+        )
+        add_custom_target(asccomm_work_queue_config_checks DEPENDS "${config_stamp}")
+        add_dependencies(asccomm_work_queue_config_checks prepare_asccomm_ut_header_layout)
+        add_dependencies(asccomm_ut_asccomm_ascend950pr_9599_AIV_work_queue_run asccomm_work_queue_config_checks)
+    else()
+        message(STATUS "Skipping WorkQueue device configuration checks: bisheng not found")
+    endif()
+endif()

@@ -25,14 +25,15 @@
 
 头文件路径：`"asccomm_work_queue/asccomm_work_queue_simt.h"`（命名空间`asc::simt`）。
 
-将本端数据写入远端`dst_addr`，不等待完成即返回。支持连续写和多SGE（Scatter-Gather Element，离散内存段描述）离散写两种模式：连续写模式将本端`src_addr`起始的单段连续数据写入远端`dst_addr`；多SGE离散写模式将`sges`给出的多个离散源段写入远端`dst_addr`，写入数据为各源段依次拼接的结果。
+将本端数据写入远端`dst_addr`，默认不等待完成即返回。支持连续写和多SGE（Scatter-Gather Element，离散内存段描述）离散写两种模式：连续写模式将本端`src_addr`起始的单段连续数据写入远端`dst_addr`；多SGE离散写模式将`sges`给出的多个离散源段写入远端`dst_addr`，写入数据为各源段依次拼接的结果。
 
 ## 函数原型
 
 普通接口：
 
 ```cpp
-template <bool do_commit = true, typename coop_group = asccomm_coop_thread>
+template <bool do_commit = true, typename coop_group = asccomm_coop_thread,
+          auto const& config = ASCCOMM_DEFAULT_WQE_CFG>
 __simt_callee__ __forceinline__ int32_t write_nbi(
     const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes) const;
 ```
@@ -40,7 +41,8 @@ __simt_callee__ __forceinline__ int32_t write_nbi(
 多SGE接口：
 
 ```cpp
-template <uint32_t sge_num, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+template <uint32_t sge_num, bool do_commit = true, typename coop_group = asccomm_coop_thread,
+          auto const& config = ASCCOMM_DEFAULT_WQE_CFG>
 __simt_callee__ __forceinline__ int32_t
 write_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, const asccomm_sge* sges) const;
 ```
@@ -61,12 +63,13 @@ __simt_callee__ __forceinline__ int32_t write_nbi(
 | 参数名 | 描述 |
 | --- | --- |
 | `sge_num` | 多SGE接口的源段（SGE，Scatter-Gather Element，离散内存段描述）个数，取值范围[1, 13]。 |
+| `config` | 自动预留时默认使用`ASCCOMM_DEFAULT_WQE_CFG`，要求`inline_en=0`。立即请求和批尾强制请求一个CQE。详见[WQE配置与完成语义](./simt_asccomm_work_queue.md#wqe配置与完成语义)。 |
 | `do_commit` | 是否随本次调用发布表项。`false`表示延迟发布，后续由[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。默认`true`。 |
 | `coop_group` | SIMT协同线程组类型，默认值为`asccomm_coop_thread`；多SGE接口要求warp级线程组（如`asccomm_coop_warp`）。 |
 
 指定位置写使用`config`设置WQE标志，默认值为`ASCCOMM_DEFAULT_WQE_CFG`。该重载要求`inline_en = 0`和`auto_poll_cq = 0`，默认协作组为`asccomm_coop_warp`。
 
-在`write_nbi`的各个重载中，仅指定SQ位置的重载（带`sq_pi`参数）允许调用方设置`config.cqe`。默认值0表示该WQE不请求完成项，1表示请求一个CQE。发布时，`ring_doorbell(end_sq_pi, num_cqe)`的第二个参数填写本次发布区间内请求的CQE总数。普通自动预留的`write_nbi`重载由队列管理完成请求，不接受这个配置参数。
+指定位置写按`config.cqe`决定是否请求CQE。调用方通过`ring_doorbell(group, end_sq_pi, num_cqe)`传入本次发布区间内请求的CQE总数。
 
 **表2** 接口参数说明
 
@@ -89,7 +92,7 @@ __simt_callee__ __forceinline__ int32_t write_nbi(
 | 返回值 | 说明 |
 | --- | --- |
 | `0` | 写任务提交成功。 |
-| `-1` | 操作失败。`num_bytes`为0或大于256MB、SQ空间预留失败、`do_commit`为`true`且协同线程组规模超过32线程时返回。 |
+| `-1` | 操作失败。`num_bytes`为0或大于256MB、SQ空间预留失败、`do_commit`为`true`且协同线程组规模不在16至32线程范围内，或发布后自动轮询失败时返回。 |
 
 指定位置写在有效数量越界时返回`-1`，此时SQ尚未写入。成功时返回`0`。调用方在生产者完成后发布该区间，并将其中请求的CQE数传给 [ring_doorbell](./simt_ring_doorbell.md)。
 
@@ -107,7 +110,7 @@ __simt_callee__ __forceinline__ int32_t write_nbi(
 - 调用前需通过[asccomm_peer](./simt_asccomm_peer.md)完成对端元数据解析，并通过[asccomm_work_queue](./simt_asccomm_work_queue.md)构造函数绑定工作队列。
 - `do_commit`模板参数设为`false`时任务延迟发布，后续需要由[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。
 - 单个普通写任务占用1个WQEBB（WQE Basic Block，WQE基本块）；延迟发布时，积攒的任务需在SQ耗尽前通过[ring_doorbell](./simt_ring_doorbell.md)发布，否则后续任务提交将因SQ溢出而失败。
-- `do_commit`为`true`时协同线程组规模不超过32线程，超过时接口返回`-1`。
+- `do_commit`为`true`时协同线程组规模须为16至32线程，超出范围时接口返回`-1`。
 
 **多SGE接口**
 

@@ -25,12 +25,13 @@
 
 头文件路径：`"asccomm_work_queue/asccomm_work_queue_simt.h"`（命名空间`asc::simt`）。
 
-将数据从本端`src_addr`写入远端`dst_addr`，并携带远端通知地址和通知值，不等待完成即返回。`do_commit`模板参数设为`true`时入队并立即发布；设为`false`时任务驻留在SQ中，后续由[ring_doorbell](./simt_ring_doorbell.md)统一发布。
+将数据从本端`src_addr`写入远端`dst_addr`，并携带远端通知地址和通知值，默认不等待完成即返回。`do_commit`模板参数设为`true`时入队并立即发布；设为`false`时任务驻留在SQ中，后续由[ring_doorbell](./simt_ring_doorbell.md)统一发布。
 
 ## 函数原型
 
 ```cpp
-template <bool do_commit = true, typename coop_group = asccomm_coop_thread>
+template <bool do_commit = true, typename coop_group = asccomm_coop_thread,
+          auto const& config = ASCCOMM_DEFAULT_WQE_CFG>
 __simt_callee__ __forceinline__ int32_t write_with_notify_nbi(
     const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes,
     GM_ADDR notify_addr, uint64_t notify_value) const;
@@ -42,6 +43,7 @@ __simt_callee__ __forceinline__ int32_t write_with_notify_nbi(
 
 | 参数名 | 描述 |
 | --- | --- |
+| `config` | 自动预留时默认使用`ASCCOMM_DEFAULT_WQE_CFG`，要求`inline_en=0`。立即请求和批尾强制请求一个CQE。详见[WQE配置与完成语义](./simt_asccomm_work_queue.md#wqe配置与完成语义)。 |
 | `do_commit` | 是否随本次调用发布表项。`false`表示延迟发布，后续由[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。默认`true`。 |
 | `coop_group` | SIMT协同线程组类型，默认值为`asccomm_coop_thread`。 |
 
@@ -64,7 +66,7 @@ __simt_callee__ __forceinline__ int32_t write_with_notify_nbi(
 | 返回值 | 说明 |
 | --- | --- |
 | `0` | 写任务提交成功。 |
-| `-1` | 操作失败。`num_bytes`为0或大于256MB、SQ空间预留失败、`do_commit`为`true`且协同线程组规模超过32线程时返回。 |
+| `-1` | 操作失败。`num_bytes`为0或大于256MB、SQ空间预留失败、`do_commit`为`true`且协同线程组规模不在16至32线程范围内，或发布后自动轮询失败时返回。 |
 
 描述符或通道上下文无效时，调试模式下触发Trap。
 
@@ -76,7 +78,7 @@ __simt_callee__ __forceinline__ int32_t write_with_notify_nbi(
 - 调用前需通过[asccomm_peer](./simt_asccomm_peer.md)完成对端元数据解析，并通过[asccomm_work_queue](./simt_asccomm_work_queue.md)构造函数绑定工作队列。
 - `do_commit`模板参数设为`false`时任务延迟发布，后续需要由[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。
 - 单个写通知任务无论提交方式均占用2个WQEBB（WQE Basic Block，WQE基本块）；延迟发布时，积攒的任务需在SQ耗尽前通过[ring_doorbell](./simt_ring_doorbell.md)发布，否则后续任务提交将因SQ溢出而失败。
-- `do_commit`为`true`时协同线程组规模不超过32线程，超过时接口返回`-1`。
+- `do_commit`为`true`时协同线程组规模须为16至32线程，超出范围时接口返回`-1`。
 
 ## 调用示例
 

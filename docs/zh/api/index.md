@@ -114,6 +114,8 @@
     - [asccomm_work_queue](./aicore/asccomm_work_queue/simt_asccomm_work_queue.md)
     - [asccomm_peer](./aicore/asccomm_work_queue/simt_asccomm_peer.md)
     - [write_nbi](./aicore/asccomm_work_queue/simt_write_nbi.md)
+    - [read_nbi](./aicore/asccomm_work_queue/simt_read_nbi.md)
+    - [atomic_faa_nbi](./aicore/asccomm_work_queue/simt_atomic_faa_nbi.md)
     - [write_value_nbi](./aicore/asccomm_work_queue/simt_write_value_nbi.md)
     - [write_with_notify_nbi](./aicore/asccomm_work_queue/simt_write_with_notify_nbi.md)
     - [drain](./aicore/asccomm_work_queue/simt_drain.md)

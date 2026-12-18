@@ -25,12 +25,13 @@
 
 头文件路径：`"asccomm_work_queue/asccomm_work_queue_simt.h"`（命名空间`asc::simt`）。
 
-添加立即数写任务：将`value`按值携带在WQE中，写入远端`dst_addr`，不依赖本端源缓冲区，不等待完成即返回。`do_commit`模板参数设为`true`时入队并立即发布；设为`false`时任务驻留在SQ中，后续由[ring_doorbell](./simt_ring_doorbell.md)统一发布。
+添加立即数写任务：将`value`按值携带在WQE中，写入远端`dst_addr`，不依赖本端源缓冲区，默认不等待完成即返回。`do_commit`模板参数设为`true`时入队并立即发布；设为`false`时任务驻留在SQ中，后续由[ring_doorbell](./simt_ring_doorbell.md)统一发布。
 
 ## 函数原型
 
 ```cpp
-template <typename T, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+template <typename T, bool do_commit = true, typename coop_group = asccomm_coop_thread,
+          auto const& config = ASCCOMM_SIMT_INLINE_CFG>
 __simt_callee__ __forceinline__ int32_t
 write_value_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, T value) const;
 ```
@@ -42,6 +43,7 @@ write_value_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr
 | 参数名 | 描述 |
 | --- | --- |
 | `T` | 立即数`value`的类型，`sizeof(T)`即写入宽度，需不超过16字节（编译期校验），否则编译失败。 |
+| `config` | 自动预留时默认使用`ASCCOMM_SIMT_INLINE_CFG`，要求`inline_en=1`。立即请求和批尾强制请求一个CQE。详见[WQE配置与完成语义](./simt_asccomm_work_queue.md#wqe配置与完成语义)。 |
 | `do_commit` | 是否随本次调用发布表项。`false`表示延迟发布，后续由[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。默认`true`。 |
 | `coop_group` | SIMT协同线程组类型，默认值为`asccomm_coop_thread`。 |
 
@@ -61,7 +63,7 @@ write_value_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr
 | 返回值 | 说明 |
 | --- | --- |
 | `0` | 写任务提交成功。 |
-| `-1` | 操作失败。SQ空间预留失败、`do_commit`为`true`且协同线程组规模超过32线程时返回。 |
+| `-1` | 操作失败。SQ空间预留失败、`do_commit`为`true`且协同线程组规模不在16至32线程范围内，或发布后自动轮询失败时返回。 |
 
 描述符或通道上下文无效时，调试模式下触发Trap。
 
@@ -73,7 +75,7 @@ write_value_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr
 - `sizeof(T)`必须不超过16字节（编译期校验），否则编译失败。
 - `do_commit`模板参数设为`false`时任务延迟发布，后续需要由[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。
 - 单个普通立即数写任务占用1个WQEBB（WQE Basic Block，WQE基本块）；延迟发布时，积攒的任务需在SQ耗尽前通过[ring_doorbell](./simt_ring_doorbell.md)发布，否则后续任务提交将因SQ溢出而失败。
-- `do_commit`为`true`时协同线程组规模不超过32线程，超过时接口返回`-1`。
+- `do_commit`为`true`时协同线程组规模须为16至32线程，超出范围时接口返回`-1`。
 
 ## 调用示例
 
