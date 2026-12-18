@@ -15,8 +15,7 @@
 #include <cstring>
 #include <functional>
 
-bool HcclCheckLogLevel(int, int) { return false; }
-bool IsErrorToWarn() { return false; }
+extern "C" int32_t CheckLogLevel(int32_t, int32_t) { return 0; }
 namespace {
 using Queue = std::array<uint8_t, 8 * 64>;
 using UbOperation = std::function<void(Asc::UbConnLite&, Asc::ConnLiteOperationOut&)>;

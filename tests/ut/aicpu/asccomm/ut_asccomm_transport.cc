@@ -159,9 +159,7 @@ drvError_t drvGetLocalDevIDByHostDevID(uint32_t, uint32_t* localDevId)
 #pragma GCC diagnostic pop
 #endif
 
-bool HcclCheckLogLevel(int, int) { return false; }
-
-bool IsErrorToWarn() { return false; }
+extern "C" int32_t CheckLogLevel(int32_t, int32_t) { return 0; }
 
 namespace aicpu {
 void GetSqeId(uint32_t batchNum, uint32_t& taskId, uint32_t& taskIdEnd)

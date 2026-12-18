@@ -12,9 +12,7 @@
 
 AicpuRuntimeStubState g_runtimeStubState{};
 
-bool HcclCheckLogLevel(int, int) { return false; }
-
-bool IsErrorToWarn() { return false; }
+extern "C" int32_t CheckLogLevel(int32_t, int32_t) { return 0; }
 
 asccomm_result asccomm_resolve_thread_rtsq(HcommThreadEntity* thread)
 {
