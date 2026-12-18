@@ -1,4 +1,4 @@
-# Ascend C算子开发（通算融合类）
+# 编程指南（通信类）
 
 - [入门教程](./getting_started/README.md)
   - [通算融合算子简介](./getting_started/general_fusion_overview.md)
