@@ -1,4 +1,4 @@
-# API参考
+# 通信类API
 
 - [通信API列表](./api_list.md)
 - [AI Core](./aicore/_dump_node_aicore.md)
