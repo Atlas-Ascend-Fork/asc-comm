@@ -17,6 +17,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <sys/mman.h>
 #include <unistd.h>
 #include <vector>
 
@@ -51,6 +52,32 @@ static bool LoadHostMapApi(HostMapApi& api)
         return false;
     }
     return true;
+}
+
+constexpr size_t HUGE_PAGE_1G = 1ULL << 30;
+
+// 按1G大页对齐申请host内存，优先使用hugetlb，不足时回退到普通内存。
+static void* AllocateHugePage(size_t size)
+{
+    const size_t mapSize = (size + HUGE_PAGE_1G - 1) / HUGE_PAGE_1G * HUGE_PAGE_1G;
+    void* ptr = mmap(nullptr, mapSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_HUGETLB, -1, 0);
+    if (ptr == MAP_FAILED) {
+        HCCL_ERROR("mmap 1G huge page failed, fallback to normal pages, errno: %d", errno);
+        ptr = mmap(nullptr, mapSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (ptr == MAP_FAILED) {
+            return nullptr;
+        }
+    }
+    return ptr;
+}
+
+static void FreeHugePage(void* ptr, size_t size)
+{
+    if (ptr == nullptr) {
+        return;
+    }
+    const size_t mapSize = (size + HUGE_PAGE_1G - 1) / HUGE_PAGE_1G * HUGE_PAGE_1G;
+    munmap(ptr, mapSize);
 }
 
 struct ThreadContext {
@@ -125,15 +152,17 @@ static int RunSample(ThreadContext* ctx)
     CommMem hostMemDesc{};
     CommMem devMemDesc{};
     if (ctx->memoryType == SDMA_PERFTEST_MEM_HOST) {
-        // 申请4K对齐的host内存，用HcommMemHostMap2Dev映射为device VA供SDMA访问。
+        // 申请1G大页对齐的host内存，用HcommMemHostMap2Dev映射为device VA供SDMA访问。
         // 950 PCIe场景下该接口走rtHostRegisterByPciAtu，普通aclrtHostRegister不经过ATU。
-        const int allocRet = posix_memalign(&hostSendBuf, static_cast<size_t>(sysconf(_SC_PAGESIZE)), workMemSize);
-        if (allocRet != 0 || hostSendBuf == nullptr) {
-            HCCL_ERROR("rank %u failed to allocate %zu bytes host memory, ret: %d", device, workMemSize, allocRet);
+        hostSendBuf = AllocateHugePage(workMemSize);
+        if (hostSendBuf == nullptr) {
+            HCCL_ERROR("rank %u failed to allocate %zu bytes huge page memory", device, workMemSize);
             return 1;
         }
+        AICPU_EXAMPLE_INFO("rank %u allocated %zu bytes host memory at %p (1G huge page aligned)", device, workMemSize,
+            hostSendBuf);
         if (!LoadHostMapApi(hostMapApi)) {
-            free(hostSendBuf);
+            FreeHugePage(hostSendBuf, workMemSize);
             return 1;
         }
         hostMemDesc.type = COMM_MEM_TYPE_HOST;
@@ -142,7 +171,7 @@ static int RunSample(ThreadContext* ctx)
         const int32_t mapRet = hostMapApi.map2Dev(&hostMemDesc, &devMemDesc, 0);
         if (mapRet != 0 || devMemDesc.addr == nullptr) {
             HCCL_ERROR("rank %u HcommMemHostMap2Dev failed, ret: %d", device, mapRet);
-            free(hostSendBuf);
+            FreeHugePage(hostSendBuf, workMemSize);
             return 1;
         }
         sendBuf = devMemDesc.addr;
@@ -221,7 +250,7 @@ static int RunSample(ThreadContext* ctx)
             HCCL_ERROR("rank %u HcommMemHostUnmapFromDev failed, ret: %d", device, unmapRet);
             passed = false;
         }
-        free(hostSendBuf);
+        FreeHugePage(hostSendBuf, workMemSize);
     } else {
         ACLCHECK(aclrtFree(sendBuf));
     }

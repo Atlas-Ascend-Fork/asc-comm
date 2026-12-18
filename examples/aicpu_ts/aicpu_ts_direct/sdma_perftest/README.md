@@ -4,7 +4,7 @@
 
 通过ASCCOMM AICPU C ABI测量本地copy和reduce的下发时延和带宽。
 
-`--memory-type`选择测试内存：`device`使用通信域CCL buffer，`host`使用页锁定的host内存。host模式下，Host申请4K对齐内存并调用`HcommMemHostMap2Dev`映射为device VA。该接口在950 PCIe场景下走`rtHostRegisterByPciAtu`（PCIe ATU方式），普通`aclrtHostRegister`不经过ATU，SDMA无法寻址其返回的地址。AICPU kernel用该device VA做本端拷贝，验证PCIe SDMA访问host内存的通路。
+`--memory-type`选择测试内存：`device`使用通信域CCL buffer，`host`使用1G大页内存。host模式下，Host用`mmap(MAP_HUGETLB)`申请1G大页对齐内存（大页不足时回退普通页），并调用`HcommMemHostMap2Dev`映射为device VA。该接口在950 PCIe场景下走`rtHostRegisterByPciAtu`（PCIe ATU方式），普通`aclrtHostRegister`不经过ATU，SDMA无法寻址其返回的地址。AICPU kernel用该device VA做本端拷贝，验证PCIe SDMA访问host内存的通路。
 
 样例通过`dlopen`动态加载`HcommMemHostMap2Dev`/`HcommMemHostUnmapFromDev`，需要配套的新版本CANN。旧版本会报符号缺失并退出。
 
