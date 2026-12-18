@@ -33,7 +33,6 @@ constexpr uint32_t ASCCOMM_URMA_TMP_BUF_SIZE = 512;
 constexpr uint32_t ASCCOMM_URMA_WQE_U32_NUM = 32;
 constexpr uint32_t ASCCOMM_URMA_CQE_U32_NUM = 16;
 constexpr uint32_t ASCCOMM_URMA_UDF_FLAG = 0x80U;
-constexpr uint32_t POLL_CQ_THRESHOLD = 10;
 constexpr uint32_t NUM_CQE_PER_POLL_CQ = 100;
 #if defined(UT_TEST)
 constexpr uint32_t ASCCOMM_URMA_MUTEX_ID = 27U;
@@ -204,11 +203,10 @@ private:
     template <bool sq_safe_mode = false>
     __aicore__ inline uint32_t poll_cq_impl(
         uint64_t cq_base_addr, uint32_t cqe_size, uint32_t cq_depth, uint32_t expect_tail, uint32_t& cur_tail,
-        uint32_t& sq_tail, uint32_t sq_head = 0, uint32_t sq_depth = 0, uint32_t threshold = 0);
+        uint32_t& sq_tail, uint32_t sq_head = 0, uint32_t sq_depth = 0);
     template <bool sq_safe_mode = false>
     __aicore__ inline uint32_t poll_cq(
-        ChannelHandle channel, uint32_t expect_idx, uint32_t sq_head = 0, uint32_t sq_depth = 0,
-        uint32_t threshold = 0);
+        ChannelHandle channel, uint32_t expect_idx, uint32_t sq_head = 0, uint32_t sq_depth = 0);
     __aicore__ inline uint32_t poll_batch_cq(ubc_batch_handle& batch_handle, uint32_t expect_tail);
 
 private:
