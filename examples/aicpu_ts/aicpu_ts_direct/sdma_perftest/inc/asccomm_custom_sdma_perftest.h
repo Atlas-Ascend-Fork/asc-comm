@@ -31,8 +31,8 @@ enum { SDMA_PERFTEST_TARGET_LOCAL = 0, SDMA_PERFTEST_TARGET_PEER = 1, SDMA_PERFT
 
 /* 覆盖 asccomm AICPU C ABI 的自定义通信用例 */
 HcclResult SdmaPerftestCustom(
-    void* sendBuf, void* recvBuf, uint64_t sendCount, HcclDataType dataType, HcclComm comm, aclrtStream stream,
-    uint32_t testType, uint32_t memoryType, uint32_t target, uint32_t minExponent, uint32_t maxExponent,
+    void* sendBuf, void* hostBuf, void* recvBuf, uint64_t sendCount, HcclDataType dataType, HcclComm comm,
+    aclrtStream stream, uint32_t testType, uint32_t memoryType, uint32_t target, uint32_t minExponent, uint32_t maxExponent,
     uint32_t warmup, uint32_t loopCount, uint32_t drain, uint64_t resultCount);
 
 #ifdef __cplusplus

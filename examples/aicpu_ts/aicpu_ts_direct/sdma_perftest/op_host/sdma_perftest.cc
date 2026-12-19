@@ -14,8 +14,8 @@
 #include "kernel_launch.h"
 
 HcclResult SdmaPerftestCustom(
-    void* sendBuf, void* recvBuf, uint64_t sendCount, HcclDataType dataType, HcclComm comm, aclrtStream stream,
-    uint32_t testType, uint32_t memoryType, uint32_t target, uint32_t minExponent, uint32_t maxExponent,
+    void* sendBuf, void* hostBuf, void* recvBuf, uint64_t sendCount, HcclDataType dataType, HcclComm comm,
+    aclrtStream stream, uint32_t testType, uint32_t memoryType, uint32_t target, uint32_t minExponent, uint32_t maxExponent,
     uint32_t warmup, uint32_t loopCount, uint32_t drain, uint64_t resultCount)
 {
     CHK_PTR_NULL(sendBuf);
@@ -72,9 +72,11 @@ HcclResult SdmaPerftestCustom(
     const bool isHostPeerRead = param.memoryType == SDMA_PERFTEST_MEM_HOST && param.target == SDMA_PERFTEST_TARGET_PEER;
     const bool needsPeerChannels = param.memoryType != SDMA_PERFTEST_MEM_HOST || isHostPeerRead;
     if (isHostPeerRead) {
+        // peer模式注册的是host hVA，由hcomm完成IPC导出；sendBuf是映射后的dVA，仅本端可用。
+        CHK_PTR_NULL(hostBuf);
         CommMem mem{};
         mem.type = COMM_MEM_TYPE_HOST;
-        mem.addr = sendBuf;
+        mem.addr = hostBuf;
         mem.size = 2ULL << maxExponent;
         CHK_RET(HcclCommMemReg(comm, "asccomm_custom_sdma_perftest_host_mem", &mem, &hostMemHandle));
     }

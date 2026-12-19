@@ -59,6 +59,10 @@ constexpr size_t HUGE_PAGE_1G = 1ULL << 30;
 // 按1G大页对齐申请host内存，优先使用hugetlb，不足时回退到普通内存。
 static void* AllocateHugePage(size_t size)
 {
+    if (size == 0 || size > SIZE_MAX - (HUGE_PAGE_1G - 1)) {
+        HCCL_ERROR("invalid huge page size %zu", size);
+        return nullptr;
+    }
     const size_t mapSize = (size + HUGE_PAGE_1G - 1) / HUGE_PAGE_1G * HUGE_PAGE_1G;
     void* ptr = mmap(nullptr, mapSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_HUGETLB, -1, 0);
     if (ptr == MAP_FAILED) {
@@ -74,6 +78,9 @@ static void* AllocateHugePage(size_t size)
 static void FreeHugePage(void* ptr, size_t size)
 {
     if (ptr == nullptr) {
+        return;
+    }
+    if (size == 0 || size > SIZE_MAX - (HUGE_PAGE_1G - 1)) {
         return;
     }
     const size_t mapSize = (size + HUGE_PAGE_1G - 1) / HUGE_PAGE_1G * HUGE_PAGE_1G;
@@ -194,7 +201,7 @@ static int RunSample(ThreadContext* ctx)
     }
 
     CHK_RET(SdmaPerftestCustom(
-        sendBuf, recvBuf, count, HCCL_DATA_TYPE_UINT32, hcclComm, stream, ctx->testType, ctx->memoryType, ctx->target,
+        sendBuf, hostSendBuf, recvBuf, count, HCCL_DATA_TYPE_UINT32, hcclComm, stream, ctx->testType, ctx->memoryType, ctx->target,
         ctx->minExponent, ctx->maxExponent, ctx->warmup, ctx->loopCount, ctx->drain, resultCount));
     ACLCHECK(aclrtSynchronizeStream(stream));
 

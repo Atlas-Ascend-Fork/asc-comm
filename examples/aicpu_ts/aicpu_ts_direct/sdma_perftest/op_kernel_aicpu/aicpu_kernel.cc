@@ -31,7 +31,7 @@ const char* ApiName(SdmaApi api)
     if (api == SdmaApi::REDUCE) {
         return "asccomm_local_reduce_on_thread";
     }
-    return api == SdmaApi::READ ? "asccomm_read_on_thread" : "mte_data_copy";
+    return api == SdmaApi::READ ? "asccomm_read_on_thread" : "mte_direct_read";
 }
 
 asccomm_result CheckResult(int32_t ret, const char* stage)
@@ -89,6 +89,10 @@ asccomm_result MeasureApi(const OpParam& param, const HcommThreadEntity& entity,
 // 若直接访问能读到正确数据而SDMA读不到，说明问题在SDMA的地址寻址而非host内存映射。
 asccomm_result RunDirectRead(void* src, void* dst, uint64_t bytes, const OpParam& param, PerfResult* result)
 {
+    if (src == nullptr || dst == nullptr || result == nullptr) {
+        HCCL_ERROR("[SDMA_PERFTEST] direct read requires valid src, dst and result");
+        return ASCCOMM_E_PTR;
+    }
     const auto* srcWords = static_cast<const uint32_t*>(src);
     auto* dstWords = static_cast<uint32_t*>(dst);
     const uint64_t count = bytes / sizeof(uint32_t);
@@ -117,8 +121,8 @@ asccomm_result RunDirectRead(void* src, void* dst, uint64_t bytes, const OpParam
     AsmCntfrq(freqHz);
     const uint64_t elapsed = static_cast<uint64_t>(static_cast<double>(end - begin) * 1e9 / freqHz);
     const double avgTimeUs = static_cast<double>(elapsed) / static_cast<double>(param.loopCount) / 1000.0;
-    const double bandwidthGbs =
-        static_cast<double>(bytes * param.loopCount) / static_cast<double>(elapsed);
+    const double bandwidthGbs = elapsed == 0U ?
+        0.0 : static_cast<double>(bytes * param.loopCount) / static_cast<double>(elapsed);
     HCCL_INFO(
         "[SDMA_PERFTEST] API[mte_direct_read] DataSize/B[%llu] Loop[%u] Bandwidth/GBps[%.6f] "
         "SingleCoreTime/us[%.6f]",
