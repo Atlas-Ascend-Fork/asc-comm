@@ -1539,6 +1539,7 @@ HcclResult ccu_ins_generater_v2::prepare_const_value(
         case ccu_rep_type::buf_read:
             return prepare_buf_read_const_value(rep_ptr, dep, ccu_kernel);
         case ccu_rep_type::local_cpy:
+        case ccu_rep_type::local_reduce:
             return prepare_loc_cpy_const_value(rep_ptr, dep, ccu_kernel);
         case ccu_rep_type::record_shared_notify:
             return prepare_record_shared_notify_const_value(rep_ptr, dep, ccu_kernel);
