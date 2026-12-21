@@ -27,6 +27,8 @@
 
 将本端数据写入远端`dst`。写任务支持连续写和多SGE（Scatter-Gather Element，离散内存段描述）离散写两种模式：连续写模式将本端`src`起始的单段连续数据写入远端`dst`；多SGE离散写模式将`src_descs`给出的多个离散内存段写入远端`dst`，写入数据为各源段依次拼接的结果。接口提供普通`channel`重载和批量`batch_handle`重载：普通重载直接向通道添加写任务；批量重载将写任务添加到当前批次，后续由[batch_commit](./batch_commit.md)统一提交。
 
+连续写模式下，单个`write_nbi`任务在发送队列中占用1个任务槽位（64字节）。多SGE离散写模式下，单个`write_nbi`任务的占用随内存段数量增加：UB_CTP与基于Hi1825芯片的SP561系列网卡（以下简称1825网卡）的RoCE协议下占用任务槽位数 = `1 + ⌈(src_num − 1) ÷ 4⌉`（向上取整）；ConnectX-7网卡（以下简称CX7网卡）的RoCE协议下占用任务槽位数 = `1 + ⌈(src_num − 2) ÷ 4⌉`。
+
 ## 函数原型
 
 普通接口：
@@ -64,7 +66,7 @@ __aicore__ inline int32_t write_nbi(
     ChannelHandle channel, GM_ADDR dst, const buf_desc* src_descs, uint32_t src_num);
 ```
 
-批量多SGE（Scatter-Gather Element，离散内存段描述）接口：
+批量多SGE接口：
 
 ```cpp
 template <
@@ -83,7 +85,7 @@ __aicore__ inline int32_t write_nbi(T& batch_handle, GM_ADDR dst, const buf_desc
 | `commit` | 普通接口是否在提交任务时立即commit。批量接口不提供该参数。 |
 | `commit_pipe` | 普通接口commit使用的pipe，默认`PIPE_S`。 |
 | `req_pipe` | 普通接口请求使用的pipe，默认`PIPE_MTE3`。 |
-| `config` | WQE控制配置，默认为`ASCCOMM_DEFAULT_CFG`（执行序为relax order + CQE保序上报 + 启用fence + 需要上报CQE）；`COMM_PROTOCOL_ROCE`协议下仅`cqe`与`fence`字段生效。|
+| `config` | WQE控制配置，默认为`ASCCOMM_DEFAULT_CFG`（执行序为relax order + CQE保序上报 + 启用fence + 需要上报CQE）；RoCE协议下仅`cqe`与`fence`字段生效。|
 | `T` | 批量句柄类型，由`batch_handle`实参推导。 |
 
 **表2** 接口参数说明
@@ -96,7 +98,7 @@ __aicore__ inline int32_t write_nbi(T& batch_handle, GM_ADDR dst, const buf_desc
 | `src` | 输入 | 本端源GM绝对地址。 |
 | `len` | 输入 | 写入长度，单位为字节。 |
 | `src_descs` | 输入 | 本端离散内存段描述数组（多SGE接口），每个元素包含`addr`（段起始GM地址）与`len`（段长度，单位为字节）。 |
-| `src_num` | 输入 | 内存段数量（多SGE接口）。`COMM_PROTOCOL_UB_CTP`协议下取值范围为[1, 13]，`COMM_PROTOCOL_ROCE`协议下为[1, 24]。 |
+| `src_num` | 输入 | 内存段数量（多SGE接口）。UB_CTP协议下为[1, 13]，RoCE协议下为[1, 24]。 |
 
 ## 返回值说明
 
@@ -110,24 +112,23 @@ __aicore__ inline int32_t write_nbi(T& batch_handle, GM_ADDR dst, const buf_desc
 
 ## 约束说明
 
-- 支持`COMM_PROTOCOL_UB_CTP`与`COMM_PROTOCOL_ROCE`协议。
-- `len`为传输长度，单位为字节：`COMM_PROTOCOL_UB_CTP`协议下不超过256MB（`256 * 1024 * 1024`字节）；`COMM_PROTOCOL_ROCEV2_MLX5`协议下大于0且不超过1GB（`1024 * 1024 * 1024`字节）；其他RoCE协议下小于2GB（`2 * 1024 * 1024 * 1024`字节）。
+**通用约束**
+
+- 支持UB_CTP与RoCE协议。
+- 写入长度`len`（多SGE离散写模式为各段`len`之和）需大于0：UB_CTP协议下不超过256MB（`256 * 1024 * 1024`字节）；RoCE（CX7网卡）协议下不超过1GB（`1024 * 1024 * 1024`字节）；RoCE（1825网卡）协议下小于2GB（`2 * 1024 * 1024 * 1024`字节）。
+- 远端写入区间（起始地址`dst`、长度为写入长度）必须落在通道注册的远端注册内存范围内。
 
 **普通接口**
 
-- 调用前通信通道需已完成初始化，并通过`init`提供临时工作区。
-- `dst`需要落在通道注册的远端注册内存范围内，`src`为本端源地址。
-- 单个`write_nbi`任务占用1个任务槽位（64字节）；`commit`模板参数设为`false`时，积攒的延迟提交任务占用的槽位数之和不得超过`sqDepth`，需在SQ耗尽前通过`commit`或自动commit提交积攒的任务，否则后续任务提交将因SQ溢出而失败。
-- 延迟提交场景（多次延迟commit + 最后一次commit）下，仅最后一次commit应生成完成记录（即中间任务的`config.cqe`设为0，最后一次设为1）。
+- 调用前通信通道需已完成初始化，并通过[init](./init.md)提供临时工作区。
+- `commit`模板参数设为`false`时，积攒的延迟提交任务槽位数之和不得超过`sqDepth`，需在SQ（Send Queue，发送队列）溢出前通过[commit](./commit.md)或自动commit全部提交，并按需通过[drain](./drain.md)回收完成记录。
+- 延迟提交场景（多次延迟commit + 最后一次commit）下，仅最后一次commit应生成完成记录（即中间任务的`config.cqe`设为0，最后一次设为1）。该约束仅适用于UB_CTP协议，RoCE协议下无此限制。
 
 **批量接口**
 
-- 每个批量写任务占用1个任务槽位（64字节）批量工作区。
-- 对批量句柄，`[dst, dst + len)`必须属于其选中的远端注册内存。
-- 批量工作区剩余空间不足时，调试模式下触发Trap，不返回错误码。
-- 添加完成后需要调用[batch_commit](./batch_commit.md)。多通道模式通过[get_handle_ref](./get_handle_ref.md)返回的句柄引用添加任务，并通过[make_batch_handle](./make_batch_handle.md)返回的多通道批量句柄提交。使用期间需要独占关联的通道资源。
-- 多通道批量仅`COMM_PROTOCOL_UB_CTP`协议支持，`COMM_PROTOCOL_ROCE`不支持多通道模式。
-- `COMM_PROTOCOL_UB_CTP`与`COMM_PROTOCOL_ROCE`协议均支持多SGE接口。多SGE接口中，写入远端`dst`的数据来自`src_descs`给出的各离散内存段，总长度为各段`len`之和；`src_num`取值范围：`COMM_PROTOCOL_UB_CTP`协议下为[1, 13]，`COMM_PROTOCOL_ROCE`协议下为[1, 24]，调试模式下超出范围会触发Trap；`COMM_PROTOCOL_ROCE`协议下各段`len`及累加总长度均须小于2GB（`2 * 1024 * 1024 * 1024`字节）。
+- 调用前通信通道需已完成初始化，并通过[make_batch_handle](./make_batch_handle.md)创建批量句柄并绑定批量工作区，无需调用`init`提供临时工作区。
+- 一个批次实际占用的任务槽位（WQEBB，64字节）数量不能超过批量工作区容量折算的槽位数，超出时调试模式下触发Trap；同时不能超过通道的任务提交容量（即SQ深度`sqDepth`，由Host侧创建通道资源时确定）。
+- 添加到批次的任务需通过[batch_commit](./batch_commit.md)提交发布，不能通过`commit`或自动commit提交。
 
 ## 调用示例
 

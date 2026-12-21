@@ -26,7 +26,7 @@
 头文件路径：`"asccomm_work_queue/asccomm_work_queue_simt.h"`（命名空间`asc::simt`）。
 
 - `ring_doorbell(group)`由一个协作组发布自动预留的SQ表项。调用方检查所有生产者的写入结果，全部成功后才调用门铃。若延迟批次的预留失败，调用方跳过门铃，调用[enforce_tail_ack](./simt_enforce_tail_ack.md)清除失败的预留记录，再重试整批。
-- `ring_doorbell(group, end_sq_pi, num_cqe)`与 [SQ-indexed WRITE](./simt_write_nbi.md#指定sq位置写的游标与容量)重载`write_nbi(group, sq_pi, peer, dst, num_valid_sges, sge)`配套使用。调用方为每条WRITE指定SQ位置，由一个协作组在本批WQE就绪后发布。
+- `ring_doorbell(group, end_sq_pi, num_cqe)`与 [指定SQ位置写](./simt_write_nbi.md#指定sq位置写的游标与容量)重载`write_nbi(group, sq_pi, peer, dst, num_valid_sges, sge)`配套使用。调用方为每条写请求指定SQ位置，由一个协作组在本批WQE就绪后发布。
 
 ## 函数原型
 
@@ -55,18 +55,18 @@ __simt_callee__ __forceinline__ void ring_doorbell(
 
 ## 约束说明
 
-- 当前仅支持`COMM_PROTOCOL_UB_CTP`协议。
-- 调用前需通过[asccomm_work_queue](./simt_asccomm_work_queue.md)构造函数绑定工作队列。
+- 当前仅支持UB_CTP协议。
+- 调用前需通过[urma_jetty](./simt_urma_jetty.md)构造函数绑定工作队列。
 - 以`do_commit`为`false`入队的表项，需通过本接口发布，否则硬件不会处理已入队表项。
-- 多个warp并发入队时，调用方须先汇合全部生产者，再由一个组发布。改由SIMD发布时，按 [SIMD ring_doorbell](./ring_doorbell.md)的交接顺序执行。
-
-指定位置发布时，每个就绪区间发布一次。该重载追加两个不请求CQE的NOP，调用方须预留这两个WQEBB，下一段从`end_sq_pi + 2`开始。
+- 多个warp并发入队时，调用方须先汇合全部生产者，再由一个组发布。改由SIMD发布时，须按 [SIMD ring_doorbell](./ring_doorbell.md)的交接顺序执行。
+- 指定位置发布的每个就绪区间只能发布一次。
+- 指定位置发布会追加两个不请求CQE的NOP，调用方须为这两个WQEBB预留SQ空间，下一段须从`end_sq_pi + 2`开始。
 
 ## 调用示例
 
 ring_doorbell接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，通道初始化和数据校验流程参见[02_simt_asccomm_work_queue_urma](../../../../../examples/aicore/asccomm_work_queue/02_simt_asccomm_work_queue_urma/README.md)。
 
-Kernel侧先通过[asccomm_peer](./simt_asccomm_peer.md)解析对端元数据并构造[asccomm_work_queue](./simt_asccomm_work_queue.md)，在warp级协同线程组内以`do_commit`为`false`连续入队多笔写任务，再调用ring_doorbell一次性发布积攒的任务，最后调用[drain](./simt_drain.md)等待全部任务完成：
+Kernel侧先通过[asccomm_peer](./simt_asccomm_peer.md)解析对端元数据并构造[urma_jetty](./simt_urma_jetty.md)，在warp级协同线程组内以`do_commit`为`false`连续入队多笔写任务，再调用ring_doorbell一次性发布积攒的任务，最后调用[drain](./simt_drain.md)等待全部任务完成：
 
 ```cpp
 // 每个CQE的最大轮询重试次数
@@ -76,10 +76,9 @@ constexpr uint64_t BYTES = 256;
 // 批量提交的任务数量
 constexpr uint32_t TASK_NUM = 4;
 
-using work_queue = asc::simt::asccomm_work_queue<asc::COMM_PROTOCOL_UB_CTP>;
-using peer_info = work_queue::peer_info;
+using peer_info = asc::simt::urma_jetty<>::peer_info;
 using peer_entity = peer_info::peer_entity;
-using work_queue_info = work_queue::work_queue;
+using work_queue_info = asc::simt::urma_jetty<>::work_queue;
 
 __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_ring_doorbell_vf(
     GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR local_buffer, GM_ADDR remote_buffer)
@@ -89,22 +88,22 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_ring_doorbell_vf
     // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符按类型大小分配、独立的SIMT批次状态
     __ubuf__ uint8_t peer_buf[sizeof(peer_entity)];
     __ubuf__ uint8_t wq_buf[sizeof(work_queue_info)];
-    alignas(work_queue::batch_state) __ubuf__ uint8_t batch_buf[sizeof(work_queue::batch_state)]{};
+    alignas(asc::simt::urma_jetty<>::batch_state) __ubuf__ uint8_t batch_buf[sizeof(asc::simt::urma_jetty<>::batch_state)]{};
 
     // 解析对端元数据并绑定工作队列，二者使用同一通道列表与同一channel_idx
     const peer_info peer(reinterpret_cast<__ubuf__ peer_entity*>(peer_buf), channel_list, channel_idx);
-    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), batch_buf, channel_list, channel_idx);
+    asc::simt::urma_jetty<> jetty(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), batch_buf, channel_list, channel_idx);
     warp.sync();
 
     // 以do_commit为false连续入队TASK_NUM笔写任务，任务先驻留在SQ中，尚未发布
     for (uint32_t i = 0; i < TASK_NUM; ++i) {
-        queue.write_nbi<false>(warp, peer, remote_buffer + i * BYTES, local_buffer, BYTES);
+        jetty.write_nbi<false>(warp, peer, remote_buffer + i * BYTES, local_buffer, BYTES);
     }
 
     // 一次发布当前已入队的全部表项
-    queue.ring_doorbell(warp);
+    jetty.ring_doorbell(warp);
 
     // 阻塞等待全部任务完成
-    queue.drain<TIMEOUT_CYCLES>(warp);
+    jetty.drain<TIMEOUT_CYCLES>(warp);
 }
 ```

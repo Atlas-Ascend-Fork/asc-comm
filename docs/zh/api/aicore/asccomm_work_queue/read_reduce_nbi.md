@@ -27,6 +27,8 @@
 
 从远端`src_addr`读取数据，与本端`dst_addr`处的现有值按元素执行归约计算，结果写回本端`dst_addr`（即`dst = reduce(dst, src)`），不等待完成即返回。`do_commit`模板参数设为`true`时入队并立即发布；设为`false`时仅入队不发布，后续由`do_commit`为`true`的读接口或[ring_doorbell](./ring_doorbell.md)发布积攒的任务。
 
+单个`read_reduce_nbi`任务在发送队列中占用1个WQEBB（WQE Basic Block，WQE基本块，64字节）。
+
 ## 函数原型
 
 ```cpp
@@ -67,17 +69,17 @@ __aicore__ inline int32_t read_reduce_nbi(const peer_info& peer, GM_ADDR dst_add
 | `0` | 读归约任务提交成功。`do_commit=true`时已敲门铃发布任务。若同时设置`config.auto_poll_cq=1`，接口已成功回收截至本次发布的全部预期CQE。 |
 | `-1` | 入队前回收CQE失败，本次任务未发布。 |
 
-接口约束不满足时（如工作队列未就绪）通过调试期断言（Trap）报告错误，不返回错误码。
+接口约束不满足时（如工作队列未就绪）通过调试期断言（Trap）报告错误，不返回错误码。设置`config.auto_poll_cq=1`时，发布后自动轮询遇到错误CQE同样通过调试期断言（Trap）报告错误。
 
 ## 约束说明
 
-- 仅支持`COMM_PROTOCOL_UB_CTP`协议。
+- 当前仅支持UB_CTP协议。
 - `count * sizeof(T)`为归约总长度，单位为字节，必须大于0且不超过256MB（`256 * 1024 * 1024`字节）。
 - `T`与`reduce_op`在编译期校验，不支持的类型或归约操作编译失败。
 - `dst_addr`为就地归约：调用前`dst_addr`处需预置参与归约的初值，归约结果覆盖写回该地址。
-- 调用前需通过[asccomm_peer](./asccomm_peer.md)完成对端元数据解析，并通过[asccomm_work_queue](./asccomm_work_queue.md)构造函数绑定工作队列；工作队列未就绪时调试模式下触发Trap。
+- 调用前需通过[asccomm_peer](./asccomm_peer.md)完成对端元数据解析，并通过[urma_jetty](./urma_jetty.md)构造函数绑定工作队列；工作队列未就绪时调试模式下触发Trap。
 - `dst_addr`需落在本端注册内存范围内，`src_addr`为对端注册内存中的源地址。
-- 单个`read_reduce_nbi`任务占用1个WQEBB（WQE Basic Block，WQE基本块）；`do_commit`模板参数设为`false`时延迟发布，积攒的任务需在SQ耗尽前通过后续`do_commit`为`true`的读接口或[ring_doorbell](./ring_doorbell.md)发布，否则后续任务提交将因SQ溢出而失败。
+- `do_commit`模板参数设为`false`时延迟发布，本接口不支持自动轮询CQE，积攒的任务占用的WQEBB数之和不得超过`sqDepth`，需在SQ（Send Queue，发送队列）溢出前通过后续`do_commit`为`true`的读接口或[ring_doorbell](./ring_doorbell.md)发布，并按需通过[drain](./drain.md)等待完成以回收占用。
 - 归约结果何时写回本端不确定，需通过[drain](./drain.md)等待任务完成后再访问`dst_addr`处的结果。
 
 ## 调用示例
@@ -90,10 +92,9 @@ constexpr int64_t TIMEOUT_CYCLES = 1000000;
 // 单次归约的元素个数（uint32_t类型）
 constexpr uint64_t COUNT = 64;
 
-using work_queue = asc::asccomm_work_queue<asc::COMM_PROTOCOL_UB_CTP>;
-using peer_info = work_queue::peer_info;
+using peer_info = asc::urma_jetty<>::peer_info;
 using peer_entity = peer_info::peer_entity;
-using work_queue_info = work_queue::work_queue;
+using work_queue_info = asc::urma_jetty<>::work_queue;
 
 extern "C" __vector__ __global__ __aicore__ void work_queue_read_reduce_kernel(
     GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR local_buffer, GM_ADDR remote_buffer)
@@ -105,13 +106,13 @@ extern "C" __vector__ __global__ __aicore__ void work_queue_read_reduce_kernel(
 
     // 解析对端元数据并绑定工作队列，二者使用同一通道列表与同一channel_idx
     const peer_info peer(reinterpret_cast<__ubuf__ peer_entity*>(peer_buf), channel_list, channel_idx);
-    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), channel_list, channel_idx);
-    queue.set_wqe_buff(wqe_buf, EVENT_ID0);
+    asc::urma_jetty<> jetty(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), channel_list, channel_idx);
+    jetty.set_wqe_buff(wqe_buf, EVENT_ID0);
 
     // 对local_buffer按元素SUM就地归约：初值须在调用前预置，远端数据与初值逐元素相加，结果写回local_buffer
-    queue.read_reduce_nbi<uint32_t, asc::asccomm_reduce_op::SUM>(peer, local_buffer, remote_buffer, COUNT);
+    jetty.read_reduce_nbi<uint32_t, asc::asccomm_reduce_op::SUM>(peer, local_buffer, remote_buffer, COUNT);
 
     // 阻塞等待读归约任务完成
-    queue.drain<TIMEOUT_CYCLES>();
+    jetty.drain<TIMEOUT_CYCLES>();
 }
 ```

@@ -25,7 +25,7 @@
 
 头文件路径：`"asccomm_work_queue/asccomm_work_queue_simt.h"`（命名空间`asc::simt`）。
 
-将`add_val`原子加到远端`dst_addr`，并把加法前的值写回本端`fetch_addr`。每条FAA请求占用两个64字节的WQEBB。
+将`add_val`原子加到远端`dst_addr`，并把加法前的值写回本端`fetch_addr`。单个`atomic_faa_nbi`任务在发送队列中占用2个WQEBB（WQE Basic Block，WQE基本块，128字节）。
 
 ## 函数原型
 
@@ -43,7 +43,7 @@ __simt_callee__ __forceinline__ int32_t atomic_faa_nbi(
 | `T` | 支持`int32_t`、`uint32_t`、`int64_t`和`uint64_t`。 |
 | `do_commit` | 默认`true`，入队后立即发布。设为`false`时只入队，需在所有生产者汇合后调用[ring_doorbell](./simt_ring_doorbell.md)。 |
 | `coop_group`、`group` | 协同线程组类型和实例。组内成员一致参与，立即发布需要16至32个线程。 |
-| `config` | 默认`ASCCOMM_DEFAULT_WQE_CFG`，要求`inline_en=0`。延迟请求可用`cqe=1`请求完成项。立即请求和批尾强制请求一个CQE，详见[WQE配置与完成语义](./simt_asccomm_work_queue.md#wqe配置与完成语义)。 |
+| `config` | 默认`ASCCOMM_DEFAULT_WQE_CFG`，要求`inline_en=0`。延迟请求可用`cqe=1`请求完成项。立即请求和批尾强制请求一个CQE，详见[WQE配置与完成语义](./simt_urma_jetty.md#wqe配置与完成语义)。 |
 | `peer` | 已初始化的[对端实体](./simt_asccomm_peer.md)。 |
 | `dst_addr` | 远端被原子更新的地址，按`sizeof(T)`对齐。 |
 | `fetch_addr` | 本端接收原值的地址，按`sizeof(T)`对齐。 |
@@ -53,10 +53,15 @@ __simt_callee__ __forceinline__ int32_t atomic_faa_nbi(
 
 返回`0`表示调用成功。默认不等待完成。参数检查或队列预留失败时返回`-1`。`auto_poll_cq=1`只允许立即提交，发布后轮询失败也返回`-1`，此时请求已发布。直接重试可能导致远端重复累加。
 
+描述符或通道上下文无效时，调试模式下触发Trap。
+
 ## 约束说明
 
-- 仅支持`COMM_PROTOCOL_UB_CTP`。两端地址须位于有效的注册范围内，在请求完成前保持缓冲区有效。读取本端结果前先确认请求已完成。
+- 当前仅支持UB_CTP协议。
+- 两端地址须位于有效的注册范围内，在请求完成前保持缓冲区有效。
+- 读取本端结果前须先确认请求已完成。
 - 每次调用最多一个warp。多warp延迟入队时各warp分别调用，并使用独立的回写位置。
+- 延迟提交（`do_commit`模板参数为`false`）时，本接口不支持自动轮询CQE，积攒的任务占用的WQEBB数之和不得超过`sqDepth`，须在SQ（Send Queue，发送队列）溢出前通过[ring_doorbell](./simt_ring_doorbell.md)发布，并按需通过[drain](./simt_drain.md)等待完成以回收占用。
 - `asccomm_coop_thread`用于单线程延迟提交。保留原队列实例，在生产者汇合后由至少16个线程协作发布。每次发布还要预留两个NOP的空间。
 
 ## 调用示例
@@ -65,9 +70,9 @@ __simt_callee__ __forceinline__ int32_t atomic_faa_nbi(
 
 ```cpp
 const asc::simt::asccomm_coop_warp warp{};
-int32_t rc = queue.atomic_faa_nbi<uint64_t>(warp, peer, remote_addr, local_result, 1ULL);
+int32_t rc = jetty.atomic_faa_nbi<uint64_t>(warp, peer, remote_addr, local_result, 1ULL);
 if (rc == 0) {
-    rc = queue.drain<1000000U>(warp);
+    rc = jetty.drain<1000000U>(warp);
 }
 // rc为0时可读取本端结果。
 ```

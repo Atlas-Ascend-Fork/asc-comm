@@ -27,6 +27,8 @@
 
 添加立即数写任务：将`value`按值携带在WQE中，写入远端`dst_addr`，不依赖本端源缓冲区，默认不等待完成即返回。`do_commit`模板参数设为`true`时入队并立即发布；设为`false`时任务驻留在SQ中，后续由[ring_doorbell](./simt_ring_doorbell.md)统一发布。
 
+单个`write_value_nbi`任务在发送队列中占用1个WQEBB（WQE Basic Block，WQE基本块，64字节）。
+
 ## 函数原型
 
 ```cpp
@@ -43,7 +45,7 @@ write_value_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr
 | 参数名 | 描述 |
 | --- | --- |
 | `T` | 立即数`value`的类型，`sizeof(T)`即写入宽度，需不超过16字节（编译期校验），否则编译失败。 |
-| `config` | 自动预留时默认使用`ASCCOMM_SIMT_INLINE_CFG`，要求`inline_en=1`。立即请求和批尾强制请求一个CQE。详见[WQE配置与完成语义](./simt_asccomm_work_queue.md#wqe配置与完成语义)。 |
+| `config` | 自动预留时默认使用`ASCCOMM_SIMT_INLINE_CFG`，要求`inline_en=1`。立即请求和批尾强制请求一个CQE。详见[WQE配置与完成语义](./simt_urma_jetty.md#wqe配置与完成语义)。 |
 | `do_commit` | 是否随本次调用发布表项。`false`表示延迟发布，后续由[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。默认`true`。 |
 | `coop_group` | SIMT协同线程组类型，默认值为`asccomm_coop_thread`。 |
 
@@ -69,12 +71,11 @@ write_value_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr
 
 ## 约束说明
 
-- 仅支持`COMM_PROTOCOL_UB_CTP`协议。
-- `dst_addr`需落在对端注册内存范围内。
-- 调用前需通过[asccomm_peer](./simt_asccomm_peer.md)完成对端元数据解析，并通过[asccomm_work_queue](./simt_asccomm_work_queue.md)构造函数绑定工作队列。
+- 当前仅支持UB_CTP协议。
 - `sizeof(T)`必须不超过16字节（编译期校验），否则编译失败。
-- `do_commit`模板参数设为`false`时任务延迟发布，后续需要由[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。
-- 单个普通立即数写任务占用1个WQEBB（WQE Basic Block，WQE基本块）；延迟发布时，积攒的任务需在SQ耗尽前通过[ring_doorbell](./simt_ring_doorbell.md)发布，否则后续任务提交将因SQ溢出而失败。
+- 远端写入区间（起始地址`dst_addr`、长度为`sizeof(T)`）必须落在通道注册的远端注册内存范围内。
+- 调用前需通过[asccomm_peer](./simt_asccomm_peer.md)完成对端元数据解析，并通过[urma_jetty](./simt_urma_jetty.md)构造函数绑定工作队列。
+- 延迟发布（`do_commit`模板参数为`false`）时，本接口不支持自动轮询CQE，积攒的任务占用的WQEBB数之和不得超过`sqDepth`，须在SQ（Send Queue，发送队列）溢出前通过[ring_doorbell](./simt_ring_doorbell.md)发布，并按需通过[drain](./simt_drain.md)等待完成以回收占用。
 - `do_commit`为`true`时协同线程组规模须为16至32线程，超出范围时接口返回`-1`。
 
 ## 调用示例
@@ -87,10 +88,9 @@ constexpr int64_t TIMEOUT_CYCLES = 1000000;
 // 写入远端的立即数值
 constexpr uint64_t VALUE = 0x5A5A5A5A5A5A5A5AULL;
 
-using work_queue = asc::simt::asccomm_work_queue<asc::COMM_PROTOCOL_UB_CTP>;
-using peer_info = work_queue::peer_info;
+using peer_info = asc::simt::urma_jetty<>::peer_info;
 using peer_entity = peer_info::peer_entity;
-using work_queue_info = work_queue::work_queue;
+using work_queue_info = asc::simt::urma_jetty<>::work_queue;
 
 __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_write_value_vf(
     GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR remote_buffer)
@@ -100,17 +100,17 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_write_value_vf(
     // 用户分配的UB缓冲：对端描述符48字节、工作队列描述符按类型大小分配、独立的SIMT批次状态
     __ubuf__ uint8_t peer_buf[sizeof(peer_entity)];
     __ubuf__ uint8_t wq_buf[sizeof(work_queue_info)];
-    alignas(work_queue::batch_state) __ubuf__ uint8_t batch_buf[sizeof(work_queue::batch_state)]{};
+    alignas(asc::simt::urma_jetty<>::batch_state) __ubuf__ uint8_t batch_buf[sizeof(asc::simt::urma_jetty<>::batch_state)]{};
 
     // 解析对端元数据并绑定工作队列，二者使用同一通道列表与同一channel_idx
     const peer_info peer(reinterpret_cast<__ubuf__ peer_entity*>(peer_buf), channel_list, channel_idx);
-    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), batch_buf, channel_list, channel_idx);
+    asc::simt::urma_jetty<> jetty(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), batch_buf, channel_list, channel_idx);
     warp.sync();
 
     // 将立即数VALUE内联写入远端remote_buffer起始地址
-    queue.write_value_nbi(warp, peer, remote_buffer, VALUE);
+    jetty.write_value_nbi(warp, peer, remote_buffer, VALUE);
 
     // 阻塞等待写任务完成
-    queue.drain<TIMEOUT_CYCLES>(warp);
+    jetty.drain<TIMEOUT_CYCLES>(warp);
 }
 ```

@@ -19,7 +19,7 @@ rank 0进程负责分发`HcclRootInfo`。
 ## 目录结构介绍
 
 ```text
-03_asccomm_urma_one_multi_path
+03_asccomm_ubmem_one_multi_path
 ├── CMakeLists.txt               // 编译工程文件
 ├── one_multi_path.asc           // Host侧通信域、Channel和校验流程
 ├── ubmem_data_copy_kernel.cpp   // Ascend C数据搬运Kernel

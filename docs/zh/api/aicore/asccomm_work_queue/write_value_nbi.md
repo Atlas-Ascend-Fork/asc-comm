@@ -27,7 +27,7 @@
 
 添加点对点立即数写任务：将`value`按值携带在WQE中，写入远端`dst_addr`。与[write_nbi](./write_nbi.md)从本端`src_addr`缓冲区拷贝数据不同，`write_value_nbi`的源数据由实参`value`直接提供并内联在WQE（Inline Write），不依赖本端源缓冲区，适用于写入单个标量/立即数的场景。
 
-当前该接口仅支持`COMM_PROTOCOL_UB_CTP`协议。
+单个`write_value_nbi`任务在发送队列中占用1个WQEBB（WQE Basic Block，WQE基本块，64字节）。
 
 ## 函数原型
 
@@ -69,15 +69,15 @@ __aicore__ inline int32_t write_value_nbi(const peer_info& peer, GM_ADDR dst_add
 | `0` | WQE已入队。`do_commit=true`时已敲门铃发布任务。若同时设置`config.auto_poll_cq=1`，接口已成功回收截至本次发布的全部预期CQE。 |
 | `-1` | 入队前回收CQE失败，本次任务未发布。 |
 
-接口约束不满足时通过调试期断言（Trap）报告错误，不返回错误码。
+接口约束不满足时通过调试期断言（Trap）报告错误，不返回错误码。设置`config.auto_poll_cq=1`时，发布后自动轮询遇到错误CQE同样通过调试期断言（Trap）报告错误。
 
 ## 约束说明
 
-- 当前仅支持`COMM_PROTOCOL_UB_CTP`协议。
-- 调用前需通过[asccomm_peer](./asccomm_peer.md)完成对端元数据解析，并通过[asccomm_work_queue](./asccomm_work_queue.md)构造函数绑定工作队列；工作队列未就绪时调试模式下触发Trap。
+- 当前仅支持UB_CTP协议。
 - `sizeof(T)`必须不超过16字节（编译期校验），否则编译失败。
-- 单个`write_value_nbi`任务占用1个WQEBB（WQE Basic Block，WQE基本块）；`do_commit`模板参数设为`false`时延迟发布，积攒的任务需在SQ耗尽前通过后续`do_commit`为`true`的写接口或[ring_doorbell](./ring_doorbell.md)发布。调用方须按 WQEBB 数控制未回收的 SQ 占用。
-- `dst_addr`需落在对端注册内存范围内。
+- 远端写入区间（起始地址`dst_addr`、长度为`sizeof(T)`）必须落在通道注册的远端注册内存范围内。
+- 调用前需通过[asccomm_peer](./asccomm_peer.md)完成对端元数据解析，并通过[urma_jetty](./urma_jetty.md)构造函数绑定工作队列；工作队列未就绪时调试模式下触发Trap。
+- `do_commit`模板参数设为`false`时延迟发布，本接口不支持自动轮询CQE，积攒的任务占用的WQEBB数之和不得超过`sqDepth`，需在SQ（Send Queue，发送队列）溢出前通过后续`do_commit`为`true`的写接口或[ring_doorbell](./ring_doorbell.md)发布，并按需通过[drain](./drain.md)等待完成以回收占用。
 
 ## 调用示例
 
@@ -89,10 +89,9 @@ constexpr int64_t TIMEOUT_CYCLES = 1000000;
 // 写入远端的立即数值
 constexpr uint64_t VALUE = 0x5A5A5A5A5A5A5A5AULL;
 
-using work_queue = asc::asccomm_work_queue<asc::COMM_PROTOCOL_UB_CTP>;
-using peer_info = work_queue::peer_info;
+using peer_info = asc::urma_jetty<>::peer_info;
 using peer_entity = peer_info::peer_entity;
-using work_queue_info = work_queue::work_queue;
+using work_queue_info = asc::urma_jetty<>::work_queue;
 
 extern "C" __vector__ __global__ __aicore__ void work_queue_write_value_kernel(
     GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR remote_buffer, uint32_t wqe_event_id)
@@ -104,14 +103,14 @@ extern "C" __vector__ __global__ __aicore__ void work_queue_write_value_kernel(
 
     // 解析对端元数据并绑定工作队列，二者使用同一通道列表与同一channel_idx
     const peer_info peer(reinterpret_cast<__ubuf__ peer_entity*>(peer_buf), channel_list, channel_idx);
-    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), channel_list, channel_idx);
+    asc::urma_jetty<> jetty(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), channel_list, channel_idx);
     // 调用方为本队列预留有效事件号，供PIPE_S与PIPE_MTE3双向同步；不得与未完成的事件复用。
-    queue.set_wqe_buff(wqe_buf, static_cast<event_t>(wqe_event_id));
+    jetty.set_wqe_buff(wqe_buf, static_cast<event_t>(wqe_event_id));
 
     // 将立即数VALUE内联写入远端remote_buffer起始地址
-    queue.write_value_nbi(peer, remote_buffer, VALUE);
+    jetty.write_value_nbi(peer, remote_buffer, VALUE);
 
     // 阻塞等待写任务完成
-    queue.drain<TIMEOUT_CYCLES>();
+    jetty.drain<TIMEOUT_CYCLES>();
 }
 ```

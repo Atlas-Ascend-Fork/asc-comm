@@ -27,6 +27,8 @@
 
 添加带归约操作的写任务：将本端`src`的`count`个`T`类型元素与远端`dst`中的对应元素按`reduce_op`执行归约，结果写入远端`dst`。
 
+单个`write_reduce_nbi`任务在发送队列中占用1个任务槽位（64字节）。
+
 ## 函数原型
 
 ```cpp
@@ -70,11 +72,12 @@ __aicore__ inline int32_t write_reduce_nbi(ChannelHandle channel, GM_ADDR dst, G
 
 ## 约束说明
 
-- 仅支持`COMM_PROTOCOL_UB_CTP`协议。
-- 调用前通信通道需已完成初始化，并通过[init](./init.md)提供临时工作区。
-- `dst`需要落在通道注册的远端注册内存范围内。
+- 仅支持UB_CTP协议。
 - `config.inline_en`必须为0，否则编译报错。
-- 单个`write_reduce_nbi`任务占用1个任务槽位（64字节）；`commit`模板参数设为`false`时，积攒的延迟提交任务占用的槽位数之和不得超过`sqDepth`，需在SQ耗尽前通过[commit](./commit.md)或自动commit提交积攒的任务，否则后续任务提交将因SQ溢出而失败。
+- 远端写入区间（起始地址`dst`、长度为`count * sizeof(T)`字节）必须落在通道注册的远端注册内存范围内。
+- 调用前通信通道需已完成初始化，并通过[init](./init.md)提供临时工作区。
+- `commit`模板参数设为`false`时，积攒的延迟提交任务槽位数之和不得超过`sqDepth`，需在SQ（Send Queue，发送队列）溢出前通过[commit](./commit.md)或自动commit全部提交，并按需通过[drain](./drain.md)回收完成记录。
+- 延迟提交场景（多次延迟commit + 最后一次commit）下，仅最后一次commit应生成完成记录（即中间任务的`config.cqe`设为0，最后一次设为1）。
 
 ## 调用示例
 

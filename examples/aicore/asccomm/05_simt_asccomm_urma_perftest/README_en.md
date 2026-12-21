@@ -8,7 +8,7 @@ This sample measures the issue performance of five point-to-point interfaces on 
 This is a point-to-point benchmark: `<nranks>` can be >= 2, but only rank 0 (the sender) and rank 1 (the receiver) establish the channel and run the timing;
 the other ranks print `SKIP` and exit directly. Keeping a single sender is intentional — multiple concurrent senders contend for the link and SQ resources,
 so the measured latency and bandwidth are no longer comparable. For multi-card send/receive validation, use the
-[`simt_urma`](../04_simt_asccomm_urma/README.md) functional sample.
+[`simt_urma`](../04_simt_asccomm_urma/README_en.md) functional sample.
 
 All operations are issued by a single lane, and one channel must be driven by one lane.
 

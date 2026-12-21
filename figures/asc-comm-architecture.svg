@@ -72,20 +72,16 @@
 <text x="84" y="630" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">协议及</text>
 <text x="84" y="648" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">硬件层</text>
 <text x="84" y="670" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#686D75">通信通路</text>
-<rect x="144" y="606" width="197" height="84" rx="4" fill="#E0E2E6"/>
-<text x="242.5" y="634" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">DPU</text>
-<rect x="210.5" y="648" width="64" height="24" rx="4" fill="#EDEFF2"/>
-<text x="242.5" y="660" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#202329">RoCE</text>
-<rect x="353" y="606" width="197" height="84" rx="4" fill="#E0E2E6"/>
-<text x="451.5" y="634" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">AI CPU + TS</text>
-<rect x="405.5" y="648" width="92" height="24" rx="4" fill="#EDEFF2"/>
-<text x="451.5" y="660" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#202329">RoCE / URMA</text>
-<rect x="562" y="606" width="197" height="84" rx="4" fill="#E0E2E6"/>
-<text x="660.5" y="634" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">AI Core（AIV）</text>
-<rect x="592.5" y="648" width="136" height="24" rx="4" fill="#EDEFF2"/>
-<text x="660.5" y="660" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#202329">RoCE / URMA / UBMEM</text>
-<rect x="771" y="606" width="197" height="84" rx="4" fill="#E0E2E6"/>
-<text x="869.5" y="634" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">CCU</text>
-<rect x="835.5" y="648" width="68" height="24" rx="4" fill="#EDEFF2"/>
-<text x="869.5" y="660" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#202329">URMA</text>
+<rect x="144" y="606" width="266" height="84" rx="4" fill="#E0E2E6"/>
+<text x="277" y="634" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">AI CPU + TS</text>
+<rect x="231" y="648" width="92" height="24" rx="4" fill="#EDEFF2"/>
+<text x="277" y="660" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#202329">RoCE / URMA</text>
+<rect x="423" y="606" width="266" height="84" rx="4" fill="#E0E2E6"/>
+<text x="556" y="634" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">AI Core（AIV）</text>
+<rect x="488" y="648" width="136" height="24" rx="4" fill="#EDEFF2"/>
+<text x="556" y="660" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#202329">RoCE / URMA / UBMEM</text>
+<rect x="702" y="606" width="266" height="84" rx="4" fill="#E0E2E6"/>
+<text x="835" y="634" text-anchor="middle" dominant-baseline="central" font-size="14" font-weight="600" fill="#202329">CCU</text>
+<rect x="801" y="648" width="68" height="24" rx="4" fill="#EDEFF2"/>
+<text x="835" y="660" text-anchor="middle" dominant-baseline="central" font-size="12" fill="#202329">URMA</text>
 </g></svg>

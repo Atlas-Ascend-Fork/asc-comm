@@ -61,15 +61,15 @@ __aicore__ inline ain_barrier_session(
 
 ## 约束说明
 
+- 当前只支持UB_CTP协议。
 - 调用前Host侧需完成team创建，并准备barrier使用的同步内存。
 - `ain`不能为nullptr；`team`需要是有效的device侧句柄。
 - `index`需要对应可用的barrier资源，不同并发barrier应使用不同`index`隔离。
 - `ain_barrier_session`构造时的`index`必须与入参`ain`的`context_index`保持一致，确保barrier会话使用对应的通信上下文资源。
-- 当前只支持`COMM_PROTOCOL_UB_CTP`协议。
 
 ## 调用示例
 
-AinBarrierSession接口的调用示例如下，完整样例参见[01_basic_ring](../../../../../examples/aicore/ain/01_basic_ring/README.md)。
+ain_barrier_session接口的调用示例如下，完整样例参见[01_basic_ring](../../../../../examples/aicore/ain/01_basic_ring/README.md)。
 
 ```cpp
 // 初始化UBuf（Unified Buffer，统一缓冲区）工作区大小：不得小于512B
@@ -79,15 +79,15 @@ extern "C" __vector__ __global__ __aicore__ void ain_barrier_sync_kernel(GM_ADDR
 {
     // 准备UBuf工作区；alignas(32)保证起始地址按32字节对齐
     alignas(32) __ubuf__ uint8_t asccomm_local[ASCCOMM_BUF_SIZE];
-    ain_descriptor_ubuf ubuf{asccomm_local, ASCCOMM_BUF_SIZE, 0U};
+    asc::ain_descriptor_ubuf ubuf{asccomm_local, ASCCOMM_BUF_SIZE, 0U};
 
-    // Ain和AinBarrierSession的资源索引
+    // ain和ain_barrier_session的资源索引
     uint32_t index = 0U;
-    // 创建Ain对象
+    // 创建ain对象
     asc::ain ain(index);
-    // 创建AinBarrierSession对象
+    // 创建ain_barrier_session对象
     asc::ain_barrier_session barrier_session(&ain, team, index);
     // 执行team内barrier同步
-    barrier_session.sync(AIN_MEMORY_ORDER_RELAX, ubuf);
+    barrier_session.sync(asc::AIN_MEMORY_ORDER_RELAX, ubuf);
 }
 ```

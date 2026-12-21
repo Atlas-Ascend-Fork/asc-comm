@@ -19,7 +19,7 @@ and the rank 0 process distributes `HcclRootInfo`.
 ## Directory Structure
 
 ```text
-03_asccomm_urma_one_multi_path
+03_asccomm_ubmem_one_multi_path
 ├── CMakeLists.txt               // Build configuration file
 ├── one_multi_path.asc           // Host-side communication domain, channel, and verification flow
 ├── ubmem_data_copy_kernel.cpp   // Ascend C data copy kernel
