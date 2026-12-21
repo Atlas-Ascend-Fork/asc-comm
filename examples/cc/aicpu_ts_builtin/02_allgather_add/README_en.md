@@ -16,6 +16,7 @@ first calls `Hccl::AllGather<false>` to prepare the request, computes `tmp = x1 
 | Product | CANN Software Version |
 | --- | --- |
 | Ascend 950PR&950DT products | >= CANN 9.2.0 |
+| Ascend 960DT series products | >= CANN 9.3.0 |
 
 ## Directory Structure
 
@@ -105,7 +106,7 @@ Perform the following steps in the sample root directory. This sample supports N
 
 - Run the Sample
 
-  Run the following commands in the sample directory.
+  Run the following commands in the sample directory (on Ascend 960DT series products, replace the architecture with `dav-9201`):
 
   ```bash
   mkdir -p build
@@ -120,7 +121,7 @@ Perform the following steps in the sample root directory. This sample supports N
   | Option | Values | Description |
   | --- | --- | --- |
   | `CMAKE_ASC_RUN_MODE` | `npu` (default) | Run mode. This sample supports NPU execution only |
-  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510` | NPU architecture for Ascend 950PR&950DT products |
+  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510`/`dav-9201` | NPU architecture, corresponding to the Ascend 950PR&950DT series products/Ascend 960DT series products. The default value is `dav-3510` |
 
 - Expected Output
 
@@ -154,5 +155,4 @@ Perform the following steps in the sample root directory. This sample supports N
 - `AllGather<false>` only prepares the request. `Commit` must be called after the send buffer `tmp` is
   fully computed, otherwise the server may transfer data that is not ready.
 - The AICore side must call `Finalize`. The AICPU KFC Server exits only after receiving this message.
-- The sample uses `dav-3510` by default and applies only to Ascend 950PR&950DT products.
 - The sample uses all visible NPU devices, and the device count must not exceed `MC2_MAX_RANK_SIZE`.

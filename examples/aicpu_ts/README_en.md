@@ -12,7 +12,7 @@ This directory provides AICPU_TS-side communication samples, covering custom AIC
 
 ## Runtime Constraints
 
-- The samples support Ascend 950PR&950DT products. See each sample README for the exact CANN version requirement.
+- The samples support Ascend 950PR&950DT and Ascend 960DT series products. See each sample README for the exact CANN version requirement.
 - At least two NPUs are required to run the samples. Single-NPU environments only support compilation verification.
 - Custom op samples require matching asc-comm/hcomm source environments, disabled AICPU package verification, and whitelist configuration before running.
 

@@ -38,7 +38,7 @@ The host entry point prepares the operator parameters. The AICPU kernel runs the
 
 ## Environment Preparation
 
-This sample supports Ascend 950PR&950DT products and requires two connected NPUs on the same host. It uses the first two visible NPUs. Use `ASCEND_RT_VISIBLE_DEVICES` to select the test devices.
+This sample supports Ascend 950PR&950DT and Ascend 960DT series products (CANN 9.3.0 or later) and requires two connected NPUs on the same host. It uses the first two visible NPUs. Use `ASCEND_RT_VISIBLE_DEVICES` to select the test devices.
 
 ## Build the Custom Op Package
 

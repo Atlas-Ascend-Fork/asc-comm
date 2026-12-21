@@ -17,7 +17,7 @@ This directory provides samples that use the AICPU_TS communication engine throu
 
 ## Usage Notes
 
-- The samples support Ascend 950PR&950DT products with CANN 9.2.0 or later.
+- The samples support Ascend 950PR&950DT and Ascend 960DT series products. See each sample README for the exact CANN version requirement.
 - At least two NPUs are required to run the samples. Single-NPU environments only support compilation verification.
 - Each sample uses all visible NPU devices, and the device count must not exceed `MC2_MAX_RANK_SIZE`.
 

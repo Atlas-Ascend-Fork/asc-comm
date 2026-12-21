@@ -13,7 +13,7 @@ This directory provides collective communication samples initiated by AICore. Th
 
 ## Usage Notes
 
-- The samples support Ascend 950PR&950DT products. See each sample README for the exact CANN version requirement.
+- The product types and exact CANN version requirements supported by the samples are subject to each sample README.
 - At least two NPUs are required to run the samples. Single-NPU environments only support compilation verification.
 - `HCCL_OP_EXPANSION_MODE=CCU_SCHED` must be set explicitly before running the CCU builtin samples. Follow each sample README.
 

@@ -4,13 +4,33 @@
 
 计算与通信共用一次Kernel Launch是MC²通算算子的经典开发方式。用户按自定义算子工程组织算子，在Host侧通过单算子API（aclnn）调用一次算子，计算和通信在同一次算子下发中完成：算子Kernel内部使用[通信高阶API](https://gitcode.com/cann/asc-devkit/blob/master/docs/zh/api/SIMD-API/adv_api/HCCL_communication/HCCL_Kernel/HCCL_usage.md)提交通信任务，通信资源申请和通信服务端展开由框架依据算子Tiling信息统一完成。
 
-该方式的通信服务端为AICPU_TS（AI CPU+TS，由AI CPU与任务调度器协同执行通信任务）；Ascend 950PR&950DT系列产品还可以选择CCU（Collective Communication Unit，集合通信加速单元）作为通信服务端。
+该方式的通信服务端为AICPU_TS（AI CPU+TS，由AI CPU与任务调度器协同执行通信任务）。以下产品还可以选择CCU（Collective Communication Unit，集合通信加速单元）作为通信服务端：
+
+<!-- npu="960" id8 -->
+- Ascend 960DT系列产品
+<!-- end id8 -->
+<!-- npu="950" id9 -->
+- Ascend 950PR&950DT系列产品
+<!-- end id9 -->
 
 与[计算与通信分别下发Kernel Launch的开发方式](./separate_kernel_launch.md)相比，该方式的主要差异如下：
 
 - 不支持`<<<>>>`核函数直接调用，需通过单算子API调用。
 - 通信配置通过算子Tiling传递，不需要在Host侧调用MC² builtin接口。
-- 支持Atlas A2系列产品、Atlas A3系列产品和Ascend 950PR&950DT系列产品。
+- 支持以下产品：
+
+    <!-- npu="960" id10 -->
+    - Ascend 960DT系列产品
+    <!-- end id10 -->
+    <!-- npu="950" id11 -->
+    - Ascend 950PR&950DT系列产品
+    <!-- end id11 -->
+    <!-- npu="A3" id12 -->
+    - Atlas A3系列产品
+    <!-- end id12 -->
+    <!-- npu="910b" id13 -->
+    - Atlas A2系列产品
+    <!-- end id13 -->
 
 下文以AllGatherMatmulCustom算子（简称AllGatherMatmul）为例，从算子分析、数据流分析、创建算子工程、算子原型定义、Tiling实现、核函数实现、编译和运行等方面介绍该方式的开发流程。示例以Atlas A2系列产品为例讲解，仅支持float16数据类型。
 
@@ -22,7 +42,7 @@
 | 项目 | 说明 |
 | --- | --- |
 | 通信客户端 | AI Core |
-| 通信服务端 | AICPU_TS；Ascend 950PR&950DT系列产品还支持CCU |
+| 通信服务端 | AICPU_TS；以下产品还支持CCU：<br><!-- npu="960" id14 -->Ascend 960DT系列产品<br><!-- end id14 --><!-- npu="950" id15 -->Ascend 950PR&950DT系列产品<!-- end id15 --> |
 | 算子调用方式 | 单算子API调用 |
 
 该方式支持的产品型号，参见[MC²通算算子开发方式概述](./overview.md#支持范围)中的产品支持情况。
@@ -318,10 +338,21 @@ Tiling实现的关键步骤如下。
     mc2CcTilingConfig.GetTiling(tiling->mc2CcTiling);
     ```
 
-<!-- npu="950" id1 -->
 > [!NOTE]说明
-> Ascend 950PR&950DT系列产品上，算法配置（`algConfig`或[SetAlgConfig](https://gitcode.com/cann/asc-devkit/blob/master/docs/zh/api/SIMD-API/adv_api/HCCL_communication/HCCL_Tiling/SetAlgConfig.md)）为生效字段，取值与通信服务端类型、组网拓扑相关；Atlas A3系列产品的取值形如`AllGather=level0:doublering`；Atlas A2系列产品上该参数为预留字段，配置后不生效，默认使用FullMesh算法。若需要使用CCU服务端，通过[SetCommEngine](https://gitcode.com/cann/asc-devkit/blob/master/docs/zh/api/SIMD-API/adv_api/HCCL_communication/HCCL_Tiling/SetCommEngine.md)设置通信引擎为CCU调度模式，并配置CCU服务端支持的算法。
-<!-- end id1 -->
+> 各产品上算法配置（`algConfig`或[SetAlgConfig](https://gitcode.com/cann/asc-devkit/blob/master/docs/zh/api/SIMD-API/adv_api/HCCL_communication/HCCL_Tiling/SetAlgConfig.md)）的生效情况如下：
+>
+> <!-- npu="960" id7 -->
+> - Ascend 960DT系列产品：`algConfig`为生效字段，取值与通信服务端类型、组网拓扑相关；若需要使用CCU服务端，通过[SetCommEngine](https://gitcode.com/cann/asc-devkit/blob/master/docs/zh/api/SIMD-API/adv_api/HCCL_communication/HCCL_Tiling/SetCommEngine.md)设置通信引擎为CCU调度模式，并配置CCU服务端支持的算法。
+> <!-- end id7 -->
+> <!-- npu="950" id1 -->
+> - Ascend 950PR&950DT系列产品：`algConfig`为生效字段，取值与通信服务端类型、组网拓扑相关；若需要使用CCU服务端，通过[SetCommEngine](https://gitcode.com/cann/asc-devkit/blob/master/docs/zh/api/SIMD-API/adv_api/HCCL_communication/HCCL_Tiling/SetCommEngine.md)设置通信引擎为CCU调度模式，并配置CCU服务端支持的算法。
+> <!-- end id1 -->
+> <!-- npu="A3" id16 -->
+> - Atlas A3系列产品：`algConfig`取值形如`AllGather=level0:doublering`。
+> <!-- end id16 -->
+> <!-- npu="910b" id17 -->
+> - Atlas A2系列产品：`algConfig`为预留字段，配置后不生效，默认使用FullMesh算法。
+> <!-- end id17 -->
 
 ## 核函数实现
 

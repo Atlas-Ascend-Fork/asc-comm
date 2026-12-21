@@ -35,7 +35,7 @@ The host entry point prepares the operator parameters. The AICPU kernel runs the
 
 ## Environment Preparation
 
-This sample supports Ascend 950PR&950DT products and requires at least two visible NPUs on one host. Each visible NPU runs the local copy and reduce tests.
+This sample supports Ascend 950PR&950DT and Ascend 960DT series products (CANN 9.3.0 or later) and requires at least two visible NPUs on one host. Each visible NPU runs the local copy and reduce tests.
 
 ## Build the Custom Op Package
 
@@ -150,7 +150,7 @@ After stream synchronization, the host checks the API, payload exponent and comp
 
 ## Constraints
 
-1. The sample supports only Ascend 950PR&950DT products.
+1. The sample supports Ascend 950PR&950DT and Ascend 960DT series products. See [Environment Preparation](#environment-preparation) for the CANN version requirement.
 2. For `reduce`, the sample uses SDMA's supported combination of `INT32` and `SUM`.
 3. Payload sizes must be multiples of 4 bytes. Set the minimum exponent to 2 or higher.
 4. Copy and reduce run locally on each rank. The sample uses the AICPU communication control plane and requires at least two NPUs.

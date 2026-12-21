@@ -13,7 +13,7 @@
 
 ## 使用说明
 
-- 样例支持Ascend 950PR&950DT系列产品，具体CANN版本要求以各子样例README为准。
+- 样例支持的产品类型，以及具体CANN版本要求以各子样例README为准。
 - 运行样例需要至少2张NPU；单卡环境仅支持编译验证。
 - CCU builtin样例运行前必须显式设置`HCCL_OP_EXPANSION_MODE=CCU_SCHED`，以子样例README为准。
 
