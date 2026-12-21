@@ -68,7 +68,7 @@ __simt_callee__ __forceinline__ asccomm_work_queue(
 
 ## 返回值说明
 
-任务提交类接口（`write_nbi`、`write_value_nbi`、`write_with_notify_nbi`）正常场景下返回`0`；参数或队列状态不满足要求时返回`-1`（如`num_bytes`超范围、发送队列空间预留失败、`do_commit`为`true`时协同线程组规模超过32线程），描述符或通道上下文无效时调试模式下触发Trap；[drain](./simt_drain.md)在完成记录错误或轮询超时时返回`-1`。`ring_doorbell`无返回值。各接口的具体返回值见对应API文档。
+任务提交类接口（`write_nbi`、`write_value_nbi`、`write_with_notify_nbi`）正常场景下返回`0`；参数或队列状态不满足要求时返回`-1`（如`num_bytes`超范围、发送队列空间预留失败、`do_commit`为`true`时协同线程组的线程数少于16或超过32），描述符或通道上下文无效时调试模式下触发Trap；[drain](./simt_drain.md)在完成记录错误或轮询超时时返回`-1`。`ring_doorbell`无返回值。各接口的具体返回值见对应API文档。
 
 ## 约束说明
 
@@ -81,7 +81,7 @@ __simt_callee__ __forceinline__ asccomm_work_queue(
 - 调用前通道资源需已完成初始化（通道建立完成、通道列表下发完成），违反时调试模式下触发Trap。
 - `asccomm_peer`与`asccomm_work_queue`需使用同一通道列表`channels`与同一`channel_idx`构造配对。
 - 用户缓冲区大小：对端描述符48字节、工作队列描述符80字节、WQE暂存缓冲不小于128字节，均在UB中由用户分配。
-- `do_commit`为`true`时协同线程组规模不超过32线程（一个warp），超过时接口返回`-1`；`do_commit`为`false`的批量提交由[ring_doorbell](./simt_ring_doorbell.md)统一发布。
+- `do_commit`为`true`时，协同线程组需包含16～32个线程；`do_commit`为`false`的批量提交由[ring_doorbell](./simt_ring_doorbell.md)统一发布。
 
 各接口的任务占用、协同要求等细节约束见对应API文档，如[simt_write_nbi](./simt_write_nbi.md)、[simt_drain](./simt_drain.md)。
 

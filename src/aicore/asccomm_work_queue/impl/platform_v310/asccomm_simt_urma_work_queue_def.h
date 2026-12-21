@@ -28,6 +28,7 @@ struct asccomm_sge;
 // Geometry of the SIMT SQ layout: one WQEBB is 64B. Four WQEBBs are the
 // maximum for twelve SGEs; each WRITE reserves only its encoded WQE size.
 constexpr uint32_t ASCCOMM_SIMT_WQEBB_LANES = ASCCOMM_URMA_WQE_BB_SIZE / sizeof(uint64_t);
+constexpr uint32_t ASCCOMM_SIMT_DWQE_WORDS = ASCCOMM_URMA_DWQE_SIZE / sizeof(uint64_t);
 // Every uint32_t SQ position is valid, including UINT32_MAX before wraparound.
 constexpr uint64_t ASCCOMM_SIMT_INVALID_RESERVATION = ~uint64_t{0};
 constexpr uint32_t ASCCOMM_SIMT_WARP_SIZE = 32U;

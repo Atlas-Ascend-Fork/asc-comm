@@ -64,7 +64,7 @@ __simt_callee__ __forceinline__ int32_t write_with_notify_nbi(
 | 返回值 | 说明 |
 | --- | --- |
 | `0` | 写任务提交成功。 |
-| `-1` | 操作失败。`num_bytes`为0或大于256MB、SQ空间预留失败、`do_commit`为`true`且协同线程组规模超过32线程时返回。 |
+| `-1` | 操作失败。`num_bytes`为0或大于256MB、SQ空间预留失败、`do_commit`为`true`且协同线程组的线程数少于16或超过32时返回。 |
 
 描述符或通道上下文无效时，调试模式下触发Trap。
 
@@ -76,7 +76,7 @@ __simt_callee__ __forceinline__ int32_t write_with_notify_nbi(
 - 调用前需通过[asccomm_peer](./simt_asccomm_peer.md)完成对端元数据解析，并通过[asccomm_work_queue](./simt_asccomm_work_queue.md)构造函数绑定工作队列。
 - `do_commit`模板参数设为`false`时任务延迟发布，后续需要由`do_commit`为`true`的写接口或[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。
 - 单个写通知任务无论提交方式均占用2个WQEBB（WQE Basic Block，WQE基本块）；延迟发布时，积攒的任务需在SQ（Send Queue，发送队列）溢出前通过`do_commit`为`true`的写接口或[ring_doorbell](./simt_ring_doorbell.md)发布（积攒任务的WQEBB数之和不得超过`sqDepth`，否则后续任务提交将因SQ溢出而失败），并按需通过[drain](./simt_drain.md)等待完成以回收占用。
-- `do_commit`为`true`时协同线程组规模不超过32线程，超过时接口返回`-1`。
+- `do_commit`为`true`时，协同线程组需包含16～32个线程，首个warp的lane 0～15须同时参与发布。
 
 ## 调用示例
 

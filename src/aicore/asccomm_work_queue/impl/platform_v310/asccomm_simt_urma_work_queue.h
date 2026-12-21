@@ -282,9 +282,44 @@ template <typename coop_group>
 __simt_callee__ __forceinline__ void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::ring_doorbell(
     const coop_group& group) const
 {
+    if (group.size() < ASCCOMM_SIMT_DWQE_WORDS) {
+        __asc_simt_vf::__trap();
+        return;
+    }
+    // Join all producers before the final WQE header and the SQ cursor are published.
+    asc_threadfence();
     group.sync();
-    if (group.thread_rank() == 0U)
-        ring_doorbell();
+    const uint32_t rank = static_cast<uint32_t>(group.thread_rank());
+    if (rank == 0U) {
+        advance_sq();
+        auto* info = this->wq_buff();
+        ASCCOMM_SIMT_DEBUG_TRAP_IF(
+            info == nullptr || info->sq_head_addr == 0U || info->sq_doorbell_addr == 0U || info->sq_depth == 0U,
+            "invalid SIMT asccomm_work_queue publish state\n");
+        const uint64_t packed_head = *reinterpret_cast<__gm__ uint64_t*>(info->sq_head_addr);
+        const uint32_t head = static_cast<uint32_t>(packed_head);
+        const uint32_t next_head = head + ASCCOMM_URMA_DWQE_BB_CNT;
+        const uint64_t nop0 = ASCCOMM_SIMT_NOP_HEADER | (next_head & 0xFFFFU);
+        const uint64_t nop1 = ASCCOMM_SIMT_NOP_HEADER | ((next_head + 1U) & 0xFFFFU) | ASCCOMM_SIMT_NOP_PUBLISH_FLAGS;
+        auto* sq = reinterpret_cast<__gm__ uint64_t*>(info->sq_base_addr);
+        store_sqe_pair(sq, info->sq_depth, head, 0U, nop0, 0U);
+        store_sqe_pair(sq, info->sq_depth, head, ASCCOMM_SIMT_WQEBB_LANES, nop1, 0U);
+        info->packed_head = (packed_head & 0xFFFFFFFF00000000ULL) | next_head;
+        *reinterpret_cast<__gm__ uint64_t*>(info->sq_head_addr) = info->packed_head;
+        asc_threadfence();
+    }
+    group.sync();
+    if (rank < ASCCOMM_SIMT_DWQE_WORDS) {
+        auto* info = this->wq_buff();
+        const uint32_t next_head = static_cast<uint32_t>(info->packed_head);
+        const uint64_t nop0 = ASCCOMM_SIMT_NOP_HEADER | (next_head & 0xFFFFU);
+        const uint64_t nop1 = ASCCOMM_SIMT_NOP_HEADER | ((next_head + 1U) & 0xFFFFU) | ASCCOMM_SIMT_NOP_PUBLISH_FLAGS;
+        const uint64_t word = rank == 0U ? nop0 : (rank == ASCCOMM_SIMT_WQEBB_LANES ? nop1 : 0U);
+        auto* dwqe = reinterpret_cast<__gm__ uint64_t*>(info->sq_doorbell_addr - ASCCOMM_URMA_DWQE_DB_OFFSET);
+        // Each of the first 16 lanes writes one word of the aligned 128-byte DWQE.
+        asc_stwt(&dwqe[rank], word);
+        asc_threadfence();
+    }
     group.sync();
 }
 
@@ -453,7 +488,7 @@ __simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB
     const uint32_t rank = static_cast<uint32_t>(group.thread_rank());
     const uint32_t lane_rank = rank % ASCCOMM_SIMT_WARP_SIZE;
     if constexpr (do_commit) {
-        if (group.size() > static_cast<int>(ASCCOMM_SIMT_WARP_SIZE)) {
+        if (group.size() < ASCCOMM_SIMT_DWQE_WORDS || group.size() > static_cast<int>(ASCCOMM_SIMT_WARP_SIZE)) {
             group.sync();
             return -1;
         }

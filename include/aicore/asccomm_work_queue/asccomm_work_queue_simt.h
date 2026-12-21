@@ -80,6 +80,7 @@ public:
         const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes,
         GM_ADDR notify_addr, uint64_t notify_value) const;
 
+    // Publishing the 128-byte Jetty DWQE requires at least 16 participating lanes.
     template <typename coop_group>
     __simt_callee__ __forceinline__ void ring_doorbell(const coop_group& group) const;
 

@@ -25,7 +25,7 @@
 
 头文件路径：`"asccomm_work_queue/asccomm_work_queue_simt.h"`（命名空间`asc::simt`）。
 
-敲击工作队列SQ（Send Queue，发送队列）门铃，发布当前已入队的全部SQ表项。`do_commit`为`false`的写任务驻留在SQ中，通过本接口统一发布。发布动作由协同线程组`group`中的单个线程执行，接口内部完成发布前后的组内同步。
+敲击工作队列SQ（Send Queue，发送队列）门铃，发布当前已入队的全部SQ表项。`do_commit`为`false`的写任务驻留在SQ中，通过本接口统一发布。组内线程0更新SQ游标，首个warp的lane 0～15各写入8字节，共同发布对齐的128字节DWQE。接口内部完成发布前后的组内同步。
 
 发布依赖表项写操作的完成顺序：本接口支持SIMT路径组装WQE、SIMD路径敲门铃的跨核协作场景，此时需先完成全部WQE写操作再敲门铃。
 
@@ -42,7 +42,7 @@ __simt_callee__ __forceinline__ void ring_doorbell(const coop_group& group) cons
 
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
-| `group` | 输入 | SIMT协同线程组。接口内部完成组内同步，发布由单个线程执行。 |
+| `group` | 输入 | SIMT协同线程组。组内所有线程共同调用本接口。 |
 
 ## 返回值说明
 
@@ -52,6 +52,7 @@ __simt_callee__ __forceinline__ void ring_doorbell(const coop_group& group) cons
 
 - 当前仅支持UB_CTP协议。
 - 调用前需通过[asccomm_work_queue](./simt_asccomm_work_queue.md)构造函数绑定工作队列。
+- 发布组至少需有16个线程，首个warp的lane 0～15须同时参与。线程数不足16时，接口触发Trap。
 - 以`do_commit`为`false`入队的表项，需通过本接口发布，否则硬件不会处理已入队表项。
 - 跨核场景下（如本路径组装WQE、SIMD路径的[ring_doorbell](./ring_doorbell.md)敲门铃），需先完成全部WQE写操作再敲门铃，否则已入队表项可能不被硬件处理。
 
