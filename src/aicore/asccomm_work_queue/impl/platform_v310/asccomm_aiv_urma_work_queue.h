@@ -176,19 +176,18 @@ __aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::build_sqe(
 }
 
 __aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::copy_wqe_to_sq_nbi(
-    uint32_t current_head, uint32_t num_wqebbs)
+    uint32_t current_head, uint32_t num_wqebbs, uint32_t sq_depth, uint32_t wqebb_bytes, uint64_t sq_base)
 {
-    uint32_t sq_idx = current_head & (jetty_info->sq_depth - 1U);
-    uint32_t first = num_wqebbs < jetty_info->sq_depth - sq_idx ? num_wqebbs : jetty_info->sq_depth - sq_idx;
+    const uint32_t sq_idx = current_head & (sq_depth - 1U);
+    const uint32_t first = num_wqebbs < sq_depth - sq_idx ? num_wqebbs : sq_depth - sq_idx;
     sync_action<PIPE_S, PIPE_MTE3>(sync_event_id);
     asc_copy_ub2gm_align(
-        reinterpret_cast<__gm__ uint8_t*>(
-            jetty_info->sq_base_addr + static_cast<uint64_t>(jetty_info->num_wqebb_bytes) * sq_idx),
-        ubuf_wqe, 1, jetty_info->num_wqebb_bytes * first, asc_store_l2_cache_mode::NOTALLOC_CLEAN, 0, 0);
+        reinterpret_cast<__gm__ uint8_t*>(sq_base + static_cast<uint64_t>(wqebb_bytes) * sq_idx), ubuf_wqe, 1,
+        wqebb_bytes * first, asc_store_l2_cache_mode::NOTALLOC_CLEAN, 0, 0);
     if (first < num_wqebbs) {
         asc_copy_ub2gm_align(
-            reinterpret_cast<__gm__ uint8_t*>(jetty_info->sq_base_addr), ubuf_wqe + jetty_info->num_wqebb_bytes * first,
-            1, jetty_info->num_wqebb_bytes * (num_wqebbs - first), asc_store_l2_cache_mode::NOTALLOC_CLEAN, 0, 0);
+            reinterpret_cast<__gm__ uint8_t*>(sq_base), ubuf_wqe + wqebb_bytes * first, 1,
+            wqebb_bytes * (num_wqebbs - first), asc_store_l2_cache_mode::NOTALLOC_CLEAN, 0, 0);
     }
 }
 
@@ -222,16 +221,23 @@ __aicore__ inline uint32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::get_cq
     return jetty_info->cq_depth;
 }
 
-__aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::advance_sq(uint32_t num_wqebbs)
+// The post path already holds the advanced head: post_send derives it from the prefetched
+// descriptor and reuses the same value for the SQ doorbell.
+__aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::advance_sq(
+    uint32_t new_head, uint64_t sq_head_addr)
 {
     // packed_head keeps the head in its low 32 bits and the expected CQE count in the high 32.
     // The two counters wrap independently, so they cannot be advanced with one 64-bit add: a
     // head wrapping past 0xFFFFFFFF would carry into the CQE count.
-    const uint32_t head = jetty_info->sq_head + num_wqebbs;
     const uint32_t expected_cqe_cnt = jetty_info->expected_cq_head + 1U;
-    jetty_info->packed_head = static_cast<uint64_t>(head) | (static_cast<uint64_t>(expected_cqe_cnt) << 32U);
-    WriteGmBypassDCache(reinterpret_cast<__gm__ uint64_t*>(jetty_info->sq_head_addr), jetty_info->packed_head);
+    jetty_info->packed_head = static_cast<uint64_t>(new_head) | (static_cast<uint64_t>(expected_cqe_cnt) << 32U);
+    WriteGmBypassDCache(reinterpret_cast<__gm__ uint64_t*>(sq_head_addr), jetty_info->packed_head);
     asc_sync_data_barrier(mem_dsb_t::DSB_DDR);
+}
+
+__aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::advance_sq(uint32_t num_wqebbs)
+{
+    advance_sq(jetty_info->sq_head + num_wqebbs, jetty_info->sq_head_addr);
 }
 
 __aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::ring_doorbell()
@@ -350,20 +356,25 @@ __aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::post_se
         num_bytes == 0U || num_bytes > ASCCOMM_URMA_MAX_TRANSFER_BYTES,
         "asccomm_work_queue post failed: num_bytes=%llu valid_range=[1, %u] bytes\n", num_bytes,
         ASCCOMM_URMA_MAX_TRANSFER_BYTES);
+    // Prefetch every descriptor field this post needs before the UB stores in build_sqe.
+    const uint32_t head = jetty_info->sq_head;
+    const uint32_t new_head = head + num_wqebbs;
+    const uint32_t sq_depth = jetty_info->sq_depth;
+    const uint32_t wqebb_bytes = jetty_info->num_wqebb_bytes;
+    const uint64_t sq_base = jetty_info->sq_base_addr;
+    const uint64_t sq_head_addr = jetty_info->sq_head_addr;
+    const uint64_t sq_db_addr = jetty_info->sq_doorbell_addr;
     build_sqe<op_code, config, T>(
         peer, remote_addr, local_addr, num_bytes, notify_addr, value, reduce_data_type, reduce_opcode);
-    // The caller must finalize any deferred SIMT batch before returning producer
-    // ownership to SIMD: that batch reserves from sq_head without advancing it.
-    uint32_t head = jetty_info->sq_head;
     // A failed completion leaves the CQ full. Do not publish another WQE against it.
     if (poll_cq_when_sq_overflow<ASCCOMM_POLLCQ_CYCLES>() != ASCCOMM_SUCCESS) {
         return ASCCOMM_FAILED;
     }
-    copy_wqe_to_sq_nbi(head, num_wqebbs);
-    advance_sq(num_wqebbs);
+    copy_wqe_to_sq_nbi(head, num_wqebbs, sq_depth, wqebb_bytes, sq_base);
+    advance_sq(new_head, sq_head_addr);
     sync_action<PIPE_MTE3, PIPE_S>(sync_event_id);
     if constexpr (do_commit) {
-        ring_doorbell();
+        WriteGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(sq_db_addr), new_head);
     }
     if constexpr (config.auto_poll_cq) {
         if (poll_cq<ASCCOMM_POLLCQ_CYCLES>(jetty_info->expected_cq_head) != ASCCOMM_SUCCESS) {
