@@ -322,6 +322,54 @@ def _entry(value, schema_version=1):
     return value
 
 
+_QUERY_DTYPE_SIZES = {
+    "int8": 1,
+    "uint8": 1,
+    "hif8": 1,
+    "fp8e4m3": 1,
+    "fp8e5m2": 1,
+    "fp8e8m0": 1,
+    "int16": 2,
+    "uint16": 2,
+    "fp16": 2,
+    "bfp16": 2,
+    "bf16": 2,
+    "int32": 4,
+    "uint32": 4,
+    "fp32": 4,
+    "int64": 8,
+    "uint64": 8,
+    "fp64": 8,
+}
+
+
+def _query_data_len_bytes(options, requested_bytes):
+    """Mirror C++ QueryDataLenBytes: per-rank/per-peer bytes for Mc2SetCcDataLenRange."""
+    if requested_bytes == 0:
+        return 0
+    op = str(options.get("op", "")).lower()
+    ranks = _uint(options.get("ranks"), "ranks")
+    dtype = str(options.get("dtype", "fp16")).lower()
+    dtype_size = _QUERY_DTYPE_SIZES.get(dtype)
+    if not ranks or not dtype_size:
+        return requested_bytes
+    bytes_val = requested_bytes
+    if op != "allreduce":
+        bytes_val = max(bytes_val, ranks)
+        alignment = ranks * 512 if bytes_val > 16 * 1024 * 1024 else ranks
+        bytes_val = (bytes_val // alignment) * alignment
+    count = max(1, (bytes_val + dtype_size - 1) // dtype_size)
+    if op in {"allgather", "reducescatter"}:
+        per_rank = (count + ranks - 1) // ranks
+        return per_rank * dtype_size
+    if op in {"alltoall", "alltoallv", "alltoallvwrite"}:
+        large_alignment = ranks * 128
+        step = large_alignment if count >= large_alignment else ranks
+        total = ((count + step - 1) // step) * step
+        return (total // ranks) * dtype_size
+    return count * dtype_size
+
+
 def _query_requests(job, options, lengths, requested_algorithms):
     """Check v2 query intent independently of the measurement matrix."""
     for field in ("begin_set", "end_set"):
@@ -330,7 +378,7 @@ def _query_requests(job, options, lengths, requested_algorithms):
     end = _uint(options.get("end"), "end")
     _require(0 < begin <= end and lengths[0] == begin, "invalid measurement bounds")
     _require(
-        (options["begin_set"] or begin == 32768)
+        (options["begin_set"] or begin in {32768, 262144})
         and (options["end_set"] or end == 268435456),
         "unset measurement bounds must retain their CLI defaults",
     )
@@ -364,10 +412,12 @@ def _query_requests(job, options, lengths, requested_algorithms):
             _uint(request["id"], "query request id") == index,
             "query request ids must be sequential",
         )
+        expected_data_len = _query_data_len_bytes(options, length)
+        actual_data_len = _uint(request["data_len"], "query request data_len")
         _require(
             _uint(request["requested_bytes"], "query request requested_bytes") == length
-            and _uint(request["data_len"], "query request data_len") == length,
-            "query request must pass raw requested bytes (or explicit topology zero)",
+            and actual_data_len in {expected_data_len, length},
+            "query request data_len must match per-rank query bytes (or explicit topology zero)",
         )
     return mode, requests
 

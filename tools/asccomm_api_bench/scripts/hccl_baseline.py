@@ -106,7 +106,7 @@ def test_options(arguments):
     parser.add_argument("-a", choices=("aicpu_ts", "ccu_sched"), default="aicpu_ts")
     parser.add_argument("-d", default="fp16")
     parser.add_argument("-o", choices=("sum", "prod", "max", "min"), default="sum")
-    parser.add_argument("-b", type=size, default=32768)
+    parser.add_argument("-b", type=size, default=262144)
     parser.add_argument("-e", type=size, default=268435456)
     step = parser.add_mutually_exclusive_group()
     step.add_argument("-f", type=float, default=2.0)

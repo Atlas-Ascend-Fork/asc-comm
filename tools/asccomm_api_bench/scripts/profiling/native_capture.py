@@ -74,10 +74,10 @@ def as_index(capture, profiling_root, manifest):
         )
         require(
             isinstance(capture.get("soc_name"), str)
-            and capture["soc_name"].startswith("Ascend950")
+            and capture["soc_name"].startswith(("Ascend950", "Ascend960"))
             and type(capture.get("cycles_per_us")) in {int, float}
             and capture["cycles_per_us"] == 1000,
-            "native CCU Wait clock requires Ascend950 and cycles_per_us=1000",
+            "native CCU Wait clock requires Ascend950/Ascend960 and cycles_per_us=1000",
         )
     index = copy.deepcopy(capture)
     per_entry = capture.get("schema_version") == 2

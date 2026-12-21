@@ -6,7 +6,7 @@
 
 ## 支持范围
 
-内置性能测试支持多种数据类型，默认`fp16`（16位浮点），适用于配套SDK支持的Ascend 950PR/Ascend 950DT环境。各引擎的类型范围见《[使用指南](./docs/zh/usage.md)》。
+内置性能测试支持多种数据类型，默认`fp16`（16位浮点），适用于配套SDK支持的Ascend 950PR/Ascend 950DT及Ascend 960DT（`-soc a6`）环境。各引擎的类型范围见《[使用指南](./docs/zh/usage.md)》。
 
 | 算子 | `aicpu_ts`引擎 | `ccu_sched`引擎 |
 | --- | --- | --- |
@@ -15,7 +15,7 @@
 
 具体算法、归约类型和拓扑是否可用，以安装SDK的查询结果与实际执行为准。
 
-默认只执行API测试。使用`--mode hccl`测试标准HCCL，或使用`--mode all`生成HCCL与API对照结果，命令见《[HCCL对照测试](./docs/zh/usage.md#执行hccl对照测试)》。
+默认只执行API测试。使用`-mode hccl`测试标准HCCL，或使用`-mode all`生成HCCL与API对照结果，命令见《[HCCL对照测试](./docs/zh/usage.md#执行hccl对照测试)》。
 
 ## 快速开始
 
@@ -31,8 +31,8 @@ cd asc-comm/tools/asccomm_api_bench
 环境就绪后，首次测试使用两张设备、32KiB的AICPU AllReduce；MPI启动两个参与通信的进程，每个进程称为一个Rank。
 
 ```bash
-bash run_alg_bench.sh -n 2 -p 2 \
-  --op allreduce -a aicpu_ts -b 32K -e 32K
+bash run_alg_bench.sh -ranks 2 -devices 2 \
+  -op allreduce -engine aicpu_ts -size 32K
 ```
 
 该命令自动查询32KiB下的候选并逐个实测，无需预先查询或填写算法名。构建、安装、执行和报告由工具自动完成。
@@ -52,15 +52,15 @@ bash run_alg_bench.sh -n 2 -p 2 \
 只查看相同条件下的候选、不执行测试时使用：
 
 ```bash
-bash run_alg_bench.sh -n 2 -p 2 --query-only \
-  --op allreduce -a aicpu_ts -b 32K -e 32K
+bash run_alg_bench.sh -ranks 2 -devices 2 -query-only \
+  -op allreduce -engine aicpu_ts -size 32K
 ```
 
 此模式将候选保存到`query_summary.json`，不生成性能CSV。
 
-指定算法时，在实测命令中追加`--alg '完整候选名'`，名称取自相同算子和引擎的查询结果；未命中时跳过实测。完整例子见《[使用指南](./docs/zh/usage.md#查询并选择算法)》。
+指定算法时，在实测命令中追加`-alg '完整候选名'`，名称取自相同算子和引擎的查询结果；未命中时跳过实测。完整例子见《[使用指南](./docs/zh/usage.md#查询并选择算法)》。
 
-测试CCU时，将`-a aicpu_ts`改为`-a ccu_sched`。入口自动准备对应引擎的算子包并执行测试。
+测试CCU时，将`-engine aicpu_ts`改为`-engine ccu_sched`。入口自动准备对应引擎的算子包并执行测试。
 
 ## 使用文档
 

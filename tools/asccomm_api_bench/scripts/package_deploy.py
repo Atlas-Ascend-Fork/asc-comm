@@ -353,6 +353,7 @@ def make_config(
     run_id,
     binaries=(),
     package_profile="aicpu",
+    compute_unit="ascend950",
 ):
     """Create a serializable deployment configuration; host zero is local.
 
@@ -381,6 +382,10 @@ def make_config(
         raise ValueError("invalid deployment run_id")
     if measurement_mode not in ("full", "comm_only"):
         raise ValueError("measurement_mode must be full or comm_only")
+    if not isinstance(compute_unit, str) or not re.fullmatch(
+        r"[A-Za-z0-9_.-]+", compute_unit
+    ):
+        raise ValueError("invalid deployment compute_unit")
     config = {
         "run": str(Path(run_dir).absolute()),
         "hosts": names,
@@ -389,6 +394,7 @@ def make_config(
         "vendor": str(Path(vendor_root).absolute()),
         "installer": str(Path(installer_path).absolute()) if installer_path else None,
         "measurement_mode": measurement_mode,
+        "compute_unit": compute_unit,
         "token": run_id,
         "binaries": [str(Path(binary).absolute()) for binary in binaries],
     }
@@ -415,7 +421,14 @@ def install_root(config):
     return vendor.parent.parent
 
 
-def marker_values(path, measurement_mode, profile="aicpu", *, allow_archived_ccu=False):
+def marker_values(
+    path,
+    measurement_mode,
+    profile="aicpu",
+    *,
+    allow_archived_ccu=False,
+    compute_unit=None,
+):
     marker = Path(path)
     if marker.is_symlink() or not marker.is_file():
         raise RuntimeError(f"missing regular package marker: {marker}")
@@ -452,6 +465,13 @@ def marker_values(path, measurement_mode, profile="aicpu", *, allow_archived_ccu
         raise RuntimeError(
             f"installed package marker mismatch: {values}, expected {expected}"
         )
+    if compute_unit is not None:
+        installed_unit = values.get("compute_unit") or "ascend950"
+        if installed_unit != compute_unit:
+            raise RuntimeError(
+                f"installed package compute_unit mismatch: {installed_unit}, "
+                f"expected {compute_unit} (rebuild without --skip-build)"
+            )
     return values
 
 
@@ -460,7 +480,12 @@ def artifact_snapshot(config):
     if not vendor.is_dir() or vendor.is_symlink():
         raise RuntimeError(f"expected a real vendor directory: {vendor}")
     profile = package_profile(config)
-    marker_values(vendor / package_marker(config), config["measurement_mode"], profile)
+    marker_values(
+        vendor / package_marker(config),
+        config["measurement_mode"],
+        profile,
+        compute_unit=config.get("compute_unit", "ascend950"),
+    )
     paths = sorted(path for path in vendor.rglob("*") if path.is_file())
     library = (
         "libasccomm_api_bench_ccu_opapi.so" if profile == "ccu" else "libcust_opapi.so"

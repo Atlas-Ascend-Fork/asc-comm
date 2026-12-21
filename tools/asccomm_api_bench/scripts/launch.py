@@ -315,6 +315,7 @@ ADVANCED_HELP_TEXT = """
 Advanced & debug options:
   Build & environment:
     --skip-build          reuse existing compiled binaries and operator packages
+    --soc a5|a6           target SoC (default: a5/ascend950; a6 uses ascend960dt)
     --cann-root PATH      CANN installation root (default: $ASCEND_HOME_PATH)
     --mpi-root PATH       MPICH installation root (default: $MPI_HOME)
     --hccl-root PATH      HCCL installation root (default: $HCCL_DIR or CANN root)
@@ -436,6 +437,78 @@ def update_latest_run_link(output_dir):
             pass
 
 
+DEFAULT_BEGIN_SIZE = "256K"
+DEFAULT_END_SIZE = "256M"
+
+_CLI_ALIAS_MAP = {
+    "-ranks": "-n",
+    "--ranks": "-n",
+    "-devices": "-p",
+    "--devices": "-p",
+    "-engine": "-a",
+    "--engine": "-a",
+    "-dtype": "-d",
+    "--dtype": "-d",
+    "-reduce": "-o",
+    "--reduce": "-o",
+    "-begin": "-b",
+    "--begin": "-b",
+    "-end": "-e",
+    "--end": "-e",
+    "-factor": "-f",
+    "--factor": "-f",
+    "-increment": "-i",
+    "--increment": "-i",
+    "-mode": "--mode",
+    "-op": "--op",
+    "-ops": "--ops",
+    "-size": "--size",
+    "-alg": "--alg",
+    "-sync": "--sync",
+    "-soc": "--soc",
+    "-hostfile": "--hostfile",
+    "-output-dir": "--output-dir",
+    "-query-only": "--query-only",
+    "-check-env": "--check-env",
+    "-skip-build": "--skip-build",
+    "-warmup": "--warmup",
+    "-iterations": "--iterations",
+    "-no-profiling": "--no-profiling",
+    "-dry-run": "--dry-run",
+    "-comm-only": "--comm-only",
+    "-collect-alg": "--collect-alg",
+    "-no-collect-alg": "--no-collect-alg",
+    "-help-all": "--help-all",
+    "-help": "--help",
+    "-cann-root": "--cann-root",
+    "-mpi-root": "--mpi-root",
+    "-hccl-root": "--hccl-root",
+    "-hccl-test-dir": "--hccl-test-dir",
+    "-env": "--env",
+    "-ssh-user": "--ssh-user",
+    "-timeout": "--timeout",
+    "-transport-timeout": "--transport-timeout",
+    "-msprof": "--msprof",
+    "-retry": "--retry",
+    "-no-retry": "--no-retry",
+    "-hccl-skew-threshold-us": "--hccl-skew-threshold-us",
+    "-enable-multinode-skew-retry": "--enable-multinode-skew-retry",
+    "-hccl-log-wait-seconds": "--hccl-log-wait-seconds",
+}
+
+
+def _normalize_cli_aliases(arguments):
+    normalized = []
+    for token in arguments:
+        if "=" in token:
+            head, tail = token.split("=", 1)
+            mapped = _CLI_ALIAS_MAP.get(head)
+            normalized.append(mapped + "=" + tail if mapped else token)
+        else:
+            normalized.append(_CLI_ALIAS_MAP.get(token, token))
+    return normalized
+
+
 def parse_arguments(argv, *, backend_override=None, output_override=None):
     argv = list(argv)
     if "--" in argv:
@@ -443,6 +516,7 @@ def parse_arguments(argv, *, backend_override=None, output_override=None):
         launcher_args, backend_args = argv[:index], argv[index + 1 :]
     else:
         launcher_args, backend_args = argv, []
+    launcher_args = _normalize_cli_aliases(launcher_args)
     parser = argparse.ArgumentParser(
         prog="bash run_alg_bench.sh",
         usage="%(prog)s [options] (--op OPERATOR | --ops OP1,OP2,...)",
@@ -457,11 +531,13 @@ def parse_arguments(argv, *, backend_override=None, output_override=None):
             "  -d TYPE, TYPE1,TYPE2,... or all (default: fp16; bfp16 aliases bf16)\n"
             "     AICPU: int8,int64,uint64,fp16,fp32,fp64,bf16; CCU: int8,fp16,fp32,bf16\n"
             "  -o sum|prod|max|min (default: sum; SDK support required)\n"
-            "  -b BEGIN -e END (default: 32K to 256M) or --size SIZE|BEGIN:END\n"
+            "  -b BEGIN -e END (default: 256K to 256M) or -size SIZE|[BEGIN]:[END]\n"
             "  -f FACTOR (default: 2) or -i BYTE_STEP; mutually exclusive\n"
-            "  --alg 'complete-candidate-name' (repeatable; omit to test all candidates)\n\n"
+            "  --alg 'complete-candidate-name' (repeatable; omit to test all candidates)\n"
+            "  Unified single-dash full names (-mode, -ranks, -devices, -op, -ops, -engine,\n"
+            "  -dtype, -reduce, -size, -factor, -alg, -sync, -soc, ...) are also accepted.\n\n"
             "Example:\n"
-            "  bash run_alg_bench.sh -n 2 -p 2 --op allreduce -b 32K -e 32K"
+            "  bash run_alg_bench.sh -ranks 2 -devices 2 -op allreduce -size 256K:32M"
         ),
     )
     parser.add_argument(
@@ -551,6 +627,12 @@ def parse_arguments(argv, *, backend_override=None, output_override=None):
     parser.add_argument("--mpirun", default="mpirun", help=argparse.SUPPRESS)
     parser.add_argument("--python", default="python3", help=argparse.SUPPRESS)
     parser.add_argument("--ssh-user", help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--soc",
+        choices=("a5", "a6", "ascend950", "ascend960dt"),
+        default="a5",
+        help=argparse.SUPPRESS,
+    )
     parser.add_argument(
         "--size",
         help="data size shorthand: SIZE (-b SIZE -e SIZE) or BEGIN:END (-b BEGIN -e END)",
@@ -691,6 +773,10 @@ def parse_arguments(argv, *, backend_override=None, output_override=None):
     # separator for external backends and archived commands; the remaining
     # arguments retain their order and go to the existing test parser.
     args, test_args = parser.parse_known_args(launcher_args)
+    args.compute_unit = (
+        "ascend960dt" if args.soc in {"a6", "ascend960dt"} else "ascend950"
+    )
+    args.soc = "a6" if args.compute_unit == "ascend960dt" else "a5"
     args._argv = list(argv)
     backend_args = test_args + backend_args
     if args.size is not None:
@@ -702,11 +788,37 @@ def parse_arguments(argv, *, backend_override=None, output_override=None):
         raw_size = args.size.strip()
         if ":" in raw_size:
             parts = [part.strip() for part in raw_size.split(":")]
-            if len(parts) != 2 or not parts[0] or not parts[1]:
+            if len(parts) != 2:
                 raise ValueError(
-                    "--size expects SIZE or BEGIN:END (for example --size 32K or --size 16:32M)"
+                    "--size expects SIZE or [BEGIN]:[END] (for example -size 32K, -size 16:32M, -size :32M, -size 1M:)"
                 )
-            begin_size, end_size = parts
+            begin_size = parts[0] or DEFAULT_BEGIN_SIZE
+            end_size = parts[1] or DEFAULT_END_SIZE
+            from hccl_baseline import size as parse_byte_size
+
+            try:
+                begin_bytes = parse_byte_size(begin_size)
+                end_bytes = parse_byte_size(end_size)
+            except argparse.ArgumentTypeError as error:
+                raise ValueError(str(error)) from error
+            if begin_bytes > end_bytes:
+                if not parts[0]:
+                    raise ValueError(
+                        "default begin {} exceeds end {}; specify BEGIN:END explicitly".format(
+                            DEFAULT_BEGIN_SIZE, end_size
+                        )
+                    )
+                if not parts[1]:
+                    raise ValueError(
+                        "begin {} exceeds default end {}; specify BEGIN:END explicitly".format(
+                            begin_size, DEFAULT_END_SIZE
+                        )
+                    )
+                raise ValueError(
+                    "invalid --size range: begin {} exceeds end {}".format(
+                        begin_size, end_size
+                    )
+                )
         else:
             if not raw_size:
                 raise ValueError("--size must not be empty")
@@ -1237,6 +1349,7 @@ def prepare_aicpu(args, hosts, run_id, stack):
         cann_root=args.cann_root,
         vendor_root=args.vendor_root,
         measurement_mode=args.measurement_mode,
+        compute_unit=args.compute_unit,
         run_id=run_id,
     )
     deployment = stack.enter_context(
@@ -1258,6 +1371,7 @@ def prepare_aicpu(args, hosts, run_id, stack):
             args.output_dir,
             args.cann_root,
             args.measurement_mode,
+            compute_unit=args.compute_unit,
             cmake=args.cmake,
             makeself=args.makeself,
             ascendc_util_dir=args.ascendc_util_dir,
@@ -1289,6 +1403,7 @@ def prepare_ccu(args, hosts, run_id, stack):
         cann_root=args.cann_root,
         vendor_root=args.vendor_root,
         measurement_mode=args.measurement_mode,
+        compute_unit=args.compute_unit,
         run_id=run_id,
     )
     deployment = stack.enter_context(
@@ -1307,6 +1422,7 @@ def prepare_ccu(args, hosts, run_id, stack):
             args.ccu_package_source,
             args.output_dir,
             args.cann_root,
+            compute_unit=args.compute_unit,
             cmake=args.cmake,
             makeself=args.makeself,
             ascendc_util_dir=args.ascendc_util_dir,

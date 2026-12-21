@@ -143,7 +143,9 @@ def digest(path):
     return hasher.hexdigest()
 
 
-def read_marker(path, measurement_mode):
+def read_marker(
+    path, measurement_mode, compute_unit="ascend950", *, require_compute_unit=False
+):
     """Reject old fixed-algorithm packages and incompatible measurements."""
     if measurement_mode not in {"full", "comm_only"}:
         raise ValueError("measurement_mode must be full or comm_only")
@@ -163,6 +165,12 @@ def read_marker(path, measurement_mode):
     for key, value in required.items():
         if fields.get(key) != value:
             raise ValueError("incompatible package marker field " + key)
+    marker_unit = fields.get("compute_unit")
+    if require_compute_unit:
+        if marker_unit != compute_unit:
+            raise ValueError("incompatible package marker field compute_unit")
+    elif (marker_unit or "ascend950") != compute_unit:
+        raise ValueError("incompatible package marker field compute_unit")
     return fields
 
 
@@ -211,7 +219,7 @@ def run_build(command, source, environment, log_path, timeout):
             raise
 
 
-def validate_existing_installer(installer, measurement_mode):
+def validate_existing_installer(installer, measurement_mode, compute_unit="ascend950"):
     """Validate a prior build receipt before copying a reused installer.
 
     This checks the marker and digest archived by a completed build. Deployment
@@ -229,12 +237,19 @@ def validate_existing_installer(installer, measurement_mode):
         "reused",
     }:
         raise ValueError("existing installer has no completed build receipt")
+    if (receipt.get("compute_unit") or "ascend950") != compute_unit:
+        raise ValueError(
+            "existing installer compute_unit does not match requested "
+            + str(compute_unit)
+        )
     saved_installer = receipt.get("installer", {})
     if saved_installer.get("name") != installer.name or saved_installer.get(
         "sha256"
     ) != digest(installer):
         raise ValueError("existing installer digest does not match its build receipt")
-    marker = read_marker(installer.parent / MARKER_NAME, measurement_mode)
+    marker = read_marker(
+        installer.parent / MARKER_NAME, measurement_mode, compute_unit=compute_unit
+    )
     if receipt.get("marker") != marker:
         raise ValueError("existing package marker does not match its build receipt")
     return installer, marker
@@ -246,6 +261,7 @@ def build_package(
     cann_root,
     measurement_mode="full",
     *,
+    compute_unit="ascend950",
     skip_build=False,
     installer=None,
     cmake="cmake",
@@ -283,7 +299,11 @@ def build_package(
         raise ValueError("run directory must be separate from package source")
     archive = run / "build"
     reuse = (
-        validate_existing_installer(installer, measurement_mode) if skip_build else None
+        validate_existing_installer(
+            installer, measurement_mode, compute_unit=compute_unit
+        )
+        if skip_build
+        else None
     )
     cann = Path(cann_root).expanduser().resolve() if cann_root is not None else None
     if not skip_build:
@@ -301,6 +321,7 @@ def build_package(
         "source_commit": SOURCE_COMMIT,
         "source_dir": str(source),
         "cann_root": str(cann) if cann is not None else None,
+        "compute_unit": compute_unit,
         "measurement_mode": measurement_mode,
         "started_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -368,6 +389,7 @@ def build_package(
                 MC2_BENCH_CMAKE=resolved_cmake,
                 MC2_BENCH_MAKESELF=resolved_makeself,
                 MC2_BENCH_ASCENDC_UTIL_DIR=str(helper_dir),
+                MC2_BENCH_COMPUTE_UNIT=str(compute_unit),
                 MC2_BENCH_COMM_ONLY="ON" if measurement_mode == "comm_only" else "OFF",
             )
             if jobs is not None:
@@ -397,7 +419,12 @@ def build_package(
                 raise ValueError(
                     "build must produce exactly one regular custom_opp_*.run installer"
                 )
-            marker = read_marker(work / MARKER_NAME, measurement_mode)
+            marker = read_marker(
+                work / MARKER_NAME,
+                measurement_mode,
+                compute_unit=compute_unit,
+                require_compute_unit=True,
+            )
             output = archive / candidates[0].name
             shutil.copy2(str(candidates[0]), str(output))
             shutil.copy2(str(work / MARKER_NAME), str(archive / MARKER_NAME))
@@ -457,6 +484,11 @@ def main(argv=None):
     parser.add_argument(
         "--ascendc-util-dir", type=Path, help="installed SDK helper directory"
     )
+    parser.add_argument(
+        "--compute-unit",
+        choices=("ascend950", "ascend960dt"),
+        default="ascend950",
+    )
     parser.add_argument("--jobs", type=int)
     args = parser.parse_args(argv)
     try:
@@ -469,6 +501,7 @@ def main(argv=None):
             run_dir,
             args.cann_root,
             args.measurement_mode,
+            compute_unit=args.compute_unit,
             skip_build=args.reuse_installer is not None,
             installer=args.reuse_installer,
             cmake=args.cmake,

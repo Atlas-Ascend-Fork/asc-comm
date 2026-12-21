@@ -265,7 +265,7 @@ QueryInput MakeNativeQueryInput(const Options& options, uint64_t requested_bytes
 {
     QueryRequest request;
     request.requested_bytes = requested_bytes;
-    request.data_len = requested_bytes;
+    request.data_len = QueryDataLenBytes(options, requested_bytes);
     request.query_mode = QueryModeForOptions(options);
     return MakeNativeQueryInput(options, request);
 }
@@ -280,7 +280,8 @@ QueryInput MakeNativeQueryInput(const Options& options, const QueryRequest& requ
         throw std::invalid_argument("a topology or single-point query must use request id zero");
     if (request.query_mode == QueryMode::SinglePoint && request.requested_bytes != options.begin)
         throw std::invalid_argument("single-point query bytes do not match the explicit measurement point");
-    if (request.requested_bytes != request.data_len ||
+    const uint64_t expected_data_len = QueryDataLenBytes(options, request.requested_bytes);
+    if (request.data_len != expected_data_len ||
         ((request.query_mode == QueryMode::TopologyAll) != (request.data_len == 0))) {
         throw std::invalid_argument("query request mode/bytes are inconsistent");
     }
