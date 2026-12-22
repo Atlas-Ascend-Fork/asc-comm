@@ -54,15 +54,6 @@ thread_local Asc::RtsqPollSymbolState g_callbackSymbolState = Asc::RtsqPollSymbo
 thread_local HcommRegisterCallbackFunc g_registerCallback = nullptr;
 thread_local HcommUnregisterCallbackFunc g_unregisterCallback = nullptr;
 
-// 回退开关（方案 6.6）：ASCCOMM_RTSQ_TAKEOVER_DISABLE=1 时 ensure() 固定返回 LEGACY，
-// 走旧 u16 判据路径，便于灰度异常时快速止损。每次调用重新读取，使运行期设置即时生效
-//（也便于单测在同一进程内切换开关）；AICPU 侧 getenv 不继承 host env，常态读不到=启用。
-bool takeover_disabled_by_env()
-{
-    const char* env = getenv("ASCCOMM_RTSQ_TAKEOVER_DISABLE");
-    return env != nullptr && env[0] == '1';
-}
-
 std::mutex g_ledgerMutex;
 // 进程级账本表：key 为共享 HcommThreadEntity 地址；可同时接管多个线程/RTSQ，查不到的 handle 直接忽略。
 std::unordered_map<uint64_t, std::unique_ptr<RtsqTakeoverLedger>> g_ledgers;
@@ -562,10 +553,6 @@ void asccomm_rtsq_takeover_reset_for_test()
 
 Asc::RtsqTakeoverMode asccomm_rtsq_takeover_ensure(ThreadEntity& thread, ChannelEntity& channel)
 {
-    if (takeover_disabled_by_env()) {
-        // 显式回退开关：保持旧行为，不注册回调、不建账本。
-        return RtsqTakeoverMode::LEGACY;
-    }
     resolve_callback_symbols();
     if (g_callbackSymbolState != Asc::RtsqPollSymbolState::AVAILABLE) {
         return RtsqTakeoverMode::LEGACY;
