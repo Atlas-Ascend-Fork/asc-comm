@@ -50,6 +50,8 @@ thread_local std::unordered_map<uint64_t, HcommThreadPollCompletionCallback> g_s
 thread_local std::vector<uint64_t> g_stubRegisterHandles;
 thread_local std::vector<uint64_t> g_stubUnregisterHandles;
 thread_local std::unordered_map<uint64_t, uint32_t> g_stubUnregisterCountByHandle;
+// 可选：指定句柄的注销失败次数（不摘除回调）
+thread_local std::unordered_map<uint64_t, uint32_t> g_stubUnregisterFailures;
 thread_local uint32_t g_injectedDepth = kTakeoverSqDepth;
 thread_local uint64_t g_injectedBase = 0;
 thread_local std::vector<uint32_t> g_injectedHeads;
@@ -79,8 +81,13 @@ int32_t StubUnregisterThreadPollCallback(uint64_t threadHandle)
 {
     ++g_stubUnregisterCalls;
     ++g_stubUnregisterCountByHandle[threadHandle];
-    g_stubCallbacks.erase(threadHandle);
     g_stubUnregisterHandles.push_back(threadHandle);
+    auto failure = g_stubUnregisterFailures.find(threadHandle);
+    if (failure != g_stubUnregisterFailures.end() && failure->second > 0) {
+        --failure->second;
+        return -1;
+    }
+    g_stubCallbacks.erase(threadHandle);
     return 0;
 }
 
@@ -558,6 +565,7 @@ void InjectTakeoverSymbols()
     g_stubRegisterHandles.clear();
     g_stubUnregisterHandles.clear();
     g_stubUnregisterCountByHandle.clear();
+    g_stubUnregisterFailures.clear();
     g_injectedHeads.clear();
     g_injectedTails.clear();
     g_injectedSharedHead.store(0, std::memory_order_release);
@@ -578,7 +586,33 @@ void InjectMissingSymbols()
     g_stubRegisterHandles.clear();
     g_stubUnregisterHandles.clear();
     g_stubUnregisterCountByHandle.clear();
+    g_stubUnregisterFailures.clear();
     asccomm_rtsq_takeover_reset_for_test();
+}
+
+// 并发用例停点：回调停在此处，直到用例放行
+std::atomic<bool> g_checkpointReached{false};
+std::atomic<bool> g_checkpointRelease{false};
+
+void PollCheckpointHook()
+{
+    g_checkpointReached.store(true, std::memory_order_release);
+    while (!g_checkpointRelease.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+    }
+}
+
+// 让一次回调停在停点处，返回回调线程；用例负责放行并 join
+std::thread ParkCallbackAtCheckpoint(uint64_t handle, uint32_t curHead)
+{
+    g_checkpointReached.store(false, std::memory_order_release);
+    g_checkpointRelease.store(false, std::memory_order_release);
+    g_pollCheckpointForTest = &PollCheckpointHook;
+    std::thread callbackThread([handle, curHead]() { asccomm_rtsq_takeover_poll_callback(handle, curHead); });
+    while (!g_checkpointReached.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+    }
+    return callbackThread;
 }
 
 // 构造 64B UBDMA doorbell SQE（仅注册门禁在途检查需要）
@@ -897,6 +931,15 @@ TEST_F(AsccommTakeoverTest, UnregisteredDoorbellTimesOutAndPoisons)
     // 重复 ensure 不应重新注册。
     EXPECT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::NOT_RESOLVED);
     EXPECT_EQ(g_stubRegisterCalls, 0U);
+
+    // 快恢复位后退役：清掉建账前的毒标记，ensure 可重新建账。
+    rtsq_.contextInfo.rtsqContext.sqTail = 0;
+    g_injectedHeads = {0};
+    g_injectedTails = {0};
+    ThreadHandle handles[] = {ThreadHandleOf(thread_)};
+    EXPECT_EQ(asccomm_rtsq_takeover_retire(handles, 1U), static_cast<int32_t>(ASCCOMM_SUCCESS));
+    EXPECT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    EXPECT_EQ(g_stubRegisterCalls, 1U);
 }
 
 // ===== T4b. per-jetty 表达到上限（64）后：增量登记失败，ensure 返回 NOT_RESOLVED =====
@@ -2050,4 +2093,214 @@ TEST(SharedTail, PublishAdvancesAbsoluteTailOnlyOnSuccess)
     EXPECT_EQ(AsccommSharedTail::Publish(failed, 7, []() { return -1; }), -1);
     EXPECT_EQ(failed.sqTail, 5U);
     EXPECT_EQ(failed.sqTotalTail, 13U);
+}
+
+// ===== 26. 快恢退役：注销回调、丢弃旧代账本（含未消费门铃记录）并清除毒标记，之后重新注册建域 =====
+TEST_F(AsccommTakeoverTest, RetireDropsLedgerClearsPoisonAndRebuilds)
+{
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    auto& oldLedger = PrepareDomain();
+    const uint32_t oldGeneration = oldLedger.generation;
+    const uint64_t handle = ThreadHandleOf(thread_);
+    for (uint32_t step = 1; step <= 14U; ++step) {
+        asccomm_rtsq_takeover_poll_callback(handle, step * 7U); // 旧代正常推进到 98
+    }
+    EXPECT_EQ(oldLedger.ascHeadCursor.load(), 98U);
+    AppendRecord(oldLedger, 99U, 0U, 3U, sq_.contextInfo.ubJfs); // 在飞门铃：已提交未完成
+    EXPECT_EQ(oldLedger.dbSendTail.load(), 1U);
+
+    // 快恢后 hcomm 的展开 head 重新锚定到小值，与旧账本的绝对 head 锚点形成半域以上的前向距离，
+    // 被判为不可信并置毒
+    asccomm_rtsq_takeover_poll_callback(handle, 1U);
+    EXPECT_EQ(oldLedger.errorState.load(), -1);
+    EXPECT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::NOT_RESOLVED);
+
+    ThreadHandle handles[] = {handle, 0U, 0xDEADBEEFULL};
+    EXPECT_EQ(asccomm_rtsq_takeover_retire(handles, 3U), static_cast<int32_t>(ASCCOMM_SUCCESS));
+    EXPECT_EQ(g_stubUnregisterCountByHandle[handle], 1U);
+    EXPECT_EQ(ledger_for_test(thread_), nullptr);
+    asccomm_rtsq_takeover_poll_callback(handle, 2U); // 退役后的迟到通知被忽略
+
+    // 退役后按首次注册重建：新账本无旧代残留并重新 PRIMING，毒标记已清除
+    sq_.contextInfo.ubJfs.sqHead = 0; // 通道实体已刷新，PI/CI 重新开始
+    sq_.contextInfo.ubJfs.sqTail = 0;
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    auto* newLedger = ledger_for_test(thread_);
+    ASSERT_NE(newLedger, nullptr);
+    EXPECT_GT(newLedger->generation, oldGeneration);
+    EXPECT_EQ(newLedger->dbSendHead.load(), 0U);
+    EXPECT_EQ(newLedger->dbSendTail.load(), 0U);
+    EXPECT_EQ(newLedger->jettyLedgers.entries[0].dbSendSeq, 0U);
+    EXPECT_EQ(newLedger->phaseSubmittedSeq.load(), 0U); // 提交锚点回到硬件 tail，无旧代残留
+    EXPECT_EQ(g_stubRegisterCalls, 2U);
+
+    // 重新建域后，hcomm 新域的小幅推进被正常消费，不再触发置毒
+    asccomm_rtsq_takeover_poll_callback(handle, 0U);
+    EXPECT_EQ(asccomm_rtsq_takeover_wait_space(thread_, channel_, 1U), ASCCOMM_SUCCESS);
+    asccomm_rtsq_takeover_poll_callback(handle, 2U);
+    EXPECT_EQ(newLedger->errorState.load(), 0);
+    EXPECT_EQ(newLedger->ascHeadCursor.load(), 2U);
+}
+
+// ===== 27. 快恢退役只作用于传入的线程句柄，不影响其他线程的账本 =====
+TEST_F(AsccommTakeoverTest, RetireOnlyAffectsGivenThreads)
+{
+    TakeoverPeer peer(g_injectedBase, 77U, 0x4444U);
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(peer.thread, peer.channel), Asc::RtsqTakeoverMode::ACTIVE);
+    auto* peerLedger = ledger_for_test(peer.thread);
+    ASSERT_NE(peerLedger, nullptr);
+
+    ThreadHandle handle = ThreadHandleOf(thread_);
+    EXPECT_EQ(asccomm_rtsq_takeover_retire(&handle, 1U), static_cast<int32_t>(ASCCOMM_SUCCESS));
+    EXPECT_EQ(ledger_for_test(thread_), nullptr);
+    EXPECT_EQ(ledger_for_test(peer.thread), peerLedger);
+    EXPECT_EQ(g_stubUnregisterCountByHandle[ThreadHandleOf(peer.thread)], 0U);
+    EXPECT_EQ(asccomm_rtsq_takeover_ensure(peer.thread, peer.channel), Asc::RtsqTakeoverMode::ACTIVE);
+    EXPECT_EQ(g_stubRegisterCalls, 2U);
+}
+
+// ===== 28. 退役未接管的句柄为空操作，非法入参返回参数错误 =====
+TEST_F(AsccommTakeoverTest, RetireWithoutLedgerIsNoop)
+{
+    ThreadHandle handle = ThreadHandleOf(thread_);
+    EXPECT_EQ(asccomm_rtsq_takeover_retire(&handle, 1U), static_cast<int32_t>(ASCCOMM_SUCCESS));
+    EXPECT_EQ(g_stubUnregisterCalls, 0U);
+    EXPECT_EQ(asccomm_rtsq_takeover_retire(nullptr, 1U), static_cast<int32_t>(ASCCOMM_E_PARA));
+    EXPECT_EQ(asccomm_rtsq_takeover_retire(&handle, 0U), static_cast<int32_t>(ASCCOMM_E_PARA));
+}
+
+// ===== 29. 注销回调不可用时拒绝退役：账本与 hcomm 侧注册关系保持不变 =====
+TEST_F(AsccommTakeoverTest, RetireRefusedWhenUnregisterUnavailable)
+{
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    auto* ledger = ledger_for_test(thread_);
+    ASSERT_NE(ledger, nullptr);
+    const uint64_t handle = ThreadHandleOf(thread_);
+
+    const auto savedUnregister = g_unregisterCallback;
+    g_unregisterCallback = nullptr;
+    ThreadHandle handles[] = {handle};
+    EXPECT_EQ(asccomm_rtsq_takeover_retire(handles, 1U), static_cast<int32_t>(ASCCOMM_E_UNAVAIL));
+    g_unregisterCallback = savedUnregister;
+
+    EXPECT_EQ(ledger_for_test(thread_), ledger);
+    EXPECT_EQ(g_stubUnregisterCalls, 0U);
+    EXPECT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    EXPECT_EQ(g_stubRegisterCalls, 1U);
+}
+
+// ===== 30. 在途回调与退役并发：hcomm 注销不是回调屏障，退役清除的毒标记不能被整圈判定写回 =====
+TEST_F(AsccommTakeoverTest, RetireDuringInflightCallbackDoesNotResurrectPoison)
+{
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    (void)PrepareDomain();
+    const uint64_t handle = ThreadHandleOf(thread_);
+    for (uint32_t step = 1; step <= 14U; ++step) {
+        asccomm_rtsq_takeover_poll_callback(handle, step * 7U); // 旧代正常推进到 98
+    }
+
+    // 回调通过 errorState 门禁后停在副作用之前，期间执行退役，再放行其走到整圈判定
+    std::thread callbackThread = ParkCallbackAtCheckpoint(handle, 1U);
+    ThreadHandle handles[] = {handle};
+    const int32_t retireRet = asccomm_rtsq_takeover_retire(handles, 1U);
+    g_checkpointRelease.store(true, std::memory_order_release);
+    callbackThread.join();
+    g_pollCheckpointForTest = nullptr;
+    ASSERT_EQ(retireRet, static_cast<int32_t>(ASCCOMM_SUCCESS));
+
+    // 整圈回调被丢弃：毒标记未复活，账本可按首次注册重建
+    sq_.contextInfo.ubJfs.sqHead = 0;
+    sq_.contextInfo.ubJfs.sqTail = 0;
+    EXPECT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    EXPECT_EQ(g_stubRegisterCalls, 2U);
+}
+
+// ===== 31. 在途回调与退役并发（正常推进）：旧回调不得改写复位后的镜像与 CI =====
+TEST_F(AsccommTakeoverTest, RetireDuringInflightNormalAdvanceKeepsResetState)
+{
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    auto& ledger = PrepareDomain();
+    auto& rtsq = rtsq_.contextInfo.rtsqContext;
+    auto& jfs = sq_.contextInfo.ubJfs;
+    // 旧代门铃记录落在槽 0：正常推进到 1 时会消费它并写 head 镜像。
+    AppendRecord(ledger, 0, 0, 3, jfs);
+    const uint64_t handle = ThreadHandleOf(thread_);
+
+    // 回调通过 errorState 门禁后停住，期间退役
+    std::thread callbackThread = ParkCallbackAtCheckpoint(handle, 1U);
+    ThreadHandle handles[] = {handle};
+    const int32_t retireRet = asccomm_rtsq_takeover_retire(handles, 1U);
+    // 模拟快恢后的实体现场：head 镜像归零，新一代 PI=5、CI=2。
+    rtsq.sqHead = 0;
+    jfs.sqHead = 5;
+    jfs.sqTail = 2;
+    g_checkpointRelease.store(true, std::memory_order_release);
+    callbackThread.join();
+    g_pollCheckpointForTest = nullptr;
+    ASSERT_EQ(retireRet, static_cast<int32_t>(ASCCOMM_SUCCESS));
+
+    // 旧回调被丢弃：镜像与 CI 保持复位值
+    EXPECT_EQ(rtsq.sqHead, 0U);
+    EXPECT_EQ(jfs.sqTail, 2U);
+}
+
+// ===== 32. 注销调用失败：退役报错并保留待注销状态，重试后两侧一致 =====
+TEST_F(AsccommTakeoverTest, RetireReportsUnregisterFailureAndRetries)
+{
+    TakeoverPeer peer(g_injectedBase, 77U, 0x5555U);
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(peer.thread, peer.channel), Asc::RtsqTakeoverMode::ACTIVE);
+    const uint64_t handle = ThreadHandleOf(thread_);
+    const uint64_t peerHandle = ThreadHandleOf(peer.thread);
+    ThreadHandle handles[] = {handle, peerHandle};
+    ASSERT_EQ(g_stubCallbacks.count(handle), 1U);
+    ASSERT_EQ(g_stubCallbacks.count(peerHandle), 1U);
+
+    // 首个句柄注销失败一次：其回调仍在，另一个句柄正常注销
+    g_stubUnregisterFailures[handle] = 1;
+    EXPECT_EQ(asccomm_rtsq_takeover_retire(handles, 2U), static_cast<int32_t>(ASCCOMM_E_UNAVAIL));
+    EXPECT_EQ(g_stubCallbacks.count(handle), 1U);
+    EXPECT_EQ(g_stubCallbacks.count(peerHandle), 0U);
+    EXPECT_EQ(ledger_for_test(thread_), nullptr);
+    EXPECT_EQ(ledger_for_test(peer.thread), nullptr);
+
+    // 待注销状态下注销接口不可用，仍须拒绝退役
+    const auto savedUnregister = g_unregisterCallback;
+    g_unregisterCallback = nullptr;
+    EXPECT_EQ(asccomm_rtsq_takeover_retire(handles, 2U), static_cast<int32_t>(ASCCOMM_E_UNAVAIL));
+    g_unregisterCallback = savedUnregister;
+
+    // 重试后两侧一致，可重新接管
+    EXPECT_EQ(asccomm_rtsq_takeover_retire(handles, 2U), static_cast<int32_t>(ASCCOMM_SUCCESS));
+    EXPECT_EQ(g_stubCallbacks.count(handle), 0U);
+    EXPECT_EQ(g_stubUnregisterCountByHandle[handle], 2U);
+    EXPECT_EQ(g_stubUnregisterCountByHandle[peerHandle], 1U);
+    EXPECT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    EXPECT_EQ(asccomm_rtsq_takeover_ensure(peer.thread, peer.channel), Asc::RtsqTakeoverMode::ACTIVE);
+    EXPECT_EQ(g_stubRegisterCalls, 4U);
+}
+
+// ===== 33. 注销失败的待注销态阻塞重建，重试退役成功后才恢复首次注册 =====
+TEST_F(AsccommTakeoverTest, RetireFailureBlocksEnsureUntilRetrySucceeds)
+{
+    ASSERT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    const uint64_t handle = ThreadHandleOf(thread_);
+    ThreadHandle handles[] = {handle};
+
+    g_stubUnregisterFailures[handle] = 1;
+    EXPECT_EQ(asccomm_rtsq_takeover_retire(handles, 1U), static_cast<int32_t>(ASCCOMM_E_UNAVAIL));
+    EXPECT_EQ(g_stubCallbacks.count(handle), 1U);
+
+    // 待注销态下 hcomm 侧仍残留注册，不得重建账本重复 Register
+    EXPECT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::NOT_RESOLVED);
+    EXPECT_EQ(g_stubRegisterCalls, 1U);
+    EXPECT_EQ(ledger_for_test(thread_), nullptr);
+
+    // 重试注销成功后解除待注销态，ensure 按首次注册重建
+    EXPECT_EQ(asccomm_rtsq_takeover_retire(handles, 1U), static_cast<int32_t>(ASCCOMM_SUCCESS));
+    EXPECT_EQ(g_stubCallbacks.count(handle), 0U);
+    EXPECT_EQ(asccomm_rtsq_takeover_ensure(thread_, channel_), Asc::RtsqTakeoverMode::ACTIVE);
+    EXPECT_EQ(g_stubRegisterCalls, 2U);
+    EXPECT_NE(ledger_for_test(thread_), nullptr);
 }
