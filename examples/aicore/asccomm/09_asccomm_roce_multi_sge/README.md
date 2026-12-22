@@ -2,7 +2,7 @@
 
 ## 概述
 
-本样例演示在 RoCE 通道上通过多 SGE 版本 `write_nbi` 和 `read_nbi` 连续提交离散内存段，并支持 Batch 版和普通版两种执行方式。用户通过 `--mode batch|normal` 选择执行方式，默认值为 batch；通过 `--sge-counts` 指定每轮使用的 SGE 数量，默认覆盖边界值 1、8 和 24。1825 和 支持 CX7 网卡的 RoCE 后端均支持普通版多 SGE。MPI 负责多进程管理、HCCL root info 交换和各阶段同步。
+本样例演示在 RoCE 通道上通过多 SGE 版本 `write_nbi` 和 `read_nbi` 连续提交离散内存段，并支持 Batch 版和普通版两种执行方式。用户通过 `--mode batch|normal` 选择执行方式，默认值为 batch。用例固定覆盖 SGE 数量 1、8 和 24 三个边界值，定义在 `roce_multi_sge_def.h` 的 `TEST_SGE_COUNTS` 中。1825 和支持 CX7 网卡的 RoCE 后端均支持普通版多 SGE。MPI 负责多进程管理、HCCL root info 交换和各阶段同步。
 
 ## 本样例支持的产品及CANN软件版本
 
@@ -41,9 +41,9 @@
 | 偏移 | 大小 | 用途 |
 | --- | ---: | --- |
 | `[0, 393216)` | 393216B | 本地离散源数据，128次调用 × 24段，每段64B、步长128B |
-| `[393216, 590016)` | 196608B | 连续源数据，128条最大1536B消息；每个pair的低rank初始化，高rank通过 `read_nbi` 读取 |
-| `[590016, 786816)` | 196608B | 每个pair的高rank接收低rank通过 `write_nbi` 写入的128条最大1536B连续消息 |
-| `[786816, 1179648)` | 393216B | 保存 `read_nbi` 写回的本地离散结果，每段64B、步长128B |
+| `[393216, 589824)` | 196608B | 连续源数据，128条最大1536B消息；每个pair的低rank初始化，高rank通过 `read_nbi` 读取 |
+| `[589824, 786432)` | 196608B | 每个pair的高rank接收低rank通过 `write_nbi` 写入的128条最大1536B连续消息 |
+| `[786432, 1179648)` | 393216B | 保存 `read_nbi` 写回的本地离散结果，每段64B、步长128B |
 
 批量WQE缓冲区位于Kernel的VECOUT UB，按最大24 SGE的7个WQEBB预留，大小为 `128 * 7 * 64` 字节。batch版将其作为连续WQE staging buffer；普通版将其作为单条WQE构造区。
 
@@ -63,7 +63,7 @@ make -j
 ```
 
 如果要使能 `ASCENDC_DEBUG`，请将 CMakeLists.txt 中的 ASCENDC_DEBUG 设置为 ON。
-如需启用 支持 CX7 网卡的 RoCE 后端，请将 CMakeLists.txt 中的 ASCCOMM_ROCE_BACKEND_MLX5 设置为 ON。
+如需启用支持 CX7 网卡的 RoCE 后端，请将 CMakeLists.txt 中的 ASCCOMM_ROCE_BACKEND_MLX5 设置为 ON。
 
 Kernel 侧默认使用 1825 网卡：`asc::asccomm<asc::COMM_PROTOCOL_ROCE>`（`COMM_PROTOCOL_ROCEV2_HNS1825` 为其别名）。Host 侧创建通信通道固定使用 `COMM_PROTOCOL_ROCE`，与实际网卡类型无关。1825 数据面已支持普通版多 SGE，`--mode normal` 会调用普通多 SGE `write_nbi/read_nbi`、`commit` 和 `drain`。
 
@@ -85,10 +85,6 @@ cd examples/aicore/asccomm/09_asccomm_roce_multi_sge
 source ${install_path}/cann/set_env.sh
 mpirun -n 4 $(pwd)/build/asccomm_roce_multi_sge
 
-显式覆盖边界值场景：
-
-mpirun -n 4 $(pwd)/build/asccomm_roce_multi_sge --sge-counts=1,8,24
-
 使用普通版流程：
 
 mpirun -n 4 $(pwd)/build/asccomm_roce_multi_sge --mode normal
@@ -98,25 +94,48 @@ mpirun -n 4 $(pwd)/build/asccomm_roce_multi_sge --mode normal
 mpirun -n 4 $(pwd)/build/asccomm_roce_multi_sge --mode batch
 ```
 
+`--mode` 必须写成“选项 + 空格 + 取值”两个参数；`--mode=normal` 这种连写形式不会被识别，
+会回退到默认值 batch。SGE 数量固定为 1、8、24，不支持通过命令行修改。
+
 `-n 4` 表示启动4个MPI进程，即4个通信rank；每个进程默认使用同编号的NPU。4可按实际NPU数量替换，必须是大于等于2的偶数。
+
+只有每个 pair 中的高 rank（`writerRank == false`）会打印结果行，低 rank 负责发起 write 并作为 read 的数据源，不打印。
+
+默认依次执行 SGE 数量 1、8、24 三组用例，每组用例各 rank 打印 write 和 read 两行。
 
 batch 模式运行成功时输出：
 
 ```text
+[rank 1] asccomm_roce_multi_sge | peer=0 mode=batch write_nbi=128 SGEs=1 | PASS
+[rank 1] asccomm_roce_multi_sge | peer=0 mode=batch read_nbi=128 SGEs=1 | PASS
+[rank 3] asccomm_roce_multi_sge | peer=1 mode=batch write_nbi=128 SGEs=1 | PASS
+[rank 3] asccomm_roce_multi_sge | peer=1 mode=batch read_nbi=128 SGEs=1 | PASS
 [rank 1] asccomm_roce_multi_sge | peer=0 mode=batch write_nbi=128 SGEs=8 | PASS
 [rank 1] asccomm_roce_multi_sge | peer=0 mode=batch read_nbi=128 SGEs=8 | PASS
 [rank 3] asccomm_roce_multi_sge | peer=1 mode=batch write_nbi=128 SGEs=8 | PASS
 [rank 3] asccomm_roce_multi_sge | peer=1 mode=batch read_nbi=128 SGEs=8 | PASS
+[rank 1] asccomm_roce_multi_sge | peer=0 mode=batch write_nbi=128 SGEs=24 | PASS
+[rank 1] asccomm_roce_multi_sge | peer=0 mode=batch read_nbi=128 SGEs=24 | PASS
+[rank 3] asccomm_roce_multi_sge | peer=1 mode=batch write_nbi=128 SGEs=24 | PASS
+[rank 3] asccomm_roce_multi_sge | peer=1 mode=batch read_nbi=128 SGEs=24 | PASS
 RESULT | Example=asccomm_roce_multi_sge | Status=PASS
 ```
 
 normal 模式运行成功时输出：
 
 ```text
+[rank 1] asccomm_roce_multi_sge | peer=0 mode=normal write_nbi=1 SGEs=1 | PASS
+[rank 1] asccomm_roce_multi_sge | peer=0 mode=normal read_nbi=1 SGEs=1 | PASS
+[rank 3] asccomm_roce_multi_sge | peer=1 mode=normal write_nbi=1 SGEs=1 | PASS
+[rank 3] asccomm_roce_multi_sge | peer=1 mode=normal read_nbi=1 SGEs=1 | PASS
 [rank 1] asccomm_roce_multi_sge | peer=0 mode=normal write_nbi=1 SGEs=8 | PASS
 [rank 1] asccomm_roce_multi_sge | peer=0 mode=normal read_nbi=1 SGEs=8 | PASS
 [rank 3] asccomm_roce_multi_sge | peer=1 mode=normal write_nbi=1 SGEs=8 | PASS
 [rank 3] asccomm_roce_multi_sge | peer=1 mode=normal read_nbi=1 SGEs=8 | PASS
+[rank 1] asccomm_roce_multi_sge | peer=0 mode=normal write_nbi=1 SGEs=24 | PASS
+[rank 1] asccomm_roce_multi_sge | peer=0 mode=normal read_nbi=1 SGEs=24 | PASS
+[rank 3] asccomm_roce_multi_sge | peer=1 mode=normal write_nbi=1 SGEs=24 | PASS
+[rank 3] asccomm_roce_multi_sge | peer=1 mode=normal read_nbi=1 SGEs=24 | PASS
 RESULT | Example=asccomm_roce_multi_sge | Status=PASS
 ```
 
@@ -126,5 +145,5 @@ RESULT | Example=asccomm_roce_multi_sge | Status=PASS
 - 每对 rank i 与 rank i + N/2 之间必须存在RoCE链路，且通道协议使用COMM_PROTOCOL_ROCE。
 - CANN安装包必须包含RoCE批量多SGE接口。
 - batch模式下，128次write_nbi或read_nbi调用使用同一个batch handle一次性提交，然后统一drain。
-- 普通版模式下不创建batch handle；write_nbi或read_nbi只发起一次，随后commit并drain，校验第一条512B消息。
+- 普通版模式下不创建batch handle；write_nbi或read_nbi只发起一次，随后commit并drain，并按本次的 `sgeCount` 校验全部离散段（每段64B）。
 - 本地段地址和长度由srcDescs/dstDescs描述，所有段必须位于已注册的通信内存内。

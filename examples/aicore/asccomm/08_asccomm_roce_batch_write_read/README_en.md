@@ -18,9 +18,11 @@ Rank i communicates with rank i + N/2, where N is the total rank count:
 - 8 ranks: rank 0 ↔ rank 4, rank 1 ↔ rank 5, rank 2 ↔ rank 6, rank 3 ↔ rank 7
 
 Each rank connects only to its unique peer. One batch handle receives 1000 `write_nbi` calls and
-1000 `read_nbi` calls. The `i`th call uses an address offset of `i * 64` bytes. After the batch is
-committed and drained, each rank validates the 1000 slices written by the peer and the 1000
-slices read back from the same peer.
+1000 `read_nbi` calls. Within a segment, the `i`th call uses an offset of `i * 64` bytes.
+`write_nbi` reads the local source segment at `i * 64` and writes the peer write-result segment at
+`i * 64`; `read_nbi` reads the peer source segment at `i * 64` and writes the local read-result
+segment at `i * 64`. After the batch is committed and drained, each rank validates the 1000 slices
+written by the peer and the 1000 slices read back from the same peer.
 All WQEs except the last `write_nbi` and the last `read_nbi` use the `cqe=0` configuration to
 suppress completion events. Those two operations use the default config template parameter,
 whose `cqe` is `1`, so the whole 2000-WQE batch produces two CQEs. The `poll_cq` inside `drain`
@@ -98,8 +100,9 @@ source ${install_path}/cann/set_env.sh
 mpirun -n 4 $(pwd)/build/asccomm_roce_batch_write_read
 ```
 
-The RoCE links between the NPUs must be available, and the MPI ranks must not exceed the number of
-available NPUs. On success, the sample prints:
+`-n 4` starts four MPI processes, that is, four communication ranks; each process uses the NPU with the same index by default. Replace 4 with the actual NPU count; the value must be an even number greater than or equal to 2.
+
+The RoCE links between the NPUs must be available, the MPI rank count must not exceed the number of available NPUs, and the environment variables required for the MPI processes to access the NPUs must be set. On success, the sample prints:
 
 ```text
 [rank 0] asccomm_roce_batch_write_read | peer=2 write_nbi=1000 read_nbi=1000 | PASS

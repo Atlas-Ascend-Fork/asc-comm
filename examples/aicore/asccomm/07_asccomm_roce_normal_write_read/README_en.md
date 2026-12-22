@@ -2,9 +2,12 @@
 
 ## Overview
 
-This sample calls the Asccomm RoCE interfaces directly in an Ascend C AIV kernel, covering init, write_nbi, read_nbi, commit, drain, lock, and unlock. MLX5 normal read/write requires `len > 0 bytes && len <= 1G bytes`. By default, it runs lengths of 1, 256, and 1073741824 bytes, covering the minimum non-zero length, a regular 256-byte case, and the 1G-byte upper bound. MPI manages the multiple host processes. Each process initializes the HCCL communicator, registers communication memory, creates a RoCE P2P channel, and validates the data after the kernel completes.
+This sample calls the Asccomm RoCE interfaces directly in an Ascend C AIV kernel, covering init, write_nbi, read_nbi, commit, drain, lock, and unlock. The length constraint depends on the RoCE backend selected at build time:
 
-The default payload lengths are stored in the `TEST_DATA_SIZES` constant array in `roce_normal_rw_def.h` and can be adjusted manually. The `--data-sizes` runtime option still overrides them temporarily.
+- Default 1825 NIC (`ASCCOMM_ROCE_BACKEND_MLX5=OFF`): `0 bytes <= len <= 2147483647 bytes (2G-1)`
+- CX7 NIC (`ASCCOMM_ROCE_BACKEND_MLX5=ON`): `len > 0 bytes && len <= 1G bytes`
+
+The default lengths are stored in the `TEST_DATA_SIZES` constant array in `roce_normal_rw_def.h`; the array automatically takes the lower bound, the regular 256-byte case, and the upper bound of the selected backend, and can be adjusted manually. The `--data-sizes` runtime option still overrides them temporarily; the option and its value must be passed as two separate arguments, and the value must be within `[MIN_DATA_SIZE, MAX_DATA_SIZE]`, that is `[0, 2147483647]` for the default build. MPI manages the multiple host processes. Each process initializes the HCCL communicator, registers communication memory, creates a RoCE P2P channel, and validates the data after the kernel completes.
 
 ## Supported Products and CANN Software Versions
 
@@ -48,10 +51,8 @@ The communication buffer has three segments: seg0 stores the local source, seg1 
 
 ## Data Layout
 
-For each length, every rank dynamically allocates and registers `3 * dataSize` bytes of communication memory, with a 64-byte minimum and a maximum of about 6GB. Source data starts from a 1024-byte repeating pattern, initializes 32MB first, and then fills the full range from the initialized prefix. Validation reads the result in 32MB chunks to avoid a giant host allocation. The layout is:
+For each length, every rank dynamically allocates and registers `3 * dataSize` bytes of communication memory, with a 64-byte minimum and a maximum of `3 * MAX_DATA_SIZE` (about 6.4GB for the default 1825 backend, 3GB for the CX7 backend). Source data starts from a 1024-byte repeating pattern, initializes 32MB first, and then fills the full range from the initialized prefix. Validation reads the result in 32MB chunks to avoid a giant host allocation. The layout is:
 
-| Offset | Purpose |
-| --- | --- |
 | Offset | Purpose |
 | --- | --- |
 | `[0, dataSize)` | Source data owned by this rank |
@@ -101,17 +102,25 @@ mpirun -n 4 $(pwd)/build/asccomm_roce_normal_write_read
 
 Cover the protocol length boundaries explicitly:
 
-mpirun -n 4 $(pwd)/build/asccomm_roce_normal_write_read --data-sizes=1,256,1073741824
+mpirun -n 4 $(pwd)/build/asccomm_roce_normal_write_read --data-sizes 0,256,2147483647
 ```
 
-A successful run prints:
+A successful run prints the following. With the default 1825 backend, the sample runs the three lengths in `TEST_DATA_SIZES`, that is 0, 256, and 2147483647 (2G-1), in order. Each rank prints one line per length, and the last line is the overall result:
 
 ```text
-[rank 0] asccomm_roce_normal_write_read | peer=2 | PASS
-[rank 1] asccomm_roce_normal_write_read | peer=3 | PASS
-[rank 2] asccomm_roce_normal_write_read | peer=0 | PASS
-[rank 3] asccomm_roce_normal_write_read | peer=1 | PASS
-RESULT | Example=asccomm_roce_normal_write_read | Status=PASS
+[rank 0] hcomm_roce_write_read_nbi | peer=2 | bytes=0 | PASS
+[rank 1] hcomm_roce_write_read_nbi | peer=3 | bytes=0 | PASS
+[rank 2] hcomm_roce_write_read_nbi | peer=0 | bytes=0 | PASS
+[rank 3] hcomm_roce_write_read_nbi | peer=1 | bytes=0 | PASS
+[rank 0] hcomm_roce_write_read_nbi | peer=2 | bytes=256 | PASS
+[rank 1] hcomm_roce_write_read_nbi | peer=3 | bytes=256 | PASS
+[rank 2] hcomm_roce_write_read_nbi | peer=0 | bytes=256 | PASS
+[rank 3] hcomm_roce_write_read_nbi | peer=1 | bytes=256 | PASS
+[rank 0] hcomm_roce_write_read_nbi | peer=2 | bytes=2147483647 | PASS
+[rank 1] hcomm_roce_write_read_nbi | peer=3 | bytes=2147483647 | PASS
+[rank 2] hcomm_roce_write_read_nbi | peer=0 | bytes=2147483647 | PASS
+[rank 3] hcomm_roce_write_read_nbi | peer=1 | bytes=2147483647 | PASS
+RESULT | Example=hcomm_roce_write_read_nbi | Status=PASS
 ```
 
 ## Notes

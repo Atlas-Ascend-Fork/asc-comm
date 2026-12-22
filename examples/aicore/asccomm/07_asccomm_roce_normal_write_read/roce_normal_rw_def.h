@@ -26,16 +26,20 @@ constexpr int32_t SUCCESS = 0;
 constexpr int32_t FAIL = -1;
 
 constexpr uint32_t DEFAULT_DATA_SIZE = 256U;
+#ifdef ASCCOMM_ROCE_BACKEND_MLX5
 // The MLX5 RoCE write_nbi/read_nbi data plane requires 0 < len <= 1GB.
 constexpr uint64_t MAX_DATA_SIZE = 1ULL << 30U;
+constexpr uint64_t MIN_DATA_SIZE = 1U;
+#else
+constexpr uint64_t MAX_DATA_SIZE = (1ULL << 31U) - 1ULL;
 constexpr uint64_t MIN_DATA_SIZE = 0U;
-constexpr uint64_t MIN_NONZERO_DATA_SIZE = 1U;
+#endif
 constexpr uint64_t MIN_COMM_BUFFER_SIZE = 64U;
 constexpr uint64_t SOURCE_DATA_OFFSET = 0U;
 
 // Adjust this list to change the default WQE payload-length coverage.
 constexpr uint64_t TEST_DATA_SIZES[] = {
-    MIN_NONZERO_DATA_SIZE,
+    MIN_DATA_SIZE,
     DEFAULT_DATA_SIZE,
     MAX_DATA_SIZE,
 };
