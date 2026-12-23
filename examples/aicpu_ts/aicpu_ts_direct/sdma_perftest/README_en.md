@@ -4,13 +4,13 @@
 
 Measure issue latency and bandwidth for local copy and reduce through the ASCCOMM AICPU C ABI.
 
-`--memory-type` selects the memory under test. `device` uses the communicator CCL buffer. `host` uses page-locked host memory: the host allocates page-aligned memory, registers it with `aclrtHostRegister`, which returns the device VA, and registers that VA with the communicator so it is exchanged with the peer over the channel. The AICPU kernel then calls `asccomm_read_on_thread` to read from the peer host memory into local device memory, exercising the PCIE SDMA path to host memory.
+`--memory-type` selects the source memory. `device` uses the communicator CCL buffer. `host` explicitly requests 1 GiB hugetlb pages with `mmap(MAP_HUGETLB | MAP_HUGE_1GB)` and falls back to ordinary system-page-aligned memory on failure. Logs identify the actual allocation method. The destination is always local device CCL memory. For peer reads, the testcase registers the original host VA with the communicator and passes the registration handle to the operator.
 
 The host memory is mapped with `HcommMemHostMap2Dev`. On Ascend 950 with a PCIe H2D connection this interface registers through `rtHostRegisterByPciAtu` (PCIe ATU), while plain `aclrtHostRegister` bypasses the ATU and returns an address that SDMA cannot decode. The sample loads `HcommMemHostMap2Dev`/`HcommMemHostUnmapFromDev` with `dlopen`, so it requires a matching new CANN build and exits with a missing-symbol error on older ones.
 
-`--target` selects where the host memory lives: `local` reads the local host memory into the local device through `asccomm_local_copy_on_thread` and runs on a single NPU, while `peer` reads the peer host memory through `asccomm_read_on_thread` and requires at least two NPUs.
+`--target` selects where the host memory lives: `local` reads the local host memory into the local device through `asccomm_local_copy_on_thread` without peer channels, while `peer` reads the peer host memory through `asccomm_read_on_thread` and requires at least two NPUs.
 
-`mte` reads the local host memory through plain pointer access on a single NPU. Compare it with `local`: if `mte` returns correct data while `local` fails, the host mapping works and the problem is in SDMA address decoding.
+`mte` is a retained CLI name for AICPU plain pointer reads/writes, not AIV MTE instructions. Logs and CSV use `aicpu_direct_read`. All modes still use the multi-rank control plane and require at least two visible NPUs. The sample validates timing records, not copied data; a successful run alone does not prove data correctness.
 
 | Test type | AICPU interface |
 | --- | --- |
@@ -130,7 +130,7 @@ export LD_LIBRARY_PATH="${ASCEND_HOME_PATH}/opp/vendors/cust/lib64:${ASCEND_HOME
 | Parameter | Alias | Range | Default | Description |
 | --- | --- | --- | --- | --- |
 | `--test-type <type>` | `-t` | `copy` / `reduce` / `all` | `all` | Select the local SDMA interface |
-| `--memory-type <type>` | - | `device` / `host` | `device` | Select where the SDMA source and destination buffers live. `host` registers host memory with `aclrtHostRegister` and uses its device VA |
+| `--memory-type <type>` | - | `device` / `host` | `device` | Select the source memory. `host` uses the device VA returned by `HcommMemHostMap2Dev`; the destination is local device CCL memory |
 | `--target <type>` | - | `local` / `peer` / `mte` | `peer` | Host memory only. `local` reads local host memory into the local device through SDMA, `peer` reads peer host memory into the local device through SDMA, `mte` reads local host memory through plain pointer access |
 | `--exponent-range <min> <max>` | - | `2 <= min <= max <= 28` | `3 17` | Each operation transfers `2^exp` bytes. Exponent 28 requires at least 512MiB of local CCL buffer per rank for the 256MiB source and destination regions. The CCL buffer is twice the configured `HCCL_BUFFSIZE`. Run `export HCCL_BUFFSIZE=256` before starting the test to allocate 512MiB. |
 | `--warmup <count>` | - | 0–1000000 | `100` | Warmup calls per data point, excluded from timing |
@@ -171,3 +171,9 @@ After stream synchronization, the host checks the API, payload exponent and comp
 2. For `reduce`, the sample uses SDMA's supported combination of `INT32` and `SUM`.
 3. Payload sizes must be multiples of 4 bytes. Set the minimum exponent to 2 or higher.
 4. Copy and reduce run locally on each rank. The sample uses the AICPU communication control plane and requires at least two NPUs.
+
+### Host resource lifetime
+
+The testcase owns host mapping and peer registration. It registers the host VA (not the mapped device VA) using `SDMA_PERFTEST_HOST_MEM_TAG` and passes the handle to the operator. Each channel serializes its own remote address and length. Only host peer mode acquires peer channels; device and host local/mte modes skip them.
+
+Cached channels must reuse the original registration handle; recreate the communicator to switch buffers. After all ranks finish, destroy the communicator to release channels and registrations, then unmap and free host memory. Error returns also perform cleanup. If synchronization, communicator destruction or unmapping fails, retain potentially referenced resources until process exit to avoid freeing live buffers.

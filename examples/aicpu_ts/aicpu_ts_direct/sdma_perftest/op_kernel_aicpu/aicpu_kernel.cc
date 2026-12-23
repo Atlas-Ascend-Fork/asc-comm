@@ -31,7 +31,7 @@ const char* ApiName(SdmaApi api)
     if (api == SdmaApi::REDUCE) {
         return "asccomm_local_reduce_on_thread";
     }
-    return api == SdmaApi::READ ? "asccomm_read_on_thread" : "mte_direct_read";
+    return api == SdmaApi::READ ? "asccomm_read_on_thread" : "aicpu_direct_read";
 }
 
 asccomm_result CheckResult(int32_t ret, const char* stage)
@@ -124,7 +124,7 @@ asccomm_result RunDirectRead(void* src, void* dst, uint64_t bytes, const OpParam
     const double bandwidthGbs = elapsed == 0U ?
         0.0 : static_cast<double>(bytes * param.loopCount) / static_cast<double>(elapsed);
     HCCL_INFO(
-        "[SDMA_PERFTEST] API[mte_direct_read] DataSize/B[%llu] Loop[%u] Bandwidth/GBps[%.6f] "
+        "[SDMA_PERFTEST] API[aicpu_direct_read] DataSize/B[%llu] Loop[%u] Bandwidth/GBps[%.6f] "
         "SingleCoreTime/us[%.6f]",
         static_cast<unsigned long long>(bytes), param.loopCount, bandwidthGbs, avgTimeUs);
 
@@ -196,6 +196,9 @@ asccomm_result ExecOp(const OpParam& param, const AlgResourceCtx& resCtx)
         return ASCCOMM_E_PARA;
     }
 
+    if (resCtx.threads.empty() || resCtx.cclMem.addr == nullptr) {
+        return ASCCOMM_E_PARA;
+    }
     ThreadHandle thread = resCtx.threads[0];
     uint8_t* localBase = static_cast<uint8_t*>(resCtx.cclMem.addr);
     const uint64_t maxBytes = 1ULL << param.maxExponent;
@@ -232,8 +235,8 @@ asccomm_result ExecOp(const OpParam& param, const AlgResourceCtx& resCtx)
             return ASCCOMM_E_PARA;
         }
         channel = resCtx.channels[0].handle;
-        srcBase = static_cast<uint8_t*>(resCtx.remoteHostMem.addr);
-        if (srcBase == nullptr) {
+        srcBase = static_cast<uint8_t*>(resCtx.channels[0].remoteHostMem.addr);
+        if (srcBase == nullptr || resCtx.channels[0].remoteHostMem.size < maxBytes) {
             HCCL_ERROR("[SDMA_PERFTEST] remote host memory is not registered on the peer channel");
             return ASCCOMM_E_PARA;
         }

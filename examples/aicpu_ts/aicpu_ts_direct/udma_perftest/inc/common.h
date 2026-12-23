@@ -41,8 +41,6 @@ struct ChannelInfo {
 
 struct AlgResourceCtx {
     CommBuffer cclMem;
-    // 与sdma_perftest共用序列化布局，udma样例不使用。
-    CommBuffer remoteHostMem;
     uint32_t notifyNumOnMainThread;
     uint32_t slaveThreadNum;
     std::vector<uint32_t> notifyNumPerThread;

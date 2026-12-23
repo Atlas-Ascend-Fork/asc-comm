@@ -23,8 +23,8 @@ constexpr uint32_t CHANNEL_NOTIFY_NUM = 3;
 constexpr uint32_t CUSTOM_TIMEOUT = 1836;
 
 typedef struct {
-    void* addr;
-    uint64_t size;
+    void* addr = nullptr;
+    uint64_t size = 0;
 } CommBuffer;
 
 struct ChannelInfo {
@@ -33,14 +33,14 @@ struct ChannelInfo {
     // 算子层统一保存POD地址形式的ChannelHandle；数据面直接转换使用。
     ChannelHandle handle = 0;
     CommBuffer remoteCclMem;
+    // Serialized together with this channel: never use another peer's address.
+    CommBuffer remoteHostMem;
 };
 
 struct AlgResourceCtx {
     CommBuffer cclMem;
-    // 对端通过HcclCommMemReg注册的host内存，仅host模式使用。
-    CommBuffer remoteHostMem;
-    uint32_t notifyNumOnMainThread;
-    uint32_t slaveThreadNum;
+    uint32_t notifyNumOnMainThread = 0;
+    uint32_t slaveThreadNum = 0;
     std::vector<uint32_t> notifyNumPerThread;
     // 资源句柄在算子层统一表示为POD entity地址。
     ThreadHandle mainThreadHandle = 0;

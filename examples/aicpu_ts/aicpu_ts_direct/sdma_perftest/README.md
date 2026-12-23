@@ -4,11 +4,11 @@
 
 通过ASCCOMM AICPU C ABI测量本地copy和reduce的下发时延和带宽。
 
-`--memory-type`选择测试内存：`device`使用通信域CCL buffer，`host`使用1G大页内存。host模式下，Host用`mmap(MAP_HUGETLB)`申请1G大页对齐内存（大页不足时回退普通页），并调用`HcommMemHostMap2Dev`映射为device VA。该接口在950 PCIe场景下走`rtHostRegisterByPciAtu`（PCIe ATU方式），普通`aclrtHostRegister`不经过ATU，SDMA无法寻址其返回的地址。AICPU kernel用该device VA做本端拷贝，验证PCIe SDMA访问host内存的通路。
+`--memory-type`选择测试内存：`device`使用通信域CCL buffer，`host`优先使用1 GiB大页内存。Host用`mmap(MAP_HUGETLB | MAP_HUGE_1GB)`显式申请1 GiB大页（失败时回退普通页，仅保证系统页对齐；日志记录实际分配方式），并调用`HcommMemHostMap2Dev`映射为device VA。该接口在950 PCIe场景下走`rtHostRegisterByPciAtu`（PCIe ATU方式），普通`aclrtHostRegister`不经过ATU，SDMA无法寻址其返回的地址。AICPU kernel用该device VA做本端拷贝，验证PCIe SDMA访问host内存的通路。
 
 样例通过`dlopen`动态加载`HcommMemHostMap2Dev`/`HcommMemHostUnmapFromDev`，需要配套的新版本CANN。旧版本会报符号缺失并退出。
 
-`--target`选择host内存的访问方式：`local`为本端SDMA访问本端host（用`asccomm_local_copy_on_thread`，单卡可跑），`peer`为本端SDMA访问对端host（用`asccomm_read_on_thread`，需要至少2张卡），`mte`为本端device按指针直接访问本端host（单卡可跑）。`mte`用于和SDMA对比：若`mte`能读到正确数据而SDMA读不到，说明问题在SDMA的地址寻址而非host内存映射。
+`--target`选择host内存的访问方式：`local`为本端SDMA访问本端host（用`asccomm_local_copy_on_thread`，本地数据通路，不申请peer通道），`peer`为本端SDMA访问对端host（用`asccomm_read_on_thread`，需要至少2张卡），`mte`为本端device按指针直接访问本端host（本地数据通路，不申请peer通道）。`mte`是保留的命令行名称，实际执行AICPU普通指针读写，并非AIV MTE指令；日志/CSV统一标为`aicpu_direct_read`。所有模式仍复用多rank通信控制面，要求至少2张可见NPU。该样例校验计时记录，不校验拷贝数据，不能仅凭运行通过判定数据正确性。
 
 | 测试类型 | AICPU接口 |
 | --- | --- |
@@ -154,7 +154,7 @@ export LD_LIBRARY_PATH="${ASCEND_HOME_PATH}/opp/vendors/cust/lib64:${ASCEND_HOME
 | 参数 | 缩写 | 取值范围 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `--test-type <type>` | `-t` | `copy` / `reduce` / `all` | `all` | 选择AICPU本地SDMA接口 |
-| `--memory-type <type>` | - | `device` / `host` | `device` | 选择SDMA源和目的缓冲区所在内存。`host`模式通过`aclrtHostRegister`注册host内存并使用其device VA |
+| `--memory-type <type>` | - | `device` / `host` | `device` | 选择源内存。`host`使用`HcommMemHostMap2Dev`返回的device VA；目的始终为本端device CCL buffer |
 | `--target <type>` | - | `local` / `peer` / `mte` | `peer` | 仅host模式生效。`local`为本端SDMA访问本端host，`peer`为本端SDMA访问对端host，`mte`为本端device按指针直接访问本端host |
 | `--exponent-range <min> <max>` | - | `2 <= min <= max <= 28` | `3 17` | 每笔传输`2^exp`字节。指数28时，每个rank的本地CCL buffer至少需要512MiB，源和目的区域各占256MiB。CCL buffer容量为`HCCL_BUFFSIZE`配置值的两倍，运行前执行`export HCCL_BUFFSIZE=256`可获得512MiB。 |
 | `--warmup <count>` | - | 0～1000000 | `100` | 每个数据点预热次数，不计入性能窗口 |
@@ -195,3 +195,9 @@ Host在stream同步后逐条核对所选接口、数据量指数和完成标记`
 2. `reduce`仅使用SDMA当前支持的`INT32 + SUM`，不使用`UINT32`。
 3. 数据量按4字节对齐，测试范围建议保持`min >= 2`。
 4. 本地操作不依赖对端rank，但为复用AICPU通信控制面，仍要求至少2张NPU。
+
+### Host资源生命周期
+
+host内存映射和peer通信域注册均由testcase管理。peer模式以`SDMA_PERFTEST_HOST_MEM_TAG`注册host hVA（不是映射后的device VA），将句柄传给算子。每条通道保存并序列化自己的远端地址及长度。仅host peer模式申请通道；device、host local/mte均跳过peer链路申请。
+
+同一通信域的缓存通道必须复用原注册句柄，切换缓冲区应重建通信域。所有rank完成后先销毁通信域（释放注册和通道），再解除host映射、释放内存；失败返回也执行清理。若同步、通信域销毁或解除映射失败，则保留可能仍被引用的资源至进程退出，避免提前释放。

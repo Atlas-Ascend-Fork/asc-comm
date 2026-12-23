@@ -13,6 +13,7 @@
 
 #include <acl/acl.h>
 #include <hccl/hccl_comm.h>
+#include <hccl/hccl_res.h>
 #include <hccl/hccl_types.h>
 
 #ifdef __cplusplus
@@ -29,11 +30,15 @@ enum { SDMA_PERFTEST_MEM_DEVICE = 0, SDMA_PERFTEST_MEM_HOST = 1 };
 // mte为本端device按指针直接访问本端host（用于和SDMA对比）。
 enum { SDMA_PERFTEST_TARGET_LOCAL = 0, SDMA_PERFTEST_TARGET_PEER = 1, SDMA_PERFTEST_TARGET_MTE = 2 };
 
-/* 覆盖 asccomm AICPU C ABI 的自定义通信用例 */
+#define SDMA_PERFTEST_HOST_MEM_TAG "asccomm_custom_sdma_perftest_host_mem"
+
+/* host peer: caller registers host hVA with SDMA_PERFTEST_HOST_MEM_TAG once, and keeps the handle/buffer
+ * alive until all ranks finish and the communicator is destroyed. Cached channels reuse that same handle.
+ * Other modes pass nullptr. sendBuf is the local device VA, never the host hVA. */
 HcclResult SdmaPerftestCustom(
-    void* sendBuf, void* hostBuf, void* recvBuf, uint64_t sendCount, HcclDataType dataType, HcclComm comm,
-    aclrtStream stream, uint32_t testType, uint32_t memoryType, uint32_t target, uint32_t minExponent, uint32_t maxExponent,
-    uint32_t warmup, uint32_t loopCount, uint32_t drain, uint64_t resultCount);
+    void* sendBuf, HcclMemHandle hostMemHandle, void* recvBuf, uint64_t sendCount, HcclDataType dataType, HcclComm comm,
+    aclrtStream stream, uint32_t testType, uint32_t memoryType, uint32_t target, uint32_t minExponent,
+    uint32_t maxExponent, uint32_t warmup, uint32_t loopCount, uint32_t drain, uint64_t resultCount);
 
 #ifdef __cplusplus
 }

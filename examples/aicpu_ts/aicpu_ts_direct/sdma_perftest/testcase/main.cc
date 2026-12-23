@@ -9,6 +9,10 @@
  */
 
 #include <cstdio>
+#include <cerrno>
+#include <condition_variable>
+#include <mutex>
+#include <linux/mman.h>
 #include <dlfcn.h>
 #include <cstdlib>
 #include <cstring>
@@ -32,13 +36,21 @@ using HostMap2DevFn = int32_t (*)(const void*, void*, int32_t);
 using HostUnmapFromDevFn = int32_t (*)(const void*);
 
 struct HostMapApi {
+    void* handle = nullptr;
+    ~HostMapApi()
+    {
+        if (handle != nullptr) {
+            dlclose(handle);
+        }
+    }
     HostMap2DevFn map2Dev = nullptr;
     HostUnmapFromDevFn unmapFromDev = nullptr;
 };
 
 static bool LoadHostMapApi(HostMapApi& api)
 {
-    void* handle = dlopen("libhcomm.so", RTLD_NOW | RTLD_GLOBAL);
+    api.handle = dlopen("libhcomm.so", RTLD_NOW | RTLD_LOCAL);
+    void* handle = api.handle;
     if (handle == nullptr) {
         HCCL_ERROR("failed to dlopen libhcomm.so: %s", dlerror());
         return false;
@@ -56,36 +68,140 @@ static bool LoadHostMapApi(HostMapApi& api)
 
 constexpr size_t HUGE_PAGE_1G = 1ULL << 30;
 
-// 按1G大页对齐申请host内存，优先使用hugetlb，不足时回退到普通内存。
-static void* AllocateHugePage(size_t size)
+// Request 1 GiB hugetlb pages explicitly; ordinary-page fallback has only system-page alignment.
+static void* AllocateHugePage(size_t size, size_t& mapSize)
 {
     if (size == 0 || size > SIZE_MAX - (HUGE_PAGE_1G - 1)) {
-        HCCL_ERROR("invalid huge page size %zu", size);
         return nullptr;
     }
-    const size_t mapSize = (size + HUGE_PAGE_1G - 1) / HUGE_PAGE_1G * HUGE_PAGE_1G;
-    void* ptr = mmap(nullptr, mapSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_HUGETLB, -1, 0);
-    if (ptr == MAP_FAILED) {
-        HCCL_ERROR("mmap 1G huge page failed, fallback to normal pages, errno: %d", errno);
-        ptr = mmap(nullptr, mapSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        if (ptr == MAP_FAILED) {
+    mapSize = (size + HUGE_PAGE_1G - 1) / HUGE_PAGE_1G * HUGE_PAGE_1G;
+    void* ptr =
+        mmap(nullptr, mapSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_HUGETLB | MAP_HUGE_1GB, -1, 0);
+    if (ptr != MAP_FAILED) {
+        if (reinterpret_cast<uintptr_t>(ptr) % HUGE_PAGE_1G != 0) {
+            munmap(ptr, mapSize);
             return nullptr;
         }
+        AICPU_EXAMPLE_INFO("allocated %zu bytes using 1 GiB hugetlb pages", mapSize);
+        return ptr;
     }
+    AICPU_EXAMPLE_INFO("1 GiB hugetlb allocation failed (errno %d), using ordinary pages", errno);
+    const long pageSize = sysconf(_SC_PAGESIZE);
+    if (pageSize <= 0 || size > SIZE_MAX - (static_cast<size_t>(pageSize) - 1)) {
+        return nullptr;
+    }
+    mapSize = (size + pageSize - 1) / pageSize * pageSize;
+    ptr = mmap(nullptr, mapSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (ptr == MAP_FAILED) {
+        return nullptr;
+    }
+    AICPU_EXAMPLE_INFO("allocated %zu bytes using ordinary pages (page size %ld)", mapSize, pageSize);
     return ptr;
 }
 
-static void FreeHugePage(void* ptr, size_t size)
-{
-    if (ptr == nullptr) {
-        return;
+// Keep every rank's exported memory alive until all ranks finish, including error returns.
+class RankCompletion {
+public:
+    explicit RankCompletion(uint32_t count) : remaining_(count) {}
+    bool Wait(bool success)
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        success_ = success_ && success;
+        if (--remaining_ == 0) {
+            cv_.notify_all();
+        } else {
+            cv_.wait(lock, [&] { return remaining_ == 0; });
+        }
+        return success_;
     }
-    if (size == 0 || size > SIZE_MAX - (HUGE_PAGE_1G - 1)) {
-        return;
+
+private:
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    uint32_t remaining_;
+    bool success_ = true;
+};
+
+struct SampleResources {
+    explicit SampleResources(uint32_t deviceId, RankCompletion& completion) : device(deviceId), completion(completion)
+    {}
+    ~SampleResources() { Close(); }
+    SampleResources(const SampleResources&) = delete;
+    SampleResources& operator=(const SampleResources&) = delete;
+
+    bool Close()
+    {
+        if (closed) {
+            return closeResult;
+        }
+        closed = true;
+        bool& ok = closeResult;
+        auto check = [&](int32_t ret, const char* operation) {
+            if (ret != 0) {
+                HCCL_ERROR("%s failed: %d", operation, ret);
+                ok = false;
+            }
+        };
+        if (stream != nullptr) {
+            check(aclrtSynchronizeStream(stream), "synchronize stream");
+        }
+        if (!completion.Wait(ok)) {
+            HCCL_ERROR("a rank failed to synchronize; retaining resources until process exit");
+            return closeResult = false;
+        }
+        // HCCL owns the registered handle and cached channels; retire both before unmapping/freeing the buffer.
+        if (comm != nullptr) {
+            check(HcclCommDestroy(comm), "destroy communicator");
+        }
+        if (!ok) {
+            return false;
+        } // Cached channels may still reference the buffers.
+        if (mapped) {
+            check(hostMapApi.unmapFromDev(&hostMemDesc), "unmap host memory");
+        }
+        if (!ok) {
+            return false;
+        } // Do not release memory while its device mapping remains active.
+        if (hostSendBuf != nullptr) {
+            check(munmap(hostSendBuf, hostMapSize), "release host mapping");
+        } else if (sendBuf != nullptr) {
+            check(aclrtFree(sendBuf), "free device input");
+        }
+        if (recvBuf != nullptr) {
+            check(aclrtFree(recvBuf), "free output");
+        }
+        if (hostBuf != nullptr) {
+            check(aclrtFreeHost(hostBuf), "free host input");
+        }
+        if (resultBuf != nullptr) {
+            check(aclrtFreeHost(resultBuf), "free host result");
+        }
+        if (stream != nullptr) {
+            check(aclrtDestroyStream(stream), "destroy stream");
+        }
+        if (deviceSet) {
+            check(aclrtResetDevice(device), "reset device");
+        }
+        return ok;
     }
-    const size_t mapSize = (size + HUGE_PAGE_1G - 1) / HUGE_PAGE_1G * HUGE_PAGE_1G;
-    munmap(ptr, mapSize);
-}
+    uint32_t device;
+    RankCompletion& completion;
+    bool closed = false;
+    bool closeResult = true;
+    bool deviceSet = false;
+    bool mapped = false;
+    HcclComm comm = nullptr;
+    aclrtStream stream = nullptr;
+    void* sendBuf = nullptr;
+    void* recvBuf = nullptr;
+    void* hostBuf = nullptr;
+    void* resultBuf = nullptr;
+    void* hostSendBuf = nullptr;
+    size_t hostMapSize = 0;
+    HostMapApi hostMapApi;
+    CommMem hostMemDesc{};
+    HcclMemHandle hostMemHandle = nullptr;
+};
 
 struct ThreadContext {
     HcclRootInfo* rootInfo = nullptr;
@@ -119,13 +235,13 @@ static const char* ApiName(uint32_t api)
         case 2U:
             return "asccomm_read_on_thread";
         case 3U:
-            return "mte_direct_read";
+            return "aicpu_direct_read";
         default:
             return "unknown";
     }
 }
 
-static int RunSample(ThreadContext* ctx)
+static int RunSample(ThreadContext* ctx, RankCompletion& completion)
 {
     uint32_t device = ctx->device;
     constexpr uint64_t count = 1;
@@ -138,50 +254,54 @@ static int RunSample(ThreadContext* ctx)
     const uint32_t resultCount = apiCount * exponentCount;
     constexpr size_t inputSize = count * sizeof(uint32_t);
     const size_t outputSize = resultCount * sizeof(PerfResult);
-    // host模式使用host内存作为SDMA源和目的缓冲区，源和目的各占2^maxExponent字节。
+    // host模式源缓冲区在host，目的在本地device CCL buffer。
     const size_t workMemSize = ctx->memoryType == SDMA_PERFTEST_MEM_HOST ? 2ULL << ctx->maxExponent : inputSize;
 
+    SampleResources resources(device, completion);
+    auto& hcclComm = resources.comm;
+    auto& stream = resources.stream;
+    auto& sendBuf = resources.sendBuf;
+    auto& recvBuf = resources.recvBuf;
+    auto& hostSendBuf = resources.hostSendBuf;
+    auto& hostMapApi = resources.hostMapApi;
+    auto& hostMemDesc = resources.hostMemDesc;
+    auto& hostBuf = resources.hostBuf;
+    auto& resultBuf = resources.resultBuf;
     ACLCHECK(aclrtSetDevice(static_cast<int32_t>(device)));
+    resources.deviceSet = true;
     uint64_t actualOpTimeoutUs = 0;
     const aclError timeoutRet = aclrtSetOpExecuteTimeOutV2(1836ULL * 1000000ULL, &actualOpTimeoutUs);
     ACLCHECK(timeoutRet);
 
-    HcclComm hcclComm = nullptr;
     CHK_RET(HcclCommInitRootInfo(ctx->devCount, ctx->rootInfo, device, &hcclComm));
-
-    aclrtStream stream = nullptr;
     ACLCHECK(aclrtCreateStream(&stream));
 
-    void* sendBuf = nullptr;
-    void* recvBuf = nullptr;
-    void* hostSendBuf = nullptr;
-    HostMapApi hostMapApi;
-    CommMem hostMemDesc{};
     CommMem devMemDesc{};
     if (ctx->memoryType == SDMA_PERFTEST_MEM_HOST) {
-        // 申请1G大页对齐的host内存，用HcommMemHostMap2Dev映射为device VA供SDMA访问。
+        // 优先申请1 GiB大页，回退时只保证普通页对齐；映射后交给SDMA访问。
         // 950 PCIe场景下该接口走rtHostRegisterByPciAtu，普通aclrtHostRegister不经过ATU。
-        hostSendBuf = AllocateHugePage(workMemSize);
+        hostSendBuf = AllocateHugePage(workMemSize, resources.hostMapSize);
         if (hostSendBuf == nullptr) {
             HCCL_ERROR("rank %u failed to allocate %zu bytes huge page memory", device, workMemSize);
             return 1;
         }
-        AICPU_EXAMPLE_INFO("rank %u allocated %zu bytes host memory at %p (1G huge page aligned)", device, workMemSize,
-            hostSendBuf);
+
         if (!LoadHostMapApi(hostMapApi)) {
-            FreeHugePage(hostSendBuf, workMemSize);
             return 1;
         }
         hostMemDesc.type = COMM_MEM_TYPE_HOST;
         hostMemDesc.addr = hostSendBuf;
         hostMemDesc.size = workMemSize;
         const int32_t mapRet = hostMapApi.map2Dev(&hostMemDesc, &devMemDesc, 0);
+        resources.mapped = mapRet == 0;
         if (mapRet != 0 || devMemDesc.addr == nullptr) {
             HCCL_ERROR("rank %u HcommMemHostMap2Dev failed, ret: %d", device, mapRet);
-            FreeHugePage(hostSendBuf, workMemSize);
             return 1;
         }
         sendBuf = devMemDesc.addr;
+        if (ctx->target == SDMA_PERFTEST_TARGET_PEER) {
+            CHK_RET(HcclCommMemReg(hcclComm, SDMA_PERFTEST_HOST_MEM_TAG, &hostMemDesc, &resources.hostMemHandle));
+        }
     } else {
         ACLCHECK(aclrtMalloc(&sendBuf, inputSize, ACL_MEM_MALLOC_HUGE_ONLY));
     }
@@ -189,7 +309,6 @@ static int RunSample(ThreadContext* ctx)
     const aclError clearRet = aclrtMemset(recvBuf, outputSize, 0, outputSize);
     ACLCHECK(clearRet);
 
-    void* hostBuf = nullptr;
     ACLCHECK(aclrtMallocHost(&hostBuf, inputSize));
     auto* hostValue = static_cast<uint32_t*>(hostBuf);
     *hostValue = static_cast<uint32_t>(device + 1);
@@ -201,11 +320,11 @@ static int RunSample(ThreadContext* ctx)
     }
 
     CHK_RET(SdmaPerftestCustom(
-        sendBuf, hostSendBuf, recvBuf, count, HCCL_DATA_TYPE_UINT32, hcclComm, stream, ctx->testType, ctx->memoryType, ctx->target,
-        ctx->minExponent, ctx->maxExponent, ctx->warmup, ctx->loopCount, ctx->drain, resultCount));
+        sendBuf, resources.hostMemHandle, recvBuf, count, HCCL_DATA_TYPE_UINT32, hcclComm, stream, ctx->testType,
+        ctx->memoryType, ctx->target, ctx->minExponent, ctx->maxExponent, ctx->warmup, ctx->loopCount, ctx->drain,
+        resultCount));
     ACLCHECK(aclrtSynchronizeStream(stream));
 
-    void* resultBuf = nullptr;
     ACLCHECK(aclrtMallocHost(&resultBuf, outputSize));
     ACLCHECK(aclrtMemcpy(resultBuf, outputSize, recvBuf, outputSize, ACL_MEMCPY_DEVICE_TO_HOST));
     auto* results = static_cast<PerfResult*>(resultBuf);
@@ -248,22 +367,7 @@ static int RunSample(ThreadContext* ctx)
     }
     AICPU_EXAMPLE_INFO("rankId: %u, sdma perftest records: %s", device, passed ? "(passed)" : "(failed)");
 
-    ACLCHECK(aclrtFreeHost(resultBuf));
-    ACLCHECK(aclrtFreeHost(hostBuf));
-    CHK_RET(HcclCommDestroy(hcclComm));
-    if (ctx->memoryType == SDMA_PERFTEST_MEM_HOST) {
-        const int32_t unmapRet = hostMapApi.unmapFromDev(&hostMemDesc);
-        if (unmapRet != 0) {
-            HCCL_ERROR("rank %u HcommMemHostUnmapFromDev failed, ret: %d", device, unmapRet);
-            passed = false;
-        }
-        FreeHugePage(hostSendBuf, workMemSize);
-    } else {
-        ACLCHECK(aclrtFree(sendBuf));
-    }
-    ACLCHECK(aclrtFree(recvBuf));
-    ACLCHECK(aclrtDestroyStream(stream));
-    ACLCHECK(aclrtResetDevice(device));
+    passed = resources.Close() && passed;
     return passed ? 0 : 1;
 }
 
@@ -411,6 +515,7 @@ int main(int argc, char** argv)
     auto* rootInfo = static_cast<HcclRootInfo*>(rootInfoBuf);
     CHK_RET(HcclGetRootInfo(rootInfo));
 
+    RankCompletion completion(devCount);
     std::vector<ThreadContext> contexts(devCount);
     std::vector<std::thread> threads;
     std::vector<int> results(devCount, 1);
@@ -426,7 +531,8 @@ int main(int argc, char** argv)
         contexts[i].warmup = warmup;
         contexts[i].loopCount = loopCount;
         contexts[i].drain = drain;
-        threads.emplace_back([i, &contexts, &results]() { results[i] = RunSample(&contexts[i]); });
+        threads.emplace_back(
+            [i, &contexts, &results, &completion]() { results[i] = RunSample(&contexts[i], completion); });
     }
     for (auto& thread : threads) {
         thread.join();
