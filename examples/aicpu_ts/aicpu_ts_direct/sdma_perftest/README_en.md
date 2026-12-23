@@ -4,7 +4,7 @@
 
 Measure issue latency and bandwidth for local copy and reduce through the ASCCOMM AICPU C ABI.
 
-`--memory-type` selects the source memory. `device` uses the communicator CCL buffer. `host` explicitly requests 1 GiB hugetlb pages with `mmap(MAP_HUGETLB | MAP_HUGE_1GB)` and falls back to ordinary system-page-aligned memory on failure. Logs identify the actual allocation method. The destination is always local device CCL memory. For peer reads, the testcase registers the original host VA with the communicator and passes the registration handle to the operator.
+`--memory-type` selects the source memory. `device` uses the communicator CCL buffer. `host` explicitly requests 1 GiB hugetlb pages with `mmap(MAP_HUGETLB | MAP_HUGE_1GB)` and falls back to ordinary system-page-aligned memory on failure. Logs identify the actual allocation method. The destination is always local device CCL memory. For peer reads, the testcase registers the mapped device VA with the communicator and passes the registration handle to the operator.
 
 The host memory is mapped with `HcommMemHostMap2Dev`. On Ascend 950 with a PCIe H2D connection this interface registers through `rtHostRegisterByPciAtu` (PCIe ATU), while plain `aclrtHostRegister` bypasses the ATU and returns an address that SDMA cannot decode. The sample loads `HcommMemHostMap2Dev`/`HcommMemHostUnmapFromDev` with `dlopen`, so it requires a matching new CANN build and exits with a missing-symbol error on older ones.
 
@@ -174,6 +174,6 @@ After stream synchronization, the host checks the API, payload exponent and comp
 
 ### Host resource lifetime
 
-The testcase owns host mapping and peer registration. It registers the host VA (not the mapped device VA) using `SDMA_PERFTEST_HOST_MEM_TAG` and passes the handle to the operator. Each channel serializes its own remote address and length. Only host peer mode acquires peer channels; device and host local/mte modes skip them.
+The testcase owns host mapping and peer registration. It registers the device VA returned by `HcommMemHostMap2Dev` as `COMM_MEM_TYPE_DEVICE` using `SDMA_PERFTEST_HOST_MEM_TAG` and passes the handle to the operator. The original host VA is retained only for unmapping. Each channel serializes its own remote address and length. Only host peer mode acquires peer channels; device and host local/mte modes skip them.
 
 Cached channels must reuse the original registration handle; recreate the communicator to switch buffers. After all ranks finish, destroy the communicator to release channels and registrations, then unmap and free host memory. Error returns also perform cleanup. If synchronization, communicator destruction or unmapping fails, retain potentially referenced resources until process exit to avoid freeing live buffers.

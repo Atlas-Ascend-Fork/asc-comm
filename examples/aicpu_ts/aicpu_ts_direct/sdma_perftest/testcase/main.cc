@@ -300,7 +300,13 @@ static int RunSample(ThreadContext* ctx, RankCompletion& completion)
         }
         sendBuf = devMemDesc.addr;
         if (ctx->target == SDMA_PERFTEST_TARGET_PEER) {
-            CHK_RET(HcclCommMemReg(hcclComm, SDMA_PERFTEST_HOST_MEM_TAG, &hostMemDesc, &resources.hostMemHandle));
+            // URMA/UB peer access needs the mapped device VA (local PCIe ATU dVA). Registering the
+            // host hVA only works for local SDMA and leaves the peer with an address it cannot decode.
+            CommMem devMem{};
+            devMem.type = COMM_MEM_TYPE_DEVICE;
+            devMem.addr = sendBuf;
+            devMem.size = workMemSize;
+            CHK_RET(HcclCommMemReg(hcclComm, SDMA_PERFTEST_HOST_MEM_TAG, &devMem, &resources.hostMemHandle));
         }
     } else {
         ACLCHECK(aclrtMalloc(&sendBuf, inputSize, ACL_MEM_MALLOC_HUGE_ONLY));
