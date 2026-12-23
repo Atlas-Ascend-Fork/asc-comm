@@ -118,8 +118,6 @@ struct AllGatherMesh1DMem2MemContext {
     bool IsLoopEntityRegistered(std::string loopStr) { return loopMap.count(loopStr) != 0; }
 };
 
-// 把 CCU 接口返回的 ccu_result 归一化为 HCCL 错误码，便于统一用 HCCLCHECK 检查
-
 static constexpr uint64_t SetBits(uint16_t end) { return ((uint64_t(1) << (end + 1)) - uint64_t(1)); }
 
 static uint64_t GetMaxLoopIterNum()

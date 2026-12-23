@@ -95,7 +95,7 @@ struct AllGatherMesh1DMem2MemContext {
     bool IsLoopEntityRegistered(std::string loopStr) { return loopMap.count(loopStr) != 0; }
 };
 
-// 把 CCU 接口返回的 ccu_result 归一化为 HCCL 错误码，便于统一用 HCCLCHECK 检查
+// 收发双方约定在 Channel 上的固定编号，用于交换地址和做同步
 constexpr int OUTPUT_VAR_ID = 1;
 constexpr int TOKEN_VAR_ID = 2;
 constexpr int EVENT_IDX_0 = 0;

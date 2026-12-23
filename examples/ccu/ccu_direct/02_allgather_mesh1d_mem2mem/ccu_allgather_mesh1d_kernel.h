@@ -102,8 +102,6 @@ struct AllGatherMesh1DMem2MemContext {
     bool IsLoopEntityRegistered(const std::string& loopStr) const { return loopMap.count(loopStr) != 0; }
 };
 
-// 命令行选项：参与的 Device 列表、每 rank 元素数、输入/输出目录
-
 static constexpr uint64_t SetBitsKernel(uint16_t end) { return ((uint64_t(1) << (end + 1)) - uint64_t(1)); }
 
 // 把 Loop 循环参数打包成硬件约定的 64 位格式：高位为上下文 ID，中段为偏移，低位为循环次数
@@ -438,8 +436,6 @@ __ccu_host__ void CcuAllGatherMesh1DMem2MemKernel(
     CCU_IF(ctx.chunkSize != 0) { DoAllGather(ctx); }
     PostSync(ctx);
 }
-
-// 通信入口：完成资源申请与参数准备后，通过 <<<>>> 把 AllGather 任务直调下发到 Stream
 
 } // namespace ops_comm_ag
 
