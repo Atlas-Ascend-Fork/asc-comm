@@ -39,7 +39,7 @@ __aicore__ inline void set_wq_buff(__ubuf__ work_queue* wq_buff);
 
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
-| `wq_buff` | 输入 | 已初始化的UB工作队列描述符地址，指向80字节簿记区；绑定后描述符内容保持不变。 |
+| `wq_buff` | 输入 | 已初始化的UB工作队列描述符地址，指向按`sizeof(work_queue)`分配的簿记区；绑定后描述符内容保持不变。 |
 
 ## 返回值说明
 
@@ -71,7 +71,7 @@ extern "C" __vector__ __global__ __aicore__ void work_queue_set_wq_buff_kernel(
     GM_ADDR channel_list, uint32_t channel_idx, uint32_t next_channel_idx,
     GM_ADDR local_buffer, GM_ADDR remote_buffer)
 {
-    // 用户分配的UB缓冲：对端描述符48字节、两个工作队列描述符各80字节
+    // 用户分配的UB缓冲：对端描述符48字节、两个工作队列描述符各按sizeof(work_queue_info)分配
     __ubuf__ uint8_t peer_buf[sizeof(peer_entity)];
     __ubuf__ uint8_t wq_buf[sizeof(work_queue_info)];
     __ubuf__ uint8_t next_wq_buf[sizeof(work_queue_info)];

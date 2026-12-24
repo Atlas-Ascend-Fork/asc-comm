@@ -66,8 +66,8 @@ drain_until(const coop_group& group, uint32_t free_sqes, uint32_t free_cqes) con
 - 每条队列由一个warp或物理lane 0的单线程组消费CQE。
 - 本接口只回收已发布请求，不预留容量；返回0后调用方仍须自行预留，并防止并发预留。
 - `free_sqes`加上SIMT发布预留的两个WQEBB后不能超过SQ深度，`free_cqes`不能超过CQ深度，否则本接口返回`-1`。
-- SIMT发布追加的两个NOP不请求CQE；若最后一个可用CQE仅覆盖其前的载荷，这两个WQEBB在后续完成覆盖前保持占用。
-- SQ深度为32768时，空队列的最大载荷目标为32766，仅剩两个NOP时为32764。
+- SIMT发布追加的两个填充WQEBB不请求CQE；若最后一个可用CQE仅覆盖其前的载荷，这两个WQEBB在后续完成覆盖前保持占用。
+- SQ深度为32768时，空队列的最大载荷目标为32766，仅剩两个填充WQEBB时为32764。
 
 ## 调用示例
 

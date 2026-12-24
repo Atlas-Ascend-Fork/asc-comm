@@ -107,7 +107,7 @@ __simt_callee__ __forceinline__ int32_t write_nbi(
 - 远端写入区间（起始地址`dst_addr`、长度为写入长度）必须落在通道注册的远端注册内存范围内。
 - SQ与CQ须能容纳本批请求占用的WQEBB和CQE；空间不足时须先发布已就绪的请求并回收。
 - 调用前需通过[asccomm_peer](./simt_asccomm_peer.md)完成对端元数据解析，并通过[urma_jetty](./simt_urma_jetty.md)构造函数绑定工作队列。
-- 延迟发布（`do_commit`模板参数为`false`）时，本接口不支持自动轮询CQE，积攒的任务占用的WQEBB数之和不得超过`sqDepth`，须在SQ（Send Queue，发送队列）溢出前通过[ring_doorbell](./simt_ring_doorbell.md)发布，并按需通过[drain](./simt_drain.md)等待完成以回收占用。
+- 延迟发布（`do_commit`模板参数为`false`）时，本接口不支持自动轮询CQE，积攒的任务占用的WQEBB数与本次SIMT发布额外预留的2个WQEBB之和不得超过`sqDepth`，须在SQ（Send Queue，发送队列）溢出前通过[ring_doorbell](./simt_ring_doorbell.md)发布，并按需通过[drain](./simt_drain.md)等待完成以回收占用。
 - `do_commit`为`true`时协同线程组规模须为16至32线程，超出范围时接口返回`-1`。
 
 ## 调用示例
@@ -205,7 +205,7 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_write_sge_vf(
 2. **填入**。每条WQE由一个完整的32-lane warp共同构造。所有lane参与同一次调用，使用相同的队列、配置、`sq_pi`、`peer`、`dst_addr`和`num_valid_sges`。lane `i < num_valid_sges`传入第`i`个有效SGE，其源地址和字节数描述已注册缓冲区中的有效范围；前缀中不得有空洞。其余lane同样调用接口，可传入值初始化的`asccomm_sge{}`。各SGE按lane顺序连续写入从`dst_addr`开始的目标区间，源和目标缓冲区在传输完成前保持有效。
 
    不同warp可以按任意执行顺序填入各自的WQE。调用方按逻辑SQ顺序为相邻WQE分配起点：`next_sq_pi = sq_pi + num_slots(num_valid_sges)`，以WQEBB为单位按32位无符号数回绕。各WQE区间互不重叠，发布前缀内不得留空槽；写入失败的区间须重新填好后才能发布。指定位置写只填WQE，四个游标均不随这次调用推进。调用方累计本批占用的WQEBB数以及成功写入且设置了`cqe=1`的WQE数。
-3. **发布**。所有生产者完成后，由一个协作组调用`ring_doorbell(group, end_sq_pi, num_cqe)`。其中`end_sq_pi`是连续就绪区间的右开边界，`num_cqe`只统计这个区间。SIMT发布追加两个不请求CQE的NOP；下一批从发布后的`get_sq_pi()`开始。仍有未发布区间时，调用方须自行记录该区间的占用。
+3. **发布**。所有生产者完成后，由一个协作组调用`ring_doorbell(group, end_sq_pi, num_cqe)`。其中`end_sq_pi`是连续就绪区间的右开边界，`num_cqe`只统计这个区间。SIMT发布追加两个不请求CQE的填充WQEBB；下一批从发布后的`get_sq_pi()`开始。仍有未发布区间时，调用方须自行记录该区间的占用。
 
 指定位置写示例。一个warp在空闲的发布区间写入一条双SGE请求。lane 0、1的`lane_sge`分别描述第一、第二段数据。
 

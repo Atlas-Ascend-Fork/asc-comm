@@ -67,8 +67,8 @@ __simt_callee__ __forceinline__ int32_t read_nbi(
 - 两端地址须位于有效的注册范围内，在请求完成前保持缓冲区有效。
 - 读取本端结果前须先确认请求已完成。
 - 延迟提交时每个参与的warp各入队一条READ。提交单条请求时建议使用一个完整warp。
-- 延迟提交（`do_commit`模板参数为`false`）时，本接口不支持自动轮询CQE，积攒的任务占用的WQEBB数之和不得超过`sqDepth`，须在SQ（Send Queue，发送队列）溢出前通过[ring_doorbell](./simt_ring_doorbell.md)发布，并按需通过[drain](./simt_drain.md)等待完成以回收占用。
-- `asccomm_coop_thread`用于单线程延迟提交。生产者和发布者须共享同一组`wq_buff`和非空的`wqe_buff`，可使用不同的队列实例。所有生产者汇合且入队均成功后，由至少16个线程协作发布。每次发布还要预留两个NOP的空间。
+- 延迟提交（`do_commit`模板参数为`false`）时，本接口不支持自动轮询CQE，积攒的任务占用的WQEBB数与本次SIMT发布额外预留的2个WQEBB之和不得超过`sqDepth`，须在SQ（Send Queue，发送队列）溢出前通过[ring_doorbell](./simt_ring_doorbell.md)发布，并按需通过[drain](./simt_drain.md)等待完成以回收占用。
+- `asccomm_coop_thread`用于单线程延迟提交。生产者和发布者须共享同一组`wq_buff`和非空的`wqe_buff`，可使用不同的队列实例。所有生产者汇合且入队均成功后，由至少16个线程协作发布。
 
 ## 调用示例
 

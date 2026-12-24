@@ -86,7 +86,7 @@ __simt_callee__ __forceinline__ asccomm_work_queue(__ubuf__ work_queue* wq_buff,
 | `channels` | 输入 | Host下发的设备侧通道列表（channel_list）基址，表项为uint64通道句柄数组，需在通道建立完成后使用。 |
 | `channel_idx` | 输入 | 通道在通道列表中的下标，需与[asccomm_peer](./simt_asccomm_peer.md)构造时使用的下标一致。 |
 
-绑定已有描述符的构造函数仅接受`wq_buff`与`wqe_buff`：`wq_buff`须为已初始化的描述符（如SIMD侧[get_wq_buff](./get_wq_buff.md)的返回值），`wqe_buff`为独立的SIMT批次状态缓冲，首次绑定前清零。附着构造函数不执行同步，调用前须已完成描述符初始化并同步所有生产者。
+绑定已有描述符的构造函数仅接受`wq_buff`与`wqe_buff`：`wq_buff`须为已初始化的描述符（如SIMD侧[get_wq_buff](./get_wq_buff.md)的返回值），`wqe_buff`为独立的SIMT批次状态缓冲，首次绑定前清零。附着构造函数不执行同步，调用前须已完成描述符初始化并同步所有生产者。[空批次不发布](./simt_ring_doorbell.md)。
 
 ## 返回值说明
 
@@ -207,7 +207,7 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_mixed_produce_vf(
 extern "C" __vector__ __global__ __aicore__ void work_queue_mixed_kernel(
     GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR local_buffer, GM_ADDR remote_buffer, uint32_t wqe_event_id)
 {
-    // 用户分配的UB缓冲：工作队列描述符80字节、SIMD WQE暂存缓冲128字节、SIMT批次状态
+    // 用户分配的UB缓冲：工作队列描述符按sizeof(work_queue_info)分配、SIMD WQE暂存缓冲128字节、SIMT批次状态
     __ubuf__ uint8_t wq_buf[sizeof(work_queue_info)];
     __ubuf__ uint8_t wqe_buf[128];
     alignas(asc::simt::urma_jetty<>::batch_state) __ubuf__ uint8_t batch_buf[sizeof(asc::simt::urma_jetty<>::batch_state)]{};
@@ -237,6 +237,6 @@ extern "C" __vector__ __global__ __aicore__ void work_queue_mixed_kernel(
 | 延迟批次的最后一条请求 | 发布时强制请求一个CQE。若已设置`cqe=1`，只计一次。 |
 | 立即提交 | 当前请求作为尾项，即使`cqe=0`也请求一个CQE。 |
 
-收尾时设置`fence=1`、`cqe=1`和`odr`的第2位，保留`odr`的低两位。发布追加的两个NOP不请求CQE。指定SQ位置写由调用方管理完成计数，详见[write_nbi](./simt_write_nbi.md)。
+收尾时设置`fence=1`、`cqe=1`和`odr`的第2位，保留`odr`的低两位。SIMT发布非空批次时额外占用2个填充WQEBB，均不请求CQE。指定SQ位置写由调用方管理完成计数，详见[write_nbi](./simt_write_nbi.md)。
 
 `auto_poll_cq=1`仅允许与`do_commit=true`组合，接口在发布后等待队列上所有预期CQE，包括更早的请求。轮询失败时返回`-1`，请求已发布，不能据此直接重发。特别是重发FAA可能导致重复累加。

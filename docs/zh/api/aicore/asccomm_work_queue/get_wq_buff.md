@@ -39,7 +39,7 @@ __aicore__ inline __ubuf__ work_queue* get_wq_buff() const;
 
 ## 返回值说明
 
-`__ubuf__ work_queue*`，已初始化的UB工作队列描述符地址，指向构造函数填充的80字节簿记区。
+`__ubuf__ work_queue*`，已初始化的UB工作队列描述符地址。工作队列描述符由调用方按`sizeof(work_queue)`分配。
 
 ## 约束说明
 
@@ -67,7 +67,7 @@ using peer_entity = peer_info::peer_entity;
 extern "C" __vector__ __global__ __aicore__ void work_queue_get_wq_buff_kernel(
     GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR wq_handoff)
 {
-    // 用户分配的UB缓冲：工作队列描述符80字节
+    // 用户分配的UB缓冲：工作队列描述符按sizeof(work_queue_info)分配
     __ubuf__ uint8_t wq_buf[sizeof(work_queue_info)];
 
     // 构造工作队列，由构造函数填充描述符

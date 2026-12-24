@@ -71,15 +71,18 @@ struct alignas(8) asccomm_work_queue_info<COMM_PROTOCOL_UB_CTP> {
         };
         uint64_t packed_head; // Publish both counters with one 64-bit store.
     };
-    uint32_t num_wqebb_bytes; // WQEBB size in bytes.
-    uint32_t num_cqe_bytes;   // CQE size in bytes.
-    uint32_t sq_depth;        // SQ depth in WQEBBs.
-    uint32_t cq_depth;        // CQ depth in CQEs.
-    uint32_t sq_tail;         // WQEBBs reclaimed by the consumer of this shared UB descriptor.
-    uint32_t cq_tail;         // CQEs consumed by that same consumer.
+    uint32_t num_wqebb_bytes;     // WQEBB size in bytes.
+    uint32_t num_cqe_bytes;       // CQE size in bytes.
+    uint32_t sq_depth;            // SQ depth in WQEBBs.
+    uint32_t cq_depth;            // CQ depth in CQEs.
+    uint32_t sq_tail;             // WQEBBs reclaimed by the consumer of this shared UB descriptor.
+    uint32_t cq_tail;             // CQEs consumed by that same consumer.
+    uint64_t channel_addr;        // Resolve the padding peer after set_wq_buff, including a SIMT-initialized queue.
+    uint32_t pending_tail_wqebbs; // Finalized SIMT tail, cleared by either SIMD or SIMT publication.
 };
 
-static_assert(sizeof(asccomm_work_queue_info<COMM_PROTOCOL_UB_CTP>) == 88U, "UB_CTP work-queue info must be 88 bytes");
+static_assert(
+    sizeof(asccomm_work_queue_info<COMM_PROTOCOL_UB_CTP>) == 104U, "UB_CTP work-queue info must be 104 bytes");
 static_assert(
     offsetof(asccomm_work_queue_info<COMM_PROTOCOL_UB_CTP>, packed_head) == 56U,
     "SIMT/SIMD packed head offset mismatch");

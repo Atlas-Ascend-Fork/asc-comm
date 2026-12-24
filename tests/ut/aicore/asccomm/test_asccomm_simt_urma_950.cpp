@@ -106,6 +106,8 @@ public:
         sq.wqeSize = 64;
         sq.sqDepth = QUEUE_DEPTH;
         sq.tpID = 1;
+        sq.remoteEID[0] = 0x12;
+        sq.remoteEID[8] = 0x34;
 
         cq_context.type = CQ_CONTEXT_TYPE_UB_JFC;
         auto& cq = cq_context.contextInfo.ubJfc;
@@ -349,10 +351,43 @@ TEST(asccomm_simt_urma_test_suite, SIMT_WRITE_VALUE_NBI)
             EXPECT_EQ((wqe[SQE_CONTROL_WORD] >> 54U) & 0x3FFU, sizeof(INLINE_VALUE));
             EXPECT_EQ(wqe[SQE_WORDS], INLINE_VALUE + rank);
             if (publisher) {
-                EXPECT_EQ((wqe[WORDS_PER_BB + SQE_CONTROL_WORD] >> 40U) & 0xFFU, static_cast<uint32_t>(opcode::NOP));
+                const auto* pad = wqe + WORDS_PER_BB;
+                expect_header(pad, opcode::WRITE, nullptr, (wqe[0] + 1U) & 0xFFFFU, 1U, 0U);
+                EXPECT_EQ(pad[1], (0x12345ULL << 32U) | 1U);
+                EXPECT_EQ(pad[2], 0x12U);
+                EXPECT_EQ(pad[3], 0x34U);
+                EXPECT_EQ(pad[4], 0x6789ABU);
+                EXPECT_EQ(pad[6], 1U);
+                EXPECT_EQ(pad[7], 0U);
             }
         },
         INLINE_SQE_FLAGS);
+}
+
+TEST(asccomm_simt_urma_test_suite, SIMT_INLINE_PADDING_WRAPS_TO_FIRST_SLOT)
+{
+    for (bool batched : {false, true}) {
+        simt_channel_resource resource;
+        simt_asccomm comm;
+        ASSERT_EQ(comm.init(nullptr, 0), 0);
+        resource.sq_head = resource.sq_tail = QUEUE_DEPTH - 1U;
+        if (batched) {
+            auto batch =
+                comm.make_batch_handle(resource.handle(), resource.workspace.data(), resource.workspace.size());
+            ASSERT_EQ(comm.write_value_nbi(batch, resource.remote.data(), INLINE_VALUE), 0);
+            ASSERT_EQ(comm.batch_commit(batch), 0);
+        } else {
+            ASSERT_EQ(comm.write_value_nbi(resource.handle(), resource.remote.data(), INLINE_VALUE), 0);
+        }
+        EXPECT_EQ(resource.sq_head, (1ULL << 32U) | (QUEUE_DEPTH + 1U));
+        const auto* pad = resource.wqe(0);
+        expect_header(pad, opcode::WRITE, nullptr, QUEUE_DEPTH + 2U, 0U, 0U);
+        EXPECT_EQ(pad[4], 0x6789ABU);
+        EXPECT_EQ(pad[6], 1U);
+        for (uint32_t i = 0; i < WORDS_PER_BB; ++i) {
+            EXPECT_EQ(pad[i], resource.doorbell[WORDS_PER_BB + i]);
+        }
+    }
 }
 
 TEST(asccomm_simt_urma_test_suite, SIMT_WRITE_WITH_NOTIFY_NBI)
@@ -580,7 +615,7 @@ TEST(asccomm_simt_urma_test_suite, SIMT_DRAIN_RECLAIMS_MULTIPLE_BATCH_COMMITS)
     ASSERT_EQ(comm.batch_commit(batch), 0);
     EXPECT_EQ(resource.sq_head, (2ULL << 32U) | 4U);
 
-    resource.complete(0, 0); // The inline write is followed by a NOP with no CQE.
+    resource.complete(0, 0); // The padding WRITE requests no CQE.
     resource.complete(1, 3);
     ASSERT_EQ(comm.drain(batch), 0);
     EXPECT_EQ(resource.sq_tail, 4U);

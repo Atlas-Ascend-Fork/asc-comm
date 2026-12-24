@@ -29,8 +29,15 @@ add_asccomm_ut(
         asccomm_jetty_test_suite.SIMT_INDEXED_CONFIG_CALLER_OWNS_PUBLICATION
         asccomm_jetty_test_suite.SIMT_CONFIG_DEFAULTS_PRESERVE_LEGACY_SUBMISSION
         asccomm_jetty_test_suite.SIMT_JETTY_COMPLETE_DWQE
+        asccomm_jetty_test_suite.SIMT_ATTACH_IMMEDIATE_USES_PEER
+        asccomm_jetty_test_suite.SIMT_EMPTY_PUBLICATION_SKIPS_DOORBELL
+        asccomm_jetty_test_suite.SIMT_NEW_BATCH_AFTER_SIMD_HANDOFF
+        asccomm_jetty_test_suite.SIMT_EMPTY_AFTER_SIMD_HANDOFF
+        asccomm_jetty_test_suite.SIMT_IMMEDIATE_SPARSE_TAIL_ACROSS_PI_WRAP
+        asccomm_jetty_test_suite.INDEXED_WRITE_REJECTS_INVALID_SGE_COUNT
         asccomm_jetty_test_suite.INDEXED_WRITE_PUBLISH_AND_RECLAIM_ACROSS_WRAP
         asccomm_jetty_test_suite.INDEXED_NOP_AND_UNREACHABLE_CAPACITY
+        asccomm_jetty_test_suite.INDEXED_PADDING_FOLLOWS_REBOUND_QUEUE
         asccomm_jetty_test_suite.AIV_JETTY_PEER_RESOLVES_REMOTE_METADATA
         asccomm_jetty_test_suite.AIV_JETTY_INFO_SPLITS_PACKED_HEAD
         asccomm_jetty_test_suite.AIV_JETTY_ADVANCE_SQ_AND_RING_DOORBELL

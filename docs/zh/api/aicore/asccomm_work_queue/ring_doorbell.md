@@ -25,7 +25,7 @@
 
 头文件路径：`"asccomm_work_queue/asccomm_work_queue.h"`。
 
-- `ring_doorbell()`发布队列已自动预留并计入SQ生产游标的表项。SIMT自动预留的延迟写任务由SIMT侧组包，经`enforce_tail_ack()`补上尾部完成项并完成V→S同步后，由SIMD调用本接口发布。SIMD发布不追加NOP。
+- `ring_doorbell()`发布队列已自动预留并计入SQ生产游标的表项。SIMT自动预留的延迟写任务由SIMT侧组包，经`enforce_tail_ack()`补上尾部完成项并完成V→S同步后，由SIMD调用本接口发布。SIMD普通发布不追加填充WQEBB。
 - `ring_doorbell(end_sq_pi, num_cqe)`与 [指定SQ位置写](./simt_write_nbi.md#指定sq位置写的游标与容量)重载`write_nbi(group, sq_pi, peer, dst, num_valid_sges, sge)`配套使用。调用方为每条写请求指定SQ位置，SIMT生产者完成本批载荷和WQE写入，经V→S同步后由SIMD发布。
 
 ## 函数原型
@@ -51,7 +51,7 @@ __aicore__ inline void ring_doorbell(uint32_t end_sq_pi, uint32_t num_cqe);
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
 | `end_sq_pi` | 输入 | 连续就绪区间的右开边界，即区间末尾之后的第一个WQEBB，按32位无符号数回绕。 |
-| `num_cqe` | 输入 | 本次新发布区间内请求CQE的WQE数量，含请求CQE的NOP；区间内所有WQE均未请求CQE时传入0。 |
+| `num_cqe` | 输入 | 本次新发布区间内请求CQE的WQE数量，含请求CQE的填充项；区间内所有WQE均未请求CQE时传入0。 |
 
 ## 返回值说明
 
@@ -70,7 +70,7 @@ __aicore__ inline void ring_doorbell(uint32_t end_sq_pi, uint32_t num_cqe);
 **指定位置发布接口**
 
 - `num_cqe`须等于本次发布区间内请求CQE的WQE数量：少计会使drain提前返回，多计会使drain一直等待。
-- 若区间内显式调用了[write_nop_nbi](./write_nop_nbi.md)，须将该NOP占用的一个WQEBB及其请求的CQE一并计入。
+- 若区间内显式调用了[write_nop_nbi](./write_nop_nbi.md)，须将该填充项占用的一个WQEBB及其请求的CQE一并计入。
 
 ## 调用示例
 

@@ -68,10 +68,11 @@ __simt_callee__ inline uint64_t asccomm_simt_advance_head(uint64_t head_val, uin
 // Reserves SQ space for one submission without overwriting basic blocks the NIC has not consumed
 // yet, and reports the pre-reservation head_addr value through head_val.
 //
-// bb_cnt counts the 64B basic blocks occupied; cqe_cnt counts the CQEs the submission will produce
-// (NOP padding produces none), keeping the high half of head_addr comparable with the CQ tail
-// poll_cq consumes. required_free_bb_cnt may exceed bb_cnt: a deferred post must also leave room for
-// the immediate 2-BB DWQE that publishes it, since SIMT has no standalone Commit.
+// bb_cnt counts all occupied 64-byte blocks, including zero-SGE WRITE padding for a committed
+// inline WRITE. The padding requests no CQE and contributes nothing to cqe_cnt.
+// This keeps the high half of head_addr comparable with the CQ tail consumed by poll_cq.
+// required_free_bb_cnt may exceed bb_cnt because a deferred post must leave room for the
+// immediate 2-BB DWQE that publishes it.
 //
 // The update is a plain read-modify-write rather than an atomic one because a channel is driven
 // by a single lane (see hcomm_simt.h). Supporting several producers would need more than an

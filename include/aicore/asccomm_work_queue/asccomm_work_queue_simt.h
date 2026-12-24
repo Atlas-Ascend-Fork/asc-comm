@@ -60,6 +60,8 @@ struct asccomm_peer<COMM_PROTOCOL_UB_CTP> {
 
 /**
  * @brief SIMT work queue owned by one AIV at a time.
+ * @note For every post, including SQ-indexed writes, the caller must supply a valid peer
+ *       whose initialized descriptor is visible to all participating lanes.
  * @note write_nbi publishes by default. Deferred posts require all producers to finish
  *       before tail finalization and publication. Positioned write_nbi never publishes.
  *       Keep the UB queue descriptor and separate batch state alive for all users.
@@ -98,11 +100,12 @@ public:
      *                         alignof(batch_state), zeroed before first use.
      * @note Initialize the shared descriptor once and synchronize with all producers before attach.
      *       Attach preserves the batch state and performs no synchronization.
+     *       Empty batches skip publication.
      */
     __simt_callee__ __forceinline__ asccomm_work_queue(__ubuf__ work_queue* wq_buff, __ubuf__ uint8_t* wqe_buff);
 
     /*!
-     * @brief Return WQEBBs for an SGE-based operation; no publication NOPs are included.
+     * @brief Return WQEBBs for an SGE-based operation; excludes the two WQEBBs used for publication.
      * @tparam op: WRITE (default), READ, WRITE_WITH_NOTIFY or WRITE_WITH_REDUCE.
      * @param [in] num_sges: Valid SGE count after compaction: 1..13, or 1..11 with notify.
      * @return 64-byte slot count; zero for an invalid count or a WQE exceeding 256 bytes.
@@ -119,7 +122,7 @@ public:
     /*!
      * @brief Return WQEBBs for a fixed-size operation.
      * @tparam op: FAA/CAS occupy two slots; NOP occupies one slot.
-     * @return Fixed slot count, excluding any additional publication NOPs.
+     * @return Fixed slot count, excluding the two WQEBBs used for publication.
      */
     template <asccomm_urma_op_code op, std::enable_if_t<asc::detail::is_work_queue_fixed_op<op>, int> = 0>
     __simt_callee__ static constexpr uint32_t num_slots()
@@ -193,11 +196,12 @@ public:
      * @param [in] num_cqe: Number of CQE requests in this prefix, accounted at publication.
      * @note The first warp must have lanes 0 through 15 active together: each supplies one
      *       word of the aligned 128-byte DWQE in a single coalesced store. Group sizes below 16 trap.
-     *       One group publishes each queue. Reserve two extra WQEBBs for the DWQE NOPs.
+     *       One group publishes each queue. Reserve two extra WQEBBs for DWQE publication.
      *       The leader adds num_cqe to the expected CQ head and persists both cursors. Count only
-     *       successful CQE-requesting WRITEs in this interval. The two publication NOPs request
-     *       no CQE. Start the next interval after those NOPs; publish each interval once.
+     *       successful CQE-requesting WRITEs in this interval. The two padding WQEBBs request
+     *       no CQE. Start the next interval after those WQEBBs; publish each interval once.
      *       Do not mix pending automatic reservations with explicit publication.
+     *       An empty prefix skips publication and requires num_cqe == 0, or the call traps.
      */
     template <typename coop_group>
     __simt_callee__ __forceinline__ void ring_doorbell(
@@ -219,10 +223,10 @@ public:
      * @note Returns -1 if payload plus publication reserve exceeds SQ depth or the CQ
      *       target exceeds CQ depth. Capacity is not reserved by this call; the caller
      *       must prevent competing reservations and use one CQ consumer.
-     * @note The two NOPs appended by a SIMT doorbell do not request a CQE. If the last available CQE
+     * @note The two padding WQEBBs appended by a SIMT doorbell do not request a CQE. If the last available CQE
      *       covers only the preceding payload, those two WQEBBs remain occupied until a later completion
      *       covers them. For SQ depth 32768, the maximum payload target is 32766 on an empty SQ or 32764
-     *       with just those two NOPs outstanding. A SIMD scalar doorbell appends no NOPs, but this
+     *       with just those two WQEBBs outstanding. A SIMD scalar doorbell adds no padding, but this
      *       SIMT capacity check still includes the two extra slots for every nonzero SQ target.
      */
     template <uint64_t timeout_cycles, typename coop_group>
@@ -233,7 +237,7 @@ public:
      * @brief Request one tail completion for the pending writes without publishing.
      * @return 0 on success or an empty batch; -1 if a batch reservation failed.
      * @note Join all producers first, then call from one thread. Patches the last
-     *       request with odr=5/fence=1/cqe=1; does not append a NOP. Publish before drain.
+     *       request with odr bit 2, fence and cqe set; does not add padding. Publish before drain.
      */
     __simt_callee__ __forceinline__ int32_t enforce_tail_ack() const;
 
@@ -378,7 +382,8 @@ public:
      * @param [in] group: Publishing group; all producers must have joined beforehand.
      * @note The first warp must have lanes 0 through 15 active together: each supplies one
      *       word of the aligned 128-byte DWQE in a single coalesced store. Group sizes below 16 trap.
-     *       Publication consumes two NOP WQEBBs. One group publishes each queue.
+     *       A nonempty batch uses two extra padding WQEBBs. Neither requests a CQE.
+     *       An empty batch skips publication and leaves both PIs unchanged. One group publishes each queue.
      *       Call only after all producers have succeeded. If a write fails, skip
      *       publication and use enforce_tail_ack() to discard the failed deferred
      *       reservation before replaying the batch. This void API assumes success.

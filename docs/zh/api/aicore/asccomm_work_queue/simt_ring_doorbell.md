@@ -57,10 +57,11 @@ __simt_callee__ __forceinline__ void ring_doorbell(
 
 - 当前仅支持UB_CTP协议。
 - 调用前需通过[urma_jetty](./simt_urma_jetty.md)构造函数绑定工作队列。
-- 以`do_commit`为`false`入队的表项，需通过本接口发布，否则硬件不会处理已入队表项。
+- 空批次不发布，不推进SQ PI和CQ PI。指定位置发布空区间时，`num_cqe`须为0，否则触发`__trap()`。
+- 以`do_commit`为`false`入队的表项，须由SIMT或SIMD发布后硬件才会处理。
 - 多个warp并发入队时，调用方须先汇合全部生产者，再由一个组发布。改由SIMD发布时，须按 [SIMD ring_doorbell](./ring_doorbell.md)的交接顺序执行。
 - 指定位置发布的每个就绪区间只能发布一次。
-- 指定位置发布会追加两个不请求CQE的NOP，调用方须为这两个WQEBB预留SQ空间，下一段须从`end_sq_pi + 2`开始。
+- SIMT发布非空批次时额外占用2个填充WQEBB，均不请求CQE。指定位置发布非空区间后，下一段须从`end_sq_pi + 2`开始。
 
 ## 调用示例
 

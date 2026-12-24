@@ -25,7 +25,7 @@
 
 头文件：`asccomm_work_queue/asccomm_work_queue_simt.h`。
 
-计算一条WQE的64字节槽位数，用于[指定位置写](./simt_write_nbi.md)的布局规划。本接口为编译期常量表达式，仅描述布局大小，不增加对应操作码的提交能力；返回值不含发布用NOP。
+计算一条WQE的64字节槽位数，用于[指定位置写](./simt_write_nbi.md)的布局规划。本接口为编译期常量表达式，仅描述布局大小，不增加对应操作码的提交能力；返回值不含SIMT发布额外占用的2个WQEBB。
 
 ## 函数原型
 
@@ -72,7 +72,7 @@ __simt_callee__ static constexpr uint32_t num_slots();
 
 ## 返回值说明
 
-`uint32_t`，一条WQE占用的64字节WQEBB数，不含发布用NOP。无效计数或编码超过256字节时返回`0`。
+`uint32_t`，一条WQE占用的64字节WQEBB数，不含SIMT发布额外占用的2个WQEBB。无效计数或编码超过256字节时返回`0`。
 
 ## 约束说明
 

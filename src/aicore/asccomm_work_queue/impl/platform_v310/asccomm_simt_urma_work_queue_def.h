@@ -25,6 +25,9 @@ namespace asc::simt {
 constexpr uint64_t ASCCOMM_SIMT_WRITE_HEADER = 0x0000030030010000ULL;
 
 struct asccomm_sge;
+namespace detail {
+struct padding_context;
+}
 
 constexpr uint32_t ASCCOMM_SIMT_WQEBB_LANES = ASCCOMM_URMA_WQE_BB_SIZE / sizeof(uint64_t);
 constexpr int ASCCOMM_SIMT_DWQE_WORDS = ASCCOMM_URMA_DWQE_SIZE / sizeof(uint64_t);
@@ -214,14 +217,15 @@ public:
     // Shared SIMT reservation state. Zero-initialize once before attaching producers.
     struct batch_state {
         uint32_t wqebb_count; // Total reservation in WQEBBs relative to the unpublished SQ head.
-        uint32_t last_offset; // Largest WQE start offset; variable sizes preclude deriving it from the total.
+        uint32_t last_offset; // Largest WQE start offset in the current batch.
         uint32_t failed;      // A reservation failed; finalization must discard the batch before publication.
         uint32_t cqe_count;   // Explicit CQE requests, one per WQE regardless of WQEBB count.
     };
 
 private:
-    __simt_callee__ __forceinline__ void commit_doorbell_nops() const;
-    __simt_callee__ __forceinline__ void write_dwqe_word(uint32_t rank) const;
+    template <typename coop_group>
+    __simt_callee__ __forceinline__ void commit_doorbell_padding(
+        const coop_group& group, const detail::padding_context& pad, uint64_t end_pi) const;
     __simt_callee__ __forceinline__ void init(
         __ubuf__ work_queue* wq_buff, __ubuf__ uint8_t* wqe_buff, GM_ADDR channels, uint32_t channel_idx);
 
@@ -232,8 +236,7 @@ private:
 
     __simt_callee__ __forceinline__ uint64_t reserve_batch_sq(const uint32_t reserve_wqebbs) const;
 
-    __simt_callee__ __forceinline__ int32_t advance_sq() const;
-
+    template <bool tail_finalized = false>
     __simt_callee__ __forceinline__ void advance_implicit_sq() const;
 
     template <
@@ -277,8 +280,8 @@ private:
     __simt_callee__ __forceinline__ static uint32_t count_scalar_sges(const asccomm_sge* sges);
 
     template <
-        uint32_t sge_num, asccomm_post_opcode opcode, uint32_t inline_bytes, uint64_t flags, typename coop_group,
-        typename post_args>
+        uint32_t sge_num, asccomm_post_opcode opcode, uint32_t inline_bytes, uint64_t flags, bool do_commit,
+        typename coop_group, typename post_args>
     __simt_callee__ __forceinline__ void fill_sq_warp_lane(
         const coop_group& group, const peer_info& peer, const post_args& args, const uint32_t head,
         const uint32_t runtime_wqebb_count, const uint32_t active_sges, const uint32_t valid_sge_mask) const;
@@ -289,10 +292,6 @@ private:
 
     __simt_callee__ __forceinline__ static uint64_t build_notify_word(
         const peer_info& peer, const detail::post_send_args<true>& args, const uint32_t word, const uint32_t sq_idx);
-
-    __simt_callee__ __forceinline__ static void store_sqe_pair(
-        __gm__ uint64_t* sq, const uint32_t depth, const uint32_t head, const uint32_t first_word, const uint64_t first,
-        const uint64_t second);
 };
 
 } // namespace asc::simt

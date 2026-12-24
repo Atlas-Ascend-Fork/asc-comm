@@ -273,7 +273,7 @@ __simt_callee__ __forceinline__ void run_case(
     }
 }
 
-// 只读取初始游标和容量，不提交 WQE。num_slots 返回的占用不含门铃发布用的 NOP。
+// 只读取初始游标和容量，不提交 WQE。num_slots 返回的占用不含门铃发布额外占用的 2 个 WQEBB。
 __simt_vf__ __launch_bounds__(WARP_SIZE) inline void query_queue_vf(
     __gm__ uint8_t* table, __gm__ queue_snapshot* out, __ubuf__ uint64_t* ub_words)
 {

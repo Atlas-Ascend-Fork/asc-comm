@@ -31,8 +31,8 @@ struct wqe_config {
     uint32_t fence : 1;        ///< Wait for prior WQEs to complete before executing this request.
     uint32_t se : 1;           ///< Request remote event notification.
     uint32_t cqe : 1;          ///< Local completion request bit: 0 skips the CQE, 1 requests one CQE.
-    uint32_t inline_en : 1;    ///< Channel WQE inline-data bit. SGE WRITE and NOP require zero.
-    uint32_t auto_poll_cq : 1; ///< Poll after publication for ordinary writes. Positioned WRITE and NOP require zero.
+    uint32_t inline_en : 1;    ///< Channel WQE inline-data bit. SGE WRITE and padding require zero.
+    uint32_t auto_poll_cq : 1; ///< Poll after publication. Positioned WRITE and padding require zero.
 } __attribute__((packed));
 inline constexpr wqe_config ASCCOMM_DEFAULT_WQE_CFG{1U, 0U, 0U, 0U, 0U, 0U};
 
@@ -111,7 +111,7 @@ public:
 
     /*!
      * @brief Initialize a work queue from channel metadata into caller-owned UB bookkeeping.
-     * @param [out] wq_buff: The user-allocated 80-byte work-queue descriptor in UB.
+     * @param [out] wq_buff: Caller-owned UB storage of at least sizeof(work_queue) bytes.
      * @param [in] channels: The device-side work queue table published by the host.
      * @param [in] channel_idx: The index of the channel in the table.
      * @note The channel must be initialized. Bind staging with set_wqe_buff before posting WQEs.
@@ -250,18 +250,19 @@ public:
      *       side must complete its WQE writes before the SIMD side rings the doorbell, since the
      *       doorbell write from this core cannot order writes issued by another core.
      *       Deferred SIMT writes must first be joined and finalized with enforce_tail_ack(),
-     *       followed by the VF-to-scalar handoff. This call publishes the finalized sq_head;
-     *       it neither finalizes SIMT batch_state nor publishes its uncommitted reservations.
+     *       followed by the VF-to-scalar handoff. This call publishes the finalized sq_head without
+     *       adding padding WQEBBs. It neither finalizes SIMT batch_state nor publishes its uncommitted reservations.
      */
     __aicore__ inline void ring_doorbell();
 
     /*!
-     * @brief Write one NOP into a caller-reserved SQ slot.
+     * @brief Fill one caller-reserved SQ slot with a zero-SGE WRITE.
      * @tparam config: WQE ordering, fence and local completion flags. se, inline_en and auto_poll_cq must be clear. The default requests no CQE.
      * @param [in] sq_pi: Logical WQEBB index of the unpublished slot (modulo 2^32).
      * @note The caller owns the slot and accounts for its CQE, if requested, when
      *       publishing with ring_doorbell(end_sq_pi, num_cqe). This call does not advance PI.
-     * @note A producer can use a signaled NOP to align the next batch to a two-WQEBB boundary.
+     * @note Keep the bound channel and its registered remote buffer valid for the padding EID and token.
+     * @note Uses the first 64 bytes of SIMD staging when bound. Otherwise writes directly to the SQ.
      */
     template <auto const& config = ASCCOMM_DEFAULT_WQE_CFG>
     __aicore__ inline void write_nop_nbi(uint32_t sq_pi);
@@ -272,7 +273,7 @@ public:
      * @param [in] num_cqe: Number of CQE-requesting WQEs in the newly published interval.
      * @note SIMT may already be writing the next batch into disjoint SQ slots when SIMD rings for
      *       the current batch. The caller records each batch's end_sq_pi and counts the WQEs that
-     *       request a CQE in that batch (including a signaled NOP). For example, if only the last
+     *       request a CQE in that batch (including signaled padding). For example, if only the last
      *       WQE requests a CQE, pass num_cqe = 1 regardless of the number of WRITEs in the batch.
      *       A single SIMD publisher waits for the current batch's WQEs and payload stores to be
      *       ready before ringing. Repeating the same end_sq_pi leaves the expected CQ head unchanged.

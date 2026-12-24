@@ -226,27 +226,19 @@ __simt_callee__ inline void asccomm_simt_write_notify_wqe(
     asccomm_simt_assert_wqe_fits<sge_word + ASCCOMM_SIMT_SGE_WORDS, word_cnt>();
 }
 
-// Writes a NOP WQE into the second basic block (words 8..15) of a 2BB staging buffer. A NOP
-// occupies one BB and produces no CQE; it pads the DWQE window when a 1BB inline Write needs to be
-// published through the doorbell.
-template <uint32_t word_cnt, typename word_ptr>
-__simt_callee__ inline void asccomm_simt_write_nop_wqe(
-    word_ptr words, const asccomm_simt_packed_sqe_template& sqe_template, uint32_t next_head)
+// Keep the second BB's original index and owner. The padding WRITE requests no CQE.
+__simt_callee__ inline uint64_t asccomm_simt_inline_padding_header(uint32_t next_head, uint32_t sq_depth)
 {
-    static_assert(word_cnt == ASCCOMM_SIMT_WQE_WORDS, "NOP padding requires a 2BB staging buffer");
-    constexpr uint32_t nop_first_word = ASCCOMM_SIMT_BB_WORDS; // Second BB starts at word 8
-
-    uint64_t owner = (next_head & sqe_template.sq_depth) == 0U ? 1U : 0U;
-    words[nop_first_word] = static_cast<uint64_t>((next_head + 1U) & 0xFFFFU) | (1ULL << 28U) | (1ULL << 29U) |
-                            (owner << 31U) |
-                            (static_cast<uint64_t>(static_cast<uint32_t>(asccomm_urma_op_code::NOP)) << 40U);
+    const uint64_t owner = (next_head & sq_depth) == 0U ? 1U : 0U;
+    return static_cast<uint64_t>((next_head + 1U) & 0xFFFFU) | (1ULL << 28U) | (1ULL << 29U) | (owner << 31U) |
+           (static_cast<uint64_t>(asccomm_urma_op_code::WRITE) << 40U);
 }
 
 // Packs the inline payload into the whole 64-bit words that follow the SQE header. A type
 // shorter than a word occupies the low bytes of the first payload word, because the SQE
 // header is a whole number of words long.
 //
-// When commit is true the WQE spans two basic blocks: the inline Write, then a NOP padding the
+// When commit is true the WQE spans two basic blocks: the inline Write, then a zero-SGE WRITE padding the
 // DWQE window to 128B, because a 1BB WQE cannot be published through the doorbell on its own.
 template <typename T, uint32_t word_cnt, auto const& config, bool commit, typename word_ptr>
 __simt_callee__ inline void asccomm_simt_write_inline_wqe(
@@ -276,7 +268,16 @@ __simt_callee__ inline void asccomm_simt_write_inline_wqe(
     }
 
     if constexpr (commit) {
-        asccomm_simt_write_nop_wqe<word_cnt>(words, sqe_template, next_head);
+        static_assert(word_cnt == ASCCOMM_SIMT_WQE_WORDS, "Inline padding requires a 2BB staging buffer");
+        auto* pad = words + ASCCOMM_SIMT_BB_WORDS;
+        pad[0] = asccomm_simt_inline_padding_header(next_head, sqe_template.sq_depth);
+        pad[1] = sqe_template.word1; // Inline WRITE already has sge_num=0.
+        pad[2] = sqe_template.remote_eid_l;
+        pad[3] = sqe_template.remote_eid_h;
+        pad[4] = sqe_template.token_word;
+        pad[5] = 0U;
+        pad[6] = 1U; // Same length field as the Jetty zero-SGE padding.
+        pad[7] = 0U;
     }
 }
 
@@ -368,14 +369,13 @@ __simt_callee__ inline uint64_t asccomm_simt_batch_sqe_word0(
 
 // Batch Emit constructs each final 32-byte SQ vector directly. Publisher vectors are mirrored
 // into the shared UB image as they are produced, avoiding a lane-local 128-byte staging array and
-// a second pass over it. Only the first three vectors can contain valid fields in the supported
-// layouts; the unused final 32 bytes of the DWQE image stay zero after handle creation.
+// a second pass over it. Inline padding uses both vectors of the second BB.
 template <bool publisher>
 __simt_callee__ inline void asccomm_simt_store_batch_vector(
     __ubuf__ asccomm_simt_batch_static_context* context, __gm__ uint8_t* first_bb, __gm__ uint8_t* second_bb,
     uint32_t vector_idx, uint64_t word0, uint64_t word1, uint64_t word2, uint64_t word3)
 {
-    __gm__ uint8_t* vector_addr = vector_idx < 2U ? first_bb + vector_idx * sizeof(ulonglong4) : second_bb;
+    __gm__ uint8_t* vector_addr = (vector_idx < 2U ? first_bb : second_bb) + (vector_idx % 2U) * sizeof(ulonglong4);
     asc_stwt(reinterpret_cast<__gm__ ulonglong4*>(vector_addr), make_ulonglong4(word0, word1, word2, word3));
     if constexpr (publisher) {
         __ubuf__ uint64_t* publisher_words = asccomm_simt_batch_publisher_words(context) + vector_idx * 4U;
@@ -534,7 +534,8 @@ __simt_callee__ inline ubc_ctp_batch_handle asccomm_impl<COMM_PROTOCOL_UB_CTP>::
         "SIMT URMA make_batch_handle failed: buff_len=%u bytes required=%u bytes\n", buff_len, workspace_bytes);
     __ubuf__ asccomm_simt_batch_static_context* context =
         reinterpret_cast<__ubuf__ asccomm_simt_batch_static_context*>(buff);
-    // Publisher WQEs fill the first three vectors; the full DWQE copy also includes the fourth.
+    // Initialize the fourth 32-byte vector because the doorbell copies all 128 bytes.
+    // Only inline WRITE publishers overwrite this vector with zero-SGE WRITE padding.
     __ubuf__ uint64_t* publisher_words = asccomm_simt_batch_publisher_words(context);
 #pragma unroll
     for (uint32_t word = 3U * sizeof(ulonglong4) / sizeof(uint64_t);
@@ -660,8 +661,7 @@ template <typename T, bool commit_flag, auto const& config>
 struct asccomm_simt_inline_desc {
     static constexpr bool commit = commit_flag;
     static constexpr uint32_t sge_num = 0U;
-    // A deferred inline Write occupies one BB; a committed one occupies two (the second is a NOP
-    // that pads the DWQE window to 128B so the doorbell can publish it).
+    // A committed inline WRITE adds one zero-SGE WRITE to fill the 128B DWQE window.
     static constexpr uint32_t bb_cnt = commit ? ASCCOMM_URMA_DWQE_BB_CNT : ASCCOMM_URMA_WQE_BB_CNT;
     static constexpr uint32_t cqe_cnt = config.cqe;
 
@@ -778,11 +778,10 @@ __simt_callee__ inline void asccomm_simt_emit_final_batch_wqe(
         context, first_bb, second_bb, 1U, context->token_word, reinterpret_cast<uint64_t>(desc.remote_addr), payload[0],
         payload[1]);
     if constexpr (publisher) {
-        const uint64_t owner = (next_head & context->sq_depth) == 0U ? 1U : 0U;
-        const uint64_t nop_word = static_cast<uint64_t>((next_head + 1U) & 0xFFFFU) | (1ULL << 28U) | (1ULL << 29U) |
-                                  (owner << 31U) |
-                                  (static_cast<uint64_t>(static_cast<uint32_t>(asccomm_urma_op_code::NOP)) << 40U);
-        asccomm_simt_store_batch_vector<true>(context, first_bb, second_bb, 2U, nop_word, 0U, 0U, 0U);
+        const uint64_t header = asccomm_simt_inline_padding_header(next_head, context->sq_depth);
+        asccomm_simt_store_batch_vector<true>(
+            context, first_bb, second_bb, 2U, header, context->word1Base, context->remote_eid_l, context->remote_eid_h);
+        asccomm_simt_store_batch_vector<true>(context, first_bb, second_bb, 3U, context->token_word, 0U, 1U, 0U);
     }
 }
 

@@ -25,7 +25,7 @@
 
 头文件：`asccomm_work_queue/asccomm_work_queue_simt.h`。
 
-为普通延迟写批次的最后一条请求设置odr=5、fence=1和cqe=1，不追加NOP，也不发布队列。
+为普通延迟写批次的最后一条请求设置odr的第2位（保留低两位）、fence=1和cqe=1，不追加填充WQEBB，也不发布队列。
 
 ## 函数原型
 
@@ -90,7 +90,7 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_tail_ack_vf(
         jetty.write_nbi<false>(warp, peer, remote_buffer + i * BYTES, local_buffer, BYTES);
     }
 
-    // 所有生产者完成后，由一个线程为本批最后一条请求设置odr=5、fence=1、cqe=1
+    // 所有生产者完成后，由一个线程为本批最后一条请求设置odr的第2位、fence=1、cqe=1
     jetty.enforce_tail_ack();
 }
 
@@ -98,7 +98,7 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_tail_ack_vf(
 extern "C" __vector__ __global__ __aicore__ void work_queue_tail_ack_kernel(
     GM_ADDR channel_list, uint32_t channel_idx)
 {
-    // 用户分配的UB缓冲：工作队列描述符80字节（与VF共用同一UB布局，布局传递此处省略）
+    // 用户分配的UB缓冲：工作队列描述符按sizeof(work_queue_info)分配（与VF共用同一UB布局，布局传递此处省略）
     __ubuf__ uint8_t wq_buf[sizeof(work_queue_info)];
 
     // 此处省略VF调用：生产者在VF内完成延迟写批量入队与enforce_tail_ack

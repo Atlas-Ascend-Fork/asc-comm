@@ -78,7 +78,7 @@ __simt_callee__ __forceinline__ int32_t write_with_notify_nbi(
 - 写入长度`num_bytes`需大于0，且不超过256MB（`256 * 1024 * 1024`字节）。
 - 远端写入区间（起始地址`dst_addr`、长度为`num_bytes`字节）和远端通知地址（起始地址`notify_addr`、长度为8字节）必须落在通道注册的远端注册内存范围内。
 - 调用前需通过[asccomm_peer](./simt_asccomm_peer.md)完成对端元数据解析，并通过[urma_jetty](./simt_urma_jetty.md)构造函数绑定工作队列。
-- 延迟发布（`do_commit`模板参数为`false`）时，本接口不支持自动轮询CQE，积攒的任务占用的WQEBB数之和不得超过`sqDepth`，须在SQ（Send Queue，发送队列）溢出前通过[ring_doorbell](./simt_ring_doorbell.md)发布，并按需通过[drain](./simt_drain.md)等待完成以回收占用。
+- 延迟发布（`do_commit`模板参数为`false`）时，本接口不支持自动轮询CQE，积攒的任务占用的WQEBB数与本次SIMT发布额外预留的2个WQEBB之和不得超过`sqDepth`，须在SQ（Send Queue，发送队列）溢出前通过[ring_doorbell](./simt_ring_doorbell.md)发布，并按需通过[drain](./simt_drain.md)等待完成以回收占用。
 - `do_commit`为`true`时协同线程组规模须为16至32线程，超出范围时接口返回`-1`。
 
 ## 调用示例

@@ -83,6 +83,8 @@ __aicore__ inline asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::asccomm_work_qu
         jetty->sqContextAddr == nullptr || jetty->cqContextAddr == nullptr, "jetty info is nullptr\n");
     auto* sq_context = jetty->sqContextAddr + ASCCOMM_URMA_DEFAULT_QP_IDX;
     auto* cq_context = jetty->cqContextAddr + ASCCOMM_URMA_DEFAULT_QP_IDX;
+    jetty_info->channel_addr = jetty_value;
+    jetty_info->pending_tail_wqebbs = 0U;
     jetty_info->sq_base_addr = sq_context->contextInfo.ubJfs.sqVa;
     jetty_info->sq_head_addr = sq_context->contextInfo.ubJfs.headAddr;
     jetty_info->sq_tail_addr = sq_context->contextInfo.ubJfs.tailAddr;
@@ -242,7 +244,8 @@ __aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::advance_sq
 
 __aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::ring_doorbell()
 {
-    // The caller completes the V-to-S handoff before publishing SIMT-produced WQEs.
+    // A SIMD publication also consumes any tail finalized in the shared descriptor.
+    jetty_info->pending_tail_wqebbs = 0U;
     WriteGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(jetty_info->sq_doorbell_addr), jetty_info->sq_head);
 }
 
@@ -252,13 +255,52 @@ __aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::write_nop_
     static_assert(!config.auto_poll_cq, "positioned NOP requires caller-managed CQ polling");
     static_assert(!config.inline_en, "NOP carries no inline data");
     static_assert(!config.se, "NOP does not support solicited events");
-    constexpr uint64_t header =
-        (static_cast<uint64_t>(asccomm_urma_op_code::NOP) << 40U) | (static_cast<uint64_t>(config.odr) << 16U) |
-        (static_cast<uint64_t>(config.fence) << 19U) | (static_cast<uint64_t>(config.cqe) << 21U);
+    // Resolve metadata only for explicit padding. A reserved slot can be the first entry in an empty SQ.
+    auto* channel = reinterpret_cast<__gm__ ChannelEntity*>(jetty_info->channel_addr);
+    ASCCOMM_DEBUG_TRAP_IF(
+        channel == nullptr || channel->remoteBufferNum == 0U || channel->remoteBufferAddr == nullptr ||
+            channel->sqContextAddr == nullptr,
+        "invalid channel or remote buffer for asccomm_work_queue padding\n");
+    auto* remote = channel->remoteBufferAddr + (channel->remoteBufferNum - 1U);
+    auto* token = &remote->bufferInfo.rma.protectionInfo.memInfo.ub;
+    auto* sq = channel->sqContextAddr + ASCCOMM_URMA_DEFAULT_QP_IDX;
+    auto* eid = reinterpret_cast<const uint32_t*>(sq->contextInfo.ubJfs.remoteEID);
+    const uint64_t routing =
+        (sq->contextInfo.ubJfs.tpID & 0xFFFFFFU) | (static_cast<uint64_t>(token->tokenId & 0xFFFFFU) << 32U);
+    constexpr uint64_t header = (static_cast<uint64_t>(asccomm_urma_op_code::WRITE) << 40U) | (1ULL << 28U) |
+                                (1ULL << 29U) | (static_cast<uint64_t>(config.odr) << 16U) |
+                                (static_cast<uint64_t>(config.fence) << 19U) |
+                                (static_cast<uint64_t>(config.cqe) << 21U);
+    const uint64_t control = header | (sq_pi & 0xFFFFU);
+    const uint64_t eid_lo = static_cast<uint64_t>(eid[0]) | (static_cast<uint64_t>(eid[1]) << 32U);
+    const uint64_t eid_hi = static_cast<uint64_t>(eid[2]) | (static_cast<uint64_t>(eid[3]) << 32U);
+    const uint64_t token_value = token->tokenValue;
+    if (ubuf_wqe != nullptr) {
+        auto* words = reinterpret_cast<__ubuf__ uint64_t*>(ubuf_wqe);
+        words[0] = control;
+        words[1] = routing;
+        words[2] = eid_lo;
+        words[3] = eid_hi;
+        words[4] = token_value;
+        words[5] = 0U;
+        words[6] = 1U;
+        words[7] = 0U;
+        copy_wqe_to_sq_nbi(sq_pi, 1U, jetty_info->sq_depth, jetty_info->num_wqebb_bytes, jetty_info->sq_base_addr);
+        sync_action<PIPE_MTE3, PIPE_S>(sync_event_id);
+        return;
+    }
+    // A positioned caller can publish without binding SIMD staging.
     const uint32_t slot = sq_pi & (jetty_info->sq_depth - 1U);
     auto* dst = reinterpret_cast<__gm__ uint64_t*>(
         jetty_info->sq_base_addr + static_cast<uint64_t>(slot) * jetty_info->num_wqebb_bytes);
-    WriteGmBypassDCache(dst, header | (sq_pi & 0xFFFFU));
+    WriteGmBypassDCache(dst + 1U, routing);
+    WriteGmBypassDCache(dst + 2U, eid_lo);
+    WriteGmBypassDCache(dst + 3U, eid_hi);
+    WriteGmBypassDCache(dst + 4U, token_value);
+    WriteGmBypassDCache(dst + 5U, uint64_t{0});
+    WriteGmBypassDCache(dst + 6U, uint64_t{1});
+    WriteGmBypassDCache(dst + 7U, uint64_t{0});
+    WriteGmBypassDCache(dst, control);
 }
 
 __aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::ring_doorbell(
@@ -374,6 +416,7 @@ __aicore__ inline int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::post_se
     advance_sq(new_head, sq_head_addr);
     sync_action<PIPE_MTE3, PIPE_S>(sync_event_id);
     if constexpr (do_commit) {
+        jetty_info->pending_tail_wqebbs = 0U;
         WriteGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(sq_db_addr), new_head);
     }
     if constexpr (config.auto_poll_cq) {
