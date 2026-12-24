@@ -17,7 +17,14 @@ from extract_case_algorithms import extract_records, map_algorithms
 
 
 def parse_collection_logs(
-    root, sizes, ranks, required_rank_ids=None, operator_name=None, *, backend_pid=None
+    root,
+    sizes,
+    ranks,
+    required_rank_ids=None,
+    operator_name=None,
+    *,
+    backend_pid=None,
+    dtype=None,
 ):
     required = set(range(ranks) if required_rank_ids is None else required_rank_ids)
     if not required or not required.issubset(range(ranks)):
@@ -28,11 +35,11 @@ def parse_collection_logs(
         if backend_pid is not None and key[1] != backend_pid:
             continue
         paths = sorted(debug.get(key, []) + run.get(key, []), key=lambda p: p.name)
-        records = extract_records(paths, operator_name)
+        records = extract_records(paths, operator_name, dtype=dtype)
         if not records:
             continue
         try:
-            rank = extract_rank(run.get(key, []), ranks)
+            rank = extract_rank(paths, ranks)
         except ValueError as error:
             issues.append(str(error))
             continue
@@ -41,7 +48,9 @@ def parse_collection_logs(
         if rank in by_rank:
             issues.append("multiple algorithm-producing PIDs for rank " + str(rank))
             continue
-        by_rank[rank] = map_algorithms(records, sizes, operator_name, ranks)
+        by_rank[rank] = map_algorithms(
+            records, sizes, operator_name, ranks, dtype=dtype
+        )
     if set(by_rank) != required:
         issues.append(
             "algorithm rank set {} != {}".format(sorted(by_rank), sorted(required))
@@ -60,12 +69,14 @@ def parse_collection_logs(
     return resolved, issues
 
 
-def wait_for_rank_algorithms(root, sizes, ranks, rank, pid, operator, timeout):
+def wait_for_rank_algorithms(
+    root, sizes, ranks, rank, pid, operator, timeout, *, dtype=None
+):
     # Wait on live node-local logs before the launcher archives them. Waiting
     # on an already copied archive would never see delayed logger writes.
     def parser(root, sizes, ranks, required, operator):
         return parse_collection_logs(
-            root, sizes, ranks, required, operator, backend_pid=pid
+            root, sizes, ranks, required, operator, backend_pid=pid, dtype=dtype
         )
 
     return wait_for_operator_algorithms(

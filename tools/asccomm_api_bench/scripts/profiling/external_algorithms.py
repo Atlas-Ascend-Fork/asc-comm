@@ -128,7 +128,10 @@ ADDITIONAL_REGISTRATIONS = {
     ("allgather", "parallel[mesh,nhr.multi_channel]"): (
         "AicpuAllGatherParallelMeshNHRMultiJetty",
     ),
-    ("allgather", "sequence[mesh,nhr]"): ("DpuAllGatherSequenceMeshNHR",),
+    ("allgather", "sequence[mesh,nhr]"): (
+        "CcuSchedAllGatherSequenceMeshNHR",
+        "DpuAllGatherSequenceMeshNHR",
+    ),
     ("allgather", "sole[mesh]"): ("AicpuAllGatherSoleMesh",),
     ("allreduce", "parallel[mesh,nhr]"): ("AicpuAllReduceParallelMeshNHRPcie",),
     ("alltoall", "sole[mesh]"): ("AicpuAllToAllSoleMeshMultiJetty",),

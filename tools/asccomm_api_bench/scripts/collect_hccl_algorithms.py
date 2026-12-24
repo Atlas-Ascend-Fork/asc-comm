@@ -74,14 +74,59 @@ SUPPORTED_ACCELERATORS = (
     "ccu_sched",
 )
 
+DTYPE_BYTE_SIZES: dict[str, int] = {
+    "int8": 1,
+    "uint8": 1,
+    "hif8": 1,
+    "fp8e4m3": 1,
+    "fp8e5m2": 1,
+    "fp8e8m0": 1,
+    "int16": 2,
+    "uint16": 2,
+    "fp16": 2,
+    "bf16": 2,
+    "bfp16": 2,
+    "int32": 4,
+    "uint32": 4,
+    "fp32": 4,
+    "int64": 8,
+    "uint64": 8,
+    "fp64": 8,
+    "int128": 16,
+}
+
+PER_SLICE_OPERATORS = frozenset({"AllGather", "ReduceScatter", "AllToAll", "AllToAllV"})
+
 SUMMARY_HEADERS = ["算子类型", "数据类型", "数据量", "卡数", "hccl算法"]
 
 PLOG_PID_RE = re.compile(r"^plog-(?P<pid>\d+)_.*\.log$")
 RANK_RE = re.compile(
-    r"Entry-HcclCommInitRootInfoConfig V950:\s*"
+    r"Entry-HcclCommInitRootInfoConfig\s+V\w+:\s*"
     r"nRanks\[(?P<nranks>\d+)\],\s*rank\[(?P<rank>\d+)\]"
 )
 ALG_RANK_RE = re.compile(r"userRank\[(?P<rank>\d+)\]\s+rankSize\[(?P<nranks>\d+)\]")
+DTYPE_CANONICAL_ALIASES: dict[str, str] = {
+    "float16": "fp16",
+    "fp16": "fp16",
+    "float32": "fp32",
+    "fp32": "fp32",
+    "float64": "fp64",
+    "fp64": "fp64",
+    "bfloat16": "bf16",
+    "bfp16": "bf16",
+    "bf16": "bf16",
+}
+
+
+def _canonical_dtype(value: str | None) -> str | None:
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip().lower()
+    if not normalized:
+        return None
+    return DTYPE_CANONICAL_ALIASES.get(normalized, normalized)
+
+
 SELECTED_ALGORITHM_RE = re.compile(
     # HCCL_LOG_PRINT uses SYS_gettid here, not the plog file's process PID.
     r"\[(?P<tid>\d+)\]\s*(?:\[HCCL_ALG\]:\s*)?"
@@ -89,7 +134,9 @@ SELECTED_ALGORITHM_RE = re.compile(
     r"algName\[(?P<algorithm>[^\]]+)\]"
     r"(?:\s+engine\[(?P<engine>[^\]]+)\])?.*?"
     r"dataSize\[(?P<data_size>\d+)\]"
+    r"(?:\s+data[Tt]ype\[(?P<data_type>[^\]]+)\])?"
 )
+DATA_TYPE_FIELD_RE = re.compile(r"\bdata[Tt]ype\[(?P<data_type>[^\]]+)\]")
 RESOURCE_REUSE_ALGORITHM_RE = re.compile(
     r"\[(?P<tid>\d+)\]\s*\[HCCL_ALG\]:\s*"
     r"resourceReuse\[(?P<reuse>\d+)\]\s+"
@@ -640,9 +687,11 @@ def _resource_reuse_matches_operator(
 def extract_algorithms(
     paths: Iterable[Path],
     operator_name: str | None = None,
+    dtype: str | None = None,
 ) -> list[tuple[int | None, str]]:
     algorithms: list[tuple[int | None, str]] = []
     fallback: list[tuple[int | None, str]] = []
+    expected_dtype = _canonical_dtype(dtype)
     for path in paths:
         with path.open("r", encoding="utf-8", errors="replace") as stream:
             for line in stream:
@@ -656,6 +705,20 @@ def extract_algorithms(
                         operator_name is None
                         or match.group("operator") == operator_name
                     ):
+                        raw_dtype = match.group("data_type")
+                        if raw_dtype is None:
+                            dt_match = DATA_TYPE_FIELD_RE.search(line)
+                            raw_dtype = (
+                                dt_match.group("data_type")
+                                if dt_match is not None
+                                else None
+                            )
+                        if (
+                            expected_dtype is not None
+                            and raw_dtype is not None
+                            and _canonical_dtype(raw_dtype) != expected_dtype
+                        ):
+                            continue
                         algorithms.append(
                             (int(match.group("data_size")), match.group("algorithm"))
                         )
@@ -674,27 +737,176 @@ def extract_algorithms(
     return algorithms or fallback
 
 
+def _expected_selector_bytes(
+    size: int,
+    allow_slice: bool,
+    ranks: int | None,
+    dtype_size: int | None,
+) -> tuple[set[int], int | None, bool]:
+    """Return (valid_total_bytes, valid_slice_bytes, alignment_insensitive)."""
+    if dtype_size is None:
+        if allow_slice and ranks is not None and ranks > 0:
+            insensitive = size % ranks == 0
+            slice_val = size // ranks if insensitive else None
+            return {size}, slice_val, insensitive
+        return {size}, None, True
+
+    if allow_slice and ranks is not None and ranks > 0:
+        unit = ranks * dtype_size
+        insensitive = size % unit == 0
+        aligned_slice = ((max(size, ranks) + unit - 1) // unit) * dtype_size
+        aligned_total = aligned_slice * ranks
+        return {size, aligned_total}, aligned_slice, insensitive
+
+    insensitive = size % dtype_size == 0
+    aligned_total = ((size + dtype_size - 1) // dtype_size) * dtype_size
+    return {size, aligned_total}, None, insensitive
+
+
+def _resolve_selector_convention(
+    observed: Sequence[int | None],
+    sizes: Sequence[int],
+    operator_name: str | None,
+    ranks: int | None,
+    dtype: str | None = None,
+) -> tuple[str | None, list[bool]]:
+    """Lock a single byte convention across alignment-insensitive points.
+
+    Returns (convention, per_point_valid). A convention switch on any point
+    invalidates the entire batch; a local anomaly matching neither convention
+    invalidates only that point.
+    """
+    if not sizes or len(observed) != len(sizes):
+        return None, [False] * len(sizes)
+    if list(observed) == list(sizes):
+        return "total", [True] * len(sizes)
+
+    allow_slice = bool(
+        operator_name in PER_SLICE_OPERATORS and ranks is not None and ranks > 0
+    )
+    dtype_size = DTYPE_BYTE_SIZES.get(dtype.lower()) if isinstance(dtype, str) else None
+
+    matches_total: list[bool] = []
+    matches_slice: list[bool] = []
+    insensitive_indices: list[int] = []
+    for index, (raw, size) in enumerate(zip(observed, sizes)):
+        total_set, slice_val, insensitive = _expected_selector_bytes(
+            size, allow_slice, ranks, dtype_size
+        )
+        matches_total.append(raw is not None and raw in total_set)
+        matches_slice.append(
+            allow_slice
+            and raw is not None
+            and slice_val is not None
+            and raw == slice_val
+        )
+        if insensitive:
+            insensitive_indices.append(index)
+
+    if not insensitive_indices:
+        return None, [False] * len(sizes)
+
+    all_insens_total = all(matches_total[i] for i in insensitive_indices)
+    all_insens_slice = allow_slice and all(
+        matches_slice[i] for i in insensitive_indices
+    )
+    if all_insens_total:
+        convention = "total"
+    elif all_insens_slice:
+        convention = "per_slice"
+    else:
+        return None, [False] * len(sizes)
+
+    primary = matches_total if convention == "total" else matches_slice
+    other = matches_slice if convention == "total" else matches_total
+    for index in range(len(sizes)):
+        if not primary[index] and other[index]:
+            return None, [False] * len(sizes)
+    return convention, primary
+
+
 def matches_selector_sizes(
     observed: Sequence[int | None],
     sizes: Sequence[int],
     operator_name: str | None,
     ranks: int | None,
+    dtype: str | None = None,
 ) -> bool:
     """Match a whole ordered plan in a single byte convention."""
-    if list(observed) == list(sizes):
-        return True
-    # SelectorEngine logs param.inputSize. AllGather reports the total
-    # receive size in hccl_test, but each rank contributes only one slice.
-    return bool(
-        operator_name == "AllGather"
-        and ranks is not None
-        and ranks > 0
-        and len(observed) == len(sizes)
-        and all(
-            raw is not None and raw * ranks == size
-            for raw, size in zip(observed, sizes)
-        )
+    convention, matched = _resolve_selector_convention(
+        observed, sizes, operator_name, ranks, dtype=dtype
     )
+    return convention is not None and all(matched)
+
+
+def _dedup_expected_groups(
+    expected_values: Sequence[int | None],
+) -> tuple[list[int], list[list[int]]] | None:
+    """Collapse consecutive equal expected sizes into (distinct_values, index_groups)."""
+    distinct: list[int] = []
+    groups: list[list[int]] = []
+    for index, value in enumerate(expected_values):
+        if value is None:
+            return None
+        if distinct and distinct[-1] == value:
+            groups[-1].append(index)
+        else:
+            distinct.append(value)
+            groups.append([index])
+    return distinct, groups
+
+
+def _match_cached_dedup_sequence(
+    observed: Sequence[int | None],
+    mapped: Sequence[str | None],
+    sizes: Sequence[int],
+    operator_name: str | None,
+    ranks: int | None,
+    dtype: str | None = None,
+) -> list[str | None] | None:
+    """Handle resourceReuse cache hits where adjacent aligned sizes emit one selector log.
+
+    For example, 8P AllGather fp16 over 8:1M aligns both 8B and 16B to 2B/rank;
+    HCCL logs dataSize[2] once on 8B and reuses the cached resource on 16B,
+    producing 17 distinct selector records for 18 sizes.
+    """
+    if not sizes or len(observed) >= len(sizes):
+        return None
+    allow_slice = bool(
+        operator_name in PER_SLICE_OPERATORS and ranks is not None and ranks > 0
+    )
+    dtype_size = DTYPE_BYTE_SIZES.get(dtype.lower()) if isinstance(dtype, str) else None
+    slice_seq: list[int | None] = []
+    total_seq: list[int | None] = []
+    has_insensitive = False
+    for size in sizes:
+        total_set, slice_val, insensitive = _expected_selector_bytes(
+            size, allow_slice, ranks, dtype_size
+        )
+        slice_seq.append(slice_val)
+        total_seq.append(max(total_set))
+        if insensitive:
+            has_insensitive = True
+    if not has_insensitive:
+        return None
+
+    candidates = []
+    if allow_slice:
+        candidates.append(slice_seq)
+    candidates.append(total_seq)
+
+    for seq in candidates:
+        dedup = _dedup_expected_groups(seq)
+        if dedup is None:
+            continue
+        distinct, groups = dedup
+        if len(distinct) < len(sizes) and list(observed) == distinct:
+            expanded: list[str | None] = [None] * len(sizes)
+            for name, group_indices in zip(mapped, groups):
+                for idx in group_indices:
+                    expanded[idx] = name
+            return expanded
+    return None
 
 
 def _map_rank_algorithms(
@@ -702,6 +914,7 @@ def _map_rank_algorithms(
     sizes: Sequence[int],
     operator_name: str | None = None,
     ranks: int | None = None,
+    dtype: str | None = None,
 ) -> list[str | None]:
     """Validate every input size before attributing the selectors to the plan."""
     missing = [None] * len(sizes)
@@ -726,9 +939,37 @@ def _map_rank_algorithms(
         mapped.append(
             names[0] if len(names) <= CALLS_PER_SIZE and len(set(names)) == 1 else None
         )
-    if not matches_selector_sizes(observed, sizes, operator_name, ranks):
+    if len(observed) != len(sizes):
+        # Adjacent small sizes (e.g. 16B and 32B on 16P fp16) can align to the
+        # same per-slice byte length and collapse under groupby; fall back to
+        # exact fixed-stride pairing when record count matches 2N or N.
+        if len(records) == len(sizes) * CALLS_PER_SIZE:
+            observed = []
+            mapped = []
+            for start in range(0, len(records), CALLS_PER_SIZE):
+                first_size, first_name = records[start]
+                second_size, second_name = records[start + 1]
+                if first_size == second_size:
+                    observed.append(first_size)
+                    mapped.append(first_name if first_name == second_name else None)
+                else:
+                    observed.append(None)
+                    mapped.append(None)
+        elif len(records) == len(sizes):
+            observed = [size for size, _ in records]
+            mapped = [name for _, name in records]
+        else:
+            cached = _match_cached_dedup_sequence(
+                observed, mapped, sizes, operator_name, ranks, dtype=dtype
+            )
+            if cached is not None:
+                return cached
+    convention, matched = _resolve_selector_convention(
+        observed, sizes, operator_name, ranks, dtype=dtype
+    )
+    if convention is None:
         return missing
-    return mapped
+    return [name if ok else None for name, ok in zip(mapped, matched)]
 
 
 def _checked_pairs(records, sizes, rank, issues):
@@ -768,6 +1009,7 @@ def parse_operator_algorithms(
     expected_ranks: int,
     required_rank_ids: Iterable[int] | None = None,
     operator_name: str | None = None,
+    dtype: str | None = None,
 ) -> tuple[list[str | None], list[str]]:
     issues: list[str] = []
     required_ranks = (
@@ -791,7 +1033,7 @@ def parse_operator_algorithms(
             debug_by_pid.get(process_key, []) + run_by_pid.get(process_key, []),
             key=lambda path: path.name,
         )
-        algorithms = extract_algorithms(paths, operator_name=operator_name)
+        algorithms = extract_algorithms(paths, operator_name=operator_name, dtype=dtype)
         if algorithms:
             pid_algorithms[process_key] = algorithms
 
@@ -800,7 +1042,11 @@ def parse_operator_algorithms(
     for process_key, algorithms in sorted(pid_algorithms.items()):
         node_scope, pid = process_key
         try:
-            rank = extract_rank(run_by_pid.get(process_key, []), expected_ranks)
+            rank_paths = sorted(
+                run_by_pid.get(process_key, []) + debug_by_pid.get(process_key, []),
+                key=lambda path: path.name,
+            )
+            rank = extract_rank(rank_paths, expected_ranks)
         except ValueError as exc:
             issues.append(f"node {node_scope or '<local>'} PID {pid}: {exc}")
             invalid_all = True
@@ -816,7 +1062,7 @@ def parse_operator_algorithms(
             mapped = _checked_pairs(algorithms, sizes, rank, issues)
         else:
             mapped = _map_rank_algorithms(
-                algorithms, sizes, operator_name, expected_ranks
+                algorithms, sizes, operator_name, expected_ranks, dtype=dtype
             )
         if all(value is None for value in mapped):
             issues.append(

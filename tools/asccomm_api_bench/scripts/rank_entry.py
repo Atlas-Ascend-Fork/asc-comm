@@ -487,6 +487,7 @@ def run(config_path):
                             process.pid,
                             collection["operator"],
                             collection["timeout"],
+                            dtype=collection.get("dtype"),
                         )
                     except (OSError, ValueError) as error:
                         names, issues = [None] * len(collection["sizes"]), [str(error)]

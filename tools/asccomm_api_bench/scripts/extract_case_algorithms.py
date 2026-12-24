@@ -47,8 +47,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def extract_records(paths, operator: str) -> list[tuple[int | None, str]]:
-    return extract_algorithms(paths, operator_name=operator)
+def extract_records(
+    paths, operator: str, dtype: str | None = None
+) -> list[tuple[int | None, str]]:
+    return extract_algorithms(paths, operator_name=operator, dtype=dtype)
 
 
 def map_algorithms(
@@ -56,9 +58,10 @@ def map_algorithms(
     sizes: list[int],
     operator: str | None = None,
     ranks: int | None = None,
+    dtype: str | None = None,
 ) -> list[str | None]:
     """Validate the selector's input sizes against the collection plan."""
-    return _map_rank_algorithms(records, sizes, operator, ranks)
+    return _map_rank_algorithms(records, sizes, operator, ranks, dtype=dtype)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -72,11 +75,11 @@ def main(argv: list[str] | None = None) -> int:
             debug_by_pid.get(process_key, []) + run_by_pid.get(process_key, []),
             key=lambda path: path.name,
         )
-        records = extract_records(paths, args.operator)
+        records = extract_records(paths, args.operator, dtype=args.dtype)
         if not records:
             continue
         try:
-            rank = extract_rank(run_by_pid.get(process_key, []), args.ranks)
+            rank = extract_rank(paths, args.ranks)
         except ValueError as exc:
             print(f"[WARNING] {args.operator}/{args.dtype}: {exc}", file=sys.stderr)
             continue
@@ -84,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
     resolved = [None] * len(sizes)
     if len(by_rank) == args.ranks:
         per_rank = [
-            map_algorithms(records, sizes, args.operator, args.ranks)
+            map_algorithms(records, sizes, args.operator, args.ranks, dtype=args.dtype)
             for records in by_rank.values()
         ]
         for index, data_size in enumerate(sizes):

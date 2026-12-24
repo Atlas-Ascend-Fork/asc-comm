@@ -523,9 +523,19 @@ int RunBackend(const BackendOptions& backend, Coordinator& coordinator)
 #endif
             options,
             [&](const QueryRequest& request) {
-                if (writer)
-                    std::cout << "Query request: id=" << request.id << " mode=" << QueryModeName(request.query_mode)
-                              << " dataLen=" << request.data_len << " bytes\n";
+                if (writer) {
+                    std::cout << "Query request: id=" << request.id << " mode=" << QueryModeName(request.query_mode);
+                    if (request.requested_bytes > 0) {
+                        const char* data_len_label = (options.op == Op::AllToAll || options.op == Op::AllToAllV ||
+                                                      options.op == Op::AllToAllVWrite) ?
+                                                         "perPeerDataLen" :
+                                                         "perRankDataLen";
+                        std::cout << " size=" << request.requested_bytes << " bytes (" << data_len_label << "="
+                                  << request.data_len << " bytes)\n";
+                    } else {
+                        std::cout << " dataLen=" << request.data_len << " bytes\n";
+                    }
+                }
                 QueryRecord result;
                 if (backend.query_stub)
                     result = QueryMockAlgorithms(options, request, backend.scenario, context.global_rank);
