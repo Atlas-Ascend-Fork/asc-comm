@@ -86,7 +86,8 @@ HcclResult SdmaPerftestCustom(
     if (param.memoryType == SDMA_PERFTEST_MEM_HOST && param.hostReadableSize < (1ULL << param.maxExponent)) {
         HCCL_ERROR(
             "[SdmaPerftestCustom] host mapped buffer readable size[%llu] is smaller than max read bytes[%llu]",
-            static_cast<unsigned long long>(param.hostReadableSize), static_cast<unsigned long long>(1ULL << param.maxExponent));
+            static_cast<unsigned long long>(param.hostReadableSize),
+            static_cast<unsigned long long>(1ULL << param.maxExponent));
         return HCCL_E_PARA;
     }
     if (isHostPeerRead) {
@@ -118,9 +119,10 @@ HcclResult SdmaPerftestCustom(
             !isHostPeerRead));
     // STEP 4: 下发 AICPU Kernel
     // ==============================================
-    CHK_RET(asccomm_perftest::LaunchKernel(
-        param, stream, "libcustom_sdma_perftest_kernel.json", "AsccommLaunchSdmaPerftestAicpuKernel",
-        g_binKernelHandle));
+    CHK_RET(
+        asccomm_perftest::LaunchKernel(
+            param, stream, "libcustom_sdma_perftest_kernel.json", "AsccommLaunchSdmaPerftestAicpuKernel",
+            g_binKernelHandle));
 
     return HCCL_SUCCESS;
 }

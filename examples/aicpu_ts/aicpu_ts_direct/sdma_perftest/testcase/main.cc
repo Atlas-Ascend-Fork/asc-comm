@@ -249,8 +249,8 @@ static int RunSample(ThreadContext* ctx, RankCompletion& completion)
     const uint32_t firstApi = testAll ? 0U : ctx->testType;
     const uint32_t exponentCount = ctx->maxExponent - ctx->minExponent + 1U;
     // host模式只跑一次host内存访问，结果记录数固定为数据点数。
-    const uint32_t apiCount = ctx->memoryType == SDMA_PERFTEST_MEM_HOST ?
-        1U : (testAll ? static_cast<uint32_t>(SDMA_PERFTEST_ALL) : 1U);
+    const uint32_t apiCount =
+        ctx->memoryType == SDMA_PERFTEST_MEM_HOST ? 1U : (testAll ? static_cast<uint32_t>(SDMA_PERFTEST_ALL) : 1U);
     const uint32_t resultCount = apiCount * exponentCount;
     constexpr size_t inputSize = count * sizeof(uint32_t);
     const size_t outputSize = resultCount * sizeof(PerfResult);
@@ -338,8 +338,8 @@ static int RunSample(ThreadContext* ctx, RankCompletion& completion)
 
     std::error_code dirError;
     std::filesystem::create_directories("output", dirError);
-    const char* targetName = ctx->target == SDMA_PERFTEST_TARGET_PEER ? "peer" :
-        (ctx->target == SDMA_PERFTEST_TARGET_MTE ? "mte" : "local");
+    const char* targetName =
+        ctx->target == SDMA_PERFTEST_TARGET_PEER ? "peer" : (ctx->target == SDMA_PERFTEST_TARGET_MTE ? "mte" : "local");
     const std::string csvPath =
         "output/sdma_" + std::string(ctx->drain != 0U ? "bw" : "lat") + "_" +
         (ctx->memoryType == SDMA_PERFTEST_MEM_HOST ? "host_" + std::string(targetName) + "_" : "device_") + "pe" +
@@ -347,8 +347,8 @@ static int RunSample(ThreadContext* ctx, RankCompletion& completion)
     std::ofstream csv(csvPath);
     csv << "API,DataSize/B,Npus,Blocks,UBsize/KiB,Loop,Drain,Bandwidth/GB/s,SingleCoreTime/us\n";
     for (uint32_t i = 0; i < resultCount; ++i) {
-        const uint32_t hostApi = ctx->target == SDMA_PERFTEST_TARGET_PEER ?
-            2U : (ctx->target == SDMA_PERFTEST_TARGET_MTE ? 3U : 0U);
+        const uint32_t hostApi =
+            ctx->target == SDMA_PERFTEST_TARGET_PEER ? 2U : (ctx->target == SDMA_PERFTEST_TARGET_MTE ? 3U : 0U);
         const uint32_t api = ctx->memoryType == SDMA_PERFTEST_MEM_HOST ? hostApi : firstApi + i / exponentCount;
         const uint32_t exponent = ctx->minExponent + i % exponentCount;
         if (results[i].result != device + 1U || results[i].api != api || results[i].exponent != exponent) {

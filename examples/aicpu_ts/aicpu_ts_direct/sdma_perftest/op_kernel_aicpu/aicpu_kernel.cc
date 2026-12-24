@@ -113,7 +113,8 @@ asccomm_result RunDirectRead(void* src, void* dst, uint64_t bytes, const OpParam
     auto* dstWords = static_cast<uint32_t*>(dst);
     const uint64_t count = bytes / sizeof(uint32_t);
     if (count == 0U) {
-        HCCL_ERROR("[SDMA_PERFTEST] direct read size[%llu] is smaller than %zu", static_cast<unsigned long long>(bytes),
+        HCCL_ERROR(
+            "[SDMA_PERFTEST] direct read size[%llu] is smaller than %zu", static_cast<unsigned long long>(bytes),
             sizeof(uint32_t));
         return ASCCOMM_E_PARA;
     }
@@ -137,8 +138,8 @@ asccomm_result RunDirectRead(void* src, void* dst, uint64_t bytes, const OpParam
     AsmCntfrq(freqHz);
     const uint64_t elapsed = static_cast<uint64_t>(static_cast<double>(end - begin) * 1e9 / freqHz);
     const double avgTimeUs = static_cast<double>(elapsed) / static_cast<double>(param.loopCount) / 1000.0;
-    const double bandwidthGbs = elapsed == 0U ?
-        0.0 : static_cast<double>(bytes * param.loopCount) / static_cast<double>(elapsed);
+    const double bandwidthGbs =
+        elapsed == 0U ? 0.0 : static_cast<double>(bytes * param.loopCount) / static_cast<double>(elapsed);
     HCCL_INFO(
         "[SDMA_PERFTEST] API[aicpu_direct_read] DataSize/B[%llu] Loop[%u] Bandwidth/GBps[%.6f] "
         "SingleCoreTime/us[%.6f]",
@@ -285,8 +286,7 @@ asccomm_result ExecOp(const OpParam& param, const AlgResourceCtx& resCtx)
             const uint64_t bytes = 1ULL << exponent;
             if (resultIndex < maxResults) {
                 results[resultIndex] = {};
-                CHK_RET(RunOperation(
-                    api, thread, channel, srcBase, reduceBase, bytes, param, &results[resultIndex]));
+                CHK_RET(RunOperation(api, thread, channel, srcBase, reduceBase, bytes, param, &results[resultIndex]));
                 results[resultIndex].result = static_cast<uint32_t>(param.myRank + 1U);
                 ++resultIndex;
             }
