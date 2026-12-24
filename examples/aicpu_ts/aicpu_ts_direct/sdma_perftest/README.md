@@ -10,6 +10,8 @@
 
 `--target`选择host内存的访问方式：`local`为本端SDMA访问本端host（用`asccomm_local_copy_on_thread`，本地数据通路，不申请peer通道），`peer`为本端SDMA访问对端host（用`asccomm_read_on_thread`，需要至少2张卡），`mte`为本端device按指针直接访问本端host（本地数据通路，不申请peer通道）。`mte`是保留的命令行名称，实际执行AICPU普通指针读写，并非AIV MTE指令；日志/CSV统一标为`aicpu_direct_read`。所有模式仍复用多rank通信控制面，要求至少2张可见NPU。该样例校验计时记录，不校验拷贝数据，不能仅凭运行通过判定数据正确性。
 
+`--memory-type host`不支持`-t reduce`：该组合在命令行和算子入口都会被拒绝；`all`在host下表示按`--target`执行对应的host访问。`mte`计时的是同步整批读写耗时，只能配合`--drain`测带宽，不能与SDMA API下发时延直接比较。
+
 | 测试类型 | AICPU接口 |
 | --- | --- |
 | `copy` | `asccomm_local_copy_on_thread` |
@@ -153,24 +155,24 @@ export LD_LIBRARY_PATH="${ASCEND_HOME_PATH}/opp/vendors/cust/lib64:${ASCEND_HOME
 
 | 参数 | 缩写 | 取值范围 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
-| `--test-type <type>` | `-t` | `copy` / `reduce` / `all` | `all` | 选择AICPU本地SDMA接口 |
+| `--test-type <type>` | `-t` | `copy` / `reduce` / `all` | `all` | 选择AICPU本地SDMA接口。host模式不支持`reduce` |
 | `--memory-type <type>` | - | `device` / `host` | `device` | 选择源内存。`host`使用`HcommMemHostMap2Dev`返回的device VA；目的始终为本端device CCL buffer |
 | `--target <type>` | - | `local` / `peer` / `mte` | `peer` | 仅host模式生效。`local`为本端SDMA访问本端host，`peer`为本端SDMA访问对端host，`mte`为本端device按指针直接访问本端host |
 | `--exponent-range <min> <max>` | - | `2 <= min <= max <= 28` | `3 17` | 每笔传输`2^exp`字节。指数28时，每个rank的本地CCL buffer至少需要512MiB，源和目的区域各占256MiB。CCL buffer容量为`HCCL_BUFFSIZE`配置值的两倍，运行前执行`export HCCL_BUFFSIZE=256`可获得512MiB。 |
 | `--warmup <count>` | - | 0～1000000 | `100` | 每个数据点预热次数，不计入性能窗口 |
 | `--loop-count <count>` | - | 1～1000000 | `1000` | 每个数据点计时次数 |
-| `--drain` | - | 开关，无参数 | 关闭 | 测量包含本地队列完成等待的整批带宽 |
+| `--drain` | - | 开关，无参数 | 关闭 | 测量包含本地队列完成等待的整批带宽。`mte`必须开启 |
 
 ## 统计口径
 
 每个rank分别对每个接口和数据量计时。
 
 - 默认测下发时延。每次调用前等本地队列完成，在普通模式下从进入copy/reduce API计到返回。`SingleCoreTime/us`为各次调用耗时之和（微秒）除以`loop-count`。CSV的带宽列填0。
-- 开启`--drain`测带宽。预热完成后开始计时，开启batch，连续提交`loop-count`笔操作，结束batch。等本地运行时提交队列（RTSQ）队头追上已提交的队尾后停表。`Bandwidth/GB/s = 单笔字节数 × loop-count / 整批耗时（纳秒）`。此时`SingleCoreTime/us`表示整批耗时（微秒）除以操作数。
+- 开启`--drain`测带宽。预热完成后开始计时，开启batch，连续提交`loop-count`笔操作，结束batch。peer模式在预热批和正式批结束前追加`asccomm_channel_drain_on_thread`并等待其完成，再等本地运行时提交队列（RTSQ）队头追上已提交的队尾后停表，确保对端host读取已完成。`Bandwidth/GB/s = 单笔字节数 × loop-count / 整批耗时（纳秒）`。此时`SingleCoreTime/us`表示整批耗时（微秒）除以操作数。
 
 ## 样例结果
 
-每个rank的结果写入`testcase/output/sdma_<lat|bw>_device_pe<rank>.csv`或`testcase/output/sdma_<lat|bw>_host_pe<rank>.csv`。
+每个rank的结果写入`testcase/output/sdma_<lat|bw>_device_pe<rank>.csv`，host模式写入`testcase/output/sdma_<lat|bw>_host_<local|peer|mte>_pe<rank>.csv`。文件名包含target，依次运行peer、local、mte不会互相覆盖。
 
 输出使用ERROR级别，便于从device日志中过滤：
 

@@ -44,13 +44,24 @@ asccomm_result CheckResult(int32_t ret, const char* stage)
 }
 
 template <typename Submit>
-asccomm_result MeasureApi(const OpParam& param, const HcommThreadEntity& entity, Submit submit, uint64_t& elapsedTicks)
+asccomm_result MeasureApi(
+    const OpParam& param, const HcommThreadEntity& entity, ThreadHandle thread, ChannelHandle channel, bool needDrain,
+    Submit submit, uint64_t& elapsedTicks)
 {
+    auto drainChannel = [&]() -> asccomm_result {
+        if (!needDrain) {
+            return ASCCOMM_SUCCESS;
+        }
+        return CheckResult(asccomm_channel_drain_on_thread(thread, channel), "channel drain");
+    };
     if (param.drain == 0U) {
         for (uint32_t i = 0; i < param.warmup; ++i) {
             CHK_RET(WaitForLocalRtsq(entity));
             CHK_RET(CheckResult(submit(), "warmup submit"));
         }
+        // Latency mode: keep the completion wait outside the timed region.
+        CHK_RET(drainChannel());
+        CHK_RET(WaitForLocalRtsq(entity));
         for (uint32_t i = 0; i < param.loopCount; ++i) {
             CHK_RET(WaitForLocalRtsq(entity));
             uint64_t begin, end;
@@ -60,6 +71,7 @@ asccomm_result MeasureApi(const OpParam& param, const HcommThreadEntity& entity,
             elapsedTicks += end - begin;
             CHK_RET(CheckResult(ret, "timed submit"));
         }
+        CHK_RET(drainChannel());
         return WaitForLocalRtsq(entity);
     }
 
@@ -68,6 +80,10 @@ asccomm_result MeasureApi(const OpParam& param, const HcommThreadEntity& entity,
         asccomm_result ret = ASCCOMM_SUCCESS;
         for (uint32_t i = 0; i < count && ret == ASCCOMM_SUCCESS; ++i) {
             ret = CheckResult(submit(), "batch submit");
+        }
+        // A peer read completes asynchronously on the channel; drain it before ending the batch.
+        if (ret == ASCCOMM_SUCCESS) {
+            ret = drainChannel();
         }
         CHK_RET(CheckResult(asccomm_batch_mode_end(param.tag), "batch end"));
         return ret;
@@ -140,23 +156,29 @@ asccomm_result RunOperation(
     PerfResult* result)
 {
     if (api == SdmaApi::MTE_READ) {
+        if (param.drain == 0U) {
+            // Plain pointer reads/writes are synchronous as a whole batch; they have no API issue latency semantics.
+            HCCL_ERROR("[SDMA_PERFTEST] direct read requires --drain because it measures whole-batch synchronous time");
+            return ASCCOMM_E_PARA;
+        }
         return RunDirectRead(src, dst, bytes, param, result);
     }
     const auto& entity = *reinterpret_cast<const HcommThreadEntity*>(static_cast<uintptr_t>(thread));
+    const bool needDrain = api == SdmaApi::READ;
     uint64_t elapsedTicks = 0;
     if (api == SdmaApi::READ) {
         // 从对端host内存读到本端device buffer，走PCIE SDMA通路。
         auto read = [&] { return asccomm_read_on_thread(thread, channel, dst, src, bytes); };
-        CHK_RET(MeasureApi(param, entity, read, elapsedTicks));
+        CHK_RET(MeasureApi(param, entity, thread, channel, needDrain, read, elapsedTicks));
     } else if (api == SdmaApi::COPY) {
         auto copy = [&] { return asccomm_local_copy_on_thread(thread, dst, src, bytes); };
-        CHK_RET(MeasureApi(param, entity, copy, elapsedTicks));
+        CHK_RET(MeasureApi(param, entity, thread, channel, needDrain, copy, elapsedTicks));
     } else {
         const uint64_t count = bytes / sizeof(int32_t);
         auto reduce = [&] {
             return asccomm_local_reduce_on_thread(thread, dst, src, count, ASCCOMM_DATA_TYPE_INT32, ASCCOMM_REDUCE_SUM);
         };
-        CHK_RET(MeasureApi(param, entity, reduce, elapsedTicks));
+        CHK_RET(MeasureApi(param, entity, thread, channel, needDrain, reduce, elapsedTicks));
     }
 
     uint64_t freqHz;
@@ -220,10 +242,20 @@ asccomm_result ExecOp(const OpParam& param, const AlgResourceCtx& resCtx)
 
     const uint32_t beginApi = param.testType == SDMA_PERFTEST_ALL ? 0U : param.testType;
     const uint32_t endApi = param.testType == SDMA_PERFTEST_ALL ? 1U : param.testType;
+    if (param.memoryType == SDMA_PERFTEST_MEM_HOST && param.testType == 1U) {
+        HCCL_ERROR("[SDMA_PERFTEST] reduce is not supported for host memory; use copy or all");
+        return ASCCOMM_E_PARA;
+    }
     // host模式支持两种目标：local为本端device访问本端host，peer为本端device访问对端host。
     const bool isHostMode = param.memoryType == SDMA_PERFTEST_MEM_HOST;
     const bool isHostPeerRead = isHostMode && param.target == SDMA_PERFTEST_TARGET_PEER;
     const bool isHostMteRead = isHostMode && param.target == SDMA_PERFTEST_TARGET_MTE;
+    if (isHostMode && param.hostReadableSize < maxBytes) {
+        HCCL_ERROR(
+            "[SDMA_PERFTEST] host mapped buffer readable size[%llu] is smaller than max read bytes[%llu]",
+            static_cast<unsigned long long>(param.hostReadableSize), static_cast<unsigned long long>(maxBytes));
+        return ASCCOMM_E_PARA;
+    }
     const SdmaApi hostApi = isHostPeerRead ? SdmaApi::READ : (isHostMteRead ? SdmaApi::MTE_READ : SdmaApi::COPY);
     const uint32_t firstApi = isHostMode ? static_cast<uint32_t>(hostApi) : beginApi;
     const uint32_t lastApi = isHostMode ? static_cast<uint32_t>(hostApi) : endApi;

@@ -94,6 +94,8 @@ struct OpParam {
     void* resCtxDevice = nullptr;
     uint64_t ctxSize = 0;
     uint32_t testType = 2;
+    // host模式下映射缓冲区的可读字节数，用于拒绝越界读取；device模式忽略。
+    uint64_t hostReadableSize = 0;
     // 取值同asccomm_custom_sdma_perftest.h中的SDMA_PERFTEST_MEM_DEVICE/SDMA_PERFTEST_MEM_HOST。
     uint32_t memoryType = 0;
     // 取值同asccomm_custom_sdma_perftest.h中的SDMA_PERFTEST_TARGET_LOCAL/SDMA_PERFTEST_TARGET_PEER。

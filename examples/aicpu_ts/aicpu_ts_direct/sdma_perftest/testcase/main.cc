@@ -328,7 +328,7 @@ static int RunSample(ThreadContext* ctx, RankCompletion& completion)
     CHK_RET(SdmaPerftestCustom(
         sendBuf, resources.hostMemHandle, recvBuf, count, HCCL_DATA_TYPE_UINT32, hcclComm, stream, ctx->testType,
         ctx->memoryType, ctx->target, ctx->minExponent, ctx->maxExponent, ctx->warmup, ctx->loopCount, ctx->drain,
-        resultCount));
+        resultCount, ctx->memoryType == SDMA_PERFTEST_MEM_HOST ? workMemSize : 0));
     ACLCHECK(aclrtSynchronizeStream(stream));
 
     ACLCHECK(aclrtMallocHost(&resultBuf, outputSize));
@@ -338,9 +338,12 @@ static int RunSample(ThreadContext* ctx, RankCompletion& completion)
 
     std::error_code dirError;
     std::filesystem::create_directories("output", dirError);
+    const char* targetName = ctx->target == SDMA_PERFTEST_TARGET_PEER ? "peer" :
+        (ctx->target == SDMA_PERFTEST_TARGET_MTE ? "mte" : "local");
     const std::string csvPath =
         "output/sdma_" + std::string(ctx->drain != 0U ? "bw" : "lat") + "_" +
-        (ctx->memoryType == SDMA_PERFTEST_MEM_HOST ? "host_" : "device_") + "pe" + std::to_string(device) + ".csv";
+        (ctx->memoryType == SDMA_PERFTEST_MEM_HOST ? "host_" + std::string(targetName) + "_" : "device_") + "pe" +
+        std::to_string(device) + ".csv";
     std::ofstream csv(csvPath);
     csv << "API,DataSize/B,Npus,Blocks,UBsize/KiB,Loop,Drain,Bandwidth/GB/s,SingleCoreTime/us\n";
     for (uint32_t i = 0; i < resultCount; ++i) {
@@ -438,15 +441,15 @@ static void PrintUsage()
 {
     const std::string usage =
         "Usage: custom_sdma_perftest [options]\n"
-        "  -t, --test-type <type>       copy|reduce|all (default: all)\n"
+        "  -t, --test-type <type>       copy|reduce|all (default: all); host memory only supports copy|all\n"
         "      --memory-type <type>    device|host (default: device)\n"
-        "      --target <type>        local|peer|mte, only for host memory (default: peer)\n"
+        "      --target <type>        local|peer|mte, only for host memory (default: peer); mte requires --drain\n"
         "      --exponent-range <min> <max> Payload size range, 2^min to 2^max bytes (exponents " +
         std::to_string(SDMA_PERFTEST_MIN_EXPONENT) + ".." + std::to_string(SDMA_PERFTEST_MAX_EXPONENT) +
         ", default: 3 17)\n"
         "      --warmup <count>         Warmup iterations per data point (default: 100)\n"
         "      --loop-count <count>     Timed iterations per data point (default: 1000)\n"
-        "      --drain                 Include completion wait and report bandwidth (default: off)\n"
+        "      --drain                 Include completion wait and report bandwidth (default: off); required for mte\n"
         "  -h, --help                   Show this help\n";
     AICPU_EXAMPLE_INFO("%s", usage.c_str());
 }
@@ -498,6 +501,14 @@ int main(int argc, char** argv)
         HCCL_ERROR(
             "Invalid warmup or loop count: warmup %u (valid [0, 1000000]), loop count %u (valid [1, 1000000])", warmup,
             loopCount);
+        return 1;
+    }
+    if (memoryType == SDMA_PERFTEST_MEM_HOST && testType == 1U) {
+        HCCL_ERROR("--memory-type host does not support -t reduce; use copy or all");
+        return 1;
+    }
+    if (memoryType == SDMA_PERFTEST_MEM_HOST && target == SDMA_PERFTEST_TARGET_MTE && drain == 0U) {
+        HCCL_ERROR("--target mte requires --drain; it measures synchronous whole-batch time");
         return 1;
     }
     if (drain > 1U) {

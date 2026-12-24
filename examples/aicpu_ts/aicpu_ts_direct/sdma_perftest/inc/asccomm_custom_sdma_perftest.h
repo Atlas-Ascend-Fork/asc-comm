@@ -32,13 +32,17 @@ enum { SDMA_PERFTEST_TARGET_LOCAL = 0, SDMA_PERFTEST_TARGET_PEER = 1, SDMA_PERFT
 
 #define SDMA_PERFTEST_HOST_MEM_TAG "asccomm_custom_sdma_perftest_host_mem"
 
-/* host peer: caller registers host hVA with SDMA_PERFTEST_HOST_MEM_TAG once, and keeps the handle/buffer
- * alive until all ranks finish and the communicator is destroyed. Cached channels reuse that same handle.
- * Other modes pass nullptr. sendBuf is the local device VA, never the host hVA. */
+/* Host peer mode: caller registers the mapped device VA returned by HcommMemHostMap2Dev with
+ * SDMA_PERFTEST_HOST_MEM_TAG as COMM_MEM_TYPE_DEVICE, and keeps the registration handle and the original host
+ * buffer alive until all ranks finish and the communicator is destroyed. Cached channels reuse that same handle.
+ * Other modes pass nullptr. sendBuf is the device VA (the mapped dVA in host mode), never the raw host hVA;
+ * hostReadableSize is the byte capacity that the mapping guarantees readable, and must be at least
+ * 1ULL << maxExponent in host mode. */
 HcclResult SdmaPerftestCustom(
     void* sendBuf, HcclMemHandle hostMemHandle, void* recvBuf, uint64_t sendCount, HcclDataType dataType, HcclComm comm,
     aclrtStream stream, uint32_t testType, uint32_t memoryType, uint32_t target, uint32_t minExponent,
-    uint32_t maxExponent, uint32_t warmup, uint32_t loopCount, uint32_t drain, uint64_t resultCount);
+    uint32_t maxExponent, uint32_t warmup, uint32_t loopCount, uint32_t drain, uint64_t resultCount,
+    uint64_t hostReadableSize = 0);
 
 #ifdef __cplusplus
 }

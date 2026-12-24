@@ -12,6 +12,8 @@ The host memory is mapped with `HcommMemHostMap2Dev`. On Ascend 950 with a PCIe 
 
 `mte` is a retained CLI name for AICPU plain pointer reads/writes, not AIV MTE instructions. Logs and CSV use `aicpu_direct_read`. All modes still use the multi-rank control plane and require at least two visible NPUs. The sample validates timing records, not copied data; a successful run alone does not prove data correctness.
 
+`--memory-type host` does not support `-t reduce`; the combination is rejected by the CLI and by the operator entry. With host memory, `all` runs the host access selected by `--target`. `mte` times a synchronous whole-batch read/write and therefore requires `--drain`; its time must not be compared directly with SDMA API issue latency.
+
 | Test type | AICPU interface |
 | --- | --- |
 | `copy` | `asccomm_local_copy_on_thread` |
@@ -135,18 +137,18 @@ export LD_LIBRARY_PATH="${ASCEND_HOME_PATH}/opp/vendors/cust/lib64:${ASCEND_HOME
 | `--exponent-range <min> <max>` | - | `2 <= min <= max <= 28` | `3 17` | Each operation transfers `2^exp` bytes. Exponent 28 requires at least 512MiB of local CCL buffer per rank for the 256MiB source and destination regions. The CCL buffer is twice the configured `HCCL_BUFFSIZE`. Run `export HCCL_BUFFSIZE=256` before starting the test to allocate 512MiB. |
 | `--warmup <count>` | - | 0–1000000 | `100` | Warmup calls per data point, excluded from timing |
 | `--loop-count <count>` | - | 1–1000000 | `1000` | Timed calls per data point |
-| `--drain` | - | Flag | Off | Measure batch bandwidth including completion |
+| `--drain` | - | Flag | Off | Measure batch bandwidth including completion. Required for `mte` |
 
 ## Measurement
 
 Each rank measures each API and payload size independently.
 
 - With `--drain` disabled, each call runs outside batch mode. The AICPU waits for the local queue before each call and times only the API call. `SingleCoreTime/us` is the sum of these durations in microseconds divided by `loop-count`. The CSV bandwidth field is zero.
-- With `--drain` enabled, the AICPU waits for warmup to complete, starts the timer, opens a batch, submits `loop-count` operations and closes the batch. It stops the timer when the local runtime submission queue (RTSQ) head reaches the submitted tail. `Bandwidth/GB/s` is payload bytes per call × `loop-count` / elapsed nanoseconds. In this mode, `SingleCoreTime/us` is elapsed microseconds per operation averaged over the batch.
+- With `--drain` enabled, the AICPU waits for warmup to complete, starts the timer, opens a batch, submits `loop-count` operations and closes the batch. Peer mode appends `asccomm_channel_drain_on_thread` before ending the warmup and timed batches and waits for the channel to complete, so peer host reads are finished before stopping the timer. It then stops the timer when the local runtime submission queue (RTSQ) head reaches the submitted tail. `Bandwidth/GB/s` is payload bytes per call × `loop-count` / elapsed nanoseconds. In this mode, `SingleCoreTime/us` is elapsed microseconds per operation averaged over the batch.
 
 ## Sample Output
 
-Each rank writes its results to `testcase/output/sdma_<lat|bw>_device_pe<rank>.csv` or `testcase/output/sdma_<lat|bw>_host_pe<rank>.csv`.
+Each rank writes its results to `testcase/output/sdma_<lat|bw>_device_pe<rank>.csv`; host mode writes `testcase/output/sdma_<lat|bw>_host_<local|peer|mte>_pe<rank>.csv`. The file name includes the target so that peer, local and mte runs do not overwrite each other.
 
 The device logs timing results at ERROR level.
 

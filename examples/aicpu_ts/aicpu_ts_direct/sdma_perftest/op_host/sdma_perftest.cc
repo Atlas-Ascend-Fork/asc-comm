@@ -17,7 +17,8 @@
 HcclResult SdmaPerftestCustom(
     void* sendBuf, HcclMemHandle hostMemHandle, void* recvBuf, uint64_t sendCount, HcclDataType dataType, HcclComm comm,
     aclrtStream stream, uint32_t testType, uint32_t memoryType, uint32_t target, uint32_t minExponent,
-    uint32_t maxExponent, uint32_t warmup, uint32_t loopCount, uint32_t drain, uint64_t resultCount)
+    uint32_t maxExponent, uint32_t warmup, uint32_t loopCount, uint32_t drain, uint64_t resultCount,
+    uint64_t hostReadableSize)
 {
     CHK_PTR_NULL(sendBuf);
     CHK_PTR_NULL(recvBuf);
@@ -54,6 +55,7 @@ HcclResult SdmaPerftestCustom(
     param.loopCount = loopCount;
     param.drain = drain;
     param.resultCount = resultCount;
+    param.hostReadableSize = hostReadableSize;
 
     if (param.memoryType != SDMA_PERFTEST_MEM_DEVICE && param.memoryType != SDMA_PERFTEST_MEM_HOST) {
         HCCL_ERROR(
@@ -71,7 +73,21 @@ HcclResult SdmaPerftestCustom(
         minExponent > maxExponent || loopCount == 0U) {
         return HCCL_E_PARA;
     }
+    if (param.memoryType == SDMA_PERFTEST_MEM_HOST && param.testType == 1U) {
+        HCCL_ERROR("[SdmaPerftestCustom] reduce is not supported for host memory; use copy or all");
+        return HCCL_E_PARA;
+    }
+    if (param.memoryType == SDMA_PERFTEST_MEM_HOST && param.target == SDMA_PERFTEST_TARGET_MTE && param.drain == 0U) {
+        HCCL_ERROR("[SdmaPerftestCustom] --target mte requires --drain; it measures synchronous whole-batch time");
+        return HCCL_E_PARA;
+    }
     const bool isHostPeerRead = memoryType == SDMA_PERFTEST_MEM_HOST && target == SDMA_PERFTEST_TARGET_PEER;
+    if (param.memoryType == SDMA_PERFTEST_MEM_HOST && param.hostReadableSize < (1ULL << param.maxExponent)) {
+        HCCL_ERROR(
+            "[SdmaPerftestCustom] host mapped buffer readable size[%llu] is smaller than max read bytes[%llu]",
+            static_cast<unsigned long long>(param.hostReadableSize), static_cast<unsigned long long>(1ULL << param.maxExponent));
+        return HCCL_E_PARA;
+    }
     if (isHostPeerRead) {
         CHK_PTR_NULL(hostMemHandle);
     } else if (hostMemHandle != nullptr) {
