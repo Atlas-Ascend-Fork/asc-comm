@@ -21,6 +21,7 @@ This directory provides CommRW point-to-point communication samples, covering or
 | [11_asccomm_roce_api_perf](./11_asccomm_roce_api_perf/README_en.md) | RoCE interface performance test: measures latency and throughput of batch and normal APIs at different payload sizes through `--mode batch/normal`, covering issue, commit, completion, and whole-round device time. |
 | [12_asccomm_urma_normal_api_perf](./12_asccomm_urma_normal_api_perf/README_en.md) | URMA normal interface performance test: measures latency and bandwidth of `write_nbi`/`read_nbi`/`write_with_notify_nbi`, supporting p2p/ring topologies and inline/final commit modes. |
 | [13_asccomm_urma_batch_api_perf](./13_asccomm_urma_batch_api_perf/README_en.md) | URMA batch interface performance test: measures batch posting, `batch_commit`, and `drain` latency and bandwidth across `(len, batch_cap)` tiers, supporting p2p/ring topologies and CQE policy tuning. |
+| [14_asccomm_ubmem_perf](./14_asccomm_ubmem_perf/README_en.md) | Measures unidirectional and bidirectional UB_MEM read and write latency and bandwidth for configurable transfer sizes and AIV core counts. |
 
 ## Usage Notes
 
