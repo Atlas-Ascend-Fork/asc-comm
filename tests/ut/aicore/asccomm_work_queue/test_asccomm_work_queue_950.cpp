@@ -485,12 +485,11 @@ void issue_sparse_write(simt_queue* queue, simt_peer* peer, asc::simt::asccomm_s
 
 void publish_indexed(simt_queue* queue, uint32_t end_pi)
 {
-    auto tile = cooperative_groups::tiled_partition<16>(cooperative_groups::this_thread_block());
-    if (threadIdx.x < 16U)
-        queue->ring_doorbell(tile, end_pi, 2U);
+    // Use a block barrier in CPU simulation so lane 8 observes the head published by lane 0.
+    queue->ring_doorbell(asc::simt::asccomm_coop_group{}, end_pi, 2U);
 }
 
-void publish_automatic(simt_queue* queue) { queue->ring_doorbell(asc::simt::asccomm_coop_warp{}); }
+void publish_automatic(simt_queue* queue) { queue->ring_doorbell(asc::simt::asccomm_coop_group{}); }
 
 TEST_F(asccomm_jetty_test_suite, SIMT_JETTY_COMPLETE_DWQE)
 {
@@ -959,6 +958,152 @@ TEST_F(asccomm_jetty_test_suite, SIMT_CONFIG_SCALAR_TAIL_ACK)
     EXPECT_EQ(queue.get_cq_pi(), 3U);
 }
 
+void post_two_sges(simt_queue* queue, simt_peer* peer, int32_t* status)
+{
+    test_warp group{};
+    const asc::simt::asccomm_sge sges[] = {{0x2000U, 8U}, {0x2008U, 16U}};
+    status[group.thread_rank()] = queue->write_nbi<2U, false>(group, *peer, reinterpret_cast<GM_ADDR>(0x1000U), sges);
+}
+
+TEST_F(asccomm_jetty_test_suite, SIMT_SCALAR_INLINE_NOTIFY_AND_MULTI_SGE_ACROSS_WRAP)
+{
+    using scalar = asc::simt::asccomm_coop_thread;
+    channel.set_packed_head(6U, 0U);
+    channel.set_completion_tail(6U);
+    make_work_queue();
+    jetty_info.sq_depth = 8U;
+    simt_queue::batch_state state{};
+    auto* buffer = reinterpret_cast<uint8_t*>(&state);
+    simt_queue producer(&jetty_info, buffer);
+    simt_queue publisher(&jetty_info, buffer);
+    simt_peer peer(&peer_info, channel.get_jetty_table(), 0U);
+    auto dst = reinterpret_cast<GM_ADDR>(0x1000U);
+    auto src = reinterpret_cast<GM_ADDR>(0x2000U);
+    auto notify = reinterpret_cast<GM_ADDR>(0x4000U);
+    const auto* words = reinterpret_cast<const uint64_t*>(channel.sq_buffer.data());
+
+    ASSERT_EQ((producer.write_value_nbi<uint32_t, false>(scalar{}, peer, dst, 0x89abcdefU)), 0);
+    ASSERT_EQ(
+        (producer.write_with_notify_nbi<false, scalar, notify_cfg>(scalar{}, peer, dst, src, 8U, notify, 42U)), 0);
+    std::array<int32_t, 32> status{};
+    AscendC::Simt::VF_CALL<post_two_sges>(AscendC::Simt::Dim3(32), &producer, &peer, status.data());
+    for (auto rc : status)
+        ASSERT_EQ(rc, 0);
+    ASSERT_EQ((producer.write_value_nbi<uint64_t, false>(scalar{}, peer, dst, 0x8877665544332211ULL)), 0);
+    EXPECT_EQ(publisher.get_sq_pi(), 6U);
+    EXPECT_EQ(publisher.get_cq_pi(), 0U);
+    EXPECT_EQ(state.wqebb_count, 6U);
+    ASSERT_EQ(publisher.enforce_tail_ack(), 0);
+    EXPECT_EQ(publisher.get_sq_pi(), 12U);
+    EXPECT_EQ(publisher.get_cq_pi(), 2U);
+    EXPECT_EQ(words[6U * 8U + 6U], 0x89abcdefU);
+    EXPECT_EQ(words[7U * 8U + 7U], 0x4000U);
+    EXPECT_EQ(words[0], 42U);
+    EXPECT_EQ(words[3], 0x2000U);
+    EXPECT_EQ(words[1U * 8U + 7U], 0x2000U);
+    EXPECT_EQ(words[2U * 8U + 1U], 0x2008U);
+    EXPECT_EQ(words[3U * 8U + 6U], 0x8877665544332211ULL);
+    EXPECT_EQ(channel.sq_flags(3U), 0x6dU);
+    EXPECT_EQ(state.wqebb_count, 0U);
+}
+
+void post_scalar_batch(simt_queue* queue, simt_peer* peer, int32_t* status)
+{
+    using scalar = asc::simt::asccomm_coop_thread;
+    const uint32_t lane = test_warp{}.thread_rank();
+    status[lane] = queue->atomic_faa_nbi<uint64_t, false, scalar, request_cqe>(
+        scalar{}, *peer, reinterpret_cast<GM_ADDR>(0x1000U + 8U * lane), reinterpret_cast<GM_ADDR>(0x2000U + 8U * lane),
+        lane + 1U);
+}
+
+TEST_F(asccomm_jetty_test_suite, SIMT_SCALAR_BATCH_CONCURRENT_FAA_ACROSS_WRAP)
+{
+    uint64_t sq[128][8]{};
+    channel.set_packed_head(127U, 0U);
+    channel.set_completion_tail(127U);
+    make_work_queue();
+    jetty_info.sq_depth = 128U;
+    jetty_info.sq_base_addr = reinterpret_cast<uint64_t>(sq);
+    simt_queue::batch_state state{};
+    simt_queue queue(&jetty_info, reinterpret_cast<uint8_t*>(&state));
+    simt_peer peer(&peer_info, channel.get_jetty_table(), 0U);
+    std::array<int32_t, 32> status{};
+    AscendC::Simt::VF_CALL<post_scalar_batch>(AscendC::Simt::Dim3(32), &queue, &peer, status.data());
+    EXPECT_EQ(queue.get_sq_pi(), 127U);
+    EXPECT_EQ(queue.get_cq_pi(), 0U);
+    EXPECT_EQ(state.wqebb_count, 64U);
+    EXPECT_EQ(state.last_offset, 62U);
+    EXPECT_EQ(state.cqe_count, 32U);
+    uint32_t seen = 0;
+    for (uint32_t i = 0; i < 32; ++i) {
+        ASSERT_EQ(status[i], 0);
+        const auto& header = sq[(127U + 2 * i) % 128U];
+        const uint64_t operand = sq[2 * i][0];
+        ASSERT_GE(operand, 1U);
+        ASSERT_LE(operand, 32U);
+        seen |= 1U << (operand - 1U);
+        EXPECT_EQ(header[5], 0x1000U + 8U * (operand - 1U));
+        EXPECT_EQ(header[7], 0x2000U + 8U * (operand - 1U));
+    }
+    EXPECT_EQ(seen, UINT32_MAX);
+    ASSERT_EQ(queue.enforce_tail_ack(), 0);
+    EXPECT_EQ(queue.get_sq_pi(), 191U);
+    EXPECT_EQ(queue.get_cq_pi(), 32U);
+    EXPECT_EQ(state.wqebb_count, 0U);
+}
+
+TEST_F(asccomm_jetty_test_suite, SIMT_SCALAR_AND_WARP_SHARE_BATCH_ACROSS_HANDLES)
+{
+    using scalar = asc::simt::asccomm_coop_thread;
+    jetty_channel_resource resource(16U);
+    simt_queue::batch_state state{};
+    simt_queue producer(&jetty_info, reinterpret_cast<uint8_t*>(&state), resource.get_jetty_table(), 0U);
+    simt_queue publisher(&jetty_info, reinterpret_cast<uint8_t*>(&state));
+    simt_peer peer(&peer_info, resource.get_jetty_table(), 0U);
+    auto dst = reinterpret_cast<GM_ADDR>(0x1000U);
+    auto src = reinterpret_cast<GM_ADDR>(0x2000U);
+    ASSERT_EQ((producer.write_nbi<false, scalar, request_cqe>(scalar{}, peer, dst, src, 8U)), 0);
+    int32_t status = -2;
+    AscendC::Simt::VF_CALL<post_fetch_words<test_warp>>(AscendC::Simt::Dim3(32), &publisher, &peer, &status);
+    ASSERT_EQ(status, 0);
+    ASSERT_EQ(producer.read_nbi<false>(scalar{}, peer, dst, src, 8U), 0);
+    EXPECT_EQ(state.wqebb_count, 8U);
+    // Only the initial WRITE and the first READ and FAA in post_fetch_words request CQEs.
+    EXPECT_EQ(state.cqe_count, 3U);
+    EXPECT_EQ(producer.get_sq_pi(), 0U);
+    ASSERT_EQ(publisher.enforce_tail_ack(), 0);
+    EXPECT_EQ(producer.get_sq_pi(), 8U);
+    // The trailing scalar READ is the only batch tail. The preceding FAA stays unmarked.
+    EXPECT_EQ(resource.sq_flags(5U) & 0x20U, 0U);
+    EXPECT_EQ(producer.get_cq_pi(), 4U);
+    EXPECT_EQ(resource.sq_flags(0U), 0x21U);
+    EXPECT_EQ(resource.sq_flags(7U), 0x2dU);
+}
+
+TEST_F(asccomm_jetty_test_suite, SIMT_SCALAR_BATCH_MIXED_AND_OVERFLOW)
+{
+    using scalar = asc::simt::asccomm_coop_thread;
+    make_work_queue();
+    jetty_info.sq_depth = 4U;
+    simt_queue::batch_state state{};
+    simt_queue queue(&jetty_info, reinterpret_cast<uint8_t*>(&state));
+    simt_peer peer(&peer_info, channel.get_jetty_table(), 0U);
+    auto dst = reinterpret_cast<GM_ADDR>(0x1000U);
+    auto src = reinterpret_cast<GM_ADDR>(0x2000U);
+    ASSERT_EQ((queue.write_nbi<false, scalar, request_cqe>(scalar{}, peer, dst, src, 8U)), 0);
+    ASSERT_EQ(queue.read_nbi<false>(scalar{}, peer, dst, src, 8U), 0);
+    EXPECT_EQ(state.cqe_count, 1U);
+    EXPECT_EQ(queue.get_sq_pi(), 0U);
+    EXPECT_EQ((queue.read_nbi<false, scalar, request_cqe>(scalar{}, peer, dst, src, 8U)), -1);
+    EXPECT_EQ(queue.enforce_tail_ack(), -1);
+    EXPECT_EQ(state.cqe_count, 0U);
+    EXPECT_EQ(queue.get_sq_pi(), 0U);
+    EXPECT_EQ(queue.get_cq_pi(), 0U);
+    ASSERT_EQ(queue.read_nbi<false>(scalar{}, peer, dst, src, 8U), 0);
+    EXPECT_EQ(queue.enforce_tail_ack(), 0);
+    EXPECT_EQ(queue.get_cq_pi(), 1U);
+}
+
 void publish_after_scalar(simt_queue* queue, simt_peer* peer, int32_t* status)
 {
     test_warp group{};
@@ -966,6 +1111,29 @@ void publish_after_scalar(simt_queue* queue, simt_peer* peer, int32_t* status)
         group, *peer, reinterpret_cast<GM_ADDR>(0x1000U), reinterpret_cast<GM_ADDR>(0x2000U), 8U);
     if (group.thread_rank() == 0U)
         *status = rc;
+}
+
+TEST_F(asccomm_jetty_test_suite, SIMT_IMMEDIATE_WITHOUT_BATCH_BUFFER)
+{
+    alignas(128) std::array<uint64_t, 32> mmio{};
+    simt_queue queue(&jetty_info, nullptr, channel.get_jetty_table(), 0U);
+    simt_peer peer(&peer_info, channel.get_jetty_table(), 0U);
+    jetty_info.sq_doorbell_addr = reinterpret_cast<uint64_t>(&mmio[16]);
+    simt_queue attached(&jetty_info, nullptr);
+    using scalar = asc::simt::asccomm_coop_thread;
+    auto dst = reinterpret_cast<GM_ADDR>(0x1000U);
+    auto src = reinterpret_cast<GM_ADDR>(0x2000U);
+    EXPECT_EQ(queue.read_nbi<false>(scalar{}, peer, dst, src, 8U), -1);
+    EXPECT_EQ(attached.write_nbi<false>(scalar{}, peer, dst, src, 8U), -1);
+    EXPECT_EQ(queue.get_sq_pi(), 0U);
+    EXPECT_EQ(queue.get_cq_pi(), 0U);
+    channel.set_cqe_header(0U, 4U, 0U);
+    int32_t status = -2;
+    AscendC::Simt::VF_CALL<publish_after_scalar>(AscendC::Simt::Dim3(32), &queue, &peer, &status);
+    ASSERT_EQ(status, 0);
+    EXPECT_EQ(queue.get_sq_pi(), 3U);
+    EXPECT_EQ(queue.get_cq_pi(), 1U);
+    EXPECT_NE(mmio[0], 0U);
 }
 
 TEST_F(asccomm_jetty_test_suite, SIMT_IMMEDIATE_TAIL_PRESERVES_DEFERRED_SCALAR_CQE)
@@ -982,7 +1150,17 @@ TEST_F(asccomm_jetty_test_suite, SIMT_IMMEDIATE_TAIL_PRESERVES_DEFERRED_SCALAR_C
         (queue.write_nbi<false, scalar, request_cqe>(
             scalar{}, peer, reinterpret_cast<GM_ADDR>(0x1000U), reinterpret_cast<GM_ADDR>(0x2000U), 8U)),
         0);
-    ASSERT_EQ(queue.get_cq_pi(), 0U);
+    // An immediate post must leave the pending batch intact until its producers finalize it.
+    int32_t rejected = -2;
+    AscendC::Simt::VF_CALL<publish_after_scalar>(AscendC::Simt::Dim3(32), &queue, &peer, &rejected);
+    ASSERT_EQ(rejected, -1);
+    EXPECT_EQ(queue.get_sq_pi(), 0U);
+    EXPECT_EQ(queue.get_cq_pi(), 0U);
+    EXPECT_EQ(mmio[0], 0U);
+    EXPECT_EQ(state.wqebb_count, 1U);
+    EXPECT_EQ(state.cqe_count, 1U);
+    ASSERT_EQ(queue.enforce_tail_ack(), 0);
+    ASSERT_EQ(queue.get_cq_pi(), 1U);
     channel.set_cqe_header(0U, 4U, 0U);
     channel.set_cqe_header(1U, 4U, 1U);
     // A double-counted tail must fail promptly instead of waiting for a third completion.
@@ -990,7 +1168,7 @@ TEST_F(asccomm_jetty_test_suite, SIMT_IMMEDIATE_TAIL_PRESERVES_DEFERRED_SCALAR_C
     int32_t status = -2;
     AscendC::Simt::VF_CALL<publish_after_scalar>(AscendC::Simt::Dim3(32), &queue, &peer, &status);
     ASSERT_EQ(status, 0);
-    EXPECT_EQ(channel.sq_flags(0U), 0x21U);
+    EXPECT_EQ(channel.sq_flags(0U), 0x2dU);
     EXPECT_EQ(channel.sq_flags(1U), 0x2dU);
     EXPECT_EQ(queue.get_sq_pi(), 4U);
     EXPECT_EQ(queue.get_cq_pi(), 2U);

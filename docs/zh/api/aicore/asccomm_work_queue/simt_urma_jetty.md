@@ -82,15 +82,20 @@ __simt_callee__ __forceinline__ asccomm_work_queue(__ubuf__ work_queue* wq_buff,
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
 | `wq_buff` | 输出 | 工作队列描述符`asccomm_work_queue_info`在UB中的地址，大小为sizeof(work_queue_info)，各成员由构造函数填充，用户无需初始化字段内容。 |
-| `wqe_buff` | 输出 | SIMT批次状态在UB中的地址，按batch_state的类型大小和对齐要求分配。 |
+| `wqe_buff` | 输出 | SIMT批次状态在UB中的地址，按`batch_state`的大小和对齐要求分配。仅使用立即提交时可传`nullptr`。 |
 | `channels` | 输入 | Host下发的设备侧通道列表（channel_list）基址，表项为uint64通道句柄数组，需在通道建立完成后使用。 |
 | `channel_idx` | 输入 | 通道在通道列表中的下标，需与[asccomm_peer](./simt_asccomm_peer.md)构造时使用的下标一致。 |
 
-绑定已有描述符的构造函数仅接受`wq_buff`与`wqe_buff`：`wq_buff`须为已初始化的描述符（如SIMD侧[get_wq_buff](./get_wq_buff.md)的返回值），`wqe_buff`为独立的SIMT批次状态缓冲，首次绑定前清零。附着构造函数不执行同步，调用前须已完成描述符初始化并同步所有生产者。ll_cq`字段时按0处理。
+绑定已有描述符的构造函数仅接受`wq_buff`与`wqe_buff`：`wq_buff`须为已初始化的描述符（如SIMD侧[get_wq_buff](./get_wq_buff.md)的返回值），`wqe_buff`为独立的SIMT批次状态缓冲，首次绑定前清零。附着构造函数不执行同步，调用前须已完成描述符初始化并同步所有生产者。
 
 ## 返回值说明
 
 任务提交类接口（`write_nbi`、`write_value_nbi`、`write_with_notify_nbi`、`read_nbi`、`atomic_faa_nbi`）正常场景下返回`0`；参数或队列状态不满足要求时返回`-1`（如`num_bytes`超范围、发送队列空间预留失败、`do_commit`为`true`时协同线程组规模不在16至32线程范围内），描述符或通道上下文无效时调试模式下触发Trap；[drain](./simt_drain.md)在完成记录错误或轮询超时时返回`-1`。`ring_doorbell`无返回值。各接口的具体返回值见对应API文档。
+
+以下两种情况也会返回`-1`，本次请求不会入队。
+
+- 延迟提交（`do_commit=false`）时，`wqe_buff`为`nullptr`。
+- 立即提交（`do_commit=true`）时，当前批次仍有未收尾的延迟预留。
 
 ## 约束说明
 
@@ -100,6 +105,8 @@ __simt_callee__ __forceinline__ asccomm_work_queue(__ubuf__ work_queue* wq_buff,
 - `asccomm_peer`与`urma_jetty`需使用同一通道列表`channels`与同一`channel_idx`构造配对。
 - 用户缓冲区大小：对端描述符48字节、工作队列描述符按类型大小分配、批次状态按sizeof(batch_state)分配并按alignof(batch_state)对齐，均在UB中由用户分配。
 - `do_commit`为`true`时协同线程组规模须为16至32线程，超出范围时接口返回`-1`；`do_commit`为`false`的批量提交由[ring_doorbell](./simt_ring_doorbell.md)统一发布。
+- 单线程和warp延迟提交共用UB中的批次状态。同一批次的生产者和发布者须绑定相同的`wq_buff`和`wqe_buff`，批次进行中不得重新初始化或清零。可使用绑定已有描述符的构造函数创建多个实例。
+- 切换到立即提交前，先汇合所有生产者并检查入队结果。全部成功时由至少16个线程协作调用[ring_doorbell](./simt_ring_doorbell.md)发布。若批次预留失败，跳过门铃，调用[enforce_tail_ack](./simt_enforce_tail_ack.md)清除失败批次后重试整批。对成功批次调用该接口只会收尾并推进队列，不会敲门铃。
 - 使用绑定已有描述符的构造函数时，所有使用者须在描述符初始化完成后再访问描述符。
 
 各接口的任务占用、协同要求等细节约束见对应API文档，如[simt_write_nbi](./simt_write_nbi.md)、[simt_drain](./simt_drain.md)。

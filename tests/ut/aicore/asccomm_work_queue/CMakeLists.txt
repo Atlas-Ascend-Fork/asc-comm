@@ -18,9 +18,14 @@ add_asccomm_ut(
     FILTERS
         asccomm_jetty_test_suite.SIMT_CONFIG_NOTIFY_AND_MULTI_SGE
         asccomm_jetty_test_suite.SIMT_FETCH_WORDS_MATCH_ACROSS_WRAP
+        asccomm_jetty_test_suite.SIMT_IMMEDIATE_WITHOUT_BATCH_BUFFER
         asccomm_jetty_test_suite.SIMT_IMMEDIATE_TAIL_PRESERVES_DEFERRED_SCALAR_CQE
         asccomm_jetty_test_suite.SIMT_CONFIG_AUTO_POLL_DRAINS_PREVIOUS_CQES
         asccomm_jetty_test_suite.SIMT_CONFIG_SCALAR_TAIL_ACK
+        asccomm_jetty_test_suite.SIMT_SCALAR_INLINE_NOTIFY_AND_MULTI_SGE_ACROSS_WRAP
+        asccomm_jetty_test_suite.SIMT_SCALAR_BATCH_CONCURRENT_FAA_ACROSS_WRAP
+        asccomm_jetty_test_suite.SIMT_SCALAR_AND_WARP_SHARE_BATCH_ACROSS_HANDLES
+        asccomm_jetty_test_suite.SIMT_SCALAR_BATCH_MIXED_AND_OVERFLOW
         asccomm_jetty_test_suite.SIMT_INDEXED_CONFIG_CALLER_OWNS_PUBLICATION
         asccomm_jetty_test_suite.SIMT_CONFIG_DEFAULTS_PRESERVE_LEGACY_SUBMISSION
         asccomm_jetty_test_suite.SIMT_JETTY_COMPLETE_DWQE

@@ -255,8 +255,6 @@ private:
 
     mutable uint32_t implicit_wqebbs = 0U;
 
-    mutable uint32_t implicit_cqe_count = 0U;
-
     mutable bool implicit_active = false;
 
     static constexpr int32_t poll_cq_success = 0;

@@ -478,9 +478,8 @@ __simt_callee__ __forceinline__ void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CT
     const uint32_t idx = implicit_begin_head & (info->sq_depth - 1U);
     auto* header =
         reinterpret_cast<__gm__ uint64_t*>(info->sq_base_addr) + static_cast<uint64_t>(idx) * ASCCOMM_SIMT_WQEBB_LANES;
-    const uint32_t num_cqe = detail::finalize_tail(header, end, implicit_cqe_count);
+    const uint32_t num_cqe = detail::finalize_tail(header, end, 0U);
     asc_atomic_add(&info->expected_cq_head, num_cqe);
-    implicit_cqe_count = 0U;
     *reinterpret_cast<__gm__ uint64_t*>(info->sq_head_addr) = info->packed_head;
     implicit_active = false;
     implicit_wqebbs = 0U;
@@ -698,7 +697,7 @@ asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::reserve_batch_sq(const uint32_t r
         return ASCCOMM_SIMT_INVALID_RESERVATION;
     auto* info = this->wq_buff();
     auto* batch = this->batch();
-    // Keep packed_head at the published base while warps claim batch offsets.
+    // Keep packed_head at the published base while producers claim batch offsets.
     const uint32_t offset = asc_atomic_add(&batch->wqebb_count, reserve_wqebbs);
     const uint32_t base = info->sq_head;
     const uint32_t consumed = base - info->sq_tail;
@@ -753,9 +752,6 @@ __simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB
             group.sync();
     }
 
-    constexpr bool scalar_post = !asccomm_coop_traits<coop_group>::warp_capable &&
-                                 (opcode == asccomm_post_opcode::WRITE || opcode == asccomm_post_opcode::READ ||
-                                  opcode == asccomm_post_opcode::FAA);
     uint32_t reserve_wqebbs = post_send_payload_wqebbs<sge_num, opcode, inline_bytes>();
     uint32_t actual_sge_num = sge_num;
     uint32_t valid_sge_mask = 0U;
@@ -773,25 +769,21 @@ __simt_callee__ __forceinline__ int32_t asccomm_work_queue_impl<COMM_PROTOCOL_UB
                          ASCCOMM_SIMT_WQEBB_LANES;
     }
 
-    // Immediate posts are always the tail. finalize_tail sets their CQE bit and counts them
-    // once, in addition to any explicit CQEs from earlier deferred scalar posts.
+    // Immediate posts request their completion through finalize_tail.
     constexpr bool request_cqe = !do_commit && config.cqe;
     constexpr uint64_t flags = detail::wqe_flags<config, opcode == asccomm_post_opcode::WRITE_VALUE, request_cqe>();
 
-    // Reserve once per warp; only single-producer posts may reclaim CQ entries.
+    // Reserve once per scalar thread or warp. Only immediate posts may reclaim CQ entries.
     uint64_t head = ASCCOMM_SIMT_INVALID_RESERVATION;
     if (lane_rank == 0U && (!warp_write || actual_sge_num != 0U)) {
-        if constexpr (do_commit || scalar_post) {
+        if constexpr (do_commit) {
             head = reserve_implicit_sq<timeout_cycles>(reserve_wqebbs);
         } else {
             head = reserve_batch_sq(reserve_wqebbs);
         }
         if constexpr (request_cqe) {
             if (head != ASCCOMM_SIMT_INVALID_RESERVATION) {
-                if constexpr (scalar_post)
-                    ++implicit_cqe_count;
-                else
-                    asc_atomic_add(&batch()->cqe_count, 1U);
+                asc_atomic_add(&batch()->cqe_count, 1U);
             }
         }
     }
