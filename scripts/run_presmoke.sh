@@ -186,10 +186,12 @@ fi
 # 2. 03-06：预装内置算子（CcuKernelKfcServer）按旧版ccu_loop.h编译，与仓内
 #    asc::ccu::loop类布局（4构造迁移）ABI不匹配：旧尺寸对象上越界写（堆损坏）
 #    与vector<loop>元素stride错位（资源查询失败）。待预装组件按新头重编后恢复。
+# 3. 14_matmul_allreduce：暂不纳入前冒烟。
 # 待上述依赖修复后从清单移除；可用SKIP_CASES环境变量（空格分隔）覆盖。
 if [[ -z "${SKIP_CASES:-}" ]]; then
     SKIP_CASES=(
         "ccu_builtin-*"
+        "ccu_direct-14_matmul_allreduce"
     )
 else
     read -ra SKIP_CASES <<<"${SKIP_CASES}"

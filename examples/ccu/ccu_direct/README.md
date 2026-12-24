@@ -21,6 +21,7 @@
 | [11_allgather_add](./11_allgather_add/README.md) | 先执行CCU AllGather，再对聚合结果执行AICore Add计算。 |
 | [12_add_allgather](./12_add_allgather/README.md) | 先执行AICore Add计算，再通过CCU AllGather同步计算结果。 |
 | [13_ccu_flow_control](./13_ccu_flow_control/README.md) | 演示软件控制流宏、config-based硬件Loop与call_func函数块。 |
+| [14_matmul_allreduce](./14_matmul_allreduce/README.md) | 演示MatMul（AICore）与AllReduce（CCU）通算融合，含tempGm ping-pong复用缓冲。 |
 
 ## 使用说明
 
