@@ -10,11 +10,13 @@
 
 set(ASCCOMM_CCU_RUNTIME_ROOT ${CMAKE_CURRENT_LIST_DIR})
 
+# The static runtime resolves the profiling API from libasccomm_ccu.so.
 set(_ASCCOMM_CCU_RUNTIME_SOURCES
     ccu_runtime.cpp
     ccu_runtime_backend.cpp
     ccu_aot_adapter.cpp
     ccu_runtime_asccomm_backend.cpp
+    ccu_launch_profiling.cc
 )
 
 add_library(ccu_runtime STATIC ${_ASCCOMM_CCU_RUNTIME_SOURCES})
@@ -26,6 +28,7 @@ target_include_directories(ccu_runtime PRIVATE
     ${ASCCOMM_ROOT}/pkg_inc
     ${ASCCOMM_CCU_ROOT}
     ${ASCCOMM_CCU_RUNTIME_ROOT}
+    ${ASCCOMM_ROOT}/src/ccu
 )
 target_include_directories(ccu_runtime SYSTEM PRIVATE
     ${ASCCOMM_CANN_BASE_INCLUDE_DIRS}
@@ -38,17 +41,20 @@ set_target_properties(ccu_runtime PROPERTIES
     VISIBILITY_INLINES_HIDDEN YES
 )
 
-target_compile_definitions(ccu_runtime PRIVATE ASCCOMM_CCU_LOCAL_LOGGING)
+target_compile_definitions(ccu_runtime PRIVATE ASCCOMM_CCU_LOCAL_LOGGING ASCCOMM_CCU_EARLY_PROFILING)
 target_link_directories(ccu_runtime PRIVATE
     ${ASCEND_CANN_PACKAGE_PATH}/lib64
     ${ASCCOMM_CANN_ARCH_DIR}/lib64)
-target_link_libraries(ccu_runtime PRIVATE
-    $<$<TARGET_EXISTS:acl_rt_headers>:acl_rt_headers>
-    $<$<TARGET_EXISTS:runtime_headers>:runtime_headers>
-    acl_rt
-    runtime
-    c_sec
-    pthread)
+target_link_libraries(ccu_runtime
+    PRIVATE
+        $<TARGET_EXISTS:acl_rt_headers>:acl_rt_headers>
+        $<TARGET_EXISTS:runtime_headers>:runtime_headers>
+        acl_rt
+        runtime
+        c_sec
+        pthread
+        ${CMAKE_DL_LIBS}
+)
 
 if("${PROJECT_SOURCE_DIR}" STREQUAL "${ASCCOMM_ROOT}")
     if(NOT INSTALL_PKG_INCLUDE_DIR)

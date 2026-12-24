@@ -15,7 +15,7 @@ This directory provides usage samples for asc-comm APIs. The README at each dire
 
 ## Runtime Constraints
 
-- The samples support Ascend 950PR&950DT products. See each sample README for the exact CANN version requirement.
+- The product types and exact CANN version requirements supported by the samples are subject to each sample README.
 - At least two NPUs are required to run the samples. Single-NPU environments only support compilation verification.
 
 See the README in each sample directory for build commands, expected results, and notes.

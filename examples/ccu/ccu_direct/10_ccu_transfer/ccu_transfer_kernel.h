@@ -50,8 +50,6 @@ struct TransferContext {
     ccu::event event;
 };
 
-// 测试程序的错误检查宏：ACLCHECK / HCCLCHECK 失败时打印文件行号与返回码后提前返回
-
 constexpr uint32_t RANK_SIZE = 2;
 
 // notify 标识与事件掩码：与对端交换输出地址/token、搬运完成、后同步各用一个位
@@ -372,8 +370,6 @@ __ccu_host__ void CcuTransferKernel(
     ccu::notify_record(kernelArg->channels[0], CKE_IDX_0, 1U << POST_SYNC_ID);
     ccu::notify_wait(kernelArg->channels[0], CKE_IDX_0, 1U << POST_SYNC_ID);
 }
-
-// 单 rank 线程：建 2 卡通信域与任务流、建链、下发所选场景的传送任务、回读并校验结果
 
 } // namespace ops_comm_ag
 

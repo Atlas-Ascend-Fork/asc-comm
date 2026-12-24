@@ -58,6 +58,7 @@ def collect_algorithms(
         child.no_profiling = True
         child.hccl_algorithm_collection = {
             "operator": OPERATORS[spec.op],
+            "dtype": spec.d,
             "sizes": points,
             "timeout": args.hccl_log_wait_seconds,
         }

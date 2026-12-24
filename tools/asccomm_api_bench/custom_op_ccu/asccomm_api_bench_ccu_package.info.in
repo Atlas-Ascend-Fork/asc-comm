@@ -12,3 +12,4 @@ send_vector_layout=mission_major_2xranks_bytes
 peer_alignment_bytes=128
 report_layout=magic,wait_duration_ns
 window_owner=HcclGetHcclBuffer
+compute_unit=@ASCEND_COMPUTE_UNIT@

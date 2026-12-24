@@ -43,7 +43,7 @@ Host入口准备算子参数，AICPU kernel执行测试并计时。两套样例�
 
 ## 环境准备
 
-本样例支持Ascend 950PR&950DT系列产品，要求单机至少两张可见NPU。各可见NPU分别执行本地copy和reduce测试。测试host内存时要求CANN 9.3.0或以上配套版本。
+本样例支持Ascend 950PR&950DT系列产品与Ascend 960DT系列产品，要求单机至少两张可见NPU。各可见NPU分别执行本地copy和reduce测试。测试host内存时要求CANN 9.3.0或以上配套版本。
 
 ## 编译自定义算子包
 
@@ -193,7 +193,7 @@ Host在stream同步后逐条核对所选接口、数据量指数和完成标记`
 
 ## 约束
 
-1. 仅支持Ascend 950PR&950DT系列产品。
+1. 支持Ascend 950PR&950DT系列产品与Ascend 960DT系列产品，CANN版本要求见[环境准备](#环境准备)。
 2. `reduce`仅使用SDMA当前支持的`INT32 + SUM`，不使用`UINT32`。
 3. 数据量按4字节对齐，测试范围建议保持`min >= 2`。
 4. 本地操作不依赖对端rank，但为复用AICPU通信控制面，仍要求至少2张NPU。

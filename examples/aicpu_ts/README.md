@@ -12,7 +12,7 @@
 
 ## 运行约束
 
-- 样例支持Ascend 950PR&950DT系列产品，具体CANN版本要求以各子样例README为准。
+- 样例支持Ascend 950PR&950DT系列产品与Ascend 960DT系列产品，具体CANN版本要求以各子样例README为准。
 - 运行样例需要至少2张NPU；单卡环境仅支持编译验证。
 - 自定义算子样例需配套asc-comm/hcomm源码环境，并完成AICPU包验签和白名单配置后运行。
 

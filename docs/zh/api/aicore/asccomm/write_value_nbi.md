@@ -27,7 +27,7 @@
 
 添加点对点立即数写任务：将`value`按值携带在WQE中，写入远端`dst`。与`write_nbi`从本端`src`缓冲区拷贝数据不同，`write_value_nbi`的源数据由实参`value`直接提供并内联在WQE（Inline Write），不依赖本端源缓冲区，适用于写入单个标量/立即数的场景。
 
-当前该接口仅支持`COMM_PROTOCOL_UB_CTP`协议。
+单个`write_value_nbi`任务在发送队列中占用1个任务槽位（64字节）。
 
 ## 函数原型
 
@@ -74,12 +74,13 @@ __aicore__ inline int32_t write_value_nbi(
 
 ## 约束说明
 
-- 仅支持`COMM_PROTOCOL_UB_CTP`协议。
-- 调用前通信通道需已完成初始化，并通过`init`提供临时工作区。
-- 传入的`ChannelHandle`需要对应`COMM_PROTOCOL_UB_CTP`通道。
+- 支持UB_CTP与RoCE协议。
 - `config.inline_en`必须为`1`（即使用内联模式），否则编译报错。
-- 单个`write_value_nbi`任务占用1个任务槽位（64字节）；`commit`模板参数设为`false`时，积攒的延迟提交任务占用的槽位数之和不得超过`sqDepth`，需在SQ耗尽前通过`commit`或自动commit提交积攒的任务，否则后续任务提交将因SQ溢出而失败。
-- 延迟提交场景（多次延迟commit + 最后一次commit）下，仅最后一次commit应产生CQE（即中间任务的`config.cqe`设为0，最后一次设为1）。
+- `sizeof(T)`必须为1、2、4或8字节；`dst`必须按`sizeof(T)`自然对齐。
+- 远端写入区间（起始地址`dst`、长度为`sizeof(T)`字节）必须落在通道注册的远端注册内存范围内。
+- 调用前通信通道需已完成初始化，并通过[init](./init.md)提供临时工作区。
+- `commit`模板参数设为`false`时，积攒的延迟提交任务槽位数之和不得超过`sqDepth`，需在SQ（Send Queue，发送队列）溢出前通过[commit](./commit.md)或自动commit全部提交，并按需通过[drain](./drain.md)回收完成记录。
+- 延迟提交场景（多次延迟commit + 最后一次commit）下，仅最后一次commit应产生CQE（即中间任务的`config.cqe`设为0，最后一次设为1）。该约束仅适用于UB_CTP协议，RoCE协议下无此限制。
 
 ## 调用示例
 

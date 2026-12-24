@@ -210,10 +210,10 @@ HcclResult AlltoAllVCustom(
         return HCCL_E_INTERNAL;
     }
     CHK_RET(GetDeviceType(&param.devType));
-    if (param.devType != DEVICE_TYPE_A5) {
+    if (param.devType != DEVICE_TYPE_A5 && param.devType != DEVICE_TYPE_A6) {
         HCCL_ERROR(
-            "[AlltoAllVCustom] Unsupported device type [%u], expect [%u]", static_cast<uint32_t>(param.devType),
-            static_cast<uint32_t>(DEVICE_TYPE_A5));
+            "[AlltoAllVCustom] Unsupported device type [%u], expect [%u] or [%u]", static_cast<uint32_t>(param.devType),
+            static_cast<uint32_t>(DEVICE_TYPE_A5), static_cast<uint32_t>(DEVICE_TYPE_A6));
         return HCCL_E_INTERNAL;
     }
 

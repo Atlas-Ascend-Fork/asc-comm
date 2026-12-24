@@ -21,6 +21,7 @@ This directory provides direct-launch samples for CCU integration. Samples start
 | [11_allgather_add](./11_allgather_add/README_en.md) | Performs CCU AllGather first, and then AICore Add computation on the gathered results. |
 | [12_add_allgather](./12_add_allgather/README_en.md) | Performs AICore Add computation first, and then synchronizes the computation results through CCU AllGather. |
 | [13_ccu_flow_control](./13_ccu_flow_control/README_en.md) | Demonstrates software control-flow macros, the config-based hardware loop, and call_func function blocks. |
+| [14_matmul_allreduce](./14_matmul_allreduce/README_en.md) | Demonstrates MatMul (AICore) + AllReduce (CCU) fusion with tempGm ping-pong buffer reuse. |
 
 ## Usage Notes
 

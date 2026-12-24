@@ -10,7 +10,7 @@
 | --- | --- |
 | [01_asccomm_urma_write_read_nbi](./01_asccomm_urma_write_read_nbi/README.md) | 演示多卡场景下AIV Kernel通过URMA路径调用`asccomm::write_nbi`和`asccomm::read_nbi`，并校验通信结果。 |
 | [02_asccomm_urma_batch_write](./02_asccomm_urma_batch_write/README.md) | 演示多个URMA Channel共享Jetty，并通过`make_batch_handle`、`get_handle_ref`、`batch_commit`和`drain`批量提交跨peer写任务。 |
-| [03_asccomm_urma_one_multi_path](./03_asccomm_urma_one_multi_path/README.md) | 查询`UB_MEM`链路，为每个peer创建one path/multi path Channel，逐个处理peer，并通过双Stream并发搬运和校验该peer的远端数据。 |
+| [03_asccomm_ubmem_one_multi_path](./03_asccomm_ubmem_one_multi_path/README.md) | 查询`UB_MEM`链路，为每个peer创建one path/multi path Channel，逐个处理peer，并通过双Stream并发搬运和校验该peer的远端数据。 |
 | [04_simt_asccomm_urma](./04_simt_asccomm_urma/README.md) | 演示并验证全部 SIMT URMA 接口：`write_nbi`、`write_value_nbi`、`write_with_notify_nbi`、`atomic_faa_nbi` 和 `atomic_cas_nbi`，覆盖立即提交与批量提交。 |
 | [05_simt_asccomm_urma_perftest](./05_simt_asccomm_urma_perftest/README.md) | 测量上述五个 SIMT URMA 接口的下发时延与完成带宽，覆盖立即提交/延迟提交两种发布策略。 |
 | [06_simt_asccomm_urma_batch_perf](./06_simt_asccomm_urma_batch_perf/README.md) | 验证六类SIMT URMA接口，对比单lane Batch与Group Batch的下发耗时。 |
@@ -21,6 +21,7 @@
 | [11_asccomm_roce_api_perf](./11_asccomm_roce_api_perf/README.md) | RoCE接口性能测试：通过`--mode batch/normal`分别测量批量接口和普通接口在不同数据量下的时延与吞吐，覆盖下发、提交、完成和整轮设备耗时。 |
 | [12_asccomm_urma_normal_api_perf](./12_asccomm_urma_normal_api_perf/README.md) | URMA普通接口性能测试：测量`write_nbi`/`read_nbi`/`write_with_notify_nbi`的时延与带宽，支持p2p/ring拓扑与inline/final两种提交方式。 |
 | [13_asccomm_urma_batch_api_perf](./13_asccomm_urma_batch_api_perf/README.md) | URMA批量接口性能测试：按`(len, batch_cap)`分档测量批量下发、`batch_commit`与`drain`的时延与带宽，支持p2p/ring拓扑与CQE策略调优。 |
+| [14_asccomm_ubmem_perf](./14_asccomm_ubmem_perf/README.md) | 通过UB_MEM通道测试单向、双向跨卡读写的时延和带宽，支持配置数据量和AIV核数。 |
 
 ## 使用说明
 

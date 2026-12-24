@@ -1,12 +1,12 @@
-# SIMT WORK QUEUE WRITE样例
+# SIMT WORK QUEUE样例
 
 ## 概述
 
-本样例展示如何在AscendC SIMT Kernel中通过`asccomm_work_queue/asccomm_work_queue_simt.h`接口使用work_queue点对点通信能力。样例只保留warp级别的写调用：`write`模式覆盖连续源内存的普通write接口，`write-sge`模式覆盖多个SGE的write接口。
+本样例展示如何在AscendC SIMT Kernel中通过`asccomm_work_queue/asccomm_work_queue_simt.h`接口使用work_queue点对点通信能力。样例通过warp协作调用通信接口。`write`模式覆盖连续源内存的普通write接口，`write-sge`模式覆盖多个SGE的write接口。`read`和`faa`模式分别覆盖`read_nbi`和`atomic_faa_nbi`。
 
-Kernel侧通过`asccomm_peer`和`asccomm_work_queue`接口直接从GM work queue表解析队列与远端信息并提交数据面通信任务。两个模式写入的长度均由编译期SGE数量决定，便于直接比较。
+Kernel侧通过`asccomm_peer`和`asccomm_work_queue`接口直接从GM work queue表解析队列与远端信息并提交数据面通信任务。两个WRITE模式写入的长度均由编译期SGE数量决定，便于直接比较。
 
-两个模式都在单次`write`调用内完成WQE构造、SQ写入与DWQE发布，并在`write`返回后调用warp级`drain`等待完成。
+两个WRITE模式都在单次`write`调用内完成WQE构造、SQ写入与DWQE发布，并在`write`返回后调用warp级`drain`等待完成。
 
 这是点对点验证：`<nranks>`可以 >= 2，但只有rank 0（发送方）和rank 1（接收方）建链并执行，其余rank打印`SKIP`后直接退出，不加入通信域。
 
@@ -32,23 +32,28 @@ Kernel侧通过`asccomm_peer`和`asccomm_work_queue`接口直接从GM work queue
 
 ### 功能说明
 
-样例提供两种warp级测试模式，均可通过`all`（默认）顺序执行：
+样例提供四种warp级测试模式，均可通过`all`（默认）顺序执行：
 
 | 模式 | 说明 |
 | --- | --- |
 | `write` | warp调用连续源内存的普通write接口 |
 | `write-sge` | warp调用多SGE write接口，每个SGE写入一个slot |
+| `read` | rank 0读取四个远端slot并校验本地结果，rank 1校验源缓冲区 |
+| `faa` | rank 0校验FAA返回的旧值，rank 1校验更新后的远端数据。四次操作分别使用`uint64_t`、`int64_t`、`uint32_t`和`int32_t` |
 
-**正确性校验与压测**：每一轮rank 0下发一次kernel，接收侧校验全部槽位（写入范围之外的槽位应保持清零）后清零目标缓冲区，再进入下一轮。因此`--iterations N`同时也是同一个channel/SQ上的重复压测轮数，后一轮未实际下发时不会被前一轮结果掩盖。
+**正确性校验与压测**：WRITE模式下，每一轮rank 0下发一次kernel，接收侧校验全部槽位（写入范围之外的槽位应保持清零）后清零目标缓冲区，再进入下一轮。因此`--iterations N`同时也是同一个channel/SQ上的重复压测轮数，后一轮未实际下发时不会被前一轮结果掩盖。
+
+READ和FAA模式每轮各执行两次立即提交，每次调用`drain`。随后用`ring_doorbell`统一发布两条延迟请求，
+并调用`drain`等待批尾CQE。rank 0校验本地结果，rank 1校验远端缓冲区；下一轮开始前恢复缓冲区的初始状态。
 
 ### 样例规格
 
 | 项目 | 说明 |
 | --- | --- |
-| 通信模式 | SIMT点对点通信，仅rank 0发送、rank 1接收 |
+| 通信模式 | SIMT点对点通信，仅rank 0向rank 1提交请求 |
 | 通信协议 | `COMM_PROTOCOL_UB_CTP` |
 | 调用方式 | SIMT Kernel内直接调用asccomm_work_queue接口 |
-| 测试模式 | `write`、`write-sge`、`all`（默认） |
+| 测试模式 | `write`、`write-sge`、`read`、`faa`、`all`（默认） |
 | 支持rank数 | 任意 >= 2（rank 2及以上不参与通信） |
 
 ### 实现流程
@@ -59,7 +64,7 @@ Kernel侧通过`asccomm_peer`和`asccomm_work_queue`接口直接从GM work queue
 2. rank 0和rank 1各自注册`send_buf`和`recv_buf`，创建UB_CTP Channel，并把channel handle写入
    device侧work queue表供kernel解析。
 3. 正确性模式下逐轮下发kernel，每轮经过`written`/`checked`两个barrier：发送侧等待写入落地，
-   接收侧校验并清零后再放行下一轮。
+   WRITE模式下接收侧校验并清零后再放行下一轮；READ和FAA模式下rank 0还会校验本地结果，rank 1恢复远端缓冲区初始值。
 4. 接收侧校验`recv_buf`各槽位与期望值，输出PASS/FAIL；主进程汇总所有模式的执行结果。
 
 ## 编译运行
@@ -101,6 +106,8 @@ Kernel侧通过`asccomm_peer`和`asccomm_work_queue`接口直接从GM work queue
   ```bash
   ./simt_work_queue tcp://127.0.0.1:29628 2 write
   ./simt_work_queue tcp://127.0.0.1:29628 2 write-sge
+  ./simt_work_queue tcp://127.0.0.1:29628 2 read
+  ./simt_work_queue tcp://127.0.0.1:29628 2 faa
   ```
 
   正确性压测：
@@ -113,14 +120,14 @@ Kernel侧通过`asccomm_peer`和`asccomm_work_queue`接口直接从GM work queue
 - 启动参数说明
 
   ```bash
-  ./simt_work_queue <tcp://ip:port> <nranks> [all|write|write-sge] [options]
+  ./simt_work_queue <tcp://ip:port> <nranks> [all|write|write-sge|read|faa] [options]
   ```
 
   | 参数 | 默认值 | 说明 |
   | --- | --- | --- |
   | `<ip:port>` | 无默认 | rank 0监听的控制通道地址（`tcp://ip:port`格式），用于root info交换与Host侧barrier；并行运行多个实例时错开端口 |
   | `<nranks>` | 无默认 | 拉起的rank进程数，必须为不小于2的整数（仅rank 0/1参与通信） |
-  | `[mode]` | `all` | 测试模式，取值见样例描述；`all`顺序执行两个write模式；无法识别的mode会直接报错，不会静默回退 |
+  | `[mode]` | `all` | 测试模式，取值见样例描述；`all`顺序执行四种模式；无法识别的mode会直接报错，不会静默回退 |
   | `--iterations` | `1` | 每个模式的正确性校验轮数 |
 
 - 编译选项说明
@@ -155,6 +162,6 @@ Kernel侧通过`asccomm_peer`和`asccomm_work_queue`接口直接从GM work queue
 
 ## 队列调用流程
 
-VF 从通道表初始化队列，一个 32-lane warp 调用普通 WRITE 或 SGE 数组重载，随后调用 drain。SIMT 构造函数的第二块 UB 缓冲承载批次状态。本样例覆盖自动预留路径。
+VF 从通道表初始化队列，第二块 UB 缓冲保存批次状态。一个 32-lane warp 在 `write` 和 `write-sge` 模式下分别提交连续写和多 SGE 写，然后调用 `drain`。在 `read` 和 `faa` 模式下，前两条请求分别立即发布并等待完成，后两条延迟请求由 `ring_doorbell` 一次发布。最后调用 `drain`，检查本轮共回收 3 个 CQE。
 
 [write_nbi](../../../../docs/zh/api/aicore/asccomm_work_queue/simt_write_nbi.md)

@@ -56,9 +56,6 @@ target_link_options(hccl_custom_allgather_aicpu PRIVATE
     -Wl,-z,now
     -Wl,-z,noexecstack
 )
-target_compile_options(hccl_custom_allgather_aicpu PRIVATE
-    $<$<COMPILE_LANGUAGE:ASC>:--npu-arch=dav-3510>  # Atlas A5系列产品（Ascend 950）
-)
 target_link_directories(hccl_custom_allgather_aicpu PRIVATE
     ${ASCEND_CANN_PACKAGE_PATH}/lib64
     ${ASCEND_CANN_PACKAGE_PATH}/lib64/device/lib64 # 包含 AICPU 动态链接库

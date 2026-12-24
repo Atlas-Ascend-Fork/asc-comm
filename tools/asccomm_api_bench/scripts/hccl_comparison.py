@@ -8,13 +8,27 @@
 
 """Join one HCCL baseline to API algorithm rows without changing their metrics."""
 
+import argparse
 import csv
 import io
 import json
 from pathlib import Path
 
 from console_report import _format_bytes, _print_table
-from hccl_baseline import BASE_LABELS, HCCL_METRICS, OPERATORS, save
+from hccl_baseline import (
+    BASE_LABELS,
+    HCCL_METRICS,
+    OPERATORS,
+    save,
+    size as parse_size,
+)
+
+
+def _parse_bytes_cell(value):
+    try:
+        return parse_size(str(value).strip())
+    except argparse.ArgumentTypeError as error:
+        raise ValueError("invalid comparison data size: " + str(value)) from error
 
 
 def metric(case, key):
@@ -35,7 +49,7 @@ def render_comparison(root, result, api_csv=None):
     if options["ranks"] == options["devices_per_node"]:
         metrics.pop("hccl_cross_node_p95_us")
         metrics.pop("hccl_cross_node_max_us")
-    rows, api_headers, joined = [], [], []
+    rows, api_headers, joined, represented = [], [], [], set()
     if api_csv is not None and Path(api_csv).is_file():
         summary_path = Path(api_csv).with_name("summary.json")
         if not summary_path.is_file():
@@ -64,7 +78,7 @@ def render_comparison(root, result, api_csv=None):
                 raise ValueError("API report lacks comparison identity columns")
             for index, row in enumerate(reader):
                 row["执行引擎"] = api_options["engine"]
-                point = int(row["数据量"])
+                point = _parse_bytes_cell(row["数据量"])
                 expected = [
                     options["op"],
                     options["engine"],
@@ -73,6 +87,7 @@ def render_comparison(root, result, api_csv=None):
                     str(options["ranks"]),
                 ]
                 observed = [row[key] for key in BASE_LABELS]
+                observed[3] = str(point)
                 # Some historical renderers use the capitalized operator label.
                 if observed[0] == OPERATORS.get(options["op"]):
                     observed[0] = options["op"]
@@ -80,6 +95,8 @@ def render_comparison(root, result, api_csv=None):
                     raise ValueError(
                         "HCCL/API comparison identity mismatch at row " + str(index)
                     )
+                row["数据量"] = _format_bytes(point)
+                represented.add(point)
                 case = cases.get(point)
                 if case is None and result["status"] == "PASS":
                     raise ValueError(
@@ -100,7 +117,6 @@ def render_comparison(root, result, api_csv=None):
                 elif result["status"] == "UNSUPPORTED":
                     row.update({label: "NA" for label in metrics.values()})
                 rows.append(row)
-    represented = {int(row["数据量"]) for row in rows}
     for point, case in cases.items():
         if point in represented:
             continue
@@ -111,7 +127,7 @@ def render_comparison(root, result, api_csv=None):
                     options["op"],
                     options["engine"],
                     options["dtype"],
-                    point,
+                    _format_bytes(point),
                     options["ranks"],
                 ],
             )

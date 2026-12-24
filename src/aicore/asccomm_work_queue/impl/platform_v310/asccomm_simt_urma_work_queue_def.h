@@ -36,10 +36,14 @@ constexpr uint32_t ASCCOMM_SIMT_MAX_WQE_BYTES = ASCCOMM_SIMT_SLOT_WQEBBS * ASCCO
 constexpr uint32_t ASCCOMM_SIMT_MAX_SGES =
     (ASCCOMM_SIMT_MAX_WQE_BYTES - sizeof(asccomm_urma_sqe_ctx)) / sizeof(asccomm_urma_sge_ctx);
 
+inline constexpr wqe_config ASCCOMM_SIMT_INLINE_CFG{1U, 0U, 0U, 0U, 1U, 0U};
+
 enum class asccomm_post_opcode : uint8_t {
     WRITE,
     WRITE_VALUE,
     WRITE_WITH_NOTIFY,
+    READ,
+    FAA,
 };
 
 namespace detail {
@@ -55,6 +59,13 @@ struct post_send_args<true> {
     const asccomm_sge* sges;
     __gm__ void* notify_addr;
     uint64_t notify_value;
+};
+
+struct fetch_post_send_args {
+    GM_ADDR remote_addr;
+    uint64_t local_addr;
+    uint32_t num_bytes;
+    uint64_t operand = 0U;
 };
 
 struct inline_post_send_args {
@@ -109,19 +120,36 @@ public:
 
     __simt_callee__ __forceinline__ int32_t enforce_tail_ack() const;
 
-    template <bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    template <
+        bool do_commit = true, typename coop_group = asccomm_coop_thread, auto const& config = ASCCOMM_DEFAULT_WQE_CFG>
     __simt_callee__ __forceinline__ int32_t write_nbi(
         const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes) const;
 
-    template <uint32_t sge_num, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    template <
+        uint32_t sge_num, bool do_commit = true, typename coop_group = asccomm_coop_thread,
+        auto const& config = ASCCOMM_DEFAULT_WQE_CFG>
     __simt_callee__ __forceinline__ int32_t
     write_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, const asccomm_sge* sges) const;
 
-    template <typename T, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    template <
+        bool do_commit = true, typename coop_group = asccomm_coop_thread, auto const& config = ASCCOMM_DEFAULT_WQE_CFG>
+    __simt_callee__ __forceinline__ int32_t read_nbi(
+        const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes) const;
+
+    template <
+        typename T, bool do_commit = true, typename coop_group = asccomm_coop_thread,
+        auto const& config = ASCCOMM_DEFAULT_WQE_CFG>
+    __simt_callee__ __forceinline__ int32_t atomic_faa_nbi(
+        const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR fetch_addr, T add_val) const;
+
+    template <
+        typename T, bool do_commit = true, typename coop_group = asccomm_coop_thread,
+        auto const& config = ASCCOMM_SIMT_INLINE_CFG>
     __simt_callee__ __forceinline__ int32_t
     write_value_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, T value) const;
 
-    template <bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    template <
+        bool do_commit = true, typename coop_group = asccomm_coop_thread, auto const& config = ASCCOMM_DEFAULT_WQE_CFG>
     __simt_callee__ __forceinline__ int32_t write_with_notify_nbi(
         const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes,
         GM_ADDR notify_addr, uint64_t notify_value) const;
@@ -188,6 +216,7 @@ public:
         uint32_t wqebb_count; // Total reservation in WQEBBs relative to the unpublished SQ head.
         uint32_t last_offset; // Largest WQE start offset; variable sizes preclude deriving it from the total.
         uint32_t failed;      // A reservation failed; finalization must discard the batch before publication.
+        uint32_t cqe_count;   // Explicit CQE requests, one per WQE regardless of WQEBB count.
     };
 
 private:
@@ -209,7 +238,8 @@ private:
 
     template <
         uint64_t timeout_cycles, uint32_t sge_num, asccomm_post_opcode opcode, bool do_commit,
-        uint32_t inline_bytes = 0U, typename coop_group, typename post_args>
+        uint32_t inline_bytes = 0U, auto const& config = ASCCOMM_DEFAULT_WQE_CFG, typename coop_group,
+        typename post_args>
     __simt_callee__ __forceinline__ int32_t
     post_send(const coop_group& group, const peer_info& peer, const post_args& args) const;
 
@@ -247,7 +277,8 @@ private:
     __simt_callee__ __forceinline__ static uint32_t count_scalar_sges(const asccomm_sge* sges);
 
     template <
-        uint32_t sge_num, asccomm_post_opcode opcode, uint32_t inline_bytes, typename coop_group, typename post_args>
+        uint32_t sge_num, asccomm_post_opcode opcode, uint32_t inline_bytes, uint64_t flags, typename coop_group,
+        typename post_args>
     __simt_callee__ __forceinline__ void fill_sq_warp_lane(
         const coop_group& group, const peer_info& peer, const post_args& args, const uint32_t head,
         const uint32_t runtime_wqebb_count, const uint32_t active_sges, const uint32_t valid_sge_mask) const;

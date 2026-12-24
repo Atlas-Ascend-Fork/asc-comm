@@ -65,8 +65,6 @@ struct AllToAllVMesh1DContext {
     ccu::event event;
 };
 
-// 测试程序的错误检查宏：ACLCHECK / HCCLCHECK 失败时打印文件行号与返回码后提前返回
-
 // notify 标识：OUTPUT_XN_ID/TOKEN_XN_ID 用于与对端互换输出地址与 token，POST_SYNC_ID 用于后同步
 static constexpr int OUTPUT_XN_ID = 1;
 
@@ -203,9 +201,6 @@ __ccu_host__ void CcuAllToAllVMesh1DKernel(ccu_kernel_arg arg)
         ccu::notify_wait(kernelArg->channels[i], CKE_IDX_0, 1U << POST_SYNC_ID);
     }
 }
-
-// AllToAllV 通信入口：按 sendCounts/sendDispls/recvCounts/recvDispls 描述的变长收发，
-// 完成链路申请与参数准备后，通过 <<<>>> 把任务直调下发到 Stream
 
 } // namespace ops_comm_ag
 

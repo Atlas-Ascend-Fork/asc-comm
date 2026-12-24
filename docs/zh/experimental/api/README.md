@@ -42,13 +42,13 @@ Host侧声明位于`ccu_runtime.h`；CCU kernel侧声明位于`ccu_intrinsics.h`
 
 ## 版本与容量
 
-```cpp
-#define CCU_VAR_MAX              3072
-#define CCU_EVENT_MAX            1024
-#define CCU_BUF_MAX              1536
-#define CCU_CHANNEL_MAX          128
-#define CCU_CCUA_COUNT           4
-#define CCU_RESOURCE_SPACE_SIZE  (72ULL * 1024 * 1024)
-```
+以下数值适用于Ascend 950PR&950DT，表示硬件容量上限。每个任务实际可用的资源由HComm instance和channel配置决定。
 
-容量宏描述当前Ascend 950PR&950DT系列产品的资源上限。
+| 宏 | 定义值 | 含义和规格 |
+| --- | --- | --- |
+| `CCU_VAR_MAX` | `3072` | XN变量槽位上限；逻辑编号为`0`到`3071`。 |
+| `CCU_EVENT_MAX` | `1024` | CKE事件槽位上限；逻辑编号为`0`到`1023`。 |
+| `CCU_BUF_MAX` | `1536` | CCU本地Buffer block数量上限，单位是block，不是字节。 |
+| `CCU_CHANNEL_MAX` | `128` | 硬件channel总数上限；当前目标有2个内部loopback channel，最多126个peer channel。实际可用peer channel数由通信拓扑决定。 |
+| `CCU_CCUA_COUNT` | `4` | 当前目标定义的CCUA执行单元数量。 |
+| `CCU_RESOURCE_SPACE_SIZE` | `72ULL * 1024 * 1024` | CCU资源空间容量，单位为字节，即`72 MiB`；不是单个XN、CKE或Buffer block的大小。 |

@@ -15,6 +15,7 @@ AICPU KFC Server交互完成通信。
 | 产品 | CANN软件版本 |
 | --- | --- |
 | Ascend 950PR&950DT系列产品 | >= CANN 9.2.0 |
+| Ascend 960DT系列产品 | >= CANN 9.3.0 |
 
 ## 目录结构介绍
 
@@ -95,7 +96,7 @@ ccResCtx
 
 - 样例执行
 
-  在本样例目录下执行如下命令。
+  在本样例目录下执行如下命令（在Ascend 960DT系列产品上构建时把架构替换为`dav-9201`）：
 
   ```bash
   mkdir -p build
@@ -110,7 +111,7 @@ ccResCtx
   | 选项 | 可选值 | 说明 |
   | --- | --- | --- |
   | `CMAKE_ASC_RUN_MODE` | `npu`（默认） | 运行模式，本样例仅支持NPU运行 |
-  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510` | NPU架构，对应Ascend 950PR&950DT系列产品 |
+  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510`/`dav-9201` | 分别对应Ascend 950PR&950DT系列产品/Ascend 960DT系列产品，默认值为`dav-3510` |
 
 - 执行结果
 
@@ -137,5 +138,4 @@ ccResCtx
 - AICPU KFC Server会阻塞等待AICore Client消息，`Mc2CcKernelLaunch`与AICore kernel必须
   使用两条不同的任务流，且先同步AICore任务流、再同步AICPU任务流。
 - AICore侧必须调用`Finalize`，AICPU KFC Server收到该消息后才会退出。
-- 当前样例默认使用`dav-3510`架构，仅适用于Ascend 950PR&950DT系列产品。
 - 当前样例会使用环境中可见的全部NPU设备，设备数量不能超过`MC2_MAX_RANK_SIZE`。

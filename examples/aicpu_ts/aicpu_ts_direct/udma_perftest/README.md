@@ -38,7 +38,7 @@ Host入口准备算子参数，AICPU kernel执行测试并计时。两套样例�
 
 ## 环境准备
 
-本样例支持Ascend 950PR&950DT系列产品，需在同一台主机上使用两张互联的NPU。样例使用前两张可见NPU，可通过`ASCEND_RT_VISIBLE_DEVICES`指定测试设备。
+本样例支持Ascend 950PR&950DT系列产品与Ascend 960DT系列产品（CANN 9.3.0或以上版本），需在同一台主机上使用两张互联的NPU。样例使用前两张可见NPU，可通过`ASCEND_RT_VISIBLE_DEVICES`指定测试设备。
 
 ## 编译自定义算子包
 

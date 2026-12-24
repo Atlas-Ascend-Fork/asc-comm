@@ -59,6 +59,7 @@ struct perf_row {
 constexpr uint32_t PERF_WIRE_API_WRITE = 0U;
 constexpr uint32_t PERF_WIRE_API_READ = 1U;
 constexpr uint32_t PERF_WIRE_API_NOTIFY = 2U;
+constexpr uint32_t PERF_WIRE_API_VALUE = 3U; // Jetty write_value_nbi（仅 work_queue 性能样例使用）
 constexpr uint32_t PERF_WIRE_DRAIN_LAT = 0U;
 constexpr uint32_t PERF_WIRE_DRAIN_BW = 1U;
 constexpr uint32_t PERF_WIRE_DRAIN_COMMIT_LAT = 2U;
@@ -88,6 +89,9 @@ inline uint32_t perf_api_name_to_wire(const char* name)
     if (std::strcmp(name, "write_nbi") == 0) {
         return PERF_WIRE_API_WRITE;
     }
+    if (std::strcmp(name, "write_value_nbi") == 0) {
+        return PERF_WIRE_API_VALUE;
+    }
     return std::strcmp(name, "read_nbi") == 0 ? PERF_WIRE_API_READ : PERF_WIRE_API_NOTIFY;
 }
 
@@ -98,6 +102,8 @@ inline const char* perf_api_wire_to_name(uint32_t code)
             return "write_nbi";
         case PERF_WIRE_API_READ:
             return "read_nbi";
+        case PERF_WIRE_API_VALUE:
+            return "write_value_nbi";
         default:
             return "write_with_notify_nbi";
     }
@@ -171,7 +177,7 @@ template <size_t timing_words>
 inline void collect_perf_rows(
     const uint64_t (&timing)[timing_words], uint32_t rank, uint32_t api_mask, uint32_t metric_mask, uint32_t rounds,
     uint64_t len, uint32_t batch, const char* commit_name, const char* topology_name, std::vector<perf_row>& rows,
-    bool commit_latency = false)
+    bool commit_latency = false, bool print = true)
 {
     for (uint32_t api_bit = PERF_ROW_API_WRITE; api_bit <= PERF_ROW_API_NOTIFY; api_bit <<= 1) {
         if ((api_mask & api_bit) == 0U) {
@@ -191,7 +197,9 @@ inline void collect_perf_rows(
             row.avg_cycles = static_cast<double>(row.cycles) / (static_cast<double>(rounds) * batch);
             row.single_core_us = row.avg_cycles / PERF_ROW_CYCLES_PER_US;
             row.bandwidth_gbs = row.avg_cycles > 0.0 ? static_cast<double>(len) / row.single_core_us / 1000.0 : 0.0;
-            print_perf_row(row);
+            if (print) {
+                print_perf_row(row);
+            }
             rows.push_back(row);
         }
         if ((metric_mask & PERF_ROW_METRIC_BW) != 0U) {
@@ -208,7 +216,9 @@ inline void collect_perf_rows(
             row.avg_cycles = static_cast<double>(row.cycles) / (static_cast<double>(rounds) * batch);
             row.single_core_us = row.avg_cycles / PERF_ROW_CYCLES_PER_US;
             row.bandwidth_gbs = row.avg_cycles > 0.0 ? static_cast<double>(len) / row.single_core_us / 1000.0 : 0.0;
-            print_perf_row(row);
+            if (print) {
+                print_perf_row(row);
+            }
             rows.push_back(row);
         }
         if constexpr (timing_words > PERF_ROW_COMMIT_CYCLES_INDEX) {
@@ -226,7 +236,9 @@ inline void collect_perf_rows(
                 row.avg_cycles = static_cast<double>(row.cycles) / static_cast<double>(rounds);
                 row.single_core_us = row.avg_cycles / PERF_ROW_CYCLES_PER_US;
                 row.bandwidth_gbs = 0.0;
-                print_perf_row(row);
+                if (print) {
+                    print_perf_row(row);
+                }
                 rows.push_back(row);
             }
         }

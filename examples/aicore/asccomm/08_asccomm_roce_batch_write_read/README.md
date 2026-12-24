@@ -18,8 +18,10 @@ rank i 与 rank i + N/2 两两成对通信，其中 N 为 rank 总数：
 - 8 卡：rank 0 ↔ rank 4，rank 1 ↔ rank 5，rank 2 ↔ rank 6，rank 3 ↔ rank 7
 
 每个 rank 只与唯一对端建立通道。在同一个 batch handle 中连续调用 1000 次
-`write_nbi` 和 1000 次 `read_nbi`；第 `i` 次调用使用 `i * 64` 字节的地址偏移。提交和
-完成等待结束后，各 rank 校验对端 rank 写入的 1000 个数据片段以及从同一对端读回的
+`write_nbi` 和 1000 次 `read_nbi`；第 `i` 次调用在段内的地址偏移为 `i * 64` 字节。
+`write_nbi` 从本 rank 源数据段的 `i * 64` 处读出，写入对端 write 结果段的 `i * 64` 处；
+`read_nbi` 从对端源数据段的 `i * 64` 处读出，写入本 rank read 结果段的 `i * 64` 处。
+提交和完成等待结束后，各 rank 校验对端 rank 写入的 1000 个数据片段以及从同一对端读回的
 1000 个数据片段。
 除最后一次 `write_nbi` 和最后一次 `read_nbi` 外，其余 WQE 均通过 `cqe=0` 配置关闭完成事件
 生成；最后两次操作使用默认 config 模板参数，其 `cqe=1`。因此整批 2000 个 WQE 只产生
@@ -70,7 +72,7 @@ make -j
 ```
 
 如果要使能 `ASCENDC_DEBUG`，请将 CMakeLists.txt 中的 ASCENDC_DEBUG 设置为 ON。
-如需启用 支持 CX7 网卡的 RoCE 后端，请将 CMakeLists.txt 中的 ASCCOMM_ROCE_BACKEND_MLX5 设置为 ON。
+如需启用支持 CX7 网卡的 RoCE 后端，请将 CMakeLists.txt 中的 ASCCOMM_ROCE_BACKEND_MLX5 设置为 ON。
 
 
 编译本样例要求 MPI C++ 编译器（`mpicxx`）可用。

@@ -26,15 +26,22 @@
 
 namespace {
 std::string g_capturedLog;
+thread_local uint32_t g_levelChecks = 0;
+thread_local int32_t g_checkedModule = -1;
+thread_local int32_t g_checkedLevel = -1;
 uint32_t g_queryHead = 12U;
 uint32_t g_queryTail = 12U;
 // 查询钩子：每轮 halSqCqQuery 后回调，供用例控制 head 值与中途置挂起位
 uint32_t (*g_utQueryHook)(halSqCqQueryInfo& info) = nullptr;
 } // namespace
 
-bool HcclCheckLogLevel(int, int) { return true; }
-
-bool IsErrorToWarn() { return false; }
+extern "C" int32_t CheckLogLevel(int32_t moduleId, int32_t level)
+{
+    ++g_levelChecks;
+    g_checkedModule = moduleId;
+    g_checkedLevel = level;
+    return moduleId == ASCCOMM_LOG_MODULE_ID && level >= DLOG_WARN ? 1 : 0;
+}
 
 void DlogRecord(int32_t, int32_t, const char* fmt, ...)
 {
@@ -90,6 +97,25 @@ protected:
     }
 };
 } // namespace
+
+TEST_F(AsccommRuntimeTest, LogFilteringUsesAsccommModuleAndPreservesRunLogs)
+{
+    g_levelChecks = 0;
+    ASCCOMM_INFO("filtered info");
+    EXPECT_TRUE(g_capturedLog.empty());
+    EXPECT_EQ(g_levelChecks, 1U);
+    ASCCOMM_WARNING("visible warn");
+    EXPECT_NE(g_capturedLog.find("visible warn"), std::string::npos);
+    EXPECT_EQ(g_levelChecks, 2U);
+    EXPECT_EQ(g_checkedModule, ASCCOMM_LOG_MODULE_ID);
+    EXPECT_EQ(g_checkedLevel, DLOG_WARN);
+    EXPECT_FALSE(AsccommCheckLogLevel(DLOG_WARN, ASCCOMM_LOG_MODULE_ID + 1));
+    ASCCOMM_ERROR("visible error");
+    EXPECT_NE(g_capturedLog.find("visible error"), std::string::npos);
+    EXPECT_EQ(g_levelChecks, 4U);
+    EXPECT_TRUE(AsccommCheckLogLevel(DLOG_INFO, ASCCOMM_LOG_MODULE_ID | RUN_LOG_MASK));
+    EXPECT_EQ(g_levelChecks, 4U);
+}
 
 TEST_F(AsccommRuntimeTest, SharedTailIsAuthoritativeBeforeSubmission)
 {

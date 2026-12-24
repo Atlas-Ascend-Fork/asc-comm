@@ -1,12 +1,12 @@
-# SIMT WORK QUEUE WRITE Sample
+# SIMT WORK QUEUE Sample
 
 ## Overview
 
-This sample demonstrates work queue point-to-point communication from an AscendC SIMT Kernel through the `asccomm_work_queue/asccomm_work_queue_simt.h` interface. It keeps only warp-level WRITE calls: `write` uses the contiguous-source interface and `write-sge` uses the multi-SGE interface.
+This sample demonstrates work queue point-to-point communication from an AscendC SIMT Kernel through the `asccomm_work_queue/asccomm_work_queue_simt.h` interface. The warp-level `write` mode uses the contiguous-source interface and `write-sge` uses the multi-SGE interface. The `read` and `faa` modes exercise `read_nbi` and `atomic_faa_nbi`.
 
-The Kernel side resolves queue and remote metadata directly from the GM work queue table through the `asccomm_peer` and `asccomm_work_queue` interfaces and submits data-plane communication tasks. Both modes move the same compile-time SGE count of data, so `write` and `write-sge` can be compared directly.
+The Kernel side resolves queue and remote metadata directly from the GM work queue table through the `asccomm_peer` and `asccomm_work_queue` interfaces and submits data-plane communication tasks. Both WRITE modes move the same compile-time SGE count of data, so `write` and `write-sge` can be compared directly.
 
-Both modes build the WQE, write the SQ, and publish the DWQE within one `write` call. After `write` returns, the warp calls the cooperative `drain` interface to wait for completion.
+Both WRITE modes build the WQE, write the SQ, and publish the DWQE within one `write` call. After `write` returns, the warp calls the cooperative `drain` interface to wait for completion.
 
 This is a point-to-point verification: `<nranks>` may be >= 2, but only rank 0 (sender) and rank 1 (receiver) establish channels and run; the remaining ranks print `SKIP` and exit without joining the communicator.
 
@@ -32,23 +32,30 @@ This is a point-to-point verification: `<nranks>` may be >= 2, but only rank 0 (
 
 ### Functionality Description
 
-The sample provides two warp-level test modes, both of which can be run sequentially through `all` (default):
+The sample provides four warp-level test modes, all of which can be run sequentially through `all` (default):
 
 | Mode | Description |
 | --- | --- |
 | `write` | A warp calls the contiguous-source WRITE interface |
 | `write-sge` | A warp calls the multi-SGE WRITE interface; each SGE covers one slot |
+| `read` | Rank 0 reads four remote slots and checks the local results. Rank 1 checks the source buffer. |
+| `faa` | Rank 0 fetches the old values while adding to four remote slots. Rank 1 checks the updated values. The four operations use `uint64_t`, `int64_t`, `uint32_t` and `int32_t`. |
 
-**Correctness and stress verification**: in every round rank 0 launches the kernel once, and the receiver verifies all slots (slots outside the written range must stay zeroed) and then zeroes the target buffer before the next round. Therefore `--iterations N` is also the number of repeated stress rounds on the same channel/SQ, and a later round that fails to submit cannot be masked by earlier results.
+**Correctness and stress verification**: for WRITE, in every round rank 0 launches the kernel once, and the receiver verifies all slots (slots outside the written range must stay zeroed) and then zeroes the target buffer before the next round. Therefore `--iterations N` is also the number of repeated stress rounds on the same channel/SQ, and a later round that fails to submit cannot be masked by earlier results.
+
+In READ and FAA modes, each round submits two immediate requests, draining after each one.
+The warp then posts two deferred requests, publishes them with `ring_doorbell`, and drains
+the tail CQE. Rank 0 checks the local buffer, rank 1 checks the remote buffer, and the
+buffers are restored to their initial state for the next round.
 
 ### Specifications
 
 | Item | Description |
 | --- | --- |
-| Communication mode | SIMT point-to-point communication: only rank 0 sends and rank 1 receives |
+| Communication mode | SIMT point-to-point communication: rank 0 submits requests to rank 1 |
 | Communication protocol | `COMM_PROTOCOL_UB_CTP` |
 | Invocation | asccomm_work_queue interfaces called directly inside the SIMT Kernel |
-| Test modes | `write`, `write-sge`, `all` (default) |
+| Test modes | `write`, `write-sge`, `read`, `faa`, `all` (default) |
 | Supported ranks | Any >= 2 (rank 2 and above do not participate) |
 
 ### Implementation Flow
@@ -59,8 +66,9 @@ The sample provides two warp-level test modes, both of which can be run sequenti
 2. Rank 0 and rank 1 each register `send_buf` and `recv_buf`, create a UB_CTP channel, and write the channel
    handle into a device-side work queue table for the kernel to resolve.
 3. In correctness mode the kernel is launched round by round; each round goes through the `written`/`checked`
-   barriers: the sender waits for its WQEs to land, and the receiver verifies and re-zeroes the buffer before the
-   next round is released.
+   barriers. In WRITE modes the sender waits for its WQEs to land, and the receiver verifies and re-zeroes the buffer
+   before the next round is released. In READ and FAA modes, rank 0 checks the local result buffer and rank 1 checks
+   and restores its remote buffer.
 4. The receiver verifies every slot of `recv_buf` against the expected values and outputs PASS/FAIL; the parent
    process aggregates the results of all modes.
 
@@ -103,6 +111,8 @@ Perform the following steps in the root directory of this sample to compile and 
   ```bash
   ./simt_work_queue tcp://127.0.0.1:29628 2 write
   ./simt_work_queue tcp://127.0.0.1:29628 2 write-sge
+  ./simt_work_queue tcp://127.0.0.1:29628 2 read
+  ./simt_work_queue tcp://127.0.0.1:29628 2 faa
   ```
 
   Stress verification:
@@ -115,14 +125,14 @@ Perform the following steps in the root directory of this sample to compile and 
 - Launch parameter description
 
   ```bash
-  ./simt_work_queue <tcp://ip:port> <nranks> [all|write|write-sge] [options]
+  ./simt_work_queue <tcp://ip:port> <nranks> [all|write|write-sge|read|faa] [options]
   ```
 
   | Parameter | Default | Description |
   | --- | --- | --- |
   | `<ip:port>` | None | Control channel address (`tcp://ip:port` format) that rank 0 listens on, used for root info exchange and Host-side barriers; use different ports when running multiple instances in parallel |
   | `<nranks>` | None | Number of rank processes to launch; must be an integer >= 2 (only rank 0/1 participate) |
-  | `[mode]` | `all` | Test mode, see the sample description; `all` runs both write modes in order; an unrecognized mode is rejected instead of silently falling back |
+  | `[mode]` | `all` | Test mode, see the sample description; `all` runs all four modes in order; an unrecognized mode is rejected instead of silently falling back |
   | `--iterations` | `1` | Correctness verification rounds per mode |
 
 - Build options description
@@ -158,6 +168,6 @@ Perform the following steps in the root directory of this sample to compile and 
 
 ## Queue operations
 
-The VF initializes its queue from the channel table. One 32-lane warp submits an ordinary WRITE or the SGE-array overload and drains the queue. The second UB buffer in the SIMT constructor holds batch state. This example exercises automatic reservation.
+The VF initializes the queue from the channel table and uses the second UB buffer for batch state. A 32-lane warp posts a contiguous WRITE in `write` mode or a multi-SGE WRITE in `write-sge` mode, then calls `drain`. In `read` and `faa` modes, the warp posts and drains two immediate requests individually, then publishes two deferred requests with one `ring_doorbell`. A final `drain` verifies that the iteration consumed three CQEs in total.
 
 [write_nbi](../../../../docs/zh/api/aicore/asccomm_work_queue/simt_write_nbi.md)

@@ -633,6 +633,133 @@ TEST_F(InstructionSchedulerTest, RelJmpTemplate_NotTornByCkeNopInsertion)
     }
 }
 
+// func-call 调用点完整序列: [load(func_call, 入口id)] + [load(func_ret, 返回PC)] +
+// [rel_jmp 9条(target=func_call)] + [jump(func_call, 无条件)] + [nop].
+std::vector<ccu_instr> make_func_call_sequence(
+    uint16_t xn0, uint16_t xn1, uint16_t func_call_xn, uint16_t func_ret_xn, uint16_t jmp_id, uint64_t ret_pc)
+{
+    std::vector<ccu_instr> seq;
+    // P-2: load(func_call, 函数入口绝对 id)
+    seq.push_back(make_load_imd_value(func_call_xn, 20));
+    // P-1: load(func_ret, 返回落点绝对 PC)   ←←← 修正目标
+    seq.push_back(make_load_imd_value(func_ret_xn, ret_pc));
+    // P+0..P+8: rel_jmp 模板 (target_xn = func_call_xn, 基准 jmp_id)
+    auto tmpl = make_rel_jmp_template(xn0, xn1, func_call_xn, jmp_id);
+    seq.insert(seq.end(), tmpl.begin(), tmpl.end());
+    // P+9: 无条件 jump(func_call)
+    ccu_instr tail_jmp = make_jmp(6, 0, func_call_xn, 0);
+    seq.push_back(tail_jmp);
+    // P+10: nop
+    seq.push_back(make_nop());
+    return seq;
+}
+
+TEST_F(InstructionSchedulerTest, FuncCallSite_RetPcRemappedAfterNopInsertion)
+{
+    // setcke + clearcke 紧邻强制补 nop → func_call 调用点整体后移,
+    // 返回地址 load 的绝对 PC 立即数须同步平移.
+    // ret_pc 指向调用块之后的首条指令 (orig idx 15 = nop 之后加一条占位).
+    constexpr int64_t latency = ccu_rep::ccu_cke_raw_latency;
+    constexpr uint16_t kRetPc = 15; // 返回落点: 调用块(orig 2..14)后的下一条指令
+    ccu_rep::ccu_instr_info input;
+    input.start_instr_id = 0;
+    input.instr_vec.push_back(make_set_cke(5));   // orig 0
+    input.instr_vec.push_back(make_clear_cke(5)); // orig 1
+    // orig 2..14: func_call 调用序列 (P-2/P-1/9条/尾jump/nop)
+    auto call_seq = make_func_call_sequence(20, 21, 22, 23, 5, kRetPc);
+    input.instr_vec.insert(input.instr_vec.end(), call_seq.begin(), call_seq.end());
+    // orig 15: 返回落点 (调用方继续执行处)
+    input.instr_vec.push_back(make_load_imd(1)); // 占位
+    input.instr_count = static_cast<uint16_t>(input.instr_vec.size());
+
+    auto out = sched_.schedule(input);
+    const int64_t shift = latency - 1;
+    const auto& ov = out.instr_vec;
+
+    // func_ret load (orig idx 3, 输出位置 3+shift): ret_pc 15 -> 15+shift
+    EXPECT_EQ(ov[static_cast<size_t>(3 + shift)].v2.load_imd_to_x.immediate, static_cast<uint64_t>(kRetPc + shift));
+    // 块内 9 条连续 (模板 P+0 orig 4 起)
+    const auto& origin = sched_.stats().origin_index;
+    for (int64_t k = 0; k < 9; ++k) {
+        EXPECT_EQ(origin[static_cast<size_t>(4 + shift + k)], static_cast<int32_t>(4 + k));
+    }
+    // nop 插入数
+    EXPECT_EQ(sched_.stats().nop_inserted, static_cast<uint32_t>(latency - 1));
+}
+
+TEST_F(InstructionSchedulerTest, FuncCallSite_RetPcOutOfRange_Skipped)
+{
+    // 返回地址立即数越界 (>= 0x10000): mark_func_call_sites 过滤, 不注册修正点.
+    ccu_rep::ccu_instr_info input;
+    input.start_instr_id = 0;
+    auto call_seq = make_func_call_sequence(20, 21, 22, 23, 5, 0x20000);
+    input.instr_vec.insert(input.instr_vec.end(), call_seq.begin(), call_seq.end());
+    input.instr_count = static_cast<uint16_t>(input.instr_vec.size());
+
+    auto out = sched_.schedule(input);
+    // 无 nop 插入, 原值保留
+    EXPECT_EQ(out.instr_vec[1].v2.load_imd_to_x.immediate, 0x20000u);
+    EXPECT_EQ(out.instr_vec.size(), input.instr_vec.size());
+}
+
+TEST_F(InstructionSchedulerTest, FuncRetSite_NoTrailingJumpNop_NotTreatedAsCallSite)
+{
+    // 函数体末尾的 func-ret (只有 rel_jmp + 单条 jump, 无尾随 nop) 不构成调用点,
+    // 其前方的 func_ret load 不应被调用点扫描误命中 (此时 func_ret load 是调用侧的, 应由
+    // 调用点用例覆盖; 本用例验证结构排除正确性 — 无尾随 nop 时不注册).
+    ccu_rep::ccu_instr_info input;
+    input.start_instr_id = 0;
+    input.instr_vec.push_back(make_load_imd_value(23, 100)); // 调用侧已写 func_ret=100
+    auto tmpl = make_rel_jmp_template(20, 21, 23, 8);        // func-ret: target = func_ret
+    input.instr_vec.insert(input.instr_vec.end(), tmpl.begin(), tmpl.end());
+    // 尾随只有一条 jump, 没有 nop
+    input.instr_vec.push_back(make_jmp(0, 1, 1, 0));
+    input.instr_count = static_cast<uint16_t>(input.instr_vec.size());
+
+    auto out = sched_.schedule(input);
+    // 无 nop 插入; func_ret load 原值保留 (未被误修)
+    EXPECT_EQ(out.instr_vec[0].v2.load_imd_to_x.immediate, 100u);
+    EXPECT_EQ(out.instr_vec.size(), input.instr_vec.size());
+}
+
+TEST_F(InstructionSchedulerTest, FuncRetFollowedByNextFuncBlock_BodyConstNotCorrupted)
+{
+    // 回归: 两个连续 func_block, F1 尾声 (rel_jmp + jump + F2 入口 nop) 会被 P+9/P+10
+    // 初步匹配为调用点模式; 但 F1 的 P-2 是函数体末尾的业务指令 (非 func_call 寄存器 load/add),
+    // 必须被 P-2 校验排除, 其立即数不被误改写为绝对 PC.
+    constexpr int64_t latency = ccu_rep::ccu_cke_raw_latency;
+    ccu_rep::ccu_instr_info input;
+    input.start_instr_id = 0;
+
+    // F1 函数体: CKE 依赖触发 NOP 插入 + 体末一条业务常量 load (寄存器 30, 值 4096)
+    input.instr_vec.push_back(make_set_cke(5));               // orig 0: CKE 写
+    input.instr_vec.push_back(make_load_imd_value(30, 4096)); // orig 1: 业务常量 (P-2)
+    input.instr_vec.push_back(make_load_imd_value(31, 2048)); // orig 2: 业务常量 (P-1, 小立即数)
+    // orig 3..11: F1 func-ret rel_jmp 模板 (target_xn = 23 = func_ret)
+    auto ret_tmpl = make_rel_jmp_template(20, 21, 23, 8);
+    input.instr_vec.insert(input.instr_vec.end(), ret_tmpl.begin(), ret_tmpl.end());
+    // orig 12: F1 func-ret 尾随 jump(func_ret)
+    ccu_instr ret_jmp = make_jmp(0, 1, 23, 0);
+    input.instr_vec.push_back(ret_jmp);
+    // orig 13: F2 入口 nop (满足 P+10 nop 条件!)
+    input.instr_vec.push_back(make_nop());
+    // orig 14: F1 func-ret 的 CKE 读者 (触发 NOP 插入)
+    input.instr_vec.push_back(make_clear_cke(5));
+
+    input.instr_count = static_cast<uint16_t>(input.instr_vec.size());
+
+    auto out = sched_.schedule(input);
+    const auto& ov = out.instr_vec;
+
+    // F1 体末业务常量 (orig 2, 即 func-ret rel_jmp 的 P-1) 的 2048 不被改写.
+    // 如果 mark_func_call_sites 误把 F1 尾声当调用点, 这条 load 的立即数会被 remap_global 改写.
+    // 注意: P-2 (orig 1) 是 load(30, 4096), 不是写 target_xn=23 的 load/add → P-2 校验排除.
+    int64_t shift = 0; // orig 2 前无 CKE 读者 → 无 NOP 插入
+    EXPECT_EQ(ov[static_cast<size_t>(2 + shift)].v2.load_imd_to_x.immediate, 2048u);
+    // orig 1 的 4096 也不变
+    EXPECT_EQ(ov[static_cast<size_t>(1 + shift)].v2.load_imd_to_x.immediate, 4096u);
+}
+
 } // namespace
 } // namespace ccu_opt
 } // namespace asc

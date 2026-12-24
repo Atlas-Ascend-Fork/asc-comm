@@ -2,7 +2,7 @@
 
 ## Overview
 
-This example submits scattered memory segments through the multi-SGE `write_nbi` and `read_nbi` overloads on a RoCE channel. It supports both batch and normal modes, selected by `--mode batch|normal`; batch is the default. Use `--sge-counts` to select the SGE counts; the default run covers the boundary values 1, 8, and 24. Both the 1825 NIC and the RoCE backend for the CX7 NIC support normal multi-SGE.
+This example submits scattered memory segments through the multi-SGE `write_nbi` and `read_nbi` overloads on a RoCE channel. It supports both batch and normal modes, selected by `--mode batch|normal`; batch is the default. The test cases cover the three SGE-count boundary values 1, 8, and 24, defined in `TEST_SGE_COUNTS` in `roce_multi_sge_def.h`. Both the 1825 NIC and the RoCE backend for the CX7 NIC support normal multi-SGE.
 MPI manages the processes, exchanges HCCL root information, and synchronizes each phase.
 
 ## Supported Products and CANN Software Versions
@@ -43,9 +43,9 @@ Each rank registers a 1179648-byte communication buffer reserved for the maximum
 | Offset | Size | Purpose |
 | --- | ---: | --- |
 | `[0, 393216)` | 393216B | Local scattered source data: 128 calls × 24 segments, 64B each with 128B stride |
-| `[393216, 590016)` | 196608B | Contiguous source data: 128 messages of up to 1536B; initialized by the lower rank and read by the higher rank in each pair |
-| `[590016, 786816)` | 196608B | Destination on the higher rank for the 128 contiguous messages of up to 1536B written by the lower rank |
-| `[786816, 1179648)` | 393216B | Local scattered result of `read_nbi`: 64B segments with 128B stride |
+| `[393216, 589824)` | 196608B | Contiguous source data: 128 messages of up to 1536B; initialized by the lower rank and read by the higher rank in each pair |
+| `[589824, 786432)` | 196608B | Destination on the higher rank for the 128 contiguous messages of up to 1536B written by the lower rank |
+| `[786432, 1179648)` | 393216B | Local scattered result of `read_nbi`: 64B segments with 128B stride |
 
 The `128 * 7 * 64` byte VECOUT UB buffer is reserved for seven WQEBBs at the maximum of 24 SGEs. It is the contiguous WQE staging area in batch mode and the single-WQE construction area in normal mode.
 
@@ -87,10 +87,6 @@ cd examples/aicore/asccomm/09_asccomm_roce_multi_sge
 source ${install_path}/cann/set_env.sh
 mpirun -n 4 $(pwd)/build/asccomm_roce_multi_sge
 
-Cover the boundary scenarios explicitly:
-
-mpirun -n 4 $(pwd)/build/asccomm_roce_multi_sge --sge-counts=1,8,24
-
 Use the normal path:
 
 mpirun -n 4 $(pwd)/build/asccomm_roce_multi_sge --mode normal
@@ -100,23 +96,47 @@ Select batch mode explicitly:
 mpirun -n 4 $(pwd)/build/asccomm_roce_multi_sge --mode batch
 ```
 
+`--mode` must be passed as two arguments, that is the option, a space, and the value. The joined form such as `--mode=normal` is not recognized and falls back to the default, batch. The SGE counts are fixed at 1, 8, and 24 and cannot be changed from the command line.
+
+`-n 4` starts four MPI processes, that is, four communication ranks; each process uses the NPU with the same index by default. Replace 4 with the actual NPU count; the value must be an even number greater than or equal to 2.
+
+Only the higher rank of each pair (`writerRank == false`) prints the result lines. The lower rank issues the write and acts as the read source, and prints nothing.
+
+By default the sample runs the three SGE-count cases 1, 8, and 24 in order. Each rank prints one write line and one read line per case.
+
 In batch mode, the sample prints:
 
 ```text
+[rank 1] asccomm_roce_multi_sge | peer=0 mode=batch write_nbi=128 SGEs=1 | PASS
+[rank 1] asccomm_roce_multi_sge | peer=0 mode=batch read_nbi=128 SGEs=1 | PASS
+[rank 3] asccomm_roce_multi_sge | peer=1 mode=batch write_nbi=128 SGEs=1 | PASS
+[rank 3] asccomm_roce_multi_sge | peer=1 mode=batch read_nbi=128 SGEs=1 | PASS
 [rank 1] asccomm_roce_multi_sge | peer=0 mode=batch write_nbi=128 SGEs=8 | PASS
 [rank 1] asccomm_roce_multi_sge | peer=0 mode=batch read_nbi=128 SGEs=8 | PASS
 [rank 3] asccomm_roce_multi_sge | peer=1 mode=batch write_nbi=128 SGEs=8 | PASS
 [rank 3] asccomm_roce_multi_sge | peer=1 mode=batch read_nbi=128 SGEs=8 | PASS
+[rank 1] asccomm_roce_multi_sge | peer=0 mode=batch write_nbi=128 SGEs=24 | PASS
+[rank 1] asccomm_roce_multi_sge | peer=0 mode=batch read_nbi=128 SGEs=24 | PASS
+[rank 3] asccomm_roce_multi_sge | peer=1 mode=batch write_nbi=128 SGEs=24 | PASS
+[rank 3] asccomm_roce_multi_sge | peer=1 mode=batch read_nbi=128 SGEs=24 | PASS
 RESULT | Example=asccomm_roce_multi_sge | Status=PASS
 ```
 
 In normal mode, the sample prints:
 
 ```text
+[rank 1] asccomm_roce_multi_sge | peer=0 mode=normal write_nbi=1 SGEs=1 | PASS
+[rank 1] asccomm_roce_multi_sge | peer=0 mode=normal read_nbi=1 SGEs=1 | PASS
+[rank 3] asccomm_roce_multi_sge | peer=1 mode=normal write_nbi=1 SGEs=1 | PASS
+[rank 3] asccomm_roce_multi_sge | peer=1 mode=normal read_nbi=1 SGEs=1 | PASS
 [rank 1] asccomm_roce_multi_sge | peer=0 mode=normal write_nbi=1 SGEs=8 | PASS
 [rank 1] asccomm_roce_multi_sge | peer=0 mode=normal read_nbi=1 SGEs=8 | PASS
 [rank 3] asccomm_roce_multi_sge | peer=1 mode=normal write_nbi=1 SGEs=8 | PASS
 [rank 3] asccomm_roce_multi_sge | peer=1 mode=normal read_nbi=1 SGEs=8 | PASS
+[rank 1] asccomm_roce_multi_sge | peer=0 mode=normal write_nbi=1 SGEs=24 | PASS
+[rank 1] asccomm_roce_multi_sge | peer=0 mode=normal read_nbi=1 SGEs=24 | PASS
+[rank 3] asccomm_roce_multi_sge | peer=1 mode=normal write_nbi=1 SGEs=24 | PASS
+[rank 3] asccomm_roce_multi_sge | peer=1 mode=normal read_nbi=1 SGEs=24 | PASS
 RESULT | Example=asccomm_roce_multi_sge | Status=PASS
 ```
 
@@ -127,5 +147,5 @@ RESULT | Example=asccomm_roce_multi_sge | Status=PASS
 - The CANN installation must contain the RoCE batch multi-SGE interfaces.
 - In batch mode, all 128 write_nbi or read_nbi calls are submitted through one batch handle and then drained together.
 - In normal mode, no batch handle is created; write_nbi or read_nbi is issued once, then committed and
-  drained, and the first 512-byte message is verified.
+  drained, and all scattered segments (64B each) of the current `sgeCount` are verified.
 - Local segment addresses and lengths are described by srcDescs/dstDescs; every segment must lie in registered communication memory.

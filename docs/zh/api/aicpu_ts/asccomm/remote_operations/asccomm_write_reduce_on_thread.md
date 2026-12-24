@@ -2,6 +2,9 @@
 
 ## 产品支持情况
 
+<!-- npu="960" id7 -->
+- Ascend 960DT系列产品：支持
+<!-- end id7 -->
 <!-- npu="950" id1 -->
 - Ascend 950PR&950DT系列产品：支持
 <!-- end id1 -->
@@ -42,12 +45,12 @@ int32_t asccomm_write_reduce_on_thread(ThreadHandle thread, ChannelHandle channe
 | dst | 输出 | 远端目标地址，用于保存归约结果。 |
 | src | 输入 | 本端源地址，提供待写入的数据。 |
 | count | 输入 | 元素个数。 |
-| dataType | 输入 | 数据类型。类型为`asccomm_data_type`，定义见`"aicpu_ts/asccomm/asccomm_res_defs.h"`。<br>当前仅Ascend 950PR&950DT系列产品支持本接口，各取值行为见[dataType说明](#datatype说明)。|
+| dataType | 输入 | 数据类型。类型为`asccomm_data_type`，定义见`"aicpu_ts/asccomm/asccomm_res_defs.h"`。<br>各取值行为见[dataType说明](#datatype说明)。|
 | reduceOp | 输入 | 归约操作类型。类型为`asccomm_reduce_op`，定义见`"aicpu_ts/asccomm/asccomm_res_defs.h"`。<br>支持矩阵见[reduceOp说明](#reduceop说明)。 |
 
 ### dataType说明
 
-仅Ascend 950PR&950DT系列产品支持本接口。当前实现中，`asccomm_data_type`各取值的行为如下。
+当前实现中，`asccomm_data_type`各取值的行为如下。
 
 | dataType | 支持情况 |
 | --- | --- |

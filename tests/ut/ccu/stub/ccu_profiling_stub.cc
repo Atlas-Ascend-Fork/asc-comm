@@ -10,9 +10,16 @@
 
 #include "ccu_api/dfx/ccu_profiling.h"
 
+#include "ccu_api/common/ccu_device_context.h"
+
+namespace asc {
+int32_t get_current_ccu_device_logic_id() { return 0; }
+} // namespace asc
+
 namespace asc::ccu_profiling {
 
-bool is_ccu_prof_report_ready() { return false; }
+bool data_plane_active() { return false; }
+uint64_t data_plane_session(uint32_t) { return 0; }
 
 uint64_t msprof_sys_cycle_time() { return 0; }
 

@@ -1,11 +1,16 @@
-# Asccomm AIV RoCE Batch API Performance Example
+# Asccomm AIV RoCE API Performance Example
 
 ## Overview
 
-This example is adapted from 09_asccomm_roce_batch_write_read to measure the RoCE batch APIs at different payload sizes. By default, it runs the complete write_nbi flow with payloads starting at 8 bytes and doubling up to 16 MB. Use --api read to run the complete read_nbi flow.
+This example measures the RoCE APIs at different payload sizes. By default, it runs the complete batch write_nbi flow with `--mode batch`, with payloads starting at 8 bytes and doubling up to 16 MB. Use --api read to run the complete read_nbi flow.
 Requests in one batch do not overlap: request i uses an offset of i * AlignUp(dataSize, 64) bytes.
 
 By default, `--mode batch` measures the batch APIs. Use `--mode normal` to measure the normal APIs. Both modes run 100 warmup rounds and average the following 100 rounds.
+
+For each payload size, latency is measured first and then bandwidth, each with its own timing window, and the two results are printed together.
+
+- Latency: cycles are sampled right before and after the API under test, and the elapsed time is the difference. Batch mode records per-request issue time, the combined `write_nbi/read_nbi` plus `batch_commit` time, and the `batch_commit` time; normal mode records per-request issue time. `drain` only reclaims the requests of the current round and is excluded from latency.
+- Bandwidth: batch mode starts timing after `make_batch_handle`, normal mode starts after `init`, and both stop after `drain` returns. Normal mode reports two bandwidth results: 1000 write/read requests plus one drain (Loop), and one write/read plus one drain (Once). Bandwidth = `DataBytes x requests per round / elapsed time`.
 
 Each batch-mode round contains these phases:
 
@@ -16,14 +21,16 @@ Each batch-mode round contains these phases:
 
 The Nth request generates the only CQE in the batch, so drain waits for all requests in that batch.
 
-Each normal-mode round contains these phases:
+Each normal-mode latency round contains these phases:
 
 1. init
 2. write_nbi or read_nbi: the first 999 requests use commit=false and cqe=0, and the 1000th uses commit=true with cqe=1
 3. The first 999 requests and the 1000th commit=true request are timed as one whole phase; commit is not timed separately
 4. drain
 
-Batch mode records issue time per request, the per-request average of all batch requests plus one commit, batch_commit, drain, and total elapsed time used for throughput calculation. Normal mode records only the per-request average of all requests plus the final commit, drain, and throughput. All times are in microseconds (us), using 1 cycle = 1 ns.
+Each normal-mode bandwidth round contains two measurements: first 1000 write/read requests (the first 999 use commit=false with cqe=0, and the 1000th uses commit=true with cqe=1) followed by one drain, then one write/read (commit=true with cqe=1) followed by one drain. The time and bandwidth of both groups are measured separately.
+
+Batch-mode latency records the per-request issue time, the per-request average of all batch requests plus one commit, and the batch_commit time. Normal-mode latency records the per-request average of all requests plus the final commit. Bandwidth uses its own timing window, which excludes make_batch_handle in batch mode and init in normal mode. All times are in microseconds (us), using 1 cycle = 1 ns.
 
 ## Supported Products and CANN Software Versions
 
@@ -46,7 +53,7 @@ Batch mode records issue time per request, the per-request average of all batch 
 
 ## Data Layout
 
-At startup, the example calculates, allocates, and registers one contiguous communication memory region from --max-bytes and --batch-size; the registered region is at least 4 KB. --min-bytes and --max-bytes are configurable within the range from 8 bytes to 16 MB, and the registered memory size adapts to --max-bytes. The send buffer starts at the region base, and the receive buffer starts after the 64-byte-aligned request span. Requests use payload-sized slots aligned up to 64 bytes based on the initial registered address; no request registers a new memory region.
+At startup, the example calculates, allocates, and registers one contiguous communication memory region from --max-bytes and --batch-size; the registered region is at least 4 KB. --min-bytes and --max-bytes are configurable within the range from 8 bytes to 16 MB, and the registered memory size adapts to --max-bytes. For the CX7 NIC backend (ASCCOMM_ROCE_BACKEND_MLX5=ON), the upper bound of --max-bytes is 4 MB. The send buffer starts at the region base, and the receive buffer starts after the 64-byte-aligned request span. Requests use payload-sized slots aligned up to 64 bytes based on the initial registered address; no request registers a new memory region.
 The total registered size is max(4096, 2 * batchSize * AlignUp(maxBytes, 64)). The first half is the send region and the second half is the receive region. Both regions contain batchSize request slots of AlignUp(maxBytes, 64) bytes each. For write_nbi, a local send slot is the source and the peer receive slot is the destination. For read_nbi, a local receive slot is the destination and the peer send slot is the source. Requests in one batch advance by AlignUp(dataSize, 64) bytes based on the initial registered address; no request registers a new memory region.
 The send region is filled with a data pattern that varies by rank and address offset, which detects requests landing in the wrong slot or data being shifted.
 
@@ -109,16 +116,30 @@ mpirun -n 2 $(pwd)/build/asccomm_roce_api_perf \
   --mode normal --api write --min-bytes 8 --max-bytes 16777216 2>&1 | tee run.log
 ```
 
-The output contains one PERF_DATA record per rank, API, and payload size:
+Measure latency only or bandwidth only:
+
+```bash
+mpirun -n 2 $(pwd)/build/asccomm_roce_api_perf --metric lat 2>&1 | tee run.log
+mpirun -n 2 $(pwd)/build/asccomm_roce_api_perf --metric bw 2>&1 | tee run.log
+```
+
+The output contains PERF_DATA records. The latency and bandwidth results of each payload size are printed on one line:
 
 ```text
-    Rank=0 | Mode=batch | API=write_nbi | DataBytes=256 | BatchSize=1024 | IssuePerRequest(Us)=... | IssueCommitPerRequest(Us)=... | batch_commit(Us)=... | drain(Us)=... | SingleCoreTime(Us)=... | DeviceGBps=...
-    Rank=0 | Mode=normal | API=write_nbi | DataBytes=256 | LoopSize=1000 | IssueCommitPerRequest(Us)=... | drain(Us)=... | SingleCoreTime(Us)=... | DeviceGBps=...
+    Rank=0 | Mode=batch | API=write_nbi | DataBytes=256 | BatchSize=1024 | IssuePerRequest(Us)=... | IssueCommitPerRequest(Us)=... | batch_commit(Us)=... | SingleCoreTime(Us)=... | DeviceGBps=...
 RESULT | Example=asccomm_roce_api_perf | Status=PASS
 ```
 
+Normal mode prints `LoopSize=` instead of `BatchSize=` and omits `IssueCommitPerRequest(Us)` and `batch_commit(Us)`:
+
+```text
+Rank=0 | Mode=normal | API=write_nbi | DataBytes=256 | LoopSize=1000 | IssuePerRequest(Us)=... | Loop: LoopSingleCoreTime(Us)=... | LoopDeviceGBps=... | Once: OnceSingleCoreTime(Us)=... | OnceDeviceGBps=...
+```
+
 Valid values for --api are write and read; the default is write. Valid values for --mode are batch and normal; the default is batch.
---batch-size controls the request count of each batch-mode round only; normal mode always runs 1000 requests.
+Valid values for --metric are lat and bw, which measure latency only and bandwidth only. When omitted, both latency and bandwidth are measured.
+--batch-size controls the request count of each batch-mode round only. Normal-mode latency issues 1000 requests per round, and normal-mode bandwidth measures both the 1000-request and 1-request results per round.
+--batch-size must be in [1, 1024]. --min-bytes and --max-bytes must be in the range from 8 to 16777216 (16 MB) with min-bytes <= max-bytes; the upper bound of --max-bytes is 16 MB for the 1825 NIC and 4 MB for the CX7 NIC.
 
 ## Export Results
 

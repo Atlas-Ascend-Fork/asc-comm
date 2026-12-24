@@ -27,6 +27,8 @@
 
 将本端数据写入远端`dst`，并携带远端通知地址和通知值。写任务支持连续写和多SGE（Scatter-Gather Element，离散内存段描述）离散写两种模式：连续写模式将本端`src`起始的单段连续数据写入远端`dst`；多SGE离散写模式将`src_descs`给出的多个离散内存段写入远端`dst`，写入数据为各源段依次拼接的结果。接口提供普通`channel`重载和批量`batch_handle`重载：普通重载直接向通道添加任务；批量重载将写通知任务添加到当前批次，后续由[batch_commit](./batch_commit.md)统一提交。
 
+连续写模式下，单个`write_with_notify_nbi`任务在发送队列中占用2个任务槽位（128字节）。多SGE离散写模式下，单个`write_with_notify_nbi`任务的占用随内存段数量增加：UB_CTP协议下占用任务槽位数 = `2 + ⌈(src_num − 3) ÷ 4⌉`（向上取整）。
+
 ## 函数原型
 
 普通接口：
@@ -62,7 +64,7 @@ __aicore__ inline int32_t write_with_notify_nbi(
     uint64_t notify_val);
 ```
 
-普通多SGE（Scatter-Gather Element，离散内存段描述）接口：
+普通多SGE接口：
 
 ```cpp
 template <
@@ -79,7 +81,7 @@ __aicore__ inline int32_t write_with_notify_nbi(
     uint64_t notify_val);
 ```
 
-批量多SGE（Scatter-Gather Element，离散内存段描述）接口：
+批量多SGE接口：
 
 ```cpp
 template <
@@ -115,11 +117,11 @@ __aicore__ inline int32_t write_with_notify_nbi(
 | `batch_handle` | 输入/输出 | [make_batch_handle](./make_batch_handle.md)创建的单通道批量句柄，或[get_handle_ref](./get_handle_ref.md)返回的batch_handle引用。 |
 | `dst` | 输出 | 远端目的GM（Global Memory，全局内存）绝对地址。 |
 | `src` | 输入 | 本端源GM绝对地址。 |
-| `len` | 输入 | 写入长度，单位为字节。必须不超过256MB（`256 * 1024 * 1024`字节）。 |
-| `notify_addr` | 输入 | 远端通知GM绝对地址。批量接口中，该地址必须与`dst`属于同一远端注册内存。 |
+| `len` | 输入 | 写入长度，单位为字节。 |
+| `notify_addr` | 输入 | 远端通知GM绝对地址。 |
 | `notify_val` | 输入 | 远端通知值。 |
-| `src_descs` | 输入 | 本端离散内存段描述数组（批量多SGE接口），每个元素包含`addr`（段起始GM地址）与`len`（段长度，单位为字节）。 |
-| `src_num` | 输入 | 内存段数量（批量多SGE接口）。取值范围为[1, 11]。 |
+| `src_descs` | 输入 | 本端离散内存段描述数组（多SGE接口），每个元素包含`addr`（段起始GM地址）与`len`（段长度，单位为字节）。 |
+| `src_num` | 输入 | 内存段数量（多SGE接口）。取值范围为[1, 11]。 |
 
 ## 返回值说明
 
@@ -133,19 +135,22 @@ __aicore__ inline int32_t write_with_notify_nbi(
 
 ## 约束说明
 
-- 仅支持`COMM_PROTOCOL_UB_CTP`协议。
+**通用约束**
+
+- 仅支持UB_CTP协议。
+- 写入长度`len`（多SGE离散写模式为各段`len`之和）需大于0，且不超过256MB（`256 * 1024 * 1024`字节）。
+- 远端写入区间（起始地址`dst`、长度为写入长度）和远端通知地址（起始地址`notify_addr`、长度为8字节）必须落在通道注册的远端注册内存范围内。
 
 **普通接口**
 
-- 调用前通信通道需已完成初始化，并通过`init`提供临时工作区。
-- 传入的`ChannelHandle`需要对应`COMM_PROTOCOL_UB_CTP`通道。
-- 单个`write_with_notify_nbi`任务占用2个任务槽位（128字节）；`commit`模板参数设为`false`时，积攒的延迟提交任务占用的槽位数之和不得超过`sqDepth`，需在SQ耗尽前通过`commit`或自动commit提交积攒的任务，否则后续任务提交将因SQ溢出而失败。
+- 调用前通信通道需已完成初始化，并通过[init](./init.md)提供临时工作区。
+- `commit`模板参数设为`false`时，积攒的延迟提交任务槽位数之和不得超过`sqDepth`，需在SQ（Send Queue，发送队列）溢出前通过[commit](./commit.md)或自动commit全部提交，并按需通过[drain](./drain.md)回收完成记录。
 - 延迟提交场景（多次延迟commit + 最后一次commit）下，仅最后一次commit应生成完成记录（即中间任务的`config.cqe`设为0，最后一次设为1）。
 
 **批量接口**
 
+- 调用前通信通道需已完成初始化，并通过[make_batch_handle](./make_batch_handle.md)创建批量句柄并绑定批量工作区，无需调用`init`提供临时工作区。
 - `dst`访问区间和`notify_addr`必须属于创建或选择batch_handle时指定的同一远端注册内存。
-- 批量多SGE接口将`src_descs`给出的各离散内存段按数组顺序聚合，连续写入远端`dst`起始的区间，写完成后向`notify_addr`写入通知值。`src_num` 取值范围为 [1, 11]。调试模式下超出范围会触发 Trap；发布模式不做该校验，非法入参产生未定义行为。各数据段地址与长度的有效性由调用方保证。
 - 添加完成后需要调用[batch_commit](./batch_commit.md)。多通道模式通过[get_handle_ref](./get_handle_ref.md)返回的句柄引用添加任务，并通过[make_batch_handle](./make_batch_handle.md)返回的多通道批量句柄提交。使用期间需要独占关联的通道资源。
 
 ## 调用示例

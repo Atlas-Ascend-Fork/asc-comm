@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -190,8 +191,21 @@ inline ccu_result CreateCcuInsWithCustomNum(CcuInsHandle& insHandle)
             return probeRet;
         }
 
+        // Address/GSA 仅 CCU V1 提供；V2 的剩余量为 0。按剩余量截断，保持 V1 默认
+        // 行为，同时避免 V2 申请不存在的资源。
+        uint32_t addressRemainNum = 0;
+        ccu_result addressQueryRet =
+            static_cast<ccu_result>(HcommCcuInsResDescQueryNum(desc, HCOMM_CCU_RES_TYPE_ADDRESS, &addressRemainNum));
+        if (addressQueryRet != ccu_result::CCU_SUCCESS) {
+            (void)HcommCcuInsResDescDestroy(desc);
+            DestroyAllDescs(resDescs);
+            return addressQueryRet;
+        }
+
         for (const auto& res : CCU_DEFAULT_RES) {
-            ccu_result setRet = static_cast<ccu_result>(HcommCcuInsResDescSetNum(desc, res.type, res.num));
+            const uint32_t requestNum =
+                res.type == HCOMM_CCU_RES_TYPE_ADDRESS ? std::min(addressRemainNum, res.num) : res.num;
+            ccu_result setRet = static_cast<ccu_result>(HcommCcuInsResDescSetNum(desc, res.type, requestNum));
             if (setRet != ccu_result::CCU_SUCCESS) {
                 (void)HcommCcuInsResDescDestroy(desc);
                 DestroyAllDescs(resDescs);

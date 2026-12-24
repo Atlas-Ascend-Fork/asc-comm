@@ -10,6 +10,8 @@
 | --- | --- |
 | [01_asccomm_work_queue_urma](./01_asccomm_work_queue_urma/README.md) | 演示多卡场景下AIV Kernel通过`asccomm_work_queue::write_nbi`和`asccomm_work_queue::write_value_nbi`直接向SQ提交WQE，并通过`drain`等待完成与校验结果。 |
 | [02_simt_asccomm_work_queue_urma](./02_simt_asccomm_work_queue_urma/README.md) | 演示多卡场景下SIMT Kernel以warp协作方式通过`asccomm_work_queue::write_nbi`直接构造并提交WQE，覆盖连续源内存`write`与多SGE`write-sge`两种模式，并通过`drain`等待完成与校验结果。 |
+| [03_asccomm_work_queue_perf](./03_asccomm_work_queue_perf/README.md) | Jetty SIMD性能样例，测量`write_nbi`、`read_nbi`、`write_value_nbi`、`write_with_notify_nbi`四个接口的下发时延和端到端带宽，支持p2p/ring拓扑，结果输出PERF_DATA行并汇总为csv。 |
+| [04_simt_asccomm_work_queue_perf](./04_simt_asccomm_work_queue_perf/README.md) | Jetty SIMT性能样例，覆盖thread、warp和group三种提交方式。双卡双向写入时，测量`write_nbi`（连续源和多SGE）、`write_value_nbi`和`write_with_notify_nbi`的提交时延，以及两种`write_nbi`的端到端带宽。各rank分别输出`PERF_DATA`。 |
 
 ## 使用说明
 

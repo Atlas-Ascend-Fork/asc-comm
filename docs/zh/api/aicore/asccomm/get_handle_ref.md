@@ -61,15 +61,15 @@ __aicore__ inline batch_handle<T>& get_handle_ref(
 
 ## 约束说明
 
-- 支持`COMM_PROTOCOL_UB_CTP`与`COMM_PROTOCOL_ROCE`协议。
-- 多通道模式下，`channel_idx`必须小于通过[make_multi_channel_handle](../../host/asccomm/make_multi_channel_handle.md)创建`multi_channel_handle`时指定的`channel_num`。
+- 支持UB_CTP与RoCE协议。
+- 多通道模式下，`channel_idx`必须小于通过[make_multi_channel_handle](./make_multi_channel_handle.md)创建`multi_channel_handle`时指定的`channel_num`。
 - 多通道模式下，`remote_addr`非空时必须位于所选逻辑通道的一个远端注册内存内。通过返回句柄发起的批量操作必须访问该注册内存。
 - 切换逻辑通道或远端注册内存时，需要重新调用本接口。
 - 对同一个多通道批量句柄多次调用本接口时，返回的引用均指向同一个内层batch_handle。每次调用都会更新该句柄当前选择的逻辑通道和远端注册内存；再次调用后，之前保存的引用也表示新的选择，不能继续按原选择使用。
 - 本接口不返回状态码，调用方必须保证逻辑通道索引和远端地址有效。
 - 多通道模式下，通过返回的句柄引用调用批量读、写和写通知接口；通过[make_batch_handle](./make_batch_handle.md)返回的多通道批量句柄调用[batch_commit](./batch_commit.md)和批量[drain](./drain.md)。
 - 单通道模式下，`channel_idx`和`remote_addr`不起作用，远端注册内存由`make_batch_handle`选择。
-- `COMM_PROTOCOL_ROCE`协议下，本接口为直通实现，返回传入的批量句柄本身，`channel_idx`与`remote_addr`不起作用。多通道批量仅`COMM_PROTOCOL_UB_CTP`协议支持，`COMM_PROTOCOL_ROCE`不支持多通道模式。
+- RoCE协议下，本接口为直通实现，返回传入的批量句柄本身，`channel_idx`与`remote_addr`不起作用。多通道批量仅UB_CTP协议支持，RoCE协议不支持多通道模式。
 
 ## 调用示例
 

@@ -51,7 +51,7 @@ MARKER_FIELDS = {
 }
 
 
-def read_marker(path):
+def read_marker(path, compute_unit="ascend950", *, require_compute_unit=False):
     path = Path(path)
     if path.is_symlink() or not path.is_file():
         raise ValueError("missing regular CCU package marker")
@@ -63,6 +63,12 @@ def read_marker(path):
         fields[key] = value
     if any(fields.get(name) != value for name, value in MARKER_FIELDS.items()):
         raise ValueError("incompatible CCU package marker")
+    marker_unit = fields.get("compute_unit")
+    if require_compute_unit:
+        if marker_unit != compute_unit:
+            raise ValueError("incompatible CCU package marker field compute_unit")
+    elif (marker_unit or "ascend950") != compute_unit:
+        raise ValueError("incompatible CCU package marker field compute_unit")
     return fields
 
 
@@ -92,6 +98,7 @@ def build_ccu_package(
     run_dir,
     cann_root,
     *,
+    compute_unit="ascend950",
     cmake="cmake",
     makeself=None,
     ascendc_util_dir=None,
@@ -129,6 +136,7 @@ def build_ccu_package(
         "stage": "preflight",
         "source_dir": str(source),
         "cann_root": str(cann),
+        "compute_unit": compute_unit,
         "measurement_mode": "full",
         "profile": "collectives_ccu",
         "started_at": datetime.now(timezone.utc).isoformat(),
@@ -173,6 +181,7 @@ def build_ccu_package(
             MC2_BENCH_CMAKE=resolved_cmake,
             MC2_BENCH_MAKESELF=resolved_makeself,
             MC2_BENCH_ASCENDC_UTIL_DIR=str(helper_dir),
+            MC2_BENCH_COMPUTE_UNIT=str(compute_unit),
             MC2_BENCH_COMM_ONLY="OFF",
         )
         if jobs is not None:
@@ -196,7 +205,11 @@ def build_ccu_package(
             or candidates[0].is_symlink()
         ):
             raise ValueError("build must produce exactly one regular CCU installer")
-        marker = read_marker(archive / "work" / MARKER_NAME)
+        marker = read_marker(
+            archive / "work" / MARKER_NAME,
+            compute_unit=compute_unit,
+            require_compute_unit=True,
+        )
         output = archive / candidates[0].name
         shutil.copy2(candidates[0], output)
         shutil.copy2(archive / "work" / MARKER_NAME, archive / MARKER_NAME)
@@ -239,6 +252,11 @@ def main(argv=None):
     parser.add_argument("--cmake", default="cmake")
     parser.add_argument("--makeself")
     parser.add_argument("--ascendc-util-dir", type=Path)
+    parser.add_argument(
+        "--compute-unit",
+        choices=("ascend950", "ascend960dt"),
+        default="ascend950",
+    )
     parser.add_argument("--jobs", type=int)
     parser.add_argument("--timeout", type=float, default=1800)
     args = parser.parse_args(argv)
@@ -251,6 +269,7 @@ def main(argv=None):
             args.source_dir,
             run_dir,
             args.cann_root,
+            compute_unit=args.compute_unit,
             cmake=args.cmake,
             makeself=args.makeself,
             ascendc_util_dir=args.ascendc_util_dir,

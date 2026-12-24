@@ -27,6 +27,7 @@ env:
   SOURCE_BRANCH: ${{atomgit.head_ref}}
   obs_smoke_path: "${{ env.obs_path }}/presmoke/5"
   online: ${{ vars.APPLY_LABEL }}
+  a5_smoke_task: "${{ vars.A5_SMOKE_TASK }}"
 
 stages:
   stage1:
@@ -116,11 +117,8 @@ stages:
           precommit_image_version: ${{ jobs.JOB_image.outputs.precommit }}
           codecheck_image_version: ${{ jobs.JOB_image.outputs.codecheck }}
       JOB_staticcheck_md_check:
-        permissions:
-          repository: read
-          id-token: write
         name: CodeCheck_staticcheck_md_check
-        uses: .gitcode/workflows/staticcheck_action.yml
+        uses: cann/.gitcode/.gitcode/workflows/staticcheck_action.yml@master
         with:
           check_type: 'md_check'
           image_version: ${{ jobs.JOB_image.outputs.staticcheck }}
@@ -220,7 +218,7 @@ stages:
               bucket: "ascend-ci"
               artifact-path: "${{ steps.process_checkout.outputs.path }}/slog*.tar.gz"
               object-prefix: ${{ env.obs_smoke_path }}/plog/
-        if: env.TARGET_BRANCH == 'master'
+        if: env.a5_smoke_task == 'true' && env.TARGET_BRANCH == 'master'
         runs-on: ['self-hosted','npu=2','smoke=501']
         container:
           image: swr.cn-north-4.myhuaweicloud.com/pre_smoke/${{ jobs.JOB_image.outputs.PreSmoke_A5 }}

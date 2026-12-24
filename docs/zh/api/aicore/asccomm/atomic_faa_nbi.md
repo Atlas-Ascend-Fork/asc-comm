@@ -27,7 +27,7 @@
 
 添加Fetch-and-add原子操作任务，对远端地址`dst`中的值执行原子加，并将加法前的旧值写入本端`fetch_addr`。
 
-当前该接口仅支持`COMM_PROTOCOL_UB_CTP`协议。
+单个`atomic_faa_nbi`任务在发送队列中占用：UB_CTP协议下2个任务槽位（128字节）；RoCE协议下1个任务槽位（64字节）。
 
 ## 函数原型
 
@@ -48,7 +48,7 @@ __aicore__ inline int32_t atomic_faa_nbi(
 
 | 参数名 | 描述 |
 | --- | --- |
-| `T` | 原子操作数据类型，仅支持`int32_t`、`uint32_t`、`int64_t`、`uint64_t`。 |
+| `T` | 原子操作数据类型。UB_CTP协议下仅支持`int32_t`、`uint32_t`、`int64_t`、`uint64_t`；RoCE协议下仅支持`int64_t`、`uint64_t`。 |
 | `commit` | 是否在提交任务时立即commit。 |
 | `commit_pipe` | commit使用的pipe，默认`PIPE_S`。 |
 | `req_pipe` | 请求使用的pipe，默认`PIPE_MTE3`。 |
@@ -75,12 +75,12 @@ __aicore__ inline int32_t atomic_faa_nbi(
 
 ## 约束说明
 
-- 仅支持`COMM_PROTOCOL_UB_CTP`协议。
-- 调用前通信通道需已完成初始化，并通过`init`提供临时工作区。
-- 传入的`ChannelHandle`需要对应`COMM_PROTOCOL_UB_CTP`通道。
-- `dst`需要落在通道注册的远端注册内存范围内，`fetch_addr`用于保存旧值，长度为`sizeof(T)`。
-- 单个`atomic_faa_nbi`任务占用2个任务槽位（128字节）；`commit`模板参数设为`false`时，积攒的延迟提交任务占用的槽位数之和不得超过`sqDepth`，需在SQ耗尽前通过`commit`或自动commit提交积攒的任务，否则后续任务提交将因SQ溢出而失败。
-- 延迟提交场景（多次延迟commit + 最后一次commit）下，仅最后一次commit应产生CQE（即中间任务的`config.cqe`设为0，最后一次设为1）。
+- 支持UB_CTP与RoCE协议。
+- RoCE协议下：`dst`与`fetch_addr`必须8字节对齐；`config.inline_en`必须为`0`，`config.cqe`必须为`1`，否则编译报错。
+- 远端原子操作区间（起始地址`dst`、长度为`sizeof(T)`字节）必须落在通道注册的远端注册内存范围内。
+- 调用前通信通道需已完成初始化，并通过[init](./init.md)提供临时工作区。
+- `commit`模板参数设为`false`时，积攒的延迟提交任务槽位数之和不得超过`sqDepth`，需在SQ（Send Queue，发送队列）溢出前通过[commit](./commit.md)或自动commit全部提交，并按需通过[drain](./drain.md)回收完成记录。
+- 延迟提交场景（多次延迟commit + 最后一次commit）下，仅最后一次commit应产生CQE（即中间任务的`config.cqe`设为0，最后一次设为1）。该约束仅适用于UB_CTP协议，RoCE协议下无此限制。
 
 ## 调用示例
 

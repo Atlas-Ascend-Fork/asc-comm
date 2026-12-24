@@ -41,9 +41,19 @@ asccomm.drain<PIPE_MTE3>(channel);                // 等待CQE完成
 
 ## 数据布局
 
-每个rank注册一块4096字节通信内存。`0-15`字节为`atomic_faa_nbi<int64_t/uint64_t>`结果，`16-31`字节为`atomic_cas_nbi<int64_t/uint64_t>`结果，`32-77`字节为`write_value_nbi`写入的12种类型结果，`128-191`字节和`320-383`字节分别为原子接口fetch buffer区域，`384`字节之后为inline写结果区域。
+每个rank注册一块4096字节通信内存，各区域偏移如下：
 
-Kernel结束后，Host侧校验原子操作结果、inline写结果的64位槽位以及全部窄类型字节序。
+| 偏移 | 用途 |
+| --- | --- |
+| `[0, 16)` | `atomic_faa_nbi` 结果，`uint64_t` 和 `int64_t` 各占 8 字节 |
+| `[128, 192)` | `atomic_faa_nbi` 的本地 fetch buffer，不校验 |
+| `[192, 208)` | `atomic_cas_nbi` 结果，`uint64_t` 和 `int64_t` 各占 8 字节 |
+| `[320, 384)` | `atomic_cas_nbi` 的本地 fetch buffer，不校验 |
+| `[384, 432)` | `write_value_nbi` 写入的 12 种类型结果，共 48 字节 |
+
+其中 inline 结果区内的偏移 `+10`、`+11`（即 394-395 字节）为保留空洞：各类型按自然对齐依次写入，这两个字节不写入数据，Host 侧按初始值 0 校验。
+
+Kernel结束后，Host侧校验FAA与CAS的4个原子操作结果，以及inline写结果区中的3个64位槽位（`int64_t`、`uint64_t`、`double`）和全部窄类型字节序。
 
 ## 编译
 
@@ -58,7 +68,7 @@ make -j
 ```
 
 如果要使能 `ASCENDC_DEBUG`，请将 CMakeLists.txt 中的 ASCENDC_DEBUG 设置为 ON。
-如需启用 支持 CX7 网卡的 RoCE 后端，请将 CMakeLists.txt 中的 ASCCOMM_ROCE_BACKEND_MLX5 设置为 ON。
+如需启用支持 CX7 网卡的 RoCE 后端，请将 CMakeLists.txt 中的 ASCCOMM_ROCE_BACKEND_MLX5 设置为 ON。
 
 
 RoCE 后端由 Kernel 侧模板参数选择：`asc::asccomm<asc::COMM_PROTOCOL_ROCE>` 默认使用 1825 网卡（`COMM_PROTOCOL_ROCEV2_HNS1825` 为其别名），`asc::asccomm<asc::COMM_PROTOCOL_ROCEV2_MLX5>` 使用支持 CX7 网卡的 RoCE 后端。本样例默认在 Kernel 侧使用 1825 网卡，已覆盖 `atomic_faa_nbi`、`atomic_cas_nbi` 和 `write_value_nbi`。Host 侧创建通信通道仍使用 `COMM_PROTOCOL_ROCE`，与实际 NIC 类型无关。
@@ -94,6 +104,6 @@ RESULT | Example=asccomm_roce_atomic_inline | Status=PASS
 ## 注意事项
 
 - 运行需要至少2张NPU，rank数必须为偶数且不超过当前可用NPU数量。
-- Host 侧通道必须使用 `COMM_PROTOCOL_ROCE`；Kernel 侧默认选择 1825 网卡，构建时可通过 `ASCCOMM_ROCE_BACKEND_MLX5` 选择 支持 CX7 网卡的 RoCE 后端。
+- Host 侧通道必须使用 `COMM_PROTOCOL_ROCE`；Kernel 侧默认选择 1825 网卡，构建时可通过 `ASCCOMM_ROCE_BACKEND_MLX5` 选择支持 CX7 网卡的 RoCE 后端。
 - 三个数据面接口均使用 `commit=false`，`commit` 是必要步骤；`drain` 返回后才校验数据。
 - 本样例验证每个rank被对端修改的远端结果，不校验fetch buffer内容。

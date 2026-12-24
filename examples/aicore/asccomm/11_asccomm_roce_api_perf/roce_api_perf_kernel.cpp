@@ -47,24 +47,32 @@ public:
         batchTensor_ = batchBuffer_.Get<uint8_t>();
     }
 
-    template <uint32_t mode, uint32_t api>
+    __aicore__ inline bool IsLatencyMetric() const { return context_->metric == PERF_METRIC_LATENCY; }
+
+    // 一次 launch 只测一个指标，由 host 侧保证先跑完所有数据量的时延、再跑所有数据量的带宽。
+    template <uint32_t mode, uint32_t api, uint32_t metric>
     __aicore__ inline void Process()
     {
         context_->result = KERNEL_SUCCESS;
 
-        AscendC::PipeBarrier<PIPE_ALL>();
-        const uint64_t totalStart = AscendC::GetSystemCycle();
         if (!IsAligned64(localSendBuffer_) || !IsAligned64(localRecvBuffer_) || !IsAligned64(remoteSendBuffer_) ||
             !IsAligned64(remoteRecvBuffer_)) {
             context_->result = KERNEL_ADDRESS_UNALIGNED;
-            context_->totalCycles = AscendC::GetSystemCycle() - totalStart;
             return;
         }
 
         if constexpr (mode == PERF_MODE_NORMAL) {
-            RunNormalMode<api>();
+            if constexpr (metric == PERF_METRIC_LATENCY) {
+                (void)RunNormalLatency<api>();
+            } else {
+                (void)RunNormalBandwidth<api>();
+            }
         } else {
-            RunBatchMode<api>();
+            if constexpr (metric == PERF_METRIC_LATENCY) {
+                RunBatchLatency<api>();
+            } else {
+                RunBatchBandwidth<api>();
+            }
         }
     }
 
@@ -75,78 +83,141 @@ private:
     }
 
     template <uint32_t api>
-    __aicore__ inline void RunBatchMode()
+    __aicore__ inline bool MakeBatchHandle(asc::ubc_batch_handle& batchHandle)
     {
-        auto batchHandle = asccomm_.make_batch_handle(
+        batchHandle = asccomm_.make_batch_handle(
             static_cast<AscendC::ChannelHandle>(context_->channelHandle),
             reinterpret_cast<__ubuf__ uint8_t*>(batchTensor_.GetPhyAddr()), BATCH_BUFFER_BYTES,
             api == PERF_API_WRITE ? remoteRecvBuffer_ : remoteSendBuffer_, localSendBuffer_);
         if (batchHandle.channelHandle == 0U) {
             context_->result = KERNEL_MAKE_HANDLE_FAILED;
-            return;
+            return false;
+        }
+        return true;
+    }
+
+    // 时延测试：逐轮在关注接口前后打点，drain 在计时窗口之外，只用于回收本轮请求。
+    template <uint32_t api>
+    __aicore__ inline bool RunBatchLatency()
+    {
+        asc::ubc_batch_handle batchHandle{};
+        if (!MakeBatchHandle<api>(batchHandle)) {
+            return false;
         }
 
         for (uint32_t run = 0U; run < TOTAL_RUN_COUNT; ++run) {
             const bool measure = run >= WARMUP_RUN_COUNT;
             AscendC::PipeBarrier<PIPE_ALL>();
-            const uint64_t runStart = AscendC::GetSystemCycle();
+            const uint64_t issueStart = AscendC::GetSystemCycle();
             (void)SubmitBatch<api>(batchHandle);
             AscendC::PipeBarrier<PIPE_ALL>();
-            const uint64_t issueElapsed = AscendC::GetSystemCycle() - runStart;
+            const uint64_t issueElapsed = AscendC::GetSystemCycle() - issueStart;
 
             AscendC::PipeBarrier<PIPE_ALL>();
             const uint64_t commitStart = AscendC::GetSystemCycle();
             (void)asccomm_.batch_commit(batchHandle);
             AscendC::PipeBarrier<PIPE_ALL>();
             const uint64_t commitElapsed = AscendC::GetSystemCycle() - commitStart;
-            const uint64_t issueCommitElapsed = AscendC::GetSystemCycle() - runStart;
+            const uint64_t issueCommitElapsed = AscendC::GetSystemCycle() - issueStart;
 
-            AscendC::PipeBarrier<PIPE_ALL>();
-            const uint64_t drainStart = AscendC::GetSystemCycle();
             (void)asccomm_.drain(batchHandle);
-            AscendC::PipeBarrier<PIPE_ALL>();
-            const uint64_t drainElapsed = AscendC::GetSystemCycle() - drainStart;
 
             if (measure) {
-                AscendC::PipeBarrier<PIPE_ALL>();
-                context_->totalCycles += AscendC::GetSystemCycle() - runStart;
                 context_->issueCycles += issueElapsed;
                 context_->issueCommitCycles += issueCommitElapsed;
                 context_->commitCycles += commitElapsed;
-                context_->drainCycles += drainElapsed;
             }
         }
+        return true;
     }
 
+    // 带宽测试：每轮从 make_batch_handle 之后开始计时，到 drain 结束停止计时。
     template <uint32_t api>
-    __aicore__ inline void RunNormalMode()
+    __aicore__ inline bool RunBatchBandwidth()
     {
+        asc::ubc_batch_handle batchHandle{};
+        if (!MakeBatchHandle<api>(batchHandle)) {
+            return false;
+        }
+
         for (uint32_t run = 0U; run < TOTAL_RUN_COUNT; ++run) {
             const bool measure = run >= WARMUP_RUN_COUNT;
             AscendC::PipeBarrier<PIPE_ALL>();
-            const uint64_t runStart = AscendC::GetSystemCycle();
-
-            (void)asccomm_.init(
-                reinterpret_cast<__ubuf__ uint8_t*>(batchTensor_.GetPhyAddr()), asc::ASCCOMM_UB_BUF_SIZE);
+            const uint64_t bandwidthStart = AscendC::GetSystemCycle();
+            (void)SubmitBatch<api>(batchHandle);
+            (void)asccomm_.batch_commit(batchHandle);
+            (void)asccomm_.drain(batchHandle);
             AscendC::PipeBarrier<PIPE_ALL>();
+            const uint64_t bandwidthElapsed = AscendC::GetSystemCycle() - bandwidthStart;
+            if (measure) {
+                context_->bandwidthCycles += bandwidthElapsed;
+            }
+        }
+        return true;
+    }
 
-            const uint64_t issueCommitStart = AscendC::GetSystemCycle();
-            SubmitNormal<api>();
+    // 时延测试：逐轮在 write/read 下发前后打点，drain 在计时窗口之外，只用于回收本轮请求。
+    template <uint32_t api>
+    __aicore__ inline bool RunNormalLatency()
+    {
+        (void)asccomm_.init(reinterpret_cast<__ubuf__ uint8_t*>(batchTensor_.GetPhyAddr()), asc::ASCCOMM_UB_BUF_SIZE);
+        for (uint32_t run = 0U; run < TOTAL_RUN_COUNT; ++run) {
+            const bool measure = run >= WARMUP_RUN_COUNT;
             AscendC::PipeBarrier<PIPE_ALL>();
-            const uint64_t issueCommitElapsed = AscendC::GetSystemCycle() - issueCommitStart;
+            const uint64_t issueStart = AscendC::GetSystemCycle();
+            (void)SubmitNormal<api>();
+            AscendC::PipeBarrier<PIPE_ALL>();
+            const uint64_t issueElapsed = AscendC::GetSystemCycle() - issueStart;
 
-            AscendC::PipeBarrier<PIPE_ALL>();
-            const uint64_t drainStart = AscendC::GetSystemCycle();
             (void)asccomm_.drain(static_cast<AscendC::ChannelHandle>(context_->channelHandle));
-            AscendC::PipeBarrier<PIPE_ALL>();
-            const uint64_t drainElapsed = AscendC::GetSystemCycle() - drainStart;
 
             if (measure) {
-                AscendC::PipeBarrier<PIPE_ALL>();
-                context_->totalCycles += AscendC::GetSystemCycle() - runStart;
-                context_->issueCycles += issueCommitElapsed;
-                context_->drainCycles += drainElapsed;
+                context_->issueCycles += issueElapsed;
             }
+        }
+        return true;
+    }
+
+    // 带宽测试：分别统计 NORMAL_RUN_LOOP 次 write/read + 一次 drain，以及一次 write/read + 一次 drain。
+    template <uint32_t api>
+    __aicore__ inline bool RunNormalBandwidth()
+    {
+        (void)asccomm_.init(reinterpret_cast<__ubuf__ uint8_t*>(batchTensor_.GetPhyAddr()), asc::ASCCOMM_UB_BUF_SIZE);
+        for (uint32_t run = 0U; run < TOTAL_RUN_COUNT; ++run) {
+            const bool measure = run >= WARMUP_RUN_COUNT;
+            AscendC::PipeBarrier<PIPE_ALL>();
+            const uint64_t bandwidthStart = AscendC::GetSystemCycle();
+            (void)SubmitNormal<api>();
+            (void)asccomm_.drain(static_cast<AscendC::ChannelHandle>(context_->channelHandle));
+            AscendC::PipeBarrier<PIPE_ALL>();
+            const uint64_t bandwidthElapsed = AscendC::GetSystemCycle() - bandwidthStart;
+            AscendC::PipeBarrier<PIPE_ALL>();
+            const uint64_t onceStart = AscendC::GetSystemCycle();
+            (void)SubmitNormalOnce<api>();
+            (void)asccomm_.drain(static_cast<AscendC::ChannelHandle>(context_->channelHandle));
+            AscendC::PipeBarrier<PIPE_ALL>();
+            const uint64_t onceElapsed = AscendC::GetSystemCycle() - onceStart;
+
+            if (measure) {
+                context_->bandwidthCycles += bandwidthElapsed;
+                context_->bandwidthOnceCycles += onceElapsed;
+            }
+        }
+        return true;
+    }
+
+    // 带宽测试：只下发一次请求，commit=true 且 cqe=1，使 drain 可以等待该请求完成。
+    template <uint32_t api>
+    __aicore__ inline void SubmitNormalOnce()
+    {
+        if constexpr (api == PERF_API_WRITE) {
+            (void)asccomm_.write_nbi<true, PIPE_S, PIPE_MTE3>(
+                static_cast<AscendC::ChannelHandle>(context_->channelHandle), remoteRecvBuffer_, localSendBuffer_,
+                context_->dataSize);
+        } else {
+            (void)asccomm_.read_nbi<true, PIPE_S, PIPE_MTE3>(
+                static_cast<AscendC::ChannelHandle>(context_->channelHandle), localRecvBuffer_, remoteSendBuffer_,
+                context_->dataSize);
         }
     }
 
@@ -222,7 +293,15 @@ extern "C" __vector__ __global__ __aicore__ void asccomm_roce_api_perf_batch_wri
     AscendC::TPipe pipe;
     HcommRoceBatchApiPerfExample::KernelRoceBatchApiPerf op;
     op.Init(context, &pipe);
-    op.Process<HcommRoceBatchApiPerfExample::PERF_MODE_BATCH, HcommRoceBatchApiPerfExample::PERF_API_WRITE>();
+    if (op.IsLatencyMetric()) {
+        op.Process<
+            HcommRoceBatchApiPerfExample::PERF_MODE_BATCH, HcommRoceBatchApiPerfExample::PERF_API_WRITE,
+            HcommRoceBatchApiPerfExample::PERF_METRIC_LATENCY>();
+    } else {
+        op.Process<
+            HcommRoceBatchApiPerfExample::PERF_MODE_BATCH, HcommRoceBatchApiPerfExample::PERF_API_WRITE,
+            HcommRoceBatchApiPerfExample::PERF_METRIC_BANDWIDTH>();
+    }
 }
 
 extern "C" __vector__ __global__ __aicore__ void asccomm_roce_api_perf_batch_read_kernel(GM_ADDR context)
@@ -230,7 +309,15 @@ extern "C" __vector__ __global__ __aicore__ void asccomm_roce_api_perf_batch_rea
     AscendC::TPipe pipe;
     HcommRoceBatchApiPerfExample::KernelRoceBatchApiPerf op;
     op.Init(context, &pipe);
-    op.Process<HcommRoceBatchApiPerfExample::PERF_MODE_BATCH, HcommRoceBatchApiPerfExample::PERF_API_READ>();
+    if (op.IsLatencyMetric()) {
+        op.Process<
+            HcommRoceBatchApiPerfExample::PERF_MODE_BATCH, HcommRoceBatchApiPerfExample::PERF_API_READ,
+            HcommRoceBatchApiPerfExample::PERF_METRIC_LATENCY>();
+    } else {
+        op.Process<
+            HcommRoceBatchApiPerfExample::PERF_MODE_BATCH, HcommRoceBatchApiPerfExample::PERF_API_READ,
+            HcommRoceBatchApiPerfExample::PERF_METRIC_BANDWIDTH>();
+    }
 }
 
 extern "C" __vector__ __global__ __aicore__ void asccomm_roce_api_perf_normal_write_kernel(GM_ADDR context)
@@ -238,7 +325,15 @@ extern "C" __vector__ __global__ __aicore__ void asccomm_roce_api_perf_normal_wr
     AscendC::TPipe pipe;
     HcommRoceBatchApiPerfExample::KernelRoceBatchApiPerf op;
     op.Init(context, &pipe);
-    op.Process<HcommRoceBatchApiPerfExample::PERF_MODE_NORMAL, HcommRoceBatchApiPerfExample::PERF_API_WRITE>();
+    if (op.IsLatencyMetric()) {
+        op.Process<
+            HcommRoceBatchApiPerfExample::PERF_MODE_NORMAL, HcommRoceBatchApiPerfExample::PERF_API_WRITE,
+            HcommRoceBatchApiPerfExample::PERF_METRIC_LATENCY>();
+    } else {
+        op.Process<
+            HcommRoceBatchApiPerfExample::PERF_MODE_NORMAL, HcommRoceBatchApiPerfExample::PERF_API_WRITE,
+            HcommRoceBatchApiPerfExample::PERF_METRIC_BANDWIDTH>();
+    }
 }
 
 extern "C" __vector__ __global__ __aicore__ void asccomm_roce_api_perf_normal_read_kernel(GM_ADDR context)
@@ -246,7 +341,15 @@ extern "C" __vector__ __global__ __aicore__ void asccomm_roce_api_perf_normal_re
     AscendC::TPipe pipe;
     HcommRoceBatchApiPerfExample::KernelRoceBatchApiPerf op;
     op.Init(context, &pipe);
-    op.Process<HcommRoceBatchApiPerfExample::PERF_MODE_NORMAL, HcommRoceBatchApiPerfExample::PERF_API_READ>();
+    if (op.IsLatencyMetric()) {
+        op.Process<
+            HcommRoceBatchApiPerfExample::PERF_MODE_NORMAL, HcommRoceBatchApiPerfExample::PERF_API_READ,
+            HcommRoceBatchApiPerfExample::PERF_METRIC_LATENCY>();
+    } else {
+        op.Process<
+            HcommRoceBatchApiPerfExample::PERF_MODE_NORMAL, HcommRoceBatchApiPerfExample::PERF_API_READ,
+            HcommRoceBatchApiPerfExample::PERF_METRIC_BANDWIDTH>();
+    }
 }
 
 void LaunchHcommRoceApiPerfBatchWrite(void* stream, uint64_t context)

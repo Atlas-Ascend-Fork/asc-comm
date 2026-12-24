@@ -25,7 +25,7 @@
 
 头文件：`asccomm_work_queue/asccomm_work_queue.h`。
 
-在调用方预留的SQ位置写入一个NOP，保持当前PI。
+在调用方预留的SQ位置写入一个NOP。该槽位由调用方拥有，本接口不推进SQ PI。带CQE的NOP可为发布区间补一个完成项，也可用于将下一批对齐到两个WQEBB的边界。
 
 ## 函数原型
 
@@ -34,6 +34,54 @@ template <auto const& config = ASCCOMM_DEFAULT_WQE_CFG>
 __aicore__ inline void write_nop_nbi(uint32_t sq_pi);
 ```
 
-## 使用说明
+## 参数说明
 
-SIMD在调用方预留的一个WQEBB写入NOP，`sq_pi`是该槽的逻辑起点。调用后SQ PI保持原值。配置支持`odr`、`fence`和`cqe`，要求`se`、`inline_en`和`auto_poll_cq`为0。使用`ring_doorbell(end_sq_pi, num_cqe)`发布包含该槽的连续前缀，该区间不得混入自动预留的WQE；若该NOP请求CQE，将其计入本次的`num_cqe`。
+**表1** 模板参数说明
+
+| 参数名 | 描述 |
+| --- | --- |
+| `config` | WQE的`odr`、`fence`、`se`、`cqe`、`inline_en`、`auto_poll_cq`配置，默认值为`ASCCOMM_DEFAULT_WQE_CFG`（不请求CQE）。`se`、`inline_en`与`auto_poll_cq`必须为0。 |
+
+**表2** 接口参数说明
+
+| 参数名 | 输入/输出 | 描述 |
+| --- | --- | --- |
+| `sq_pi` | 输入 | 调用方预留的未发布槽位的逻辑起点，以WQEBB计，按32位无符号数回绕。 |
+
+## 返回值说明
+
+无。
+
+## 约束说明
+
+- 包含该槽的连续前缀须通过[ring_doorbell](./ring_doorbell.md)的指定位置发布接口发布，该区间内不得混入自动预留的WQE；若该NOP请求CQE，须将其计入本次发布的`num_cqe`。
+
+## 调用示例
+
+write_nop_nbi接口的调用示例如下。为聚焦接口用法，示例省略返回值检查与错误处理；Kernel入口的`channel_list`为Host侧建链后按peer组装并拷入Global Memory的通道句柄列表基址，`channel_idx`为通道在列表中的下标。
+
+调用方预留的区间内，载荷WQE只占用1个WQEBB时，写入一个请求CQE的NOP补齐到两个WQEBB边界，使下一批从对齐后的位置开始：
+
+```cpp
+// 命名空间作用域，字段依次为odr、fence、se、cqe、inline_en、auto_poll_cq
+inline constexpr asc::wqe_config nop_with_cqe{1U, 0U, 0U, 1U, 0U, 0U};
+// CQE轮询超时周期数
+constexpr int64_t TIMEOUT_CYCLES = 1000000;
+
+using work_queue_info = asc::urma_jetty<>::work_queue;
+
+extern "C" __vector__ __global__ __aicore__ void work_queue_write_nop_kernel(
+    GM_ADDR channel_list, uint32_t channel_idx)
+{
+    // 用户分配的UB缓冲：工作队列描述符80字节
+    __ubuf__ uint8_t wq_buf[sizeof(work_queue_info)];
+
+    asc::urma_jetty<> jetty(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), channel_list, channel_idx);
+    // 区间起点sq_pi=0处的载荷WQE（由生产者写入）占用1个WQEBB，在sq_pi=1写入NOP补齐
+    jetty.write_nop_nbi<nop_with_cqe>(1U);
+    // 发布区间[0, 2)，num_cqe计入该NOP请求的CQE
+    jetty.ring_doorbell(2U, 1U);
+    // 等待该NOP请求的完成项
+    jetty.drain<TIMEOUT_CYCLES>();
+}
+```

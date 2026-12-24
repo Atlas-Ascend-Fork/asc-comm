@@ -27,6 +27,8 @@
 
 将数据从本端`src_addr`写入远端`dst_addr`，并携带远端通知地址`notify_addr`和通知值`notify_value`，默认异步返回。`do_commit`模板参数设为`true`时入队并立即发布；设为`false`时仅入队不发布，后续由`do_commit`为`true`的写接口或[ring_doorbell](./ring_doorbell.md)发布积攒的任务。
 
+单个`write_with_notify_nbi`任务在发送队列中占用2个WQEBB（WQE Basic Block，WQE基本块，128字节）。
+
 ## 函数原型
 
 ```cpp
@@ -58,7 +60,7 @@ __aicore__ inline int32_t write_with_notify_nbi(
 | `peer` | 输入 | [asccomm_peer](./asccomm_peer.md)解析得到的远端对端元数据。 |
 | `dst_addr` | 输出 | 远端目的GM（Global Memory，全局内存）绝对地址。 |
 | `src_addr` | 输入 | 本端源GM绝对地址。 |
-| `num_bytes` | 输入 | 写入长度，单位为字节。必须不超过256MB（`256 * 1024 * 1024`字节）。 |
+| `num_bytes` | 输入 | 写入长度，单位为字节。 |
 | `notify_addr` | 输入 | 远端通知GM绝对地址。 |
 | `notify_value` | 输入 | 远端通知值。 |
 
@@ -71,14 +73,15 @@ __aicore__ inline int32_t write_with_notify_nbi(
 | `0` | WQE已入队。`do_commit=true`时已敲门铃发布任务。若同时设置`config.auto_poll_cq=1`，接口已成功回收截至本次发布的全部预期CQE。 |
 | `-1` | 入队前回收CQE失败，本次任务未发布。 |
 
-接口约束不满足时（如工作队列未就绪）通过调试期断言（Trap）报告错误，不返回错误码。
+接口约束不满足时（如工作队列未就绪）通过调试期断言（Trap）报告错误，不返回错误码。设置`config.auto_poll_cq=1`时，发布后自动轮询遇到错误CQE同样通过调试期断言（Trap）报告错误。
 
 ## 约束说明
 
-- 当前仅支持`COMM_PROTOCOL_UB_CTP`协议。
-- 调用前需通过[asccomm_peer](./asccomm_peer.md)完成对端元数据解析，并通过[asccomm_work_queue](./asccomm_work_queue.md)构造函数绑定工作队列；工作队列未就绪时调试模式下触发Trap。
-- 单个`write_with_notify_nbi`任务占用2个WQEBB（WQE Basic Block，WQE基本块）；`do_commit`模板参数设为`false`时延迟发布，积攒的任务需在SQ耗尽前通过后续`do_commit`为`true`的写接口或[ring_doorbell](./ring_doorbell.md)发布。调用方须按 WQEBB 数控制未回收的 SQ 占用。
-- `dst_addr`需落在对端注册内存范围内，`src_addr`为本端源地址。
+- 当前仅支持UB_CTP协议。
+- 写入长度`num_bytes`需大于0，且不超过256MB（`256 * 1024 * 1024`字节）。
+- 远端写入区间（起始地址`dst_addr`、长度为`num_bytes`字节）和远端通知地址（起始地址`notify_addr`、长度为8字节）必须落在通道注册的远端注册内存范围内。
+- 调用前需通过[asccomm_peer](./asccomm_peer.md)完成对端元数据解析，并通过[urma_jetty](./urma_jetty.md)构造函数绑定工作队列；工作队列未就绪时调试模式下触发Trap。
+- `do_commit`模板参数设为`false`时延迟发布，本接口不支持自动轮询CQE，积攒的任务占用的WQEBB数之和不得超过`sqDepth`，需在SQ（Send Queue，发送队列）溢出前通过后续`do_commit`为`true`的写接口或[ring_doorbell](./ring_doorbell.md)发布，并按需通过[drain](./drain.md)等待完成以回收占用。
 
 ## 调用示例
 
@@ -92,10 +95,9 @@ constexpr uint64_t BYTES = 256;
 // 写任务完成后写入远端通知地址的通知值
 constexpr uint64_t NOTIFY_VAL = 1U;
 
-using work_queue = asc::asccomm_work_queue<asc::COMM_PROTOCOL_UB_CTP>;
-using peer_info = work_queue::peer_info;
+using peer_info = asc::urma_jetty<>::peer_info;
 using peer_entity = peer_info::peer_entity;
-using work_queue_info = work_queue::work_queue;
+using work_queue_info = asc::urma_jetty<>::work_queue;
 
 extern "C" __vector__ __global__ __aicore__ void work_queue_write_notify_kernel(
     GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR local_buffer, GM_ADDR remote_buffer,
@@ -108,15 +110,15 @@ extern "C" __vector__ __global__ __aicore__ void work_queue_write_notify_kernel(
 
     // 解析对端元数据并绑定工作队列，二者使用同一通道列表与同一channel_idx
     const peer_info peer(reinterpret_cast<__ubuf__ peer_entity*>(peer_buf), channel_list, channel_idx);
-    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), channel_list, channel_idx);
+    asc::urma_jetty<> jetty(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), channel_list, channel_idx);
     // 调用方为本队列预留有效事件号，供PIPE_S与PIPE_MTE3双向同步；不得与未完成的事件复用。
-    queue.set_wqe_buff(wqe_buf, static_cast<event_t>(wqe_event_id));
+    jetty.set_wqe_buff(wqe_buf, static_cast<event_t>(wqe_event_id));
 
     // 本端local_buffer数据写入远端remote_buffer，任务完成后向远端notify_addr写入通知值
-    queue.write_with_notify_nbi(
+    jetty.write_with_notify_nbi(
         peer, remote_buffer, local_buffer, BYTES, remote_notify_addr, NOTIFY_VAL);
 
     // 阻塞等待写任务完成
-    queue.drain<TIMEOUT_CYCLES>();
+    jetty.drain<TIMEOUT_CYCLES>();
 }
 ```

@@ -29,12 +29,12 @@ server-b:8
 HOSTS
 ```
 
-两行各表示该节点启动8个进程。所有节点的设备数须一致；Hostfile每行已写明`:8`时，后续命令中的`-n 16 -p 8`可省略自动推导。
+两行各表示该节点启动8个进程。所有节点的设备数须一致；Hostfile每行已写明`:8`时，后续命令中的`-ranks 16 -devices 8`可省略自动推导。
 
 开跑前可先检查两端SSH、CANN和MPI是否就绪：
 
 ```bash
-bash run_alg_bench.sh --check-env --hostfile ./hosts_2x8
+bash run_alg_bench.sh -check-env -hostfile ./hosts_2x8
 ```
 
 ## 查询跨机候选
@@ -44,31 +44,31 @@ bash run_alg_bench.sh --check-env --hostfile ./hosts_2x8
 ```bash
 export HCCL_SOCKET_FAMILY=AF_INET
 export HCCL_SOCKET_IFNAME=eth0
-bash run_alg_bench.sh -n 16 -p 8 --hostfile ./hosts_2x8 --query-only \
-  --op allreduce -a aicpu_ts
+bash run_alg_bench.sh -ranks 16 -devices 8 -hostfile ./hosts_2x8 -query-only \
+  -op allreduce -engine aicpu_ts
 ```
 
-仅查询会建立真实通信域，终端列出候选，结果保存为`query_summary.json`。切换到CCU查询时使用`-a ccu_sched`；一个拓扑的候选不能直接用于推断其他拓扑。
+仅查询会建立真实通信域，终端列出候选，结果保存为`query_summary.json`。切换到CCU查询时使用`-engine ccu_sched`；一个拓扑的候选不能直接用于推断其他拓扑。
 
 ## 执行两机测试
 
 把`sole[mesh]`替换为当前跨机查询返回的完整算法名：
 
 ```bash
-bash run_alg_bench.sh -n 16 -p 8 --hostfile ./hosts_2x8 \
-  --op allreduce -a aicpu_ts -b 32K -e 32K --alg 'sole[mesh]'
+bash run_alg_bench.sh -ranks 16 -devices 8 -hostfile ./hosts_2x8 \
+  -op allreduce -engine aicpu_ts -size 32K -alg 'sole[mesh]'
 ```
 
 CCU使用相同入口：
 
 ```bash
-bash run_alg_bench.sh -n 16 -p 8 --hostfile ./hosts_2x8 \
-  --op allreduce -a ccu_sched -b 32K -e 32K --alg 'sole[mesh]'
+bash run_alg_bench.sh -ranks 16 -devices 8 -hostfile ./hosts_2x8 \
+  -op allreduce -engine ccu_sched -size 32K -alg 'sole[mesh]'
 ```
 
 默认流程自动构建、分发、安装对应引擎的算子包，执行测量并汇总各节点数据。
 
-指定算法未命中时跳过，省略`--alg`则测试候选并集。不要把AllToAllVWrite直接套用到该16Rank示例，须先核对安装SDK的支持条件。
+指定算法未命中时跳过，省略`-alg`则测试候选并集。不要把AllToAllVWrite直接套用到该16Rank示例，须先核对安装SDK的支持条件。
 
 ## 检查结果
 

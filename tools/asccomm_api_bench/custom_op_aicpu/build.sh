@@ -19,6 +19,7 @@ build_dir="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "
 package_target="${1:-package}"
 cann_path="$(hccl_test_cann_root /usr/local/Ascend/cann)"
 cmake_command="${MC2_BENCH_CMAKE:-cmake}"
+compute_unit="${MC2_BENCH_COMPUTE_UNIT:-ascend950}"
 
 # An out-of-tree build is used by the launcher. Never clear a source directory
 # (or any of its parents) when a malformed override is supplied.
@@ -59,6 +60,7 @@ readonly mc2_bench_saved_cann="${cann_path}"
 readonly mc2_bench_saved_cmake="${cmake_command}"
 readonly mc2_bench_saved_target="${package_target}"
 readonly mc2_bench_saved_jobs="${jobs}"
+readonly mc2_bench_saved_compute_unit="${compute_unit}"
 set +eu
 set --
 source "${cann_environment}" </dev/null
@@ -75,11 +77,13 @@ cann_path="${mc2_bench_saved_cann}"
 cmake_command="${mc2_bench_saved_cmake}"
 package_target="${mc2_bench_saved_target}"
 jobs="${mc2_bench_saved_jobs}"
+compute_unit="${mc2_bench_saved_compute_unit}"
 export ASCEND_HOME_PATH="${cann_path}"
 export ASCEND_CANN_PACKAGE_PATH="${cann_path}"
 hccl_test_use_cann_environment "${cann_path}"
 cmake_args=(-S "${script_path}" -B "${build_dir}" --preset=default
     "-DASCEND_CANN_PACKAGE_PATH=${cann_path}"
+    "-DASCEND_COMPUTE_UNIT=${compute_unit}"
     "-DCMAKE_INSTALL_PREFIX=${build_dir}"
     "-DMC2_BENCH_COMM_ONLY=${MC2_BENCH_COMM_ONLY:-OFF}")
 if [[ -n "${MC2_BENCH_MAKESELF:-}" ]]; then

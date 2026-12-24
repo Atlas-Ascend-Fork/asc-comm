@@ -10,7 +10,7 @@
 
 /*!
  * \file asccomm_work_queue_simt.h
- * \brief Low-level SIMT work-queue primitives for URMA point-to-point writes.
+ * \brief Low-level SIMT work-queue primitives for URMA point-to-point communication.
  */
 #ifndef INCLUDE_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_ASCCOMM_ASCCOMM_WORK_QUEUE_SIMT_H
 #define INCLUDE_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_ASCCOMM_ASCCOMM_WORK_QUEUE_SIMT_H
@@ -162,7 +162,7 @@ public:
 
     /*!
      * @brief Encode a positioned WRITE from a dense prefix of source lanes.
-     * @tparam config: WQE flags for SQ-indexed WRITE. Only this write_nbi overload accepts a caller-specified cqe bit.
+     * @tparam config: WQE flags for SQ-indexed WRITE. The caller accounts for CQEs at publication.
      *       Set cqe to 1 to request one local completion (default 0).
      *       SGE WRITE requires inline_en = 0 and caller-managed polling (auto_poll_cq = 0).
      * @tparam coop_group: One full 32-lane warp per WQE; all lanes participate.
@@ -240,6 +240,11 @@ public:
     /*!
      * @brief Enqueue one contiguous source segment.
      * @tparam do_commit: Immediate publication requires 16 to 32 participating lanes.
+     * @tparam config: WQE flags. Requires inline_en = 0. For deferred requests, cqe=1 requests a completion.
+     *                 Immediate requests and batch tails always request exactly one CQE, even with cqe=0.
+     *                 Finalization sets fence, cqe and odr bit 2 while preserving odr bits 0 and 1.
+     *                 auto_poll_cq=1 requires do_commit=true and drains all expected CQEs after publication.
+     *                 A polling failure returns -1 after the WQE has been published.
      * @tparam coop_group: Cooperating thread or warp group.
      * @param [in] group: Participating group; every member must call uniformly.
      * @param [in] peer: Initialized remote peer.
@@ -248,7 +253,8 @@ public:
      * @param [in] num_bytes: Transfer size in bytes, from 1 through 256 MiB.
      * @return 0 on success; -1 on invalid size or reservation failure.
      */
-    template <bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    template <
+        bool do_commit = true, typename coop_group = asccomm_coop_thread, auto const& config = ASCCOMM_DEFAULT_WQE_CFG>
     __simt_callee__ __forceinline__ int32_t write_nbi(
         const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes) const;
 
@@ -256,6 +262,11 @@ public:
      * @brief Enqueue a warp scatter/gather WRITE, compacting invalid SGEs in input order.
      * @tparam sge_num: Maximum SGE count, from 1 through 13.
      * @tparam do_commit: Immediate publication requires 16 to 32 participating lanes.
+     * @tparam config: WQE flags. Requires inline_en = 0. For deferred requests, cqe=1 requests a completion.
+     *                 Immediate requests and batch tails always request exactly one CQE, even with cqe=0.
+     *                 Finalization sets fence, cqe and odr bit 2 while preserving odr bits 0 and 1.
+     *                 auto_poll_cq=1 requires do_commit=true and drains all expected CQEs after publication.
+     *                 A polling failure returns -1 after the WQE has been published.
      * @tparam coop_group: Cooperating warp group.
      * @param [in] group: Participating warp; all lanes must call uniformly.
      * @param [in] peer: Initialized remote peer.
@@ -267,14 +278,63 @@ public:
      *       Publish pending deferred warp writes before switching to immediate writes;
      *       an immediate request rejects a pending batch rather than overwriting it.
      */
-    template <uint32_t sge_num, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    template <
+        uint32_t sge_num, bool do_commit = true, typename coop_group = asccomm_coop_thread,
+        auto const& config = ASCCOMM_DEFAULT_WQE_CFG>
     __simt_callee__ __forceinline__ int32_t
     write_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, const asccomm_sge* sges) const;
+
+    /*!
+     * @brief Enqueue a READ from remote src_addr to local dst_addr (1 through 256 MiB).
+     * @tparam do_commit: Publish immediately with a group of 16 to 32 lanes, or defer publication.
+     * @tparam config: WQE flags. Requires inline_en = 0. For deferred requests, cqe=1 requests a completion.
+     *                 Immediate requests and batch tails always request exactly one CQE, even with cqe=0.
+     *                 Finalization sets fence, cqe and odr bit 2 while preserving odr bits 0 and 1.
+     *                 auto_poll_cq=1 requires do_commit=true and drains all expected CQEs after publication.
+     *                 A polling failure returns -1 after the WQE has been published.
+     * @tparam coop_group: Participating group. All group members pass uniform arguments.
+     * @return 0 on success; -1 on invalid group or transfer size, or reservation failure.
+     * @note A valid peer and registered GM buffers are required. For deferred submissions, each
+     *       participating warp enqueues one READ. An asccomm_coop_thread can enqueue alongside
+     *       single-thread deferred WRITEs and FAAs on the same queue instance. Use a group
+     *       of at least 16 lanes to ring_doorbell after producers join, then drain.
+     */
+    template <
+        bool do_commit = true, typename coop_group = asccomm_coop_thread, auto const& config = ASCCOMM_DEFAULT_WQE_CFG>
+    __simt_callee__ __forceinline__ int32_t read_nbi(
+        const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes) const;
+
+    /*!
+     * @brief Add add_val to remote dst_addr and fetch its old value to local fetch_addr.
+     * @tparam T: int32_t, uint32_t, int64_t or uint64_t. Both addresses must be aligned to sizeof(T).
+     * @tparam do_commit: Publish immediately with a group of 16 to 32 lanes, or defer publication.
+     * @tparam config: WQE flags. Requires inline_en = 0. For deferred requests, cqe=1 requests a completion.
+     *                 Immediate requests and batch tails always request exactly one CQE, even with cqe=0.
+     *                 Finalization sets fence, cqe and odr bit 2 while preserving odr bits 0 and 1.
+     *                 auto_poll_cq=1 requires do_commit=true and drains all expected CQEs after publication.
+     *                 A polling failure returns -1 after the WQE has been published.
+     * @tparam coop_group: At most one warp per request. All group members pass uniform arguments.
+     * @return 0 on success; -1 on invalid group or reservation failure.
+     * @note A valid peer and registered GM buffers are required. For multi-warp deferred submission,
+     *       have each warp call separately. An asccomm_coop_thread can enqueue alongside
+     *       single-thread deferred WRITEs and READs on the same queue instance. Use a group of at least
+     *       16 lanes to ring_doorbell after producers join, then drain.
+     */
+    template <
+        typename T, bool do_commit = true, typename coop_group = asccomm_coop_thread,
+        auto const& config = ASCCOMM_DEFAULT_WQE_CFG>
+    __simt_callee__ __forceinline__ int32_t atomic_faa_nbi(
+        const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR fetch_addr, T add_val) const;
 
     /*!
      * @brief Enqueue an inline WRITE value.
      * @tparam T: Value type, at most 16 bytes.
      * @tparam do_commit: Immediate publication requires 16 to 32 participating lanes.
+     * @tparam config: WQE flags. Requires inline_en = 1. For deferred requests, cqe=1 requests a completion.
+     *                 Immediate requests and batch tails always request exactly one CQE, even with cqe=0.
+     *                 Finalization sets fence, cqe and odr bit 2 while preserving odr bits 0 and 1.
+     *                 auto_poll_cq=1 requires do_commit=true and drains all expected CQEs after publication.
+     *                 A polling failure returns -1 after the WQE has been published.
      * @tparam coop_group: Participating cooperation group.
      * @param [in] group: Group whose members call uniformly.
      * @param [in] peer: Initialized remote peer.
@@ -282,13 +342,20 @@ public:
      * @param [in] value: Inline value copied into the WQE.
      * @return 0 on success; -1 on reservation failure.
      */
-    template <typename T, bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    template <
+        typename T, bool do_commit = true, typename coop_group = asccomm_coop_thread,
+        auto const& config = ASCCOMM_SIMT_INLINE_CFG>
     __simt_callee__ __forceinline__ int32_t
     write_value_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, T value) const;
 
     /*!
      * @brief Enqueue a WRITE with a remote notification value.
      * @tparam do_commit: Immediate publication requires 16 to 32 participating lanes.
+     * @tparam config: WQE flags. Requires inline_en = 0. For deferred requests, cqe=1 requests a completion.
+     *                 Immediate requests and batch tails always request exactly one CQE, even with cqe=0.
+     *                 Finalization sets fence, cqe and odr bit 2 while preserving odr bits 0 and 1.
+     *                 auto_poll_cq=1 requires do_commit=true and drains all expected CQEs after publication.
+     *                 A polling failure returns -1 after the WQE has been published.
      * @tparam coop_group: Participating cooperation group.
      * @param [in] group: Group whose members call uniformly.
      * @param [in] peer: Initialized remote peer.
@@ -299,7 +366,8 @@ public:
      * @param [in] notify_value: 64-bit notification value.
      * @return 0 on success; -1 on invalid size or reservation failure.
      */
-    template <bool do_commit = true, typename coop_group = asccomm_coop_thread>
+    template <
+        bool do_commit = true, typename coop_group = asccomm_coop_thread, auto const& config = ASCCOMM_DEFAULT_WQE_CFG>
     __simt_callee__ __forceinline__ int32_t write_with_notify_nbi(
         const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes,
         GM_ADDR notify_addr, uint64_t notify_value) const;

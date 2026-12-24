@@ -55,16 +55,19 @@ __aicore__ inline int32_t drain();
 | `0` | 已消费截至预期 CQ 位置的全部 CQE。 |
 | `-1` | 完成记录错误（CQE状态或子状态非0）。 |
 
+轮询超时，或工作队列未就绪时调用本接口，触发调试期断言（Trap），不返回错误码。
+
 ## 约束说明
 
-- 当前仅支持`COMM_PROTOCOL_UB_CTP`协议。
-- 调用前需通过[asccomm_work_queue](./asccomm_work_queue.md)构造函数绑定工作队列；工作队列未就绪时调试模式下触发Trap。
+- 当前仅支持UB_CTP协议。
+- 调用前需通过[urma_jetty](./urma_jetty.md)构造函数绑定工作队列；工作队列未就绪时调试模式下触发Trap。
+- 已提交任务占用WQEBB（WQE Basic Block，WQE基本块），需在SQ（Send Queue，发送队列）溢出前调用drain等待任务完成，以释放已完成任务占用的WQEBB及对应完成记录；SQ耗尽后继续提交任务将因SQ溢出而失败。
 
 ## 调用示例
 
 drain接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，完整样例参见[01_asccomm_work_queue_urma](../../../../../examples/aicore/asccomm_work_queue/01_asccomm_work_queue_urma/README.md)。
 
-Kernel侧先通过[asccomm_peer](./asccomm_peer.md)解析对端元数据并构造[asccomm_work_queue](./asccomm_work_queue.md)，调用write_nbi提交写任务后调用drain阻塞等待全部任务完成，数据落地以drain返回为准：
+Kernel侧先通过[asccomm_peer](./asccomm_peer.md)解析对端元数据并构造[urma_jetty](./urma_jetty.md)，调用write_nbi提交写任务后调用drain阻塞等待全部任务完成，数据落地以drain返回为准：
 
 ```cpp
 // CQE轮询超时周期数，超时后触发Trap
@@ -72,10 +75,9 @@ constexpr int64_t TIMEOUT_CYCLES = 1000000;
 // 单次写入的数据长度，单位：字节
 constexpr uint64_t BYTES = 256;
 
-using work_queue = asc::asccomm_work_queue<asc::COMM_PROTOCOL_UB_CTP>;
-using peer_info = work_queue::peer_info;
+using peer_info = asc::urma_jetty<>::peer_info;
 using peer_entity = peer_info::peer_entity;
-using work_queue_info = work_queue::work_queue;
+using work_queue_info = asc::urma_jetty<>::work_queue;
 
 extern "C" __vector__ __global__ __aicore__ void work_queue_drain_kernel(
     GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR local_buffer, GM_ADDR remote_buffer, uint32_t wqe_event_id)
@@ -87,12 +89,12 @@ extern "C" __vector__ __global__ __aicore__ void work_queue_drain_kernel(
 
     // 解析对端元数据并绑定工作队列，二者使用同一通道列表与同一channel_idx
     const peer_info peer(reinterpret_cast<__ubuf__ peer_entity*>(peer_buf), channel_list, channel_idx);
-    work_queue queue(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), channel_list, channel_idx);
+    asc::urma_jetty<> jetty(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), channel_list, channel_idx);
     // 调用方为本队列预留有效事件号，供PIPE_S与PIPE_MTE3双向同步；不得与未完成的事件复用。
-    queue.set_wqe_buff(wqe_buf, static_cast<event_t>(wqe_event_id));
+    jetty.set_wqe_buff(wqe_buf, static_cast<event_t>(wqe_event_id));
 
     // 提交写任务后阻塞等待其完成
-    queue.write_nbi(peer, remote_buffer, local_buffer, BYTES);
-    queue.drain<TIMEOUT_CYCLES>();
+    jetty.write_nbi(peer, remote_buffer, local_buffer, BYTES);
+    jetty.drain<TIMEOUT_CYCLES>();
 }
 ```

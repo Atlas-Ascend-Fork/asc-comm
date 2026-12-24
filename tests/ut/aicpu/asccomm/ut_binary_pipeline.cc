@@ -23,8 +23,7 @@
 extern "C" int32_t asccomm_binary_replay_v1(uint32_t, void**, AsccommReplayInfoV1*, uint64_t*);
 extern "C" int32_t asccomm_binary_replay_v2(uint32_t, void**, AsccommReplayInfoV1*, uint64_t*, const uint64_t*);
 extern "C" uint64_t asccomm_ub_domain_exchange_v1(uint64_t);
-bool HcclCheckLogLevel(int, int) { return false; }
-bool IsErrorToWarn() { return false; }
+extern "C" int32_t CheckLogLevel(int32_t, int32_t) { return 0; }
 namespace {
 uint32_t tail = 0;
 uint32_t hardwareHead = 0;

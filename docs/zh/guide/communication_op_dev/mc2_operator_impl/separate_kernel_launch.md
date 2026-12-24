@@ -2,20 +2,33 @@
 
 ## 概述
 
-计算与通信分别下发Kernel Launch是MC²通算算子在Ascend 950PR&950DT系列产品上支持`<<<>>>`编程的开发方式。Host侧通过[MC² builtin接口](https://gitcode.com/cann/asc-devkit/blob/master/docs/zh/api/SIMD-API/adv_api/HCCL_communication/HCCL_MC2/HCCL_MC2_usage.md)（Host侧通信配置与资源申请接口）完成通信参数配置和通信资源申请，并将通信服务端下发到一个任务流；AI Core侧的通信客户端Kernel通过`<<<>>>`核函数调用符下发到另一个任务流。通信资源上下文`ccResCtx`是两条下发路径之间的唯一纽带：Host侧把它传给[Mc2CcKernelLaunch](https://gitcode.com/cann/asc-devkit/blob/master/docs/zh/api/SIMD-API/adv_api/HCCL_communication/HCCL_MC2/Mc2CcKernelLaunch.md)启动通信服务端，Kernel侧把它传给`Hccl::InitV2`访问通信资源。
+计算与通信分别下发Kernel Launch是MC²通算算子支持`<<<>>>`编程的开发方式。Host侧通过[MC² builtin接口](https://gitcode.com/cann/asc-devkit/blob/master/docs/zh/api/SIMD-API/adv_api/HCCL_communication/HCCL_MC2/HCCL_MC2_usage.md)（Host侧通信配置与资源申请接口）完成通信参数配置和通信资源申请，并将通信服务端下发到一个任务流；AI Core侧的通信客户端Kernel通过`<<<>>>`核函数调用符下发到另一个任务流。通信资源上下文`ccResCtx`是两条下发路径之间的唯一纽带：Host侧把它传给[Mc2CcKernelLaunch](https://gitcode.com/cann/asc-devkit/blob/master/docs/zh/api/SIMD-API/adv_api/HCCL_communication/HCCL_MC2/Mc2CcKernelLaunch.md)启动通信服务端，Kernel侧把它传给`Hccl::InitV2`访问通信资源。
 
 与[计算与通信共用一次Kernel Launch的开发方式](./single_kernel_launch.md)相比，该方式的主要差异如下：
 
 - 支持`<<<>>>`核函数直接调用，通信与计算的重叠由用户在Kernel内按数据依赖精确编排。
 - 通信参数通过Host侧接口调用给出，不依赖算子工程和Tiling框架。
-- 仅支持Ascend 950PR&950DT系列产品。
+- 仅支持以下产品：
+
+    <!-- npu="960" id1 -->
+    - Ascend 960DT系列产品
+    <!-- end id1 -->
+    <!-- npu="950" id2 -->
+    - Ascend 950PR&950DT系列产品
+    <!-- end id2 -->
 
 下文以AllGatherAdd样例作为示例，Host和Kernel代码分别按AICPU_TS（AI CPU+TS，由AI CPU与任务调度器协同执行通信任务）和CCU（Collective Communication Unit，集合通信加速单元）两条服务端路径展开，样例工程参见：
 
 - AICPU_TS路径：[AICPU_TS Builtin样例](../../../../../examples/cc/aicpu_ts_builtin/README.md)，其中[02_allgather_add](../../../../../examples/cc/aicpu_ts_builtin/02_allgather_add/README.md)演示AllGather与Add计算的组合。
 - CCU路径：[CCU Builtin样例](../../../../../examples/cc/ccu_builtin/README.md)，其中[02_allgather_add](../../../../../examples/cc/ccu_builtin/02_allgather_add/README.md)演示CCU服务端下AllGather结果的后置计算。
 
-样例使用`CMAKE_ASC_ARCHITECTURES=dav-3510`构建。示例中的计算部分用可替换的示例函数表示，可替换为其他Vector、Matrix计算逻辑。
+样例默认使用`CMAKE_ASC_ARCHITECTURES=dav-3510`构建。
+
+<!-- npu="960" id3 -->
+在Ascend 960DT系列产品上构建时，将`CMAKE_ASC_ARCHITECTURES`替换为`dav-9201`。
+<!-- end id3 -->
+
+示例中的计算部分用可替换的示例函数表示，可替换为其他Vector、Matrix计算逻辑。
 
 ## 支持范围
 
@@ -25,7 +38,14 @@
 | 通信服务端 | AICPU_TS、CCU |
 | 编程方式 | `<<<>>>`核函数直调 |
 
-该方式仅支持Ascend 950PR&950DT系列产品，其他产品的支持情况参见[MC²通算算子开发方式概述](./overview.md#支持范围)。
+该方式仅支持以下产品，其他产品的支持情况参见[MC²通算算子开发方式概述](./overview.md#支持范围)：
+
+<!-- npu="960" id4 -->
+- Ascend 960DT系列产品
+<!-- end id4 -->
+<!-- npu="950" id5 -->
+- Ascend 950PR&950DT系列产品
+<!-- end id5 -->
 
 > [!NOTE]说明
 > 单卡环境仅支持编译验证，实际多rank通信运行至少需要2张NPU。具体产品、CANN版本和接口支持范围以当前版本API参考为准。

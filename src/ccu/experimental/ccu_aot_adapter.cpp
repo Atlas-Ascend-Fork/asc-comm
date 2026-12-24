@@ -10,12 +10,13 @@
 
 /**
  * @file ccu_aot_adapter.cpp
- * @brief CcuAotKernel AOT adapter — 走 HComm 正式路径执行 AOT .ccuobj
+ * @brief CcuAotKernel AOT adapter — 通过 Host ELF 数据执行 CCU kernel
  *
  * 链接 libhcomm.so，实现完整的 Register → Translate → Override → Launch 流程。
  */
 
 #include "ccu_aot_adapter.h"
+#include "ccu_launch_profiling.h"
 
 #include <cctype>
 #include <cstring>
@@ -38,9 +39,8 @@
 // and operate on the raw instruction buffer supplied by the loader.
 #include "detail/ccu_reloc_format.h"
 #include "detail/reloc_apply.h"
-// The reader owns .ccuobj parsing; the adapter consumes its validated result.
-#include "detail/ccuobj_reader.h"
 #include "detail/ccu_elf_metadata.h"
+#include "detail/ccu_elf_resources.h"
 #include "detail/loop_plan_patch.h"
 #include "detail/ccu_resource_encoding.h"
 #include "detail/jit_patch.h"
@@ -68,7 +68,7 @@ using CcuInsHandle = uint64_t;
 using CcuKernelHandle = uint64_t;
 
 // ============================================================================
-// .ccuobj 解析
+// ELF kernel data consumed by the AOT adapter
 // ============================================================================
 
 namespace {
@@ -107,7 +107,7 @@ static Result runOnFreshDeviceThread(int32_t device, Result deviceError, Callabl
     return result;
 }
 
-struct CcuobjParsed {
+struct ParsedKernelData {
     uint32_t kernelIndex = 0;
     std::string name;
     const uint8_t* microcode = nullptr;
@@ -125,63 +125,8 @@ struct CcuobjParsed {
     uint32_t executorCount = 0; // LoopEngine executor 槽数（reserved high-32）
     // Kernel relocation entries. A kernel may have an empty slice only when
     // it needs no launch-time patching.
-    std::vector<ccu::ccuobj::RelocEntry> relocs;
+    std::vector<ccu::reloc::RelocEntry> relocs;
 };
-
-bool CopyParsedKernel(const ccu::ccuobj::ParsedKernel& k, uint32_t idx, CcuobjParsed& out)
-{
-    if (!k.microcode)
-        return false;
-
-    out.kernelIndex = idx;
-    out.name.assign(k.name ? k.name : "", k.nameLen);
-    out.microcode = k.microcode;
-    out.instrCount = k.instrCount;
-    out.channelArgCount = k.channelArgCount;
-    out.taskArgCount = k.taskArgCount;
-    out.missionStartInstrId = k.missionStartInstrId;
-    out.missionInstrCount = k.missionInstrCount;
-    out.varCount = k.varCount;
-    out.eventCount = k.eventCount;
-    out.localAddrCount = k.localAddrCount;
-    out.remoteAddrCount = k.remoteAddrCount;
-    out.msCount = k.msCount;
-    out.executorCount = k.executorCount;
-    out.relocs.assign(k.relocs, k.relocs + k.relocCount); // empty if none
-    return true;
-}
-
-bool ParseCcuobjAll(const void* data, size_t size, std::vector<CcuobjParsed>& out)
-{
-    // Delegate to the authoritative hcomm-free reader (CcuobjReader.h). The
-    // adapter keeps its own CcuobjParsed records (they own reloc vectors +
-    // embed in kernel args / context); zero-copy microcode pointers still point
-    // into the caller-owned blob.
-    ccu::ccuobj::ParsedModule mod;
-    const char* parseError = nullptr;
-    if (!ccu::ccuobj::parseCcuobj(data, size, mod, &parseError)) {
-        CCU_AOT_LOGE("ccuobj parser rejected image: reason=%s size=%zu\n", parseError ? parseError : "unknown", size);
-        return false;
-    }
-    if (mod.version != 1 || mod.abiRev != ccu::ccuobj::kRelocAbiRev) {
-        CCU_AOT_LOGE(
-            "ccuobj version/abi mismatch: version=%u abiRev=%u expected=1/%u\n", mod.version, mod.abiRev,
-            ccu::ccuobj::kRelocAbiRev);
-        return false;
-    }
-    if (mod.kernels.empty())
-        return false;
-
-    out.clear();
-    out.reserve(mod.kernels.size());
-    for (size_t i = 0; i < mod.kernels.size(); ++i) {
-        CcuobjParsed parsed;
-        if (!CopyParsedKernel(mod.kernels[i], static_cast<uint32_t>(i), parsed))
-            return false;
-        out.push_back(std::move(parsed));
-    }
-    return true;
-}
 
 } // anonymous namespace
 
@@ -289,13 +234,14 @@ struct CcuAotResourceBase {
     uint32_t mission = 0;
     uint32_t instr = 0;
     int32_t die = -1;
+    bool hasMission = false;
     uint64_t xnLeaseHandle = 0;
     uint64_t ckeLeaseHandle = 0;
 };
 
 // Kernel registration state is an implementation detail of the AOT adapter.
 // Keep it outside the public/control-plane context so communicator ownership
-// and .ccuobj execution state cannot grow into one object again.
+// and per-kernel execution state remain separate.
 struct CcuAotKernelState {
     struct RegisteredKernel {
         struct AotResourceRecord {
@@ -319,12 +265,11 @@ struct CcuAotKernelState {
             CcuKernelHandle handle = 0;
             AotResourceRecord resources;
         };
-        std::vector<uint8_t> blob;
         std::vector<uint8_t> elfInstructionBytes;
         // ELF metadata 里 0x020A TLV 的零拷贝视图（指向 descriptor 持有的
         // metadata 字节）；没有 loop plan 时条目数为零。
         ccu::experimental::detail::LoopPlanView loopPlan;
-        CcuobjParsed parsed;
+        ParsedKernelData parsed;
         std::vector<RankKernelRecord> rankRecords; // [ndev]
         bool active = false;
     };
@@ -435,9 +380,8 @@ static int queryXnBaseAddr(const CcuAotContext* ctx, uint32_t rank, uint8_t dieI
 // Microcode relocation
 // ============================================================================
 //
-// The AOT `.ccuobj` microcode references *pool-local 0-indexed* resource ids
-// (the writer emits xn/gsa/cke/ms ids starting at 0 within each class — see
-// lib/Writer/CcuobjWriter.cpp). hcomm, however, allocates each pool as a
+// The ELF resource records reference *pool-local 0-indexed* resource ids
+// (the writer emits xn/gsa/cke/ms ids starting at 0 within each class). HComm allocates each pool as a
 // contiguous *physical* segment whose base id is generally non-zero (observed
 // on hardware: xn@144, gsa@48, cke@224). Overriding the translated microcode
 // with our bytes verbatim therefore makes every instruction read/write the
@@ -558,7 +502,7 @@ static bool fillMsResourceBase(const CcuAotPod* pod, uint32_t die, uint32_t dema
 }
 
 static bool fillResBaseFromPod(
-    const CcuAotPod* pod, const CcuobjParsed& parsed, ResBase& resBase, int preferredDie = -1)
+    const CcuAotPod* pod, const ParsedKernelData& parsed, ResBase& resBase, int preferredDie = -1)
 {
     if (!validPod(pod))
         return false;
@@ -592,7 +536,7 @@ static bool fillResBaseFromPod(
 }
 
 static bool materializeAotResourceBase(
-    CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed, uint32_t dieId, bool hasExternalResources,
+    CcuAotContext* ctx, uint32_t rank, const ParsedKernelData& parsed, uint32_t dieId, bool hasExternalResources,
     CcuAotResourceBase& out);
 
 // die index of the first non-empty segment (-1 if none). The kernel/mission
@@ -600,21 +544,21 @@ static bool materializeAotResourceBase(
 // loaded into THAT die's instruction RAM, else the mission executes the die's
 // original (empty) microcode and our override is a no-op.
 
-static bool relocsNeedPool(const std::vector<ccu::ccuobj::RelocEntry>& relocs, ccu::ccuobj::RelocPool pool)
+static bool relocsNeedPool(const std::vector<ccu::reloc::RelocEntry>& relocs, ccu::reloc::RelocPool pool)
 {
     for (const auto& r : relocs) {
-        if (static_cast<ccu::ccuobj::RelocKind>(r.kind) == ccu::ccuobj::RelocKind::Physical &&
-            static_cast<ccu::ccuobj::RelocPool>(r.pool) == pool) {
+        if (static_cast<ccu::reloc::RelocKind>(r.kind) == ccu::reloc::RelocKind::Physical &&
+            static_cast<ccu::reloc::RelocPool>(r.pool) == pool) {
             return true;
         }
     }
     return false;
 }
 
-static bool isLoopChannelReloc(const ccu::ccuobj::RelocEntry& r)
+static bool isLoopChannelReloc(const ccu::reloc::RelocEntry& r)
 {
-    return static_cast<ccu::ccuobj::RelocKind>(r.kind) == ccu::ccuobj::RelocKind::Physical &&
-           static_cast<ccu::ccuobj::RelocPool>(r.pool) == ccu::ccuobj::RelocPool::LoopChannel;
+    return static_cast<ccu::reloc::RelocKind>(r.kind) == ccu::reloc::RelocKind::Physical &&
+           static_cast<ccu::reloc::RelocPool>(r.pool) == ccu::reloc::RelocPool::LoopChannel;
 }
 
 // Opcode constants mirrored in include/ccu/Writer/CcuMicrocodeCodes.h.
@@ -655,7 +599,7 @@ static bool isTransSyncCkeInstr(const uint8_t* instrBytes)
            (header & kInstructionCodeMask) == code::trans::SyncCKE;
 }
 
-static bool relocsNeedInterDieLoopChannel(const CcuobjParsed& parsed)
+static bool relocsNeedInterDieLoopChannel(const ParsedKernelData& parsed)
 {
     if (!parsed.microcode)
         return false;
@@ -725,12 +669,12 @@ static uint16_t cnNotifyLocCke(void* ctx, uint16_t channelArg, uint16_t logIdx)
 }
 
 static bool applyChannelXnRelocs(
-    std::vector<uint8_t>& instrBytes, const CcuobjParsed& parsed, const ResBase& base, uint32_t rank)
+    std::vector<uint8_t>& instrBytes, const ParsedKernelData& parsed, const ResBase& base, uint32_t rank)
 {
     for (const auto& reloc : parsed.relocs) {
-        if (static_cast<ccu::ccuobj::RelocPool>(reloc.pool) != ccu::ccuobj::RelocPool::ChannelXn)
+        if (static_cast<ccu::reloc::RelocPool>(reloc.pool) != ccu::reloc::RelocPool::ChannelXn)
             continue;
-        if (reloc.kind != static_cast<uint8_t>(ccu::ccuobj::RelocKind::Physical) || reloc.channelArg == 0 ||
+        if (reloc.kind != static_cast<uint8_t>(ccu::reloc::RelocKind::Physical) || reloc.channelArg == 0 ||
             reloc.channelArg > base.channelPods.size() || reloc.reserved >= kCcuAotChannelResourceCapacity ||
             reloc.instrIdx >= parsed.instrCount || reloc.byteOff > kMaxU16FieldOffset) {
             CCU_AOT_LOGE(
@@ -774,7 +718,7 @@ static uint16_t externalXn(void* ctx, uint16_t slot) { return externalId(ctx, CC
 static uint16_t externalCke(void* ctx, uint16_t slot) { return externalId(ctx, CCU_EXTERNAL_ARG_EVENT, slot); }
 
 static bool applyLoopChannelRelocs(
-    std::vector<uint8_t>& instrBytes, const CcuobjParsed& parsed, const ResBase& base, uint32_t rank)
+    std::vector<uint8_t>& instrBytes, const ParsedKernelData& parsed, const ResBase& base, uint32_t rank)
 {
     for (const auto& r : parsed.relocs) {
         if (!isLoopChannelReloc(r))
@@ -916,6 +860,7 @@ CcuAotError ccu_aot_attach_current(CcuAotContext** outCtx, uint32_t* rank, uint3
     // creation must not query communicator-specific HCCL rank APIs.
     *rank = 0;
     *worldSize = 1;
+    ccu::runtime::profiling::DeviceCapture::record(device);
     return ccuAotAttach(outCtx, device, *rank, *worldSize);
 }
 
@@ -1141,7 +1086,7 @@ extern "C" CcuAotError ccu_aot_bind_channels(
 
 // 根据 POD 上的实际资源区间生成本次 kernel 的资源基址，不自行申请或修改 POD 资源。
 static bool materializeAotResourceBase(
-    CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed, uint32_t dieId, bool hasExternalResources,
+    CcuAotContext* ctx, uint32_t rank, const ParsedKernelData& parsed, uint32_t dieId, bool hasExternalResources,
     CcuAotResourceBase& out)
 {
     if (!ctx || rank >= ctx->ndev)
@@ -1240,6 +1185,7 @@ static bool materializeAotResourceBase(
     out.cke = materialized.cke;
     out.ms = materialized.ms;
     out.mission = hasMission ? missionStart : 0;
+    out.hasMission = hasMission;
     // Instruction space is leased immediately before the bytes are submitted.
     // The snapshot only supplies the allocator callback.
     out.instr = 0;
@@ -1255,7 +1201,7 @@ static bool materializeAotResourceBase(
 }
 
 static void logPreservedMsRange(
-    const CcuAotPod* pod, const CcuobjParsed& parsed, const ResBase& resBase, uint32_t logRank,
+    const CcuAotPod* pod, const ParsedKernelData& parsed, const ResBase& resBase, uint32_t logRank,
     bool preserveMaterializedBase)
 {
     if (resBase.die < 0 || static_cast<uint32_t>(resBase.die) >= kCcuAotMaxDieNum)
@@ -1273,9 +1219,9 @@ static void logPreservedMsRange(
         hasMsRange ? msCount : 0, resBase.ms, preserveMaterializedBase ? 1u : 0u);
 }
 
-static bool fillLoopChannels(const CcuAotPod* pod, const CcuobjParsed& parsed, ResBase& resBase, uint32_t logRank)
+static bool fillLoopChannels(const CcuAotPod* pod, const ParsedKernelData& parsed, ResBase& resBase, uint32_t logRank)
 {
-    const bool needLoopChannel = relocsNeedPool(parsed.relocs, ccu::ccuobj::RelocPool::LoopChannel);
+    const bool needLoopChannel = relocsNeedPool(parsed.relocs, ccu::reloc::RelocPool::LoopChannel);
     const bool needInterDieLoop = relocsNeedInterDieLoopChannel(parsed);
     if (!pod || resBase.die < 0 || static_cast<uint32_t>(resBase.die) >= kCcuAotMaxDieNum)
         return !needLoopChannel;
@@ -1308,7 +1254,7 @@ static bool fillLoopChannels(const CcuAotPod* pod, const CcuobjParsed& parsed, R
 }
 
 static void appendChannelPod(
-    CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed, ResBase& resBase, uint32_t channelIndex,
+    CcuAotContext* ctx, uint32_t rank, const ParsedKernelData& parsed, ResBase& resBase, uint32_t channelIndex,
     uint32_t logRank)
 {
     ChannelHandle channel = 0;
@@ -1347,17 +1293,18 @@ static void appendChannelPod(
 }
 
 static void appendChannelPods(
-    CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed, ResBase& resBase, uint32_t logRank)
+    CcuAotContext* ctx, uint32_t rank, const ParsedKernelData& parsed, ResBase& resBase, uint32_t logRank)
 {
     for (uint32_t index = 0; index < parsed.channelArgCount; ++index)
         appendChannelPod(ctx, rank, parsed, resBase, index, logRank);
 }
 
-static bool validChannelReloc(const CcuobjParsed& parsed, const ccu::ccuobj::RelocEntry& reloc, const ResBase& resBase)
+static bool validChannelReloc(
+    const ParsedKernelData& parsed, const ccu::reloc::RelocEntry& reloc, const ResBase& resBase)
 {
-    const auto pool = static_cast<ccu::ccuobj::RelocPool>(reloc.pool);
-    const bool channelXn = pool == ccu::ccuobj::RelocPool::ChannelXn || pool == ccu::ccuobj::RelocPool::ChannelRmtXn;
-    const bool notify = pool == ccu::ccuobj::RelocPool::NotifyCkeRmt || pool == ccu::ccuobj::RelocPool::NotifyCkeLoc;
+    const auto pool = static_cast<ccu::reloc::RelocPool>(reloc.pool);
+    const bool channelXn = pool == ccu::reloc::RelocPool::ChannelXn || pool == ccu::reloc::RelocPool::ChannelRmtXn;
+    const bool notify = pool == ccu::reloc::RelocPool::NotifyCkeRmt || pool == ccu::reloc::RelocPool::NotifyCkeLoc;
 
     if (!channelXn && reloc.reserved != 0)
         return false;
@@ -1366,14 +1313,14 @@ static bool validChannelReloc(const CcuobjParsed& parsed, const ccu::ccuobj::Rel
     if (channelXn)
         return reloc.channelArg != 0 && reloc.channelArg <= parsed.channelArgCount &&
                reloc.reserved < kCcuAotChannelResourceCapacity;
-    if (pool == ccu::ccuobj::RelocPool::NotifyCkeRmt && reloc.channelArg == 0)
+    if (pool == ccu::reloc::RelocPool::NotifyCkeRmt && reloc.channelArg == 0)
         return false;
     if (reloc.channelArg > parsed.channelArgCount)
         return false;
     return reloc.channelArg == 0 || cnChannelPod(resBase, reloc.channelArg);
 }
 
-static bool validateChannelRelocs(const CcuobjParsed& parsed, const ResBase& resBase)
+static bool validateChannelRelocs(const ParsedKernelData& parsed, const ResBase& resBase)
 {
     for (const auto& reloc : parsed.relocs) {
         if (!validChannelReloc(parsed, reloc, resBase))
@@ -1383,7 +1330,7 @@ static bool validateChannelRelocs(const CcuobjParsed& parsed, const ResBase& res
 }
 
 static bool fillResBase(
-    CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed, ResBase& resBase,
+    CcuAotContext* ctx, uint32_t rank, const ParsedKernelData& parsed, ResBase& resBase,
     bool preserveMaterializedBase = false)
 {
     const uint32_t logRank = ccuAotGlobalRank(ctx, rank);
@@ -1420,12 +1367,12 @@ static bool fillResBase(
 }
 
 static bool applyImmediateRelocsForKernel(
-    CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed, const ResBase& resBase,
+    CcuAotContext* ctx, uint32_t rank, const ParsedKernelData& parsed, const ResBase& resBase,
     std::vector<uint8_t>& instrBytes)
 {
     bool hasImmReloc = false;
     for (const auto& r : parsed.relocs) {
-        if (r.kind >= static_cast<uint8_t>(ccu::ccuobj::RelocKind::VarBackingAddr)) {
+        if (r.kind >= static_cast<uint8_t>(ccu::reloc::RelocKind::VarBackingAddr)) {
             hasImmReloc = true;
             break;
         }
@@ -1433,7 +1380,7 @@ static bool applyImmediateRelocsForKernel(
     if (!hasImmReloc)
         return true;
 
-    ccu::ccuobj::ImmValues iv;
+    ccu::reloc::ImmValues iv;
     iv.physXnBase = resBase.xn;
     iv.xnPerSize = kXnPerSize;
     uint8_t dieId = (resBase.die >= 0) ? static_cast<uint8_t>(resBase.die) : 0;
@@ -1462,7 +1409,7 @@ static bool applyImmediateRelocsForKernel(
         CCU_AOT_LOGI("rank=%u kernel[%u] ls-imm: NOT filled\n", rank, parsed.kernelIndex);
         return false;
     }
-    ccu::ccuobj::applyImmediateRelocs(
+    ccu::reloc::applyImmediateRelocs(
         instrBytes.data(), parsed.relocs.data(), parsed.relocs.size(), iv, parsed.instrCount);
     CCU_AOT_LOGI(
         "rank=%u kernel[%u] ls-imm: xnBase=0x%lx resTok=0x%lx memTok=0x%lx\n", rank, parsed.kernelIndex,
@@ -1471,7 +1418,8 @@ static bool applyImmediateRelocsForKernel(
 }
 
 static bool initializeOverrideResBase(
-    CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed, CcuAotResourceBase* recordedBase, ResBase& resBase)
+    CcuAotContext* ctx, uint32_t rank, const ParsedKernelData& parsed, CcuAotResourceBase* recordedBase,
+    ResBase& resBase)
 {
     CcuAotResourceBase actualBase = recordedBase ? *recordedBase : CcuAotResourceBase{};
     const bool hasActualRepository = recordedBase && actualBase.die >= 0;
@@ -1491,7 +1439,7 @@ static bool initializeOverrideResBase(
     return fillResBase(ctx, rank, parsed, resBase);
 }
 
-static std::vector<uint8_t> copyInstructions(const CcuobjParsed& parsed)
+static std::vector<uint8_t> copyInstructions(const ParsedKernelData& parsed)
 {
     std::vector<uint8_t> instrBytes(parsed.instrCount * kCcuInstrBytes);
     std::copy(parsed.microcode, parsed.microcode + instrBytes.size(), instrBytes.data());
@@ -1499,19 +1447,19 @@ static std::vector<uint8_t> copyInstructions(const CcuobjParsed& parsed)
 }
 
 static void applyPhysicalResourceRelocs(
-    std::vector<uint8_t>& instrBytes, const CcuobjParsed& parsed, const ResBase& resBase)
+    std::vector<uint8_t>& instrBytes, const ParsedKernelData& parsed, const ResBase& resBase)
 {
-    ccu::ccuobj::PhysBases bases{resBase.xn, resBase.gsa, resBase.cke, resBase.ms};
-    ccu::ccuobj::applyResourceRelocs(
+    ccu::reloc::PhysBases bases{resBase.xn, resBase.gsa, resBase.cke, resBase.ms};
+    ccu::reloc::applyResourceRelocs(
         instrBytes.data(), parsed.relocs.data(), parsed.relocs.size(), bases, parsed.instrCount);
 }
 
 static void logMsRelocs(
-    const std::vector<uint8_t>& instrBytes, const CcuobjParsed& parsed, const ResBase& resBase, uint32_t rank)
+    const std::vector<uint8_t>& instrBytes, const ParsedKernelData& parsed, const ResBase& resBase, uint32_t rank)
 {
     for (const auto& reloc : parsed.relocs) {
-        if (static_cast<ccu::ccuobj::RelocPool>(reloc.pool) != ccu::ccuobj::RelocPool::Ms ||
-            reloc.kind != static_cast<uint8_t>(ccu::ccuobj::RelocKind::Physical) ||
+        if (static_cast<ccu::reloc::RelocPool>(reloc.pool) != ccu::reloc::RelocPool::Ms ||
+            reloc.kind != static_cast<uint8_t>(ccu::reloc::RelocKind::Physical) ||
             reloc.instrIdx >= parsed.instrCount || reloc.byteOff > kMaxU16FieldOffset)
             continue;
         uint16_t logical = 0;
@@ -1531,10 +1479,10 @@ static void logMsRelocs(
 }
 
 static bool applyChannelNotifyPhase(
-    std::vector<uint8_t>& instrBytes, const CcuobjParsed& parsed, ResBase& resBase, uint32_t rank)
+    std::vector<uint8_t>& instrBytes, const ParsedKernelData& parsed, ResBase& resBase, uint32_t rank)
 {
     const bool canPatchChannelNotify = !resBase.channelPods.empty();
-    const bool needChannelXn = relocsNeedPool(parsed.relocs, ccu::ccuobj::RelocPool::ChannelXn);
+    const bool needChannelXn = relocsNeedPool(parsed.relocs, ccu::reloc::RelocPool::ChannelXn);
     if (needChannelXn && !canPatchChannelNotify) {
         CCU_AOT_LOGE("rank=%u kernel[%u] channel-Xn relocation requires channel POD\n", rank, parsed.kernelIndex);
         return false;
@@ -1542,17 +1490,17 @@ static bool applyChannelNotifyPhase(
     if (!canPatchChannelNotify)
         return true;
 
-    ccu::ccuobj::PhysLookups lookups{cnChannel, cnChannelRmtXn, cnNotifyRmtCke, cnNotifyLocCke, nullptr, &resBase};
-    ccu::ccuobj::applyChannelNotifyRelocs(
+    ccu::reloc::PhysLookups lookups{cnChannel, cnChannelRmtXn, cnNotifyRmtCke, cnNotifyLocCke, nullptr, &resBase};
+    ccu::reloc::applyChannelNotifyRelocs(
         instrBytes.data(), parsed.relocs.data(), parsed.relocs.size(), lookups, parsed.instrCount);
     return applyChannelXnRelocs(instrBytes, parsed, resBase, rank);
 }
 
-static void logChannelRelocs(const std::vector<uint8_t>& instrBytes, const CcuobjParsed& parsed, uint32_t rank)
+static void logChannelRelocs(const std::vector<uint8_t>& instrBytes, const ParsedKernelData& parsed, uint32_t rank)
 {
     for (const auto& reloc : parsed.relocs) {
-        const auto pool = static_cast<ccu::ccuobj::RelocPool>(reloc.pool);
-        if (pool != ccu::ccuobj::RelocPool::ChannelXn && pool != ccu::ccuobj::RelocPool::ChannelRmtXn)
+        const auto pool = static_cast<ccu::reloc::RelocPool>(reloc.pool);
+        if (pool != ccu::reloc::RelocPool::ChannelXn && pool != ccu::reloc::RelocPool::ChannelRmtXn)
             continue;
         if (reloc.instrIdx >= parsed.instrCount || reloc.byteOff > kMaxU16FieldOffset)
             continue;
@@ -1574,19 +1522,19 @@ static void logChannelRelocs(const std::vector<uint8_t>& instrBytes, const Ccuob
 
 // 把 external 参数中的集合下标解析为物理 XN/CKE ID，写入本次注册的指令副本。
 static bool applyExternalRelocPhase(
-    std::vector<uint8_t>& instrBytes, const CcuobjParsed& parsed, const ExternalRelocCtx::ResolvedArg* externalArgs,
+    std::vector<uint8_t>& instrBytes, const ParsedKernelData& parsed, const ExternalRelocCtx::ResolvedArg* externalArgs,
     uint32_t externalArgCount, uint32_t rank)
 {
     if (externalArgCount == 0)
         return true;
     ExternalRelocCtx externalCtx{externalArgs, externalArgCount};
-    ccu::ccuobj::ExternalLookups lookups{externalXn, externalCke, &externalCtx};
-    ccu::ccuobj::applyExternalRelocs(
+    ccu::reloc::ExternalLookups lookups{externalXn, externalCke, &externalCtx};
+    ccu::reloc::applyExternalRelocs(
         instrBytes.data(), parsed.relocs.data(), parsed.relocs.size(), lookups, parsed.instrCount);
     if (getenv("CCU_AOT_TRACE_EXTERNAL_RELOCS")) {
         for (const auto& reloc : parsed.relocs) {
-            const auto pool = static_cast<ccu::ccuobj::RelocPool>(reloc.pool);
-            if ((pool != ccu::ccuobj::RelocPool::ExternalXn && pool != ccu::ccuobj::RelocPool::ExternalCke) ||
+            const auto pool = static_cast<ccu::reloc::RelocPool>(reloc.pool);
+            if ((pool != ccu::reloc::RelocPool::ExternalXn && pool != ccu::reloc::RelocPool::ExternalCke) ||
                 reloc.instrIdx >= parsed.instrCount || reloc.byteOff > kMaxU16FieldOffset)
                 continue;
             uint16_t logical = 0;
@@ -1608,8 +1556,9 @@ static bool applyExternalRelocPhase(
 }
 
 static bool applyRelocPhases(
-    CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed, const ExternalRelocCtx::ResolvedArg* externalArgs,
-    uint32_t externalArgCount, ResBase& resBase, std::vector<uint8_t>& instrBytes)
+    CcuAotContext* ctx, uint32_t rank, const ParsedKernelData& parsed,
+    const ExternalRelocCtx::ResolvedArg* externalArgs, uint32_t externalArgCount, ResBase& resBase,
+    std::vector<uint8_t>& instrBytes)
 {
     applyPhysicalResourceRelocs(instrBytes, parsed, resBase);
     if (getenv("CCU_AOT_TRACE_MS_RELOCS"))
@@ -1628,7 +1577,7 @@ static bool applyRelocPhases(
 }
 
 static CcuAotError submitPodInstructions(
-    CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed, const CcuAotPod* pod, uint32_t dieId,
+    CcuAotContext* ctx, uint32_t rank, const ParsedKernelData& parsed, const CcuAotPod* pod, uint32_t dieId,
     std::vector<uint8_t>& instrBytes, CcuAotResourceBase* recordedBase)
 {
     if (!pod->allocInstruction || !pod->submitInstructions) {
@@ -1671,7 +1620,7 @@ static CcuAotError submitPodInstructions(
     return CCU_AOT_E_REGISTER;
 }
 
-static void logOverrideSuccess(const CcuobjParsed& parsed, const ResBase& resBase, uint32_t dieId, uint32_t rank)
+static void logOverrideSuccess(const ParsedKernelData& parsed, const ResBase& resBase, uint32_t dieId, uint32_t rank)
 {
     const std::string channelText =
         resBase.channelPods.empty() ? std::string("none") : std::to_string(resBase.channelPods[0].channelId);
@@ -1689,7 +1638,7 @@ static void logOverrideSuccess(const CcuobjParsed& parsed, const ResBase& resBas
 }
 
 static CcuAotError overrideKernelInstructions(
-    CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed,
+    CcuAotContext* ctx, uint32_t rank, const ParsedKernelData& parsed,
     const ExternalRelocCtx::ResolvedArg* externalArgs = nullptr, uint32_t externalArgCount = 0,
     CcuAotResourceBase* recordedBase = nullptr, const ccu_jit_action_t* jitActions = nullptr,
     uint32_t jitActionCount = 0, const uint64_t* taskArgs = nullptr, uint32_t taskArgCount = 0,
@@ -1707,7 +1656,7 @@ static CcuAotError overrideKernelInstructions(
         return CCU_AOT_E_REGISTER;
 
     std::vector<uint8_t> instrBytes = copyInstructions(parsed);
-    CcuobjParsed relocatedParsed = parsed;
+    ParsedKernelData relocatedParsed = parsed;
     // 先把标记参数装入对应 Xn，再执行原有指令和资源 relocation。
     if (jitActionCount != 0 && !ccu::runtime::detail::applyJitArgLoadActions(
                                    instrBytes, parsed.kernelIndex, jitActions, jitActionCount, taskArgs, taskArgCount,
@@ -1741,7 +1690,7 @@ static CcuAotError overrideKernelInstructions(
 }
 
 static CcuAotError overrideOneKernel(
-    CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed, CcuKernelHandle handle,
+    CcuAotContext* ctx, uint32_t rank, const ParsedKernelData& parsed, CcuKernelHandle handle,
     const ExternalRelocCtx::ResolvedArg* externalArgs = nullptr, uint32_t externalArgCount = 0,
     CcuAotResourceBase* recordedBase = nullptr, const ccu_jit_action_t* jitActions = nullptr,
     uint32_t jitActionCount = 0, const uint64_t* taskArgs = nullptr, uint32_t taskArgCount = 0,
@@ -1765,7 +1714,7 @@ static bool validRecordedResourceBase(
            (pod->validDieMask & (1u << record.base.die)) && pod->die[record.base.die].enabled;
 }
 
-static bool validMissionRange(const CcuobjParsed& parsed)
+static bool validMissionRange(const ParsedKernelData& parsed)
 {
     return parsed.missionStartInstrId <= parsed.instrCount &&
            parsed.missionInstrCount <= parsed.instrCount - parsed.missionStartInstrId;
@@ -1780,7 +1729,7 @@ static uint32_t taskParamChunkCount(uint32_t taskArgCount)
     return (taskArgCount + kCcuSqeArgsLen - 1) / kCcuSqeArgsLen;
 }
 
-static bool validTaskParamPrefix(const CcuobjParsed& parsed, uint32_t taskCount)
+static bool validTaskParamPrefix(const ParsedKernelData& parsed, uint32_t taskCount)
 {
     constexpr uint32_t kCcuSqeArgsLen = RT_CCU_SQE_ARGS_LEN;
     const uint32_t prefixInstrCount = (taskCount - 1) * kCcuSqeArgsLen;
@@ -1793,7 +1742,7 @@ static bool isJitArgument(const std::vector<uint32_t>& jitArgIndices, uint32_t a
 }
 
 static uint32_t taskParamSqeArgCount(
-    const CcuobjParsed& parsed, const std::vector<uint32_t>& jitArgIndices, uint32_t taskIndex)
+    const ParsedKernelData& parsed, const std::vector<uint32_t>& jitArgIndices, uint32_t taskIndex)
 {
     constexpr uint32_t kCcuSqeArgsLen = RT_CCU_SQE_ARGS_LEN;
     const uint32_t argBegin = taskIndex * kCcuSqeArgsLen;
@@ -1807,8 +1756,8 @@ static uint32_t taskParamSqeArgCount(
 }
 
 static void fillTaskParams(
-    const CcuobjParsed& parsed, const CcuAotPod* pod, CcuAotKernelState::RegisteredKernel::AotResourceRecord& record,
-    uint32_t taskCount)
+    const ParsedKernelData& parsed, const CcuAotPod* pod,
+    CcuAotKernelState::RegisteredKernel::AotResourceRecord& record, uint32_t taskCount)
 {
     constexpr uint32_t kCcuSqeArgsLen = RT_CCU_SQE_ARGS_LEN;
     constexpr uint32_t kSingleSqeArgCount = 1;
@@ -1830,7 +1779,7 @@ static void fillTaskParams(
     }
 }
 
-static bool validCallerChannels(CcuAotContext* ctx, uint32_t rank, const CcuobjParsed& parsed)
+static bool validCallerChannels(CcuAotContext* ctx, uint32_t rank, const ParsedKernelData& parsed)
 {
     for (uint32_t index = 0; index < parsed.channelArgCount; ++index) {
         if (rank >= ctx->peerChannels.size() || index >= ctx->peerChannels[rank].size() ||
@@ -1844,7 +1793,7 @@ static bool validCallerChannels(CcuAotContext* ctx, uint32_t rank, const CcuobjP
 }
 
 static CcuAotError captureTaskParamRecord(
-    CcuAotContext* ctx, uint32_t rank, CcuKernelHandle handle, const CcuobjParsed& parsed,
+    CcuAotContext* ctx, uint32_t rank, CcuKernelHandle handle, const ParsedKernelData& parsed,
     CcuAotKernelState::RegisteredKernel::AotResourceRecord& record, const ccu_jit_action_t* jitActions,
     uint32_t jitActionCount)
 {
@@ -1927,7 +1876,7 @@ static rtError_t submitTaskParam(const rtCcuTaskInfo_t& taskInfo, void* executio
 
 static CcuAotError launchMaterializedKernel(
     CcuAotContext* ctx, uint32_t rank, CcuKernelHandle handle, const uint64_t* taskArgs, uint32_t argCount,
-    uint32_t timeoutSec, const char* label, void* executionStream)
+    uint32_t timeoutSec, const char* label, void* executionStream, ccu::runtime::profiling::LaunchContext* profile)
 {
     if (!ctx || rank >= ctx->ndev || handle == 0 || !executionStream || (argCount != 0 && !taskArgs))
         return CCU_AOT_E_PARAM;
@@ -1967,13 +1916,21 @@ static CcuAotError launchMaterializedKernel(
             CCU_AOT_LOGE("%s rank=%u AOT rtCCULaunch failed: %d\n", label, logRank, static_cast<int>(launchRc));
             return CCU_AOT_E_LAUNCH;
         }
+        if (profile) {
+            // End the batch before querying the last task's profiling metadata.
+            if (index + 1 == record->taskParams.size())
+                profile->finishSubmission();
+            // Match CCU 1.0: report the kernel base, excluding mission and SQE offsets.
+            const auto& base = record->base;
+            profile->captureTask(param.dieId, base.hasMission ? base.mission : UINT32_MAX, base.instr);
+        }
     }
     return CCU_AOT_SUCCESS;
 }
 
 static CcuAotError launchKernelHandleOnStream(
     CcuAotContext* ctx, uint32_t rank, CcuKernelHandle handle, const uint64_t* taskArgs, uint32_t argCount,
-    const char* label, void* executionStream = nullptr)
+    const char* label, void* executionStream, ccu::runtime::profiling::LaunchContext* profile)
 {
     if (!ctx || rank >= ctx->ndev || handle == 0)
         return CCU_AOT_E_PARAM;
@@ -1989,7 +1946,7 @@ static CcuAotError launchKernelHandleOnStream(
     // The public POD launch contract does not expose a private launch-context
     // object. Runtime synchronization supplies the bounded wait; zero here
     // leaves the device task timeout at the HComm/runtime default.
-    return launchMaterializedKernel(ctx, rank, handle, taskArgs, argCount, 0, label, stream);
+    return launchMaterializedKernel(ctx, rank, handle, taskArgs, argCount, 0, label, stream, profile);
 }
 
 static CcuAotError launchKernelHandle(
@@ -1998,8 +1955,13 @@ static CcuAotError launchKernelHandle(
 {
     if (!ctx || rank >= ctx->ndev || !executionStream)
         return CCU_AOT_E_PARAM;
+    auto* profile = ccu::runtime::profiling::LaunchScope::take(ctx->devices[rank], executionStream);
     return runOnFreshDeviceThread(ctx->devices[rank], CCU_AOT_E_LAUNCH, [&]() {
-        return launchKernelHandleOnStream(ctx, rank, handle, taskArgs, argCount, label, executionStream);
+        // Match 1.0: time registered-kernel lookup, argument preparation and all submissions.
+        // Device binding and worker creation/join are outside Node@launch.
+        if (profile)
+            profile->beginSubmission();
+        return launchKernelHandleOnStream(ctx, rank, handle, taskArgs, argCount, label, executionStream, profile);
     });
 }
 
@@ -2060,7 +2022,6 @@ static CcuAotError releaseRegisteredKernel(CcuAotContext* ctx, uint32_t kernelId
     }
 
     rk.active = false;
-    rk.blob.clear();
     ctx->kernelState->registered = false;
     ctx->kernelState->defaultKernelId = UINT32_MAX;
     for (uint32_t id = 0; id < ctx->kernelState->registeredKernels.size(); ++id) {
@@ -2136,24 +2097,7 @@ static bool resolveExternalRegistrationArgs(
     return true;
 }
 
-static bool parseRegisteredKernelBlob(
-    const void* ccuobj, size_t size, uint32_t kernelIndex, CcuAotKernelState::RegisteredKernel& entry,
-    std::vector<CcuobjParsed>& parsedKernels)
-{
-    entry.blob.assign(static_cast<const uint8_t*>(ccuobj), static_cast<const uint8_t*>(ccuobj) + size);
-    if (!ParseCcuobjAll(entry.blob.data(), entry.blob.size(), parsedKernels)) {
-        CCU_AOT_LOGE(".ccuobj parse failed, kernelIndex=%u, size=%zu\n", kernelIndex, size);
-        return false;
-    }
-    if (kernelIndex >= parsedKernels.size()) {
-        CCU_AOT_LOGI("kernelIndex=%u out of range (kernels=%zu)\n", kernelIndex, parsedKernels.size());
-        return false;
-    }
-    entry.parsed = parsedKernels[kernelIndex];
-    return true;
-}
-
-// 校验 ELF entry 与 payload 中 kernel 的基础字段一致后，复制指令并切换解析视图。
+// 校验 ELF entry 和 metadata，再从 ELF 资源节构造运行时 kernel 描述。
 static bool validateAndAdoptElfKernel(
     CcuAotKernelState::RegisteredKernel& entry, const ccu_elf_kernel_entry_t& elfKernel,
     const std::vector<ccu_jit_action_t>& jitActions, uint32_t kernelIndex)
@@ -2167,13 +2111,27 @@ static bool validateAndAdoptElfKernel(
         return false;
     if (metadata.kernelType != ccu::experimental::detail::ccuElfMetadataDetail::kCcuKernelType ||
         metadata.instructionCount == 0 ||
-        static_cast<uint64_t>(metadata.instructionCount) * ccu::ccuobj::detail::kCcuInstrSize !=
-            elfKernel.instruction_size ||
-        metadata.instructionCount != entry.parsed.instrCount || metadata.maxArgs != entry.parsed.taskArgCount ||
-        metadata.missionStart != entry.parsed.missionStartInstrId ||
-        metadata.missionCount != entry.parsed.missionInstrCount)
+        static_cast<uint64_t>(metadata.instructionCount) * ccu::reloc::kInstructionSize != elfKernel.instruction_size)
         return false;
-
+    ccu::experimental::detail::KernelResources resources;
+    if (elfKernel.resources_reserved != 0 ||
+        !ccu::experimental::detail::parseKernelResources(
+            elfKernel.resources, elfKernel.resources_size, metadata.instructionCount, resources))
+        return false;
+    entry.parsed.kernelIndex = kernelIndex;
+    entry.parsed.name = resources.name;
+    entry.parsed.instrCount = metadata.instructionCount;
+    entry.parsed.taskArgCount = metadata.maxArgs;
+    entry.parsed.missionStartInstrId = metadata.missionStart;
+    entry.parsed.missionInstrCount = metadata.missionCount;
+    entry.parsed.channelArgCount = resources.channelCount;
+    entry.parsed.varCount = resources.varCount;
+    entry.parsed.eventCount = resources.eventCount;
+    entry.parsed.localAddrCount = resources.localAddrCount;
+    entry.parsed.remoteAddrCount = resources.remoteAddrCount;
+    entry.parsed.msCount = resources.msCount;
+    entry.parsed.executorCount = resources.executorCount;
+    entry.parsed.relocs = std::move(resources.relocations);
     for (const ccu_jit_action_t& action : jitActions) {
         if (action.kernel_index != kernelIndex || action.argument_index >= entry.parsed.taskArgCount ||
             action.instruction >= entry.parsed.instrCount)
@@ -2192,7 +2150,7 @@ static bool validateAndAdoptElfKernel(
 }
 
 static bool registrationSupportsExternalArgs(
-    const CcuobjParsed& parsed, const CcuAotExternalArg* externalArgs, uint32_t externalArgCount)
+    const ParsedKernelData& parsed, const CcuAotExternalArg* externalArgs, uint32_t externalArgCount)
 {
     uint32_t xnCount = 0;
     uint32_t ckeCount = 0;
@@ -2204,8 +2162,8 @@ static bool registrationSupportsExternalArgs(
     }
 
     for (const auto& reloc : parsed.relocs) {
-        const auto pool = static_cast<ccu::ccuobj::RelocPool>(reloc.pool);
-        if (pool != ccu::ccuobj::RelocPool::ExternalXn && pool != ccu::ccuobj::RelocPool::ExternalCke)
+        const auto pool = static_cast<ccu::reloc::RelocPool>(reloc.pool);
+        if (pool != ccu::reloc::RelocPool::ExternalXn && pool != ccu::reloc::RelocPool::ExternalCke)
             continue;
         if (reloc.instrIdx >= parsed.instrCount || reloc.byteOff > kMaxU16FieldOffset)
             return false;
@@ -2213,7 +2171,7 @@ static bool registrationSupportsExternalArgs(
         const size_t offset = static_cast<size_t>(reloc.instrIdx) * kCcuInstrBytes + reloc.byteOff;
         std::copy(
             parsed.microcode + offset, parsed.microcode + offset + sizeof(slot), reinterpret_cast<uint8_t*>(&slot));
-        const uint32_t available = pool == ccu::ccuobj::RelocPool::ExternalXn ? xnCount : ckeCount;
+        const uint32_t available = pool == ccu::reloc::RelocPool::ExternalXn ? xnCount : ckeCount;
         if (slot >= available) {
             CCU_AOT_LOGE(
                 "kernel[%u] external relocation slot=%u pool=%u exceeds supplied resource count=%u\n",
@@ -2224,7 +2182,7 @@ static bool registrationSupportsExternalArgs(
     return true;
 }
 
-static bool registrationHasRequiredChannels(CcuAotContext* ctx, const CcuobjParsed& parsed)
+static bool registrationHasRequiredChannels(CcuAotContext* ctx, const ParsedKernelData& parsed)
 {
     CCU_AOT_LOGI(
         "AOT registration mode=pod-owned kernel[%u] ndev=%u "
@@ -2241,15 +2199,15 @@ static bool registrationHasRequiredChannels(CcuAotContext* ctx, const CcuobjPars
     return true;
 }
 
-static void logRegisteredKernel(uint32_t kernelId, const CcuAotKernelState::RegisteredKernel& kernel, bool fromElf)
+static void logRegisteredKernel(uint32_t kernelId, const CcuAotKernelState::RegisteredKernel& kernel)
 {
     CCU_AOT_LOGI(
         "Register kernelId=%u source=%s kernel[%u]=%s instr=%u, "
         "channels=%u, taskArgs=%u | manifest var=%u event=%u localAddr=%u "
         "remoteAddr=%u ms=%u\n",
-        kernelId, fromElf ? "ELF" : ".ccuobj", kernel.parsed.kernelIndex, kernel.parsed.name.c_str(),
-        kernel.parsed.instrCount, kernel.parsed.channelArgCount, kernel.parsed.taskArgCount, kernel.parsed.varCount,
-        kernel.parsed.eventCount, kernel.parsed.localAddrCount, kernel.parsed.remoteAddrCount, kernel.parsed.msCount);
+        kernelId, "ELF", kernel.parsed.kernelIndex, kernel.parsed.name.c_str(), kernel.parsed.instrCount,
+        kernel.parsed.channelArgCount, kernel.parsed.taskArgCount, kernel.parsed.varCount, kernel.parsed.eventCount,
+        kernel.parsed.localAddrCount, kernel.parsed.remoteAddrCount, kernel.parsed.msCount);
 }
 
 // 单 rank 的注册顺序：解析 external handle、划分内部资源、应用 relocation，再提交指令。
@@ -2358,12 +2316,12 @@ static CcuAotError rollbackRegisteredKernel(CcuAotContext* ctx, uint32_t kernelI
     return releaseRc;
 }
 
-CcuAotError ccu_aot_register_kernel_with_elf(
-    CcuAotContext* ctx, const void* ccuobj, size_t size, uint32_t kernelIndex, const CcuAotExternalArg* externalArgs,
-    uint32_t externalArgCount, const uint64_t* taskArgs, uint32_t taskArgCount, const ccu_jit_action_t* jitActions,
-    uint32_t jitActionCount, const ccu_elf_kernel_entry_t* elfKernel, uint32_t dieId, uint32_t* kernelId)
+CcuAotError ccu_aot_register_kernel(
+    CcuAotContext* ctx, uint32_t kernelIndex, const CcuAotExternalArg* externalArgs, uint32_t externalArgCount,
+    const uint64_t* taskArgs, uint32_t taskArgCount, const ccu_jit_action_t* jitActions, uint32_t jitActionCount,
+    const ccu_elf_kernel_entry_t* elfKernel, uint32_t dieId, uint32_t* kernelId)
 {
-    if (!ctx || !ccuobj || size == 0)
+    if (!ctx || !elfKernel)
         return CCU_AOT_E_PARAM;
     if (externalArgCount != 0 && !externalArgs)
         return CCU_AOT_E_PARAM;
@@ -2378,26 +2336,16 @@ CcuAotError ccu_aot_register_kernel_with_elf(
 
     CcuAotKernelState::RegisteredKernel entry;
     entry.rankRecords.resize(ctx->ndev);
-    std::vector<CcuobjParsed> parsedKernels;
     for (uint32_t index = 0; index < jitActionCount; ++index) {
         if (jitActions[index].kernel_index != kernelIndex)
             return CCU_AOT_E_PARAM;
     }
-    if (elfKernel) {
-        if (!parseRegisteredKernelBlob(ccuobj, size, kernelIndex, entry, parsedKernels))
-            return kernelIndex >= parsedKernels.size() ? CCU_AOT_E_PARAM : CCU_AOT_E_REGISTER;
-        std::vector<ccu_jit_action_t> kernelActions;
-        if (jitActionCount != 0)
-            kernelActions.assign(jitActions, jitActions + jitActionCount);
-        if (!validateAndAdoptElfKernel(entry, *elfKernel, kernelActions, kernelIndex) ||
-            taskArgCount != entry.parsed.taskArgCount)
-            return CCU_AOT_E_PARAM;
-    } else {
-        if (!parseRegisteredKernelBlob(ccuobj, size, kernelIndex, entry, parsedKernels))
-            return kernelIndex >= parsedKernels.size() ? CCU_AOT_E_PARAM : CCU_AOT_E_REGISTER;
-        if (jitActionCount != 0 && taskArgCount != entry.parsed.taskArgCount)
-            return CCU_AOT_E_PARAM;
-    }
+    std::vector<ccu_jit_action_t> kernelActions;
+    if (jitActionCount != 0)
+        kernelActions.assign(jitActions, jitActions + jitActionCount);
+    if (!validateAndAdoptElfKernel(entry, *elfKernel, kernelActions, kernelIndex) ||
+        taskArgCount != entry.parsed.taskArgCount)
+        return CCU_AOT_E_PARAM;
     if (!registrationSupportsExternalArgs(entry.parsed, externalArgs, externalArgCount))
         return CCU_AOT_E_REGISTER;
     if (!registrationHasRequiredChannels(ctx, entry.parsed))
@@ -2406,7 +2354,7 @@ CcuAotError ccu_aot_register_kernel_with_elf(
     const uint32_t newKernelId = static_cast<uint32_t>(ctx->kernelState->registeredKernels.size());
     ctx->kernelState->registeredKernels.push_back(std::move(entry));
     auto& kernel = ctx->kernelState->registeredKernels.back();
-    logRegisteredKernel(newKernelId, kernel, elfKernel != nullptr);
+    logRegisteredKernel(newKernelId, kernel);
 
     const CcuAotError status = registerRanksInParallel(
         ctx, newKernelId, kernel, jitActions, jitActionCount, taskArgs, taskArgCount, externalArgs, externalArgCount,
@@ -2422,24 +2370,6 @@ CcuAotError ccu_aot_register_kernel_with_elf(
         *kernelId = newKernelId;
     CCU_AOT_LOGI("register kernelId=%u OK (live=%zu)\n", newKernelId, ctx->kernelState->registeredKernels.size());
     return CCU_AOT_SUCCESS;
-}
-
-CcuAotError ccu_aot_register_kernel_with_jit(
-    CcuAotContext* ctx, const void* ccuobj, size_t size, uint32_t kernelIndex, const CcuAotExternalArg* externalArgs,
-    uint32_t externalArgCount, const uint64_t* taskArgs, uint32_t taskArgCount, const ccu_jit_action_t* jitActions,
-    uint32_t jitActionCount, uint32_t dieId, uint32_t* kernelId)
-{
-    return ccu_aot_register_kernel_with_elf(
-        ctx, ccuobj, size, kernelIndex, externalArgs, externalArgCount, taskArgs, taskArgCount, jitActions,
-        jitActionCount, nullptr, dieId, kernelId);
-}
-
-CcuAotError ccu_aot_register_kernel_with_external(
-    CcuAotContext* ctx, const void* ccuobj, size_t size, uint32_t kernelIndex, const CcuAotExternalArg* externalArgs,
-    uint32_t externalArgCount, uint32_t dieId, uint32_t* kernelId)
-{
-    return ccu_aot_register_kernel_with_jit(
-        ctx, ccuobj, size, kernelIndex, externalArgs, externalArgCount, nullptr, 0, nullptr, 0, dieId, kernelId);
 }
 
 CcuAotError ccu_aot_unregister_kernel(CcuAotContext* ctx, uint32_t kernelId)
@@ -2464,8 +2394,8 @@ CcuAotError ccu_aot_launch_registered_on_stream(
     auto* rk = lookupRegisteredKernel(ctx, kernelId);
     if (!rk || rank >= rk->rankRecords.size() || rk->rankRecords[rank].handle == 0)
         return CCU_AOT_E_PARAM;
-    const bool needsExternal = relocsNeedPool(rk->parsed.relocs, ccu::ccuobj::RelocPool::ExternalXn) ||
-                               relocsNeedPool(rk->parsed.relocs, ccu::ccuobj::RelocPool::ExternalCke);
+    const bool needsExternal = relocsNeedPool(rk->parsed.relocs, ccu::reloc::RelocPool::ExternalXn) ||
+                               relocsNeedPool(rk->parsed.relocs, ccu::reloc::RelocPool::ExternalCke);
     if (needsExternal && externalArgCount == 0)
         return CCU_AOT_E_PARAM;
 

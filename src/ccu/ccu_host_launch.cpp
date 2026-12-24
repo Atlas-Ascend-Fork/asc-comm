@@ -23,6 +23,7 @@
 
 #include "ccu_api/ccu_launch.h"
 #include "ccu_api/dfx/ccu_profiling.h"
+#include "ccu_api/common/ccu_device_context.h"
 #include "xxhash_impl.inc"
 
 #include "hcomm/hcomm_res_defs.h"
@@ -292,7 +293,12 @@ extern "C" ccu_result asccomm_ccu_host_kernel_launch(
         (void)snprintf(prof_ctx.kernel_name, sizeof(prof_ctx.kernel_name), "%s", kernel_name);
     }
     prof_ctx.die_id = get_die_id_by_mask(cfg->ccu_schd.phy_die_mask);
-    const bool prof_enabled = asc::ccu_profiling::is_ccu_prof_report_ready();
+    // Avoid an extra runtime device query when profiling is off.
+    if (asc::ccu_profiling::data_plane_active()) {
+        prof_ctx.device = static_cast<uint32_t>(asc::get_current_ccu_device_logic_id());
+        prof_ctx.session = asc::ccu_profiling::data_plane_session(prof_ctx.device);
+    }
+    const bool prof_enabled = prof_ctx.session != 0;
     if (prof_enabled) {
         prof_ctx.begin_time = asc::ccu_profiling::msprof_sys_cycle_time();
     }

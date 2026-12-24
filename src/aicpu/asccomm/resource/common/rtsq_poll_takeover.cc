@@ -23,10 +23,16 @@
 
 #include "asccomm_launch.h"
 #include "asccomm_log.h"
+#include "asccomm_primitives.h"
 #include "asccomm_runtime.h"
 #include "ascend_hal.h"
 #include "hccl/hccl_types.h"
 #include "../stream/sqe_v82.h"
+
+#ifndef ASCCOMM_ENABLE_INTERNAL_APIS
+#define ASCCOMM_ENABLE_INTERNAL_APIS
+#endif
+#include "asccomm_primitives_internal.h"
 
 // 方案 A：运行时从 hcomm 解析轮询完成回调符号，回调 ABI 仅在本单元本地声明，不新增 pkg_inc 头。
 // 第一参数为共享 HcommThreadEntity 地址（即 asc-comm 的 ThreadHandle），用于选择 per-thread 账本，
@@ -54,22 +60,17 @@ thread_local Asc::RtsqPollSymbolState g_callbackSymbolState = Asc::RtsqPollSymbo
 thread_local HcommRegisterCallbackFunc g_registerCallback = nullptr;
 thread_local HcommUnregisterCallbackFunc g_unregisterCallback = nullptr;
 
-// 回退开关（方案 6.6）：ASCCOMM_RTSQ_TAKEOVER_DISABLE=1 时 ensure() 固定返回 LEGACY，
-// 走旧 u16 判据路径，便于灰度异常时快速止损。每次调用重新读取，使运行期设置即时生效
-//（也便于单测在同一进程内切换开关）；AICPU 侧 getenv 不继承 host env，常态读不到=启用。
-bool takeover_disabled_by_env()
-{
-    const char* env = getenv("ASCCOMM_RTSQ_TAKEOVER_DISABLE");
-    return env != nullptr && env[0] == '1';
-}
-
 std::mutex g_ledgerMutex;
 // 进程级账本表：key 为共享 HcommThreadEntity 地址；可同时接管多个线程/RTSQ，查不到的 handle 直接忽略。
-std::unordered_map<uint64_t, std::unique_ptr<RtsqTakeoverLedger>> g_ledgers;
+std::unordered_map<uint64_t, std::shared_ptr<RtsqTakeoverLedger>> g_ledgers;
 // 已成功注册的 handle：账本先入 g_ledgers 再 Register()，此集合记录注册结果，
 // 并决定销毁账本前是否需要先 Unregister()。
 std::set<uint64_t> g_registeredHandles;
+// 注销失败的 handle：账本已摘除但 hcomm 侧注册残留，留待下次退役重试。
+std::set<uint64_t> g_pendingUnregisters;
 uint32_t g_generation = 0;
+// 测试钩子：回调通过全部门禁、即将产生副作用前的停点；生产环境恒为空，仅供并发用例制造确定性交错。
+void (*g_pollCheckpointForTest)() = nullptr;
 
 // 粘性接管错误集合：一旦置毒即停止提交，且跨账本重建保持（按 (dev, sq) 与队列绑定），
 // 防止重建账本时清掉 errorState 把出错上下文悄悄复活。
@@ -88,6 +89,8 @@ struct RtsqTakeoverPoisonLess {
     }
 };
 std::set<RtsqTakeoverPoisonKey, RtsqTakeoverPoisonLess> g_poisonedSet;
+// 建账前置毒尚无账本，按句柄记录归属，供退役清除。
+std::unordered_map<uint64_t, RtsqTakeoverPoisonKey> g_preLedgerPoisons;
 
 uint64_t HandleOf(const ThreadEntity& thread) { return reinterpret_cast<uint64_t>(&thread); }
 
@@ -134,7 +137,7 @@ RtsqTakeoverLedger* find_ledger_for_thread(ThreadEntity& thread)
 }
 
 // 从表中摘除 handle 的账本并移交所有权，同时回报该 handle 是否曾注册（调用方据此决定是否等回调屏障）。
-std::unique_ptr<RtsqTakeoverLedger> detach_ledger_locked(uint64_t threadHandle, bool& wasRegistered)
+std::shared_ptr<RtsqTakeoverLedger> detach_ledger_locked(uint64_t threadHandle, bool& wasRegistered)
 {
     wasRegistered = g_registeredHandles.erase(threadHandle) != 0;
     auto it = g_ledgers.find(threadHandle);
@@ -144,6 +147,11 @@ std::unique_ptr<RtsqTakeoverLedger> detach_ledger_locked(uint64_t threadHandle, 
     auto ledger = std::move(it->second);
     g_ledgers.erase(it);
     return ledger;
+}
+
+bool is_unregister_pending_locked(uint64_t threadHandle)
+{
+    return g_pendingUnregisters.find(threadHandle) != g_pendingUnregisters.end();
 }
 
 bool is_poisoned_locked(uint32_t localDevId, uint32_t sqId)
@@ -166,6 +174,14 @@ void mark_poisoned(uint32_t localDevId, uint32_t sqId)
 {
     std::lock_guard<std::mutex> lock(g_ledgerMutex);
     mark_poisoned_locked(localDevId, sqId);
+}
+
+// 建账前置毒：同时记录句柄归属，否则退役取不到键，该 SQ 将永久拒绝接管。
+void mark_poisoned_before_ledger(uint64_t threadHandle, uint32_t localDevId, uint32_t sqId)
+{
+    std::lock_guard<std::mutex> lock(g_ledgerMutex);
+    mark_poisoned_locked(localDevId, sqId);
+    g_preLedgerPoisons[threadHandle] = RtsqTakeoverPoisonKey{localDevId, sqId};
 }
 
 asccomm_result query_sq_register(uint32_t localDevId, uint32_t sqId, drvSqCqPropType_t property, uint32_t& value)
@@ -497,7 +513,8 @@ InflightDoorbellClass classify_inflight_doorbells(
 
 void asccomm_rtsq_takeover_poll_callback(uint64_t threadHandle, uint32_t curHead)
 {
-    RtsqTakeoverLedger* ledger = nullptr;
+    // 退役可能与回调并发摘除账本：持锁复制所有权，保证回调期间账本对象存活。
+    std::shared_ptr<RtsqTakeoverLedger> owner;
     {
         std::lock_guard<std::mutex> lock(g_ledgerMutex);
         auto it = g_ledgers.find(threadHandle);
@@ -505,8 +522,9 @@ void asccomm_rtsq_takeover_poll_callback(uint64_t threadHandle, uint32_t curHead
             // 未接管/已注销：不碰任何账本，直接忽略。
             return;
         }
-        ledger = it->second.get();
+        owner = it->second;
     }
+    RtsqTakeoverLedger* ledger = owner.get();
     if (ledger->errorState.load(std::memory_order_acquire) != 0) {
         return;
     }
@@ -517,10 +535,20 @@ void asccomm_rtsq_takeover_poll_callback(uint64_t threadHandle, uint32_t curHead
     if (newCursor == cursor) {
         return;
     }
+    if (g_pollCheckpointForTest) {
+        g_pollCheckpointForTest();
+    }
+    // 退役可能与本回调并发且注销不是回调屏障：写入实体前须在锁内核对账本未换代，
+    // 否则会误毒新账本或用旧代记录改写复位后的镜像与 CI。
+    std::lock_guard<std::mutex> lock(g_ledgerMutex);
+    auto it = g_ledgers.find(threadHandle);
+    if (it == g_ledgers.end() || it->second.get() != ledger) {
+        return;
+    }
     if (Asc::RtsqSeqDistance(newCursor, cursor, ledger->wrapMax) >= ledger->wrapMax / 2U) {
         // 半个展开域以上的单轮前向距离不可信；一次或多次硬件整圈在合法范围内。
         ledger->errorState.store(-1, std::memory_order_release);
-        mark_poisoned(ledger->localDevId, ledger->sqId);
+        mark_poisoned_locked(ledger->localDevId, ledger->sqId);
         ASCCOMM_ERROR(
             "[RTSQ_TAKEOVER] head advanced a full lap in one round, poison context; sq[%u] cursor[%u] new[%u] "
             "depth[%u].",
@@ -536,10 +564,11 @@ void asccomm_rtsq_takeover_poll_callback(uint64_t threadHandle, uint32_t curHead
 void asccomm_rtsq_takeover_reset_for_test()
 {
     std::vector<uint64_t> registered;
-    std::vector<std::unique_ptr<RtsqTakeoverLedger>> dropped;
+    std::vector<std::shared_ptr<RtsqTakeoverLedger>> dropped;
     {
         std::lock_guard<std::mutex> lock(g_ledgerMutex);
         registered.assign(g_registeredHandles.begin(), g_registeredHandles.end());
+        registered.insert(registered.end(), g_pendingUnregisters.begin(), g_pendingUnregisters.end());
         dropped.reserve(g_ledgers.size());
         for (auto& entry : g_ledgers) {
             consume_to_cursor_locked(*entry.second, entry.second->phaseSubmittedSeq.load(std::memory_order_acquire));
@@ -547,6 +576,7 @@ void asccomm_rtsq_takeover_reset_for_test()
         }
         g_ledgers.clear();
         g_registeredHandles.clear();
+        g_pendingUnregisters.clear();
     }
     // 销毁账本前，先把所有已接管 handle 注销掉（回调屏障）。
     if (g_unregisterCallback != nullptr) {
@@ -557,15 +587,98 @@ void asccomm_rtsq_takeover_reset_for_test()
     dropped.clear();
     std::lock_guard<std::mutex> lock(g_ledgerMutex);
     g_poisonedSet.clear();
+    g_preLedgerPoisons.clear();
     ++g_generation;
+}
+
+int32_t asccomm_rtsq_takeover_retire(ThreadHandle* threads, uint32_t threadNum)
+{
+    if (threads == nullptr || threadNum == 0) {
+        ASCCOMM_ERROR(
+            "[RTSQ_TAKEOVER][RETIRE] invalid thread list, threads[%p], threadNum[%u].",
+            static_cast<const void*>(threads), threadNum);
+        return static_cast<int32_t>(ASCCOMM_E_PARA);
+    }
+    resolve_callback_symbols();
+    struct RetiredContext {
+        bool registered;
+        std::shared_ptr<RtsqTakeoverLedger> ledger;
+    };
+    std::vector<RetiredContext> retired;
+    std::vector<uint64_t> unregisterHandles;
+    {
+        std::lock_guard<std::mutex> lock(g_ledgerMutex);
+        bool tracked = false;
+        for (uint32_t index = 0; index < threadNum; ++index) {
+            if (g_ledgers.find(threads[index]) != g_ledgers.end() ||
+                g_registeredHandles.find(threads[index]) != g_registeredHandles.end() ||
+                g_pendingUnregisters.find(threads[index]) != g_pendingUnregisters.end()) {
+                tracked = true;
+                break;
+            }
+        }
+        // 注销回调不可用时不动任何账本：否则 hcomm 侧注册残留，之后无法重新注册。
+        if (tracked && g_unregisterCallback == nullptr) {
+            ASCCOMM_ERROR("[RTSQ_TAKEOVER][RETIRE] unregister callback unavailable, refuse to retire.");
+            return static_cast<int32_t>(ASCCOMM_E_UNAVAIL);
+        }
+        std::set<uint64_t> toUnregister;
+        for (uint32_t index = 0; index < threadNum; ++index) {
+            // 建账前置毒没有账本，按句柄记录清除。
+            auto poisoned = g_preLedgerPoisons.find(threads[index]);
+            if (poisoned != g_preLedgerPoisons.end()) {
+                g_poisonedSet.erase(poisoned->second);
+                g_preLedgerPoisons.erase(poisoned);
+            }
+            // 上次注销失败的句柄，本次重试。
+            if (g_pendingUnregisters.find(threads[index]) != g_pendingUnregisters.end()) {
+                toUnregister.insert(threads[index]);
+            }
+            bool registered = false;
+            auto ledger = detach_ledger_locked(threads[index], registered);
+            if (ledger == nullptr) {
+                continue;
+            }
+            g_poisonedSet.erase(RtsqTakeoverPoisonKey{ledger->localDevId, ledger->sqId});
+            if (registered) {
+                toUnregister.insert(threads[index]);
+            }
+            retired.push_back(RetiredContext{registered, std::move(ledger)});
+        }
+        // 出锁前登记为待注销：注销失败的句柄留待下次退役重试。
+        g_pendingUnregisters.insert(toUnregister.begin(), toUnregister.end());
+        unregisterHandles.assign(toUnregister.begin(), toUnregister.end());
+    }
+    bool unregisterFailed = false;
+    for (uint64_t threadHandle : unregisterHandles) {
+        const int32_t ret = g_unregisterCallback(threadHandle);
+        if (ret != HCCL_SUCCESS) {
+            // 注销失败不能视为已注销：保留待注销状态并向上报错。
+            unregisterFailed = true;
+            ASCCOMM_ERROR(
+                "[RTSQ_TAKEOVER][RETIRE] unregister callback failed ret[%d] handle[0x%llx]; keep pending for retry.",
+                ret, static_cast<unsigned long long>(threadHandle));
+            continue;
+        }
+        {
+            std::lock_guard<std::mutex> lock(g_ledgerMutex);
+            g_pendingUnregisters.erase(threadHandle);
+        }
+    }
+    for (const RetiredContext& item : retired) {
+        if (!item.registered) {
+            continue;
+        }
+        ASCCOMM_INFO(
+            "[RTSQ_TAKEOVER][RETIRE] context retired, dev[%u] stream[%u] sq[%u] handle[0x%llx].",
+            item.ledger->localDevId, item.ledger->streamId, item.ledger->sqId,
+            static_cast<unsigned long long>(item.ledger->threadHandle));
+    }
+    return unregisterFailed ? static_cast<int32_t>(ASCCOMM_E_UNAVAIL) : static_cast<int32_t>(ASCCOMM_SUCCESS);
 }
 
 Asc::RtsqTakeoverMode asccomm_rtsq_takeover_ensure(ThreadEntity& thread, ChannelEntity& channel)
 {
-    if (takeover_disabled_by_env()) {
-        // 显式回退开关：保持旧行为，不注册回调、不建账本。
-        return RtsqTakeoverMode::LEGACY;
-    }
     resolve_callback_symbols();
     if (g_callbackSymbolState != Asc::RtsqPollSymbolState::AVAILABLE) {
         return RtsqTakeoverMode::LEGACY;
@@ -589,12 +702,19 @@ Asc::RtsqTakeoverMode asccomm_rtsq_takeover_ensure(ThreadEntity& thread, Channel
     // 快路径：账本跨多次 preflight 复用，避免丢失已就绪绝对 head 域和待消费门铃记录；
     // 账本身份只取 (ThreadHandle, sqId)：同一 ThreadEntity/RTSQ 上切换 Channel 时复用账本，
     // 旧 Channel 的在途门铃记录与 per-jetty 状态全部保留。
-    std::unique_ptr<RtsqTakeoverLedger> stale;
+    std::shared_ptr<RtsqTakeoverLedger> stale;
     {
         bool staleRegistered = false;
         RtsqTakeoverLedger* existing = nullptr;
         {
             std::lock_guard<std::mutex> lock(g_ledgerMutex);
+            // 注销失败的句柄在 hcomm 侧仍残留注册，重建账本会重复 Register，须先重试退役。
+            if (is_unregister_pending_locked(threadHandle)) {
+                ASCCOMM_ERROR(
+                    "[RTSQ_TAKEOVER] handle has pending unregister, refuse re-register; dev[%u] stream[%u] sq[%u].",
+                    localDevId, rtsq.streamId, rtsq.sqId);
+                return RtsqTakeoverMode::NOT_RESOLVED;
+            }
             auto it = g_ledgers.find(threadHandle);
             if (it != g_ledgers.end()) {
                 existing = it->second.get();
@@ -649,7 +769,7 @@ Asc::RtsqTakeoverMode asccomm_rtsq_takeover_ensure(ThreadEntity& thread, Channel
     if (query_sq_register(localDevId, rtsq.sqId, DRV_SQCQ_PROP_SQ_HEAD, hwHead) != ASCCOMM_SUCCESS ||
         query_sq_register(localDevId, rtsq.sqId, DRV_SQCQ_PROP_SQ_TAIL, hwTail) != ASCCOMM_SUCCESS) {
         // 寄存器查询失败是终止性的：直接置毒，避免下次 preflight 反复重试。
-        mark_poisoned(localDevId, rtsq.sqId);
+        mark_poisoned_before_ledger(threadHandle, localDevId, rtsq.sqId);
         return RtsqTakeoverMode::NOT_RESOLVED;
     }
     // 门禁按归属分类：共享同一硬件 SQ 的各 ThreadEntity 账本都参与匹配，避免把本引擎上一 Channel
@@ -683,7 +803,7 @@ Asc::RtsqTakeoverMode asccomm_rtsq_takeover_ensure(ThreadEntity& thread, Channel
         }
         if (query_sq_register(localDevId, rtsq.sqId, DRV_SQCQ_PROP_SQ_HEAD, hwHead) != ASCCOMM_SUCCESS ||
             query_sq_register(localDevId, rtsq.sqId, DRV_SQCQ_PROP_SQ_TAIL, hwTail) != ASCCOMM_SUCCESS) {
-            mark_poisoned(localDevId, rtsq.sqId);
+            mark_poisoned_before_ledger(threadHandle, localDevId, rtsq.sqId);
             return RtsqTakeoverMode::NOT_RESOLVED;
         }
         doorbells = classify_inflight_doorbells(siblingLedgers, rtsq.sqBaseAddr, rtsq.sqDepth, hwHead, hwTail);
@@ -692,7 +812,7 @@ Asc::RtsqTakeoverMode asccomm_rtsq_takeover_ensure(ThreadEntity& thread, Channel
         }
         if (settleTimeoutMs != 0 &&
             std::chrono::steady_clock::now() - settleStart >= std::chrono::milliseconds(settleTimeoutMs)) {
-            mark_poisoned(localDevId, rtsq.sqId);
+            mark_poisoned_before_ledger(threadHandle, localDevId, rtsq.sqId);
             ASCCOMM_ERROR(
                 "[RTSQ_TAKEOVER] RTSQ not settled after bounded wait; unknown in-flight doorbell SQE present, "
                 "dev[%u] sqId[%u] settleTimeout/ms[%u] hwHead[%u] hwTail[%u] depth[%u] owned[%u] unknown[%u].",
@@ -716,7 +836,13 @@ Asc::RtsqTakeoverMode asccomm_rtsq_takeover_ensure(ThreadEntity& thread, Channel
     bool needRegister = false;
     {
         std::lock_guard<std::mutex> lock(g_ledgerMutex);
-        // 门禁执行期间，可能已有另一个线程注册了同一上下文。
+        // 门禁执行期间，可能已有另一个线程注册了同一上下文，或 retire 注销失败留下待注销态。
+        if (is_unregister_pending_locked(threadHandle)) {
+            ASCCOMM_ERROR(
+                "[RTSQ_TAKEOVER] handle has pending unregister, refuse re-register; dev[%u] stream[%u] sq[%u].",
+                localDevId, rtsq.streamId, rtsq.sqId);
+            return RtsqTakeoverMode::NOT_RESOLVED;
+        }
         auto it = g_ledgers.find(threadHandle);
         if (it != g_ledgers.end()) {
             RtsqTakeoverLedger* existing = it->second.get();
@@ -736,7 +862,7 @@ Asc::RtsqTakeoverMode asccomm_rtsq_takeover_ensure(ThreadEntity& thread, Channel
                 rtsq.sqId, existing->sqId);
             return RtsqTakeoverMode::NOT_RESOLVED;
         }
-        auto ledger = std::make_unique<RtsqTakeoverLedger>();
+        auto ledger = std::make_shared<RtsqTakeoverLedger>();
         ledger->threadHandle = threadHandle;
         ledger->devPhyId = thread.devInfo.devPhyId;
         ledger->streamId = rtsq.streamId;
@@ -793,7 +919,7 @@ Asc::RtsqTakeoverMode asccomm_rtsq_takeover_ensure(ThreadEntity& thread, Channel
                 "[RTSQ_TAKEOVER] register callback failed ret[%d] handle[0x%llx].", static_cast<int32_t>(ret),
                 static_cast<unsigned long long>(threadHandle));
             // 回滚表项，好让后续 ensure() 能干净地重试。
-            std::unique_ptr<RtsqTakeoverLedger> rolledBack;
+            std::shared_ptr<RtsqTakeoverLedger> rolledBack;
             {
                 std::lock_guard<std::mutex> lock(g_ledgerMutex);
                 auto it = g_ledgers.find(threadHandle);

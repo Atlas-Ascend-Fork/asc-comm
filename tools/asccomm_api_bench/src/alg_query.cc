@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <stdexcept>
 
+#include "case_shape.h"
 #include "options.h"
 
 namespace asccomm_api_bench {
@@ -93,7 +94,15 @@ bool Failed(QueryRecord& record, uint32_t ret, const char* stage)
 uint64_t QueryDataLenBytes(const Options& options, uint64_t requested_bytes)
 {
     ValidateOptions(options);
-    return requested_bytes;
+    if (requested_bytes == 0)
+        return 0;
+    const CaseShape shape = MakeCaseShape(options, requested_bytes);
+    const uint64_t dtype_size = DTypeSize(options.dtype);
+    if (options.op == Op::AllGather || options.op == Op::ReduceScatter)
+        return shape.per_rank_count * dtype_size;
+    if (options.op == Op::AllToAll || options.op == Op::AllToAllV || options.op == Op::AllToAllVWrite)
+        return shape.per_peer_count * dtype_size;
+    return shape.input_bytes;
 }
 
 QueryRecord QueryAlgorithms(void* comm, const QueryInput& input, const QueryApi& api)

@@ -494,7 +494,8 @@ __aicore__ inline uint64_t asccomm_impl<COMM_PROTOCOL_ROCE>::get_db_value(
     db_entry.dw0.bs.sub_type = 0;
     db_entry.dw0.bs.resv = 0;
     db_entry.dw0.bs.pi = ((sq_head >> ROCE_1825_SQ_DB_PI_HIGH_SHIFT) & 0xff);
-    db_entry.dw0.bs.sgid_idx = ROCE_1825_SQ_DB_SGIT_IDX;
+    db_entry.dw0.bs.sgid_idx =
+        static_cast<uint32_t>((vendor >> ROCE_1825_SQ_DB_VENDOR_SGID_IDX_SHIFT) & ROCE_1825_SQ_DB_VENDOR_SGID_IDX_MASK);
     db_entry.dw0.bs.type = ROCE_1825_SQ_DB_TYPE;
     db_entry.dw0.bs.mtu_shift =
         static_cast<uint32_t>((vendor >> ROCE_1825_SQ_DB_VENDOR_MTUSHIFT_SHIFT) & ROCE_1825_SQ_DB_VENDOR_FIELD_MASK);

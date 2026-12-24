@@ -32,7 +32,6 @@ constexpr uint32_t ASCCOMM_URMA_ADDR_ALIGNMENT = 32U;
 constexpr uint32_t ASCCOMM_URMA_TMP_BUF_SIZE = 512;
 constexpr uint32_t ASCCOMM_URMA_WQE_U32_NUM = 32;
 constexpr uint32_t ASCCOMM_URMA_CQE_U32_NUM = 16;
-constexpr uint32_t POLL_CQ_THRESHOLD = 10;
 constexpr uint32_t NUM_CQE_PER_POLL_CQ = 100;
 #if defined(UT_TEST)
 constexpr uint32_t ASCCOMM_URMA_MUTEX_ID = 27U;
@@ -184,18 +183,18 @@ private:
         ubc_batch_handle& batch_handle, GM_ADDR remote_addr, GM_ADDR local_addr, uint32_t len,
         GM_ADDR notify_addr = nullptr, uint64_t notify_val = 0);
     __aicore__ inline void commit_impl(
-        ChannelHandle channel, const SqContext& sq_ctx, uint32_t sq_head, uint32_t cqe_cnt);
+        ChannelHandle channel, SqContext sq_ctx, CqContext cq_ctx, uint32_t sq_head, uint32_t cqe_cnt);
     __aicore__ inline void poll_cq_when_cq_overflow(
-        ChannelHandle channel, const SqContext& sq_ctx, const CqContext& cq_ctx, uint32_t sq_head, uint32_t cqe_cnt);
-    __aicore__ inline void poll_cq_when_sq_overflow(ChannelHandle channel, const SqContext& sq_ctx, uint32_t sq_head);
+        ChannelHandle channel, uint32_t sq_depth, const CqContext& cq_ctx, uint32_t sq_head, uint32_t cqe_cnt);
+    __aicore__ inline void poll_cq_when_sq_overflow(
+        ChannelHandle channel, uint32_t sq_depth, uint32_t sq_head, uint32_t sq_tail, uint32_t cqe_cnt);
     template <bool sq_safe_mode = false>
     __aicore__ inline uint32_t poll_cq_impl(
         uint64_t cq_base_addr, uint32_t cqe_size, uint32_t cq_depth, uint32_t expect_tail, uint32_t& cur_tail,
-        uint32_t& sq_tail, uint32_t sq_head = 0, uint32_t sq_depth = 0, uint32_t threshold = 0);
+        uint32_t& sq_tail, uint32_t sq_head = 0, uint32_t sq_depth = 0);
     template <bool sq_safe_mode = false>
     __aicore__ inline uint32_t poll_cq(
-        ChannelHandle channel, uint32_t expect_idx, uint32_t sq_head = 0, uint32_t sq_depth = 0,
-        uint32_t threshold = 0);
+        ChannelHandle channel, uint32_t expect_idx, uint32_t sq_head = 0, uint32_t sq_depth = 0);
     __aicore__ inline uint32_t poll_batch_cq(ubc_batch_handle& batch_handle, uint32_t expect_tail);
 
 private:

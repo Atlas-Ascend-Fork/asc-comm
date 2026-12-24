@@ -296,7 +296,7 @@ AllGather：遍历全部对端通道，将本端分片（位于`rank_id * SHARD_
 
 ## 通知与原子操作
 
-`write_with_notify_nbi`在写数据后向对端notify地址写入通知值，可用于对端感知数据到达；`atomic_faa_nbi`/`atomic_cas_nbi`对远端注册内存执行原子累加与比较交换。上述接口仅支持`COMM_PROTOCOL_UB_CTP`协议：
+`write_with_notify_nbi`在写数据后向对端notify地址写入通知值，可用于对端感知数据到达；`atomic_faa_nbi`/`atomic_cas_nbi`对远端注册内存执行原子累加与比较交换。上述接口中，`atomic_faa_nbi`与`atomic_cas_nbi`支持UB_CTP与RoCE协议，`write_with_notify_nbi`仅支持UB_CTP协议：
 
   ```cpp
   // channel为本端通道句柄，remote_dst/local_src为远端目的与本端源GM地址，len为写入长度
@@ -335,7 +335,7 @@ AllGather：遍历全部对端通道，将本端分片（位于`rank_id * SHARD_
   ret = asccomm.drain(channel);
   ```
 
-读侧轮询本端notify地址直至达到预期值，确认对端数据已完整写入。AIV读取GM需通过c_api数据搬运接口将数据搬运到UB后再读取，参见样例[03_asccomm_urma_one_multi_path](../../../../examples/aicore/asccomm/03_asccomm_urma_one_multi_path/README.md)中的`ubmem_data_copy_kernel`：
+读侧轮询本端notify地址直至达到预期值，确认对端数据已完整写入。AIV读取GM需通过c_api数据搬运接口将数据搬运到UB后再读取，参见样例[03_asccomm_ubmem_one_multi_path](../../../../examples/aicore/asccomm/03_asccomm_ubmem_one_multi_path/README.md)中的`ubmem_data_copy_kernel`：
 
   ```cpp
   // notify_addr为本端注册内存中的notify地址（由写侧写入），需32字节对齐
@@ -372,7 +372,7 @@ AllGather：遍历全部对端通道，将本端分片（位于`rank_id * SHARD_
   ret = asccomm.drain(channel);
   ```
 
-`commit`模板参数设为`false`时，积攒的延迟提交任务占用的槽位数之和不得超过通道的任务提交容量（发送队列深度`sqDepth`），需在SQ耗尽前通过`commit`或自动commit提交积攒的任务，否则后续任务提交将因SQ溢出而失败。
+`commit`模板参数设为`false`时，积攒的延迟提交任务槽位数之和不得超过发送队列深度`sqDepth`，需在SQ耗尽前通过`commit`或自动commit全部提交，否则后续任务提交将因SQ溢出而失败。
 
 ### 批量提交
 
@@ -501,6 +501,6 @@ AI Core侧通过`get_handle_ref`选择逻辑通道（对应`channel_descs`数组
 - 普通接口需先调用`init`提供UB临时工作区，最小512字节；使用`__ubuf__ uint8_t*`时起始地址按32字节对齐。
 - Host侧通道协议（`HcclChannelDesc.channelProtocol`）与Kernel侧`asccomm`模板协议必须一致。
 - 通道为点对点资源，每个对端需单独`HcclChannelAcquire`；环形多对端场景建议按rank奇偶错开建链顺序，避免循环等待；`nranks == 2`时前后对端相同，可复用同一条通道。
-- 单次`write_nbi`/`read_nbi`的数据长度：`COMM_PROTOCOL_UB_CTP`协议下必须不超过256MB，`COMM_PROTOCOL_ROCE`协议下必须小于2GB（`2 * 1024 * 1024 * 1024`字节）。
-- `write_with_notify_nbi`、`write_value_nbi`、`write_reduce_nbi`、`atomic_faa_nbi`和`atomic_cas_nbi`仅支持`COMM_PROTOCOL_UB_CTP`协议。
-- 原子操作的数据类型仅支持`int32_t`、`uint32_t`、`int64_t`和`uint64_t`。
+- 单次`write_nbi`/`read_nbi`的数据长度：UB_CTP协议下必须不超过256MB（`256 * 1024 * 1024`字节），ConnectX-7网卡的RoCE协议下必须不超过1GB（`1024 * 1024 * 1024`字节），基于Hi1825芯片的SP561系列网卡的RoCE协议下必须小于2GB（`2 * 1024 * 1024 * 1024`字节）。
+- `write_nbi`、`read_nbi`、`write_value_nbi`、`atomic_faa_nbi`和`atomic_cas_nbi`支持UB_CTP与RoCE协议；`write_with_notify_nbi`和`write_reduce_nbi`仅支持UB_CTP协议。
+- 原子操作的数据类型：UB_CTP协议下仅支持`int32_t`、`uint32_t`、`int64_t`和`uint64_t`；RoCE协议下仅支持`int64_t`和`uint64_t`。

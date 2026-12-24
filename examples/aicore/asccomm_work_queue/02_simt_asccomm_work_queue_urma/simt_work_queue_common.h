@@ -38,19 +38,20 @@ constexpr uint32_t CONFIGURED_SGE_NUM = static_cast<uint32_t>(SIMT_WORK_QUEUE_SG
 // macros in scope, where an __aicore__-qualified slot_value would reject the host calls below.
 constexpr uint64_t slot_value(uint32_t slot) { return static_cast<uint64_t>(slot) + 1U; }
 
-// ---------------------------------------------------------------------------------------------
-// Modes
-//
-// 两种模式都由一个warp协作提交，并按编译期SGE数量写入相同长度的数据：
-// write使用连续源内存的普通write接口，write-sge使用多SGE接口。
-constexpr uint32_t MODE_WRITE = 0U;     // warp调用普通连续write
-constexpr uint32_t MODE_WRITE_SGE = 1U; // warp调用多SGE write
+constexpr uint32_t MODE_WRITE = 0U;
+constexpr uint32_t MODE_WRITE_SGE = 1U;
+constexpr uint32_t MODE_READ = 2U;
+constexpr uint32_t MODE_FAA = 3U;
+constexpr uint32_t FETCH_SLOT_COUNT = 4U;
 
-// 接收侧期望被写入的slot数：写入范围之外的slot保持清零并一并校验。
-constexpr uint32_t expected_slot_count(uint32_t mode)
-{
-    return mode == MODE_WRITE || mode == MODE_WRITE_SGE ? CONFIGURED_SGE_NUM : 0U;
-}
+constexpr bool is_fetch_mode(uint32_t mode) { return mode == MODE_READ || mode == MODE_FAA; }
+
+constexpr uint64_t fetch_seed(uint32_t slot) { return slot < FETCH_SLOT_COUNT ? (1ULL << 40U) + 100U + slot : 0U; }
+
+constexpr uint64_t FAA_ADD_U64 = 5U;
+constexpr int64_t FAA_ADD_I64 = -2;
+constexpr uint32_t FAA_ADD_U32 = 7U;
+constexpr int32_t FAA_ADD_I32 = -8;
 
 } // namespace simt_work_queue
 

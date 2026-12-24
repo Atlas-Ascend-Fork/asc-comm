@@ -162,6 +162,7 @@ public:
             .ExtendCfgInfo("multiKernelSupportDynamicGraph.value", "multi_kernel");
         this->AICore().SetTiling(optiling::AllToAllVWriteCustomTilingFunc);
         this->AICore().AddConfig("ascend950", config);
+        this->AICore().AddConfig("ascend960dt", config);
         this->SetInferShape(ge::InferShape);
         this->SetInferDataType(ge::InferDataType);
         this->EnableFallBack();

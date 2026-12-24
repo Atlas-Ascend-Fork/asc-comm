@@ -61,7 +61,8 @@ void ValidateRequest(const Options& options, const QueryRequest& request, uint32
     if (rank >= options.ranks)
         throw std::invalid_argument("mock query rank is outside the job");
     const QueryMode mode = QueryModeForOptions(options);
-    if (request.query_mode != mode || request.data_len != request.requested_bytes)
+    const uint64_t expected_data_len = QueryDataLenBytes(options, request.requested_bytes);
+    if (request.query_mode != mode || request.data_len != expected_data_len)
         throw std::invalid_argument("mock query request does not match the selected query policy");
     if (mode == QueryMode::TopologyAll) {
         if (request.id != 0 || request.data_len != 0)
@@ -69,7 +70,7 @@ void ValidateRequest(const Options& options, const QueryRequest& request, uint32
         return;
     }
     const auto lengths = ExpandLengths(options);
-    if (request.id >= lengths.size() || request.data_len != lengths.at(request.id))
+    if (request.id >= lengths.size() || request.requested_bytes != lengths.at(request.id))
         throw std::invalid_argument("mock query request is not an expanded measurement point");
 }
 

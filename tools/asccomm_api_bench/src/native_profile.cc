@@ -115,8 +115,9 @@ NativeProfilingSession::NativeProfilingSession(
     std::string normalized = soc_name_;
     for (char& c : normalized)
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    if (options.engine != Engine::AicpuTs && normalized.find("ascend950") != 0)
-        throw std::runtime_error("CCU Wait cycle conversion requires the installed Ascend950 package and device");
+    if (options.engine != Engine::AicpuTs && normalized.find("ascend950") != 0 && normalized.find("ascend960") != 0)
+        throw std::runtime_error(
+            "CCU Wait cycle conversion requires the installed Ascend950/Ascend960 package and device");
     if (per_entry_)
         return;
     try {

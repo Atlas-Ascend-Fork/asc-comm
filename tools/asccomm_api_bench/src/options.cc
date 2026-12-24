@@ -9,6 +9,7 @@
  */
 
 #include "options.h"
+#include "alg_query.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -231,7 +232,7 @@ void ValidateOptions(const Options& options)
     if (options.sync_mode != "mpi" && options.sync_mode != "device") {
         throw std::invalid_argument("--sync must be mpi or device");
     }
-    if ((!options.begin_set && options.begin != 32768) || (!options.end_set && options.end != 268435456))
+    if ((!options.begin_set && options.begin != 262144) || (!options.end_set && options.end != 268435456))
         throw std::invalid_argument("custom size boundaries must preserve explicit begin/end intent");
     if (options.begin == 0 || options.end < options.begin)
         throw std::invalid_argument("require 0 < begin <= end");
@@ -413,7 +414,7 @@ std::vector<QueryRequest> MakeQueryRequests(const Options& options, const std::v
             request.id = requests.size();
             request.query_mode = mode;
             request.requested_bytes = length;
-            request.data_len = length;
+            request.data_len = QueryDataLenBytes(options, length);
             requests.push_back(request);
         }
     }
@@ -428,7 +429,7 @@ const char* Usage()
            "Measurement types: AICPU int8,int64,uint64,fp16,fp32,fp64,bf16; CCU int8,fp16,fp32,bf16.\n"
            "bfp16 aliases bf16; query-only accepts the wider SDK data types.\n"
            "alltoallvwrite requires CCU; its payload/output follow the legacy tensor layout.\n"
-           "-b begin_bytes (32768)  -e target_end_bytes (268435456)\n"
+           "-b begin_bytes (262144)  -e target_end_bytes (268435456)\n"
            "-f factor (>1, default 2) OR -i linear_byte_step\n"
            "--sync mpi|device (mpi)\n"
            "--alg 'sole[mesh]' (repeatable; top-level comma lists accepted)\n"

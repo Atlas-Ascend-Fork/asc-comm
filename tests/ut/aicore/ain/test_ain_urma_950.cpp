@@ -87,11 +87,11 @@ public:
 
     void set_active_entity(asc::ChannelEntity* active) { this->active = active; }
 
-    uint32_t get_sq_head() const { return static_cast<uint32_t>(active->sqHead); }
+    uint32_t get_sq_head() const { return static_cast<uint32_t>(active->sqContextAddr[0].contextInfo.ubJfs.sqHead); }
 
     uint32_t get_sq_doorbell() const { return sq_doorbell; }
 
-    uint32_t get_sq_tail() const { return active->cqTail; }
+    uint32_t get_sq_tail() const { return static_cast<uint32_t>(active->cqContextAddr[0].contextInfo.ubJfc.cqTail); }
 
     const uint8_t* get_sq_wqe(uint32_t index) const { return sq_buffer.data() + index * URMA_WQE_SIZE; }
 

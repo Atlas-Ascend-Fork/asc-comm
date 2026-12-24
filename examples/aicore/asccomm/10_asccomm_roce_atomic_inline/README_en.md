@@ -41,9 +41,19 @@ asccomm.drain<PIPE_MTE3>(channel);                // Wait for CQE completion
 
 ## Data Layout
 
-Each rank registers a 4096-byte communication buffer. Bytes `0-15` hold the `atomic_faa_nbi<int64_t/uint64_t>` results, bytes `16-31` hold the `atomic_cas_nbi<int64_t/uint64_t>` results, bytes `32-77` hold the 12 `write_value_nbi` results, bytes `128-191` and `320-383` are atomic fetch-buffer areas, and offsets from `384` hold the inline-write result area.
+Each rank registers a 4096-byte communication buffer with the following regions:
 
-After the kernel, the host validates the atomic results, the 64-bit inline-write slots, and the byte order of every narrow inline type.
+| Offset | Purpose |
+| --- | --- |
+| `[0, 16)` | `atomic_faa_nbi` results, 8 bytes each for `uint64_t` and `int64_t` |
+| `[128, 192)` | Local fetch buffer of `atomic_faa_nbi`, not validated |
+| `[192, 208)` | `atomic_cas_nbi` results, 8 bytes each for `uint64_t` and `int64_t` |
+| `[320, 384)` | Local fetch buffer of `atomic_cas_nbi`, not validated |
+| `[384, 432)` | Results of the 12 `write_value_nbi` types, 48 bytes in total |
+
+Within the inline result area, offsets `+10` and `+11` (bytes 394-395) are reserved holes: each type is written at its natural alignment, so these two bytes are not written with data, and the host validates that they keep the initial value 0.
+
+After the kernel, the host validates the four FAA and CAS atomic results, the three 64-bit slots in the inline-write area (`int64_t`, `uint64_t`, and `double`), and the byte order of every narrow inline type.
 
 ## Build
 

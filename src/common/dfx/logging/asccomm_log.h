@@ -22,9 +22,8 @@
 #define UNLIKELY(x) (static_cast<bool>(__builtin_expect(static_cast<bool>(x), 0)))
 #endif
 
+int32_t CheckLogLevel(int32_t moduleId, int32_t logLevel) __attribute__((weak));
 void DlogRecord(int32_t moduleId, int32_t level, const char* fmt, ...) __attribute__((weak));
-bool HcclCheckLogLevel(int logType, int moduleId = HCCL); // NOLINT(readability/naming)
-bool IsErrorToWarn();
 
 // asc-comm reuses the ASCENDCKERNEL dlog module so the prefix is resolved by every
 // CANN release. The [ASCCOMM] tag in the message body keeps the lines identifiable.
@@ -32,9 +31,16 @@ enum {
     ASCCOMM_LOG_MODULE_ID = ASCENDCKERNEL,
 };
 
-// Thin wrapper: keep the single hcomm symbol reference out of the call sites so the
-// module id and the level lookup live in one place.
-inline bool AsccommCheckLogLevel(int logType, int moduleId) { return HcclCheckLogLevel(logType, moduleId); }
+inline bool AsccommCheckLogLevel(int logType, int moduleId)
+{
+    if (DlogRecord == nullptr) {
+        return false;
+    }
+    if ((moduleId & RUN_LOG_MASK) != 0) {
+        return true;
+    }
+    return CheckLogLevel == nullptr ? logType == DLOG_ERROR : CheckLogLevel(moduleId, logType) == 1;
+}
 
 #define ASCCOMM_LOG_PRINT(moduleId, logType, format, ...) \
     DlogRecord(                                           \
@@ -54,14 +60,11 @@ inline bool AsccommCheckLogLevel(int logType, int moduleId) { return HcclCheckLo
         }                                                                               \
     } while (0)
 
-#define ASCCOMM_ERROR(format, ...)                                                                               \
-    do {                                                                                                         \
-        if (LIKELY(AsccommCheckLogLevel(DLOG_ERROR, ASCCOMM_LOG_MODULE_ID))) {                                   \
-            const bool errorToWarn = IsErrorToWarn();                                                            \
-            const int32_t module = errorToWarn ? (ASCCOMM_LOG_MODULE_ID | RUN_LOG_MASK) : ASCCOMM_LOG_MODULE_ID; \
-            const int32_t level = errorToWarn ? DLOG_WARN : DLOG_ERROR;                                          \
-            ASCCOMM_LOG_PRINT(module, level, format, ##__VA_ARGS__);                                             \
-        }                                                                                                        \
+#define ASCCOMM_ERROR(format, ...)                                                       \
+    do {                                                                                 \
+        if (LIKELY(AsccommCheckLogLevel(DLOG_ERROR, ASCCOMM_LOG_MODULE_ID))) {           \
+            ASCCOMM_LOG_PRINT(ASCCOMM_LOG_MODULE_ID, DLOG_ERROR, format, ##__VA_ARGS__); \
+        }                                                                                \
     } while (0)
 
 #define CHK_PTR_NULL(ptr)                                               \

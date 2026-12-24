@@ -30,7 +30,7 @@ struct Options {
     // Match Mc2GetCcArgs defaults for both query and execution.
     std::string dtype = "fp16";
     std::string reduce = "sum";
-    uint64_t begin = 32768;
+    uint64_t begin = 262144;
     uint64_t end = 268435456;
     bool begin_set = false;
     bool end_set = false;

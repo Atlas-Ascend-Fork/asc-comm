@@ -30,7 +30,7 @@ The custom op build uses the local [cmake](../cmake) modules and [build.sh](../b
 
 ### Requirements
 
-This sample supports Ascend 950PR&950DT products in a single-host, N-device topology (N >= 2).
+This sample supports Ascend 950PR&950DT and Ascend 960DT series products (CANN 9.3.0 or later) in a single-host, N-device topology (N >= 2).
 
 Required tools:
 

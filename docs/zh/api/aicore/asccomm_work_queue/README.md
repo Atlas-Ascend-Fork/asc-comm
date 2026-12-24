@@ -1,9 +1,9 @@
-# AI Core Work Queue API
+# AI Core urma_jetty API
 
-AI Core侧基于工作队列的底层点对点通信接口，通过`asccomm_peer`解析对端元数据后，向远端Device内存异步提交单段写、值内联写、带通知写、读与读归约任务，提供SIMD（`asc::asccomm_work_queue`）与SIMT（`asc::simt::asccomm_work_queue`）两套接口。
+AI Core侧基于工作队列的底层点对点通信接口，通过`asccomm_peer`解析对端元数据后，向远端Device内存异步提交单段写、值内联写、带通知写、读与读归约任务，提供SIMD（`asc::urma_jetty`）与SIMT（`asc::simt::urma_jetty`）两套接口。
 
-- [asccomm_work_queue类](./_dump_node_asccomm_work_queue.md)
-  - [asccomm_work_queue](./asccomm_work_queue.md)
+- [SIMD接口](./_dump_node_urma_jetty.md)
+  - [urma_jetty](./urma_jetty.md)
   - [set_wqe_buff](./set_wqe_buff.md)
   - [set_wq_buff](./set_wq_buff.md)
   - [get_wqe_buff](./get_wqe_buff.md)
@@ -17,10 +17,12 @@ AI Core侧基于工作队列的底层点对点通信接口，通过`asccomm_peer
   - [drain](./drain.md)
   - [ring_doorbell](./ring_doorbell.md)
   - [write_nop_nbi](./write_nop_nbi.md)
-- [SIMT asccomm_work_queue类](./_dump_node_simt_asccomm_work_queue.md)
-  - [asccomm_work_queue](./simt_asccomm_work_queue.md)
+- [SIMT接口](./_dump_node_simt_urma_jetty.md)
+  - [urma_jetty](./simt_urma_jetty.md)
   - [asccomm_peer](./simt_asccomm_peer.md)
   - [write_nbi](./simt_write_nbi.md)
+  - [read_nbi](./simt_read_nbi.md)
+  - [atomic_faa_nbi](./simt_atomic_faa_nbi.md)
   - [num_slots](./simt_num_slots.md)
   - [get_sq_pi](./simt_get_sq_pi.md)
   - [get_sq_ci](./simt_get_sq_ci.md)

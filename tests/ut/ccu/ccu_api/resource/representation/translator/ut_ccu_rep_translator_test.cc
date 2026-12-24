@@ -10,6 +10,7 @@
 
 #include "ccu_api/resource/representation/reps/translator/ccu_rep_translator_v1.h"
 #include "ccu_api/resource/representation/reps/translator/ccu_ins_generater_v1.h"
+#include "ccu_api/resource/representation/reps/translator/ccu_ins_generater_v2.h"
 #include "ccu_api/resource/representation/reps/translator/ccu_rep_reference_manager_v1.h"
 #include "ccu_api/resource/representation/reps/control/ccu_rep_funcblock_v1.h"
 #include "ccu_api/resource/representation/reps/control/ccu_rep_funccall_v1.h"
@@ -18,6 +19,7 @@
 #include "ccu_api/resource/representation/reps/loop/ccu_rep_loopcall_v1.h"
 #include "ccu_api/resource/representation/reps/common/ccu_rep_nop_v1.h"
 #include "ccu_api/resource/representation/reps/common/ccu_rep_loadarg_v1.h"
+#include "ccu_api/resource/representation/reps/data/ccu_rep_loccpy_v1.h"
 #include "ccu_api/resource/representation/reps/arithmetic/ccu_rep_assign_v1.h"
 #include "ccu_api/resource/representation/interface/ccu_datatype_v1.h"
 #include "ccu_api/resource/microcode/ccu_microcode_v1.h"
@@ -249,6 +251,31 @@ TEST_F(CcuRepTranslatorTest, Translate_V2_MarksTokenConstantAsSecret)
     }
     EXPECT_EQ(token_instr_num, 1u);
     EXPECT_EQ(normal_instr_num, 1u);
+}
+
+TEST_F(CcuRepTranslatorTest, PrepareConstValue_V2_LocalReduceRegistersChannelConstant)
+{
+    ccu_ins_generater_v2 generator{};
+    ccu_kernel kernel{};
+    trans_dep local_dep{};
+    local_dep.reserve_channal_id[0] = 0x5678;
+
+    ccu_rep_context context;
+    variable len{&context};
+    completed_event sem{&context};
+    address dst_addr;
+    variable dst_token;
+    address src_addr;
+    variable src_token;
+    local_addr dst{dst_addr, dst_token};
+    local_addr src{src_addr, src_token};
+
+    ccu_rep_loc_cpy rep(&generator, dst, src, len, /*data_type=*/1, /*op_type=*/2, sem, /*mask=*/0xF);
+
+    ASSERT_EQ(generator.prepare_const_value(&rep, local_dep, &kernel), HcclResult::HCCL_SUCCESS);
+    EXPECT_EQ(kernel.get_const_value2_var_map().size(), 1u);
+    EXPECT_EQ(kernel.get_const_value2_var_map().count(0x5678), 1u);
+    EXPECT_FALSE(kernel.is_sec_const_value(0x5678));
 }
 
 TEST_F(CcuRepTranslatorTest, Translate_EmptyRepVec_V2_DoesNotGenerateGsaInstruction)

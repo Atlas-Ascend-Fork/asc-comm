@@ -68,8 +68,6 @@ struct HcommContext {
     bool channelsBound = false;
     std::vector<uint64_t> boundChannels;
     struct CachedKernel {
-        const uint8_t* ccuobj = nullptr;
-        uint64_t ccuobjSize = 0;
         const void* kernelDataTable = nullptr;
         uint32_t kernelDataCount = 0;
         uint32_t descriptorFlags = 0;
@@ -275,7 +273,8 @@ ccu_status_t registerKernel(
     ccu_elf_kernel_entry_t selectedElfKernel{};
     const ccu_elf_kernel_entry_t* elfKernel = nullptr;
     constexpr uint32_t elfDieFlags = CCU_KERNEL_DESCRIPTOR_FLAG_JIT_PLAN | CCU_KERNEL_DESCRIPTOR_FLAG_ELF_KERNEL_DATA |
-                                     CCU_KERNEL_DESCRIPTOR_FLAG_DIE_KERNEL_DATA;
+                                     CCU_KERNEL_DESCRIPTOR_FLAG_DIE_KERNEL_DATA |
+                                     CCU_KERNEL_DESCRIPTOR_FLAG_ELF_RESOURCES;
     if (descriptor->descriptor_flags != elfDieFlags)
         return CCU_STATUS_INVALID_OBJECT;
     if (dieId > 1)
@@ -292,12 +291,11 @@ ccu_status_t registerKernel(
     }
     if (!elfKernel)
         return CCU_STATUS_INVALID_OBJECT;
-    CcuAotError error = ccu_aot_register_kernel_with_elf(
-        context->runtime, descriptor->image->ccuobj, descriptor->image->ccuobj_size, kernelIndex,
-        externalArguments.empty() ? nullptr : externalArguments.data(), static_cast<uint32_t>(externalArguments.size()),
-        taskArguments.empty() ? nullptr : taskArguments.data(), static_cast<uint32_t>(taskArguments.size()),
-        jitActions.empty() ? nullptr : jitActions.data(), static_cast<uint32_t>(jitActions.size()), elfKernel, dieId,
-        &kernelId);
+    CcuAotError error = ccu_aot_register_kernel(
+        context->runtime, kernelIndex, externalArguments.empty() ? nullptr : externalArguments.data(),
+        static_cast<uint32_t>(externalArguments.size()), taskArguments.empty() ? nullptr : taskArguments.data(),
+        static_cast<uint32_t>(taskArguments.size()), jitActions.empty() ? nullptr : jitActions.data(),
+        static_cast<uint32_t>(jitActions.size()), elfKernel, dieId, &kernelId);
     return mapCoreError(error);
 }
 
@@ -658,9 +656,7 @@ public:
                 const auto range = hcommContext->kernelCache.equal_range(schd.cacheTag);
                 for (auto candidate = range.first; candidate != range.second; ++candidate) {
                     const HcommContext::CachedKernel& entry = candidate->second;
-                    const bool sameKernel = entry.ccuobj == descriptor->image->ccuobj &&
-                                            entry.ccuobjSize == descriptor->image->ccuobj_size &&
-                                            entry.kernelDataTable == descriptor->jit_plans &&
+                    const bool sameKernel = entry.kernelDataTable == descriptor->jit_plans &&
                                             entry.kernelDataCount == descriptor->jit_plan_count &&
                                             entry.descriptorFlags == descriptor->descriptor_flags &&
                                             entry.kernelIndex == kernelIndex && entry.rank == hcommContext->rank &&
@@ -690,8 +686,6 @@ public:
                 if (schd.cacheTag != 0) {
                     try {
                         HcommContext::CachedKernel entry{};
-                        entry.ccuobj = descriptor->image->ccuobj;
-                        entry.ccuobjSize = descriptor->image->ccuobj_size;
                         entry.kernelDataTable = descriptor->jit_plans;
                         entry.kernelDataCount = descriptor->jit_plan_count;
                         entry.descriptorFlags = descriptor->descriptor_flags;

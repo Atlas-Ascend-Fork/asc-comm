@@ -8,3 +8,4 @@ operator=all
 algorithm=runtime
 runtime_algorithm_attr=1
 kernel_iterations=1
+compute_unit=@ASCEND_COMPUTE_UNIT@
