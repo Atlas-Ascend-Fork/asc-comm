@@ -36,80 +36,59 @@ typedef asc::asccomm_urma_notify_ctx asccomm_urma_notify_ctx;
 typedef asc::asccomm_urma_jfc_cqe_ctx asccomm_urma_jfc_cqe_ctx;
 
 namespace asc {
+// Notify QWs: token ID/value, address, data, reserved.
 __aicore__ inline void asccomm_urma_fill_notify_ctx(
-    __ubuf__ asccomm_urma_notify_ctx* notify_ctx, const RegedBufferEntity& remote_mem_info, GM_ADDR notify_addr,
-    uint64_t notify_val)
+    __ubuf__ uint64_t* notify_words, uint32_t token_id, uint32_t token_value, GM_ADDR notify_addr, uint64_t notify_val)
 {
-    uint64_t notify_addr_value = reinterpret_cast<uint64_t>(notify_addr);
-    notify_ctx->notify_token_id = remote_mem_info.bufferInfo.rma.protectionInfo.memInfo.ub.tokenId & 0xFFFFFU;
-    notify_ctx->notify_token_value = remote_mem_info.bufferInfo.rma.protectionInfo.memInfo.ub.tokenValue;
-    notify_ctx->notify_addr_l = notify_addr_value & 0xFFFFFFFFU;
-    notify_ctx->notify_addr_h = (notify_addr_value >> 32) & 0xFFFFFFFFU;
-    notify_ctx->notify_data_l = notify_val & 0xFFFFFFFFU;
-    notify_ctx->notify_data_h = (notify_val >> 32) & 0xFFFFFFFFU;
+    notify_words[0] = static_cast<uint64_t>(token_id & 0xFFFFFU) | (static_cast<uint64_t>(token_value) << 32U);
+    notify_words[1] = reinterpret_cast<uint64_t>(notify_addr);
+    notify_words[2] = notify_val;
+    notify_words[3] = 0U;
 }
 
+// SQE QWs follow the asccomm_urma_sqe_ctx wire layout.
 template <asccomm_urma_op_code op_code, auto const& config, typename T>
 __aicore__ inline void asccomm_urma_fill_sqe_ctx(
-    __ubuf__ asccomm_urma_sqe_ctx* sqe_ctx, __gm__ uint8_t* remote_addr, const SqContext& sq_ctx,
-    const RegedBufferEntity& remote_mem_info, uint32_t cur_head, GM_ADDR notify_addr = nullptr,
-    const udma_params<T>& params = udma_params<T>{});
-
-template <asccomm_urma_op_code op_code, auto const& config, typename T>
-__aicore__ inline void asccomm_urma_fill_sqe_ctx(
-    __ubuf__ asccomm_urma_sqe_ctx* sqe_ctx, __gm__ uint8_t* remote_addr, const SqContext& sq_ctx,
-    const RegedBufferEntity& remote_mem_info, uint32_t cur_head, uint32_t sge_num, GM_ADDR notify_addr = nullptr,
-    const udma_params<T>& params = udma_params<T>{})
+    __ubuf__ uint64_t* sqe_words, __gm__ uint8_t* remote_addr, SqContext sq_ctx, RegedBufferEntity remote_mem_info,
+    uint32_t cur_head, uint32_t sge_num, GM_ADDR notify_addr, const udma_params<T>& params)
 {
-    sqe_ctx->opcode = static_cast<uint32_t>(
-        op_code == asccomm_urma_op_code::WRITE_WITH_REDUCE ? asccomm_urma_op_code::WRITE : op_code);
-    sqe_ctx->flag = (config.odr & 0x7U) | ((config.fence & 0x1U) << 3U) | ((config.se & 0x1U) << 4U) |
-                    ((config.cqe & 0x1U) << 5U) | ((asccomm_config_inline_en(config) & 0x1U) << 6U) |
-                    (op_code == asccomm_urma_op_code::WRITE_WITH_REDUCE ? ASCCOMM_URMA_UDF_FLAG : 0U);
-    sqe_ctx->nf = 0;
-    sqe_ctx->token_en = 1;
-    sqe_ctx->rmt_jetty_type = 1;
-    uint32_t base_block_count = sq_ctx.contextInfo.ubJfs.sqDepth;
-    sqe_ctx->owner = (cur_head & base_block_count) == 0 ? 1 : 0;
-    sqe_ctx->target_hint = 0;
-    if constexpr (asccomm_config_inline_en(config) == 1) {
-        sqe_ctx->inline_msg_len = sizeof(T);
-        sqe_ctx->sge_num = 0;
-        __ubuf__ T* inline_addr = (__ubuf__ T*)((__ubuf__ uint8_t*)sqe_ctx + sizeof(asccomm_urma_sqe_ctx));
-        *inline_addr = params.value;
+    const uint32_t sq_depth = sq_ctx.contextInfo.ubJfs.sqDepth;
+    const uint32_t token_id = remote_mem_info.bufferInfo.rma.protectionInfo.memInfo.ub.tokenId;
+    const uint32_t token_value = remote_mem_info.bufferInfo.rma.protectionInfo.memInfo.ub.tokenValue;
+    constexpr bool with_reduce = op_code == asccomm_urma_op_code::WRITE_WITH_REDUCE;
+    constexpr bool with_notify = op_code == asccomm_urma_op_code::WRITE_WITH_NOTIFY;
+    constexpr bool with_inline = asccomm_config_inline_en(config) != 0U;
+    constexpr uint32_t opcode = static_cast<uint32_t>(with_reduce ? asccomm_urma_op_code::WRITE : op_code);
+    constexpr uint32_t flag = (config.odr & 0x7U) | ((config.fence & 0x1U) << 3U) | ((config.se & 0x1U) << 4U) |
+                              ((config.cqe & 0x1U) << 5U) | ((asccomm_config_inline_en(config) & 0x1U) << 6U) |
+                              (with_reduce ? ASCCOMM_URMA_UDF_FLAG : 0U);
+    constexpr uint32_t inline_msg_len = with_inline ? sizeof(T) : 0U;
+
+    // Owner toggles each lap; sq_depth must be a power of two.
+    const uint32_t owner = ((cur_head & sq_depth) == 0U) ? 1U : 0U;
+
+    sqe_words[0] = static_cast<uint64_t>(flag & 0xFFU) << 16U | 1ULL << 28U | 1ULL << 29U |
+                   static_cast<uint64_t>(owner) << 31U | static_cast<uint64_t>(opcode) << 40U |
+                   static_cast<uint64_t>(inline_msg_len) << 54U;
+    sqe_words[1] = static_cast<uint64_t>(sq_ctx.contextInfo.ubJfs.tpID & 0xFFFFFFU) |
+                   static_cast<uint64_t>(sge_num) << 24U | static_cast<uint64_t>(token_id & 0xFFFFFU) << 32U;
+    sqe_words[2] = *reinterpret_cast<const uint64_t*>(sq_ctx.contextInfo.ubJfs.remoteEID);
+    sqe_words[3] = *reinterpret_cast<const uint64_t*>(sq_ctx.contextInfo.ubJfs.remoteEID + 8);
+    if constexpr (with_reduce) {
+        sqe_words[4] = static_cast<uint64_t>(token_value) | (static_cast<uint64_t>(params.reduce_data_type) << 40U) |
+                       (static_cast<uint64_t>(params.reduce_opcode) << 44U);
     } else {
-        sqe_ctx->inline_msg_len = 0;
-        sqe_ctx->sge_num = sge_num;
+        sqe_words[4] = static_cast<uint64_t>(token_value);
     }
-    sqe_ctx->tp_id = sq_ctx.contextInfo.ubJfs.tpID;
-    sqe_ctx->rmt_jetty_or_seg_id = remote_mem_info.bufferInfo.rma.protectionInfo.memInfo.ub.tokenId;
-    sqe_ctx->rmt_token_value = remote_mem_info.bufferInfo.rma.protectionInfo.memInfo.ub.tokenValue;
-    uint64_t remote_addr_value = reinterpret_cast<uint64_t>(remote_addr);
-    sqe_ctx->rmt_addr_l_or_token_id = remote_addr_value & 0xFFFFFFFFU;
-    sqe_ctx->rmt_addr_h_or_token_value = (remote_addr_value >> 32) & 0xFFFFFFFFU;
-    auto rmt_eid = reinterpret_cast<const uint64_t*>(sq_ctx.contextInfo.ubJfs.remoteEID);
-    sqe_ctx->rmt_eid_l = rmt_eid[0];
-    sqe_ctx->rmt_eid_h = rmt_eid[1];
-    sqe_ctx->udf_type = 0;
-    sqe_ctx->reduce_data_type = 0;
-    sqe_ctx->reduce_opcode = 0;
-    if constexpr (op_code == asccomm_urma_op_code::WRITE_WITH_NOTIFY) {
-        __ubuf__ asccomm_urma_notify_ctx* notify_ctx =
-            (__ubuf__ asccomm_urma_notify_ctx*)((__ubuf__ uint8_t*)sqe_ctx + sizeof(asccomm_urma_sqe_ctx));
-        asccomm_urma_fill_notify_ctx(notify_ctx, remote_mem_info, notify_addr, params.value);
-    } else if constexpr (op_code == asccomm_urma_op_code::WRITE_WITH_REDUCE) {
-        sqe_ctx->reduce_data_type = params.reduce_data_type;
-        sqe_ctx->reduce_opcode = params.reduce_opcode;
-    }
-}
+    sqe_words[5] = reinterpret_cast<uint64_t>(remote_addr);
 
-template <asccomm_urma_op_code op_code, auto const& config, typename T>
-__aicore__ inline void asccomm_urma_fill_sqe_ctx(
-    __ubuf__ asccomm_urma_sqe_ctx* sqe_ctx, __gm__ uint8_t* remote_addr, const SqContext& sq_ctx,
-    const RegedBufferEntity& remote_mem_info, uint32_t cur_head, GM_ADDR notify_addr, const udma_params<T>& params)
-{
-    asccomm_urma_fill_sqe_ctx<op_code, config>(
-        sqe_ctx, remote_addr, sq_ctx, remote_mem_info, cur_head, 1U, notify_addr, params);
+    if constexpr (with_notify) {
+        asccomm_urma_fill_notify_ctx(
+            sqe_words + sizeof(asccomm_urma_sqe_ctx) / sizeof(uint64_t), token_id, token_value, notify_addr,
+            params.value);
+    } else if constexpr (with_inline) {
+        *reinterpret_cast<__ubuf__ T*>(sqe_words + sizeof(asccomm_urma_sqe_ctx) / sizeof(uint64_t)) = params.value;
+    }
 }
 
 template <asccomm_urma_op_code op_code, auto const& config>
@@ -650,13 +629,11 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::write_with_notify_
 }
 
 __aicore__ inline void asccomm_impl<COMM_PROTOCOL_UB_CTP>::poll_cq_when_cq_overflow(
-    ChannelHandle channel, const SqContext& sq_ctx, const CqContext& cq_ctx, uint32_t sq_head, uint32_t cqe_cnt)
+    ChannelHandle channel, uint32_t sq_depth, const CqContext& cq_ctx, uint32_t sq_head, uint32_t cqe_cnt)
 {
-    __gm__ ChannelEntity* channel_entity = (__gm__ ChannelEntity*)channel;
-    uint32_t cq_tail = channel_entity->cqContextAddr[ASCCOMM_URMA_DEFAULT_QP_IDX].contextInfo.ubJfc.cqTail;
     constexpr uint32_t NUM_CQE_PER_POLL_CQ = 100;
-    uint32_t cq_depth = cq_ctx.contextInfo.ubJfc.cqDepth;
-    uint32_t sq_depth = sq_ctx.contextInfo.ubJfs.sqDepth;
+    const uint32_t cq_tail = cq_ctx.contextInfo.ubJfc.cqTail;
+    const uint32_t cq_depth = cq_ctx.contextInfo.ubJfc.cqDepth;
     if ((cqe_cnt & (cq_depth - 1U)) == (cq_tail & (cq_depth - 1U))) {
         uint32_t idx = (cq_tail + NUM_CQE_PER_POLL_CQ) > cqe_cnt ? cqe_cnt : cq_tail + NUM_CQE_PER_POLL_CQ;
         ASCCOMM_KERNEL_LOG(
@@ -668,27 +645,20 @@ __aicore__ inline void asccomm_impl<COMM_PROTOCOL_UB_CTP>::poll_cq_when_cq_overf
 }
 
 __aicore__ inline void asccomm_impl<COMM_PROTOCOL_UB_CTP>::poll_cq_when_sq_overflow(
-    ChannelHandle channel, const SqContext& sq_ctx, uint32_t sq_head)
+    ChannelHandle channel, uint32_t sq_depth, uint32_t sq_head, uint32_t sq_tail, uint32_t cqe_cnt)
 {
-    __gm__ ChannelEntity* channel_entity = (__gm__ ChannelEntity*)channel;
-    uint32_t sq_tail = channel_entity->sqContextAddr[ASCCOMM_URMA_DEFAULT_QP_IDX].contextInfo.ubJfs.sqTail;
-    uint32_t sq_depth = sq_ctx.contextInfo.ubJfs.sqDepth;
     uint16_t outstanding = (uint16_t)((uint16_t)(sq_head & 0xFFFFU) - (uint16_t)(sq_tail & 0xFFFFU));
     if (outstanding >= sq_depth) {
-        (void)poll_cq<true>(
-            channel, channel_entity->cqContextAddr[ASCCOMM_URMA_DEFAULT_QP_IDX].contextInfo.ubJfc.cqHead, sq_head,
-            sq_depth);
+        (void)poll_cq<true>(channel, cqe_cnt, sq_head, sq_depth);
     }
 }
 
 __aicore__ inline void asccomm_impl<COMM_PROTOCOL_UB_CTP>::commit_impl(
-    ChannelHandle channel, const SqContext& sq_ctx, uint32_t sq_head, uint32_t cqe_cnt)
+    ChannelHandle channel, SqContext sq_ctx, CqContext cq_ctx, uint32_t sq_head, uint32_t cqe_cnt)
 {
-    __gm__ ChannelEntity* channel_entity = (__gm__ ChannelEntity*)channel;
-    auto cq_ctx = channel_entity->cqContextAddr[ASCCOMM_URMA_DEFAULT_QP_IDX];
-    sync_action<PIPE_MTE3, PIPE_S>(EVENT_ID7);
+    // post_send completes WQE copies; callers synchronize any additional MTE3 work.
     st_dev(sq_head, reinterpret_cast<__gm__ uint32_t*>(sq_ctx.contextInfo.ubJfs.dbVa), 0);
-    poll_cq_when_cq_overflow(channel, sq_ctx, cq_ctx, sq_head, cqe_cnt);
+    poll_cq_when_cq_overflow(channel, sq_ctx.contextInfo.ubJfs.sqDepth, cq_ctx, sq_head, cqe_cnt);
 }
 
 template <
@@ -701,33 +671,35 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::post_send(
     (void)req_pipe;
 
     __gm__ ChannelEntity* channel_entity = (__gm__ ChannelEntity*)channel;
-    auto sq_ctx = channel_entity->sqContextAddr[ASCCOMM_URMA_DEFAULT_QP_IDX];
-    uint32_t cur_head = channel_entity->sqContextAddr[ASCCOMM_URMA_DEFAULT_QP_IDX].contextInfo.ubJfs.sqHead;
-    uint32_t cqe_cnt = channel_entity->cqContextAddr[ASCCOMM_URMA_DEFAULT_QP_IDX].contextInfo.ubJfc.cqHead;
+    auto sq_ctx = channel_entity->sqContextAddr + ASCCOMM_URMA_DEFAULT_QP_IDX;
+    auto cq_ctx = channel_entity->cqContextAddr + ASCCOMM_URMA_DEFAULT_QP_IDX;
+    // Load descriptors before writing the WQE.
+    uint32_t cur_head = sq_ctx->contextInfo.ubJfs.sqHead;
+    uint32_t cqe_cnt = cq_ctx->contextInfo.ubJfc.cqHead;
+    const uint32_t sq_tail = sq_ctx->contextInfo.ubJfs.sqTail;
+    const uint32_t sq_depth = sq_ctx->contextInfo.ubJfs.sqDepth;
+    const uint32_t wqe_size = sq_ctx->contextInfo.ubJfs.wqeSize;
+    const uint64_t sq_base_addr = sq_ctx->contextInfo.ubJfs.sqVa;
+    auto remote_mem = channel_entity->remoteBufferAddr + ASCCOMM_URMA_DEFAULT_BUFFER_IDX;
     ASCCOMM_KERNEL_LOG(
-        KERNEL_INFO, "ASCCOMM URMA post_send resolved remote buffer cur_head=%u sq_depth=%u \n", cur_head,
-        sq_ctx.contextInfo.ubJfs.sqDepth);
-    auto cq_ctx = channel_entity->cqContextAddr[ASCCOMM_URMA_DEFAULT_QP_IDX];
-    poll_cq_when_sq_overflow(channel, sq_ctx, cur_head);
+        KERNEL_INFO, "ASCCOMM URMA post_send resolved remote buffer cur_head=%u sq_depth=%u \n", cur_head, sq_depth);
+    poll_cq_when_sq_overflow(channel, sq_depth, cur_head, sq_tail, cqe_cnt);
 
-    __ubuf__ asccomm_urma_sqe_ctx* sqe_ctx = (__ubuf__ asccomm_urma_sqe_ctx*)wqe_item;
-    auto remote_mem_info = channel_entity->remoteBufferAddr[ASCCOMM_URMA_DEFAULT_BUFFER_IDX];
+    __ubuf__ uint64_t* sqe_words = reinterpret_cast<__ubuf__ uint64_t*>(wqe_item);
     asccomm_urma_fill_sqe_ctx<op_code, config>(
-        sqe_ctx, (__gm__ uint8_t*)remote_addr, sq_ctx, remote_mem_info, cur_head, notify_addr, params);
+        sqe_words, (__gm__ uint8_t*)remote_addr, *sq_ctx, *remote_mem, cur_head,
+        asccomm_config_inline_en(config) == 0 ? 1U : 0U, notify_addr, params);
 
     if constexpr (asccomm_config_inline_en(config) == 0) {
-        __ubuf__ uint8_t* sge_addr = (__ubuf__ uint8_t*)sqe_ctx + sizeof(asccomm_urma_sqe_ctx);
+        __ubuf__ uint8_t* sge_addr = (__ubuf__ uint8_t*)sqe_words + sizeof(asccomm_urma_sqe_ctx);
         if constexpr (op_code == asccomm_urma_op_code::WRITE_WITH_NOTIFY) {
             sge_addr += sizeof(asccomm_urma_notify_ctx);
         }
-        __ubuf__ asccomm_urma_sge_ctx* sge_ctx = (__ubuf__ asccomm_urma_sge_ctx*)sge_addr;
-        asccomm_urma_fill_sge_ctx<op_code>(sge_ctx, len, (__gm__ uint8_t*)local_addr, params);
+        asccomm_urma_fill_sge_ctx<op_code>(
+            reinterpret_cast<__ubuf__ asccomm_urma_sge_ctx*>(sge_addr), len, (__gm__ uint8_t*)local_addr, params);
     }
 
-    uint64_t sq_base_addr = sq_ctx.contextInfo.ubJfs.sqVa;
-    uint32_t wqe_size = sq_ctx.contextInfo.ubJfs.wqeSize;
-    uint32_t base_block_count = sq_ctx.contextInfo.ubJfs.sqDepth;
-    __gm__ uint8_t* sqe_addr = (__gm__ uint8_t*)(sq_base_addr + wqe_size * (cur_head & (base_block_count - 1U)));
+    __gm__ uint8_t* sqe_addr = (__gm__ uint8_t*)(sq_base_addr + wqe_size * (cur_head & (sq_depth - 1U)));
 
     constexpr uint32_t wqe_bb_cnt = (op_code == asccomm_urma_op_code::WRITE_WITH_NOTIFY ||
                                      op_code == asccomm_urma_op_code::FAA || op_code == asccomm_urma_op_code::CAS) ?
@@ -735,7 +707,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::post_send(
                                         1U;
     sync_action<PIPE_S, PIPE_MTE3>(EVENT_ID7);
     if constexpr (wqe_bb_cnt == 2) {
-        if (unlikely((cur_head & (base_block_count - 1U)) == base_block_count - 1U)) {
+        if (unlikely((cur_head & (sq_depth - 1U)) == sq_depth - 1U)) {
             uint32_t wqe_size_per_u32 = wqe_size / sizeof(uint32_t);
             asc_copy_ub2gm_align(
                 sqe_addr, reinterpret_cast<__ubuf__ uint8_t*>(wqe_item), 1, wqe_size,
@@ -757,15 +729,16 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::post_send(
 
     if constexpr (config.cqe != 0) {
         cqe_cnt++;
-        channel_entity->cqContextAddr[ASCCOMM_URMA_DEFAULT_QP_IDX].contextInfo.ubJfc.cqHead = cqe_cnt;
+        cq_ctx->contextInfo.ubJfc.cqHead = cqe_cnt;
     }
     cur_head += wqe_bb_cnt;
-    channel_entity->sqContextAddr[ASCCOMM_URMA_DEFAULT_QP_IDX].contextInfo.ubJfs.sqHead = cur_head;
+    sq_ctx->contextInfo.ubJfs.sqHead = cur_head;
     sync_action<PIPE_MTE3, PIPE_S>(EVENT_ID7);
     if constexpr (commit) {
-        commit_impl(channel, sq_ctx, cur_head, cqe_cnt);
+        commit_impl(channel, *sq_ctx, *cq_ctx, cur_head, cqe_cnt);
     }
-    ASCCOMM_DEBUG_FUNC(asccomm_urma_dump_wqe_ctx, sqe_ctx, sizeof(T));
+    ASCCOMM_DEBUG_FUNC(
+        asccomm_urma_dump_wqe_ctx, reinterpret_cast<__ubuf__ asccomm_urma_sqe_ctx*>(sqe_words), sizeof(T));
     return ASCCOMM_SUCCESS;
 }
 
@@ -779,9 +752,11 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::post_send(
     (void)req_pipe;
 
     __gm__ ChannelEntity* channel_entity = (__gm__ ChannelEntity*)channel;
-    auto sq_ctx = channel_entity->sqContextAddr[ASCCOMM_URMA_DEFAULT_QP_IDX];
-    uint32_t cur_head = channel_entity->sqContextAddr[ASCCOMM_URMA_DEFAULT_QP_IDX].contextInfo.ubJfs.sqHead;
-    uint32_t cqe_cnt = channel_entity->cqContextAddr[ASCCOMM_URMA_DEFAULT_QP_IDX].contextInfo.ubJfc.cqHead;
+    auto sq_ctx = channel_entity->sqContextAddr + ASCCOMM_URMA_DEFAULT_QP_IDX;
+    auto cq_ctx = channel_entity->cqContextAddr + ASCCOMM_URMA_DEFAULT_QP_IDX;
+    uint32_t cur_head = sq_ctx->contextInfo.ubJfs.sqHead;
+    uint32_t cqe_cnt = cq_ctx->contextInfo.ubJfc.cqHead;
+    const uint32_t sq_tail = sq_ctx->contextInfo.ubJfs.sqTail;
     constexpr bool with_notify = op_code == asccomm_urma_op_code::WRITE_WITH_NOTIFY;
     constexpr uint32_t max_sge_num =
         op_code == asccomm_urma_op_code::READ ?
@@ -794,22 +769,21 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::post_send(
             "asccomm post_send failed with invalid SGE count sge_num=%u valid_range=[%u, %u]\n", sge_num,
             ASCCOMM_URMA_BATCH_MIN_SGE_NUM, max_sge_num);
     }
+    const uint32_t sq_depth = sq_ctx->contextInfo.ubJfs.sqDepth;
+    const uint32_t wqe_size = sq_ctx->contextInfo.ubJfs.wqeSize;
+    const uint64_t sq_base_addr = sq_ctx->contextInfo.ubJfs.sqVa;
     ASCCOMM_KERNEL_LOG(
-        KERNEL_INFO, "ASCCOMM URMA post_send resolved remote buffer cur_head=%u sq_depth=%u \n", cur_head,
-        sq_ctx.contextInfo.ubJfs.sqDepth);
-    auto cq_ctx = channel_entity->cqContextAddr[ASCCOMM_URMA_DEFAULT_QP_IDX];
-    poll_cq_when_sq_overflow(channel, sq_ctx, cur_head);
+        KERNEL_INFO, "ASCCOMM URMA post_send resolved remote buffer cur_head=%u sq_depth=%u \n", cur_head, sq_depth);
+    poll_cq_when_sq_overflow(channel, sq_depth, cur_head, sq_tail, cqe_cnt);
+    auto remote_mem = channel_entity->remoteBufferAddr + ASCCOMM_URMA_DEFAULT_BUFFER_IDX;
 
-    // Write SQE.
-    __ubuf__ asccomm_urma_sqe_ctx* sqe_ctx = (__ubuf__ asccomm_urma_sqe_ctx*)wqe_item;
-    auto remote_mem_info = channel_entity->remoteBufferAddr[ASCCOMM_URMA_DEFAULT_BUFFER_IDX];
+    __ubuf__ uint64_t* sqe_words = reinterpret_cast<__ubuf__ uint64_t*>(wqe_item);
     asccomm_urma_fill_sqe_ctx<op_code, config>(
-        sqe_ctx, (__gm__ uint8_t*)remote_addr, sq_ctx, remote_mem_info, cur_head,
+        sqe_words, (__gm__ uint8_t*)remote_addr, *sq_ctx, *remote_mem, cur_head,
         asccomm_config_inline_en(config) == 0 ? sge_num : 0U, notify_addr, params);
 
     if constexpr (asccomm_config_inline_en(config) == 0) {
-        // write SGE
-        __ubuf__ uint8_t* sge_addr = (__ubuf__ uint8_t*)sqe_ctx + sizeof(asccomm_urma_sqe_ctx);
+        __ubuf__ uint8_t* sge_addr = (__ubuf__ uint8_t*)sqe_words + sizeof(asccomm_urma_sqe_ctx);
         if constexpr (op_code == asccomm_urma_op_code::WRITE_WITH_NOTIFY) {
             sge_addr += sizeof(asccomm_urma_notify_ctx);
         }
@@ -820,10 +794,7 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::post_send(
         }
     }
 
-    uint64_t sq_base_addr = sq_ctx.contextInfo.ubJfs.sqVa;
-    uint32_t wqe_size = sq_ctx.contextInfo.ubJfs.wqeSize;
-    uint32_t base_block_count = sq_ctx.contextInfo.ubJfs.sqDepth;
-    __gm__ uint8_t* sqe_addr = (__gm__ uint8_t*)(sq_base_addr + wqe_size * (cur_head & (base_block_count - 1U)));
+    __gm__ uint8_t* sqe_addr = (__gm__ uint8_t*)(sq_base_addr + wqe_size * (cur_head & (sq_depth - 1U)));
 
     uint32_t wqe_bb_cnt = 0U;
     if constexpr (op_code == asccomm_urma_op_code::FAA || op_code == asccomm_urma_op_code::CAS) {
@@ -839,9 +810,8 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::post_send(
         wqe_bb_cnt = (wqe_bytes + ASCCOMM_URMA_WQEBB_SIZE - 1U) / ASCCOMM_URMA_WQEBB_SIZE;
     }
     sync_action<PIPE_S, PIPE_MTE3>(EVENT_ID7);
-    uint32_t start_slot = cur_head % base_block_count;
-    uint32_t first_wqebb_count =
-        wqe_bb_cnt < base_block_count - start_slot ? wqe_bb_cnt : base_block_count - start_slot;
+    uint32_t start_slot = cur_head & (sq_depth - 1U);
+    uint32_t first_wqebb_count = wqe_bb_cnt < sq_depth - start_slot ? wqe_bb_cnt : sq_depth - start_slot;
     asc_copy_ub2gm_align(
         sqe_addr, reinterpret_cast<__ubuf__ uint8_t*>(wqe_item), 1, wqe_size * first_wqebb_count,
         asc_store_l2_cache_mode::NOTALLOC_CLEAN, 0, 0);
@@ -853,15 +823,16 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::post_send(
     }
     if constexpr (config.cqe != 0) {
         cqe_cnt++;
-        channel_entity->cqContextAddr[ASCCOMM_URMA_DEFAULT_QP_IDX].contextInfo.ubJfc.cqHead = cqe_cnt;
+        cq_ctx->contextInfo.ubJfc.cqHead = cqe_cnt;
     }
     cur_head += wqe_bb_cnt;
-    channel_entity->sqContextAddr[ASCCOMM_URMA_DEFAULT_QP_IDX].contextInfo.ubJfs.sqHead = cur_head;
+    sq_ctx->contextInfo.ubJfs.sqHead = cur_head;
     sync_action<PIPE_MTE3, PIPE_S>(EVENT_ID7);
     if constexpr (commit) {
-        commit_impl(channel, sq_ctx, cur_head, cqe_cnt);
+        commit_impl(channel, *sq_ctx, *cq_ctx, cur_head, cqe_cnt);
     }
-    ASCCOMM_DEBUG_FUNC(asccomm_urma_dump_wqe_ctx, sqe_ctx, sizeof(T));
+    ASCCOMM_DEBUG_FUNC(
+        asccomm_urma_dump_wqe_ctx, reinterpret_cast<__ubuf__ asccomm_urma_sqe_ctx*>(sqe_words), sizeof(T));
     return ASCCOMM_SUCCESS;
 }
 
@@ -1105,10 +1076,9 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::commit(ChannelHand
 {
     (void)pipe;
     __gm__ ChannelEntity* channel_entity = (__gm__ ChannelEntity*)channel;
-    auto sq_ctx = channel_entity->sqContextAddr[ASCCOMM_URMA_DEFAULT_QP_IDX];
-    commit_impl(
-        channel, sq_ctx, channel_entity->sqContextAddr[ASCCOMM_URMA_DEFAULT_QP_IDX].contextInfo.ubJfs.sqHead,
-        channel_entity->cqContextAddr[ASCCOMM_URMA_DEFAULT_QP_IDX].contextInfo.ubJfc.cqHead);
+    auto sq_ctx = channel_entity->sqContextAddr + ASCCOMM_URMA_DEFAULT_QP_IDX;
+    auto cq_ctx = channel_entity->cqContextAddr + ASCCOMM_URMA_DEFAULT_QP_IDX;
+    commit_impl(channel, *sq_ctx, *cq_ctx, sq_ctx->contextInfo.ubJfs.sqHead, cq_ctx->contextInfo.ubJfc.cqHead);
     return ASCCOMM_SUCCESS;
 }
 
