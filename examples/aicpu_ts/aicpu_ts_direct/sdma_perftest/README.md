@@ -203,3 +203,4 @@ Host在stream同步后逐条核对所选接口、数据量指数和完成标记`
 host内存映射和peer通信域注册均由testcase管理。peer模式以`SDMA_PERFTEST_HOST_MEM_TAG`注册`HcommMemHostMap2Dev`返回的device VA（类型为`COMM_MEM_TYPE_DEVICE`），将句柄传给算子；原始host hVA仅用于后续解除映射。每条通道保存并序列化自己的远端地址及长度。仅host peer模式申请通道；device、host local/mte均跳过peer链路申请。
 
 同一通信域的缓存通道必须复用原注册句柄，切换缓冲区应重建通信域。所有rank完成后先销毁通信域（释放注册和通道），再解除host映射、释放内存；失败返回也执行清理。若同步、通信域销毁或解除映射失败，则保留可能仍被引用的资源至进程退出，避免提前释放。
+
