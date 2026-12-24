@@ -18,6 +18,8 @@
 #include <asccomm/asccomm_primitives.h>
 #include "common_resource.h"
 
+// sdma_perftest只在host peer读模式下申请通道；device和host local/mte模式由skipPeerChannels跳过，
+// 不会因链路缺少UBC_CTP而失败。该常量保留给共享的HcclGetChannelAICPU模板实例化使用。
 constexpr bool NEEDS_PEER_CHANNELS = true;
 constexpr uint32_t CHANNEL_NOTIFY_NUM = 3;
 constexpr uint32_t CUSTOM_TIMEOUT = 1836;
