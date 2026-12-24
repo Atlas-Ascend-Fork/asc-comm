@@ -113,16 +113,14 @@ HcclResult SdmaPerftestCustom(
     // ==============================================
     // STEP 3: 创建/复用资源
     // ==============================================
-    CHK_RET(
-        asccomm_perftest::InitAicpuResource(
-            comm, param, nullptr, hostMemHandle, isHostPeerRead ? sdma_perftest::PrepareHostPeerChannels : nullptr,
-            !isHostPeerRead));
+    CHK_RET(asccomm_perftest::InitAicpuResource(
+        comm, param, nullptr, hostMemHandle, isHostPeerRead ? sdma_perftest::PrepareHostPeerChannels : nullptr,
+        !isHostPeerRead));
     // STEP 4: 下发 AICPU Kernel
     // ==============================================
-    CHK_RET(
-        asccomm_perftest::LaunchKernel(
-            param, stream, "libcustom_sdma_perftest_kernel.json", "AsccommLaunchSdmaPerftestAicpuKernel",
-            g_binKernelHandle));
+    CHK_RET(asccomm_perftest::LaunchKernel(
+        param, stream, "libcustom_sdma_perftest_kernel.json", "AsccommLaunchSdmaPerftestAicpuKernel",
+        g_binKernelHandle));
 
     return HCCL_SUCCESS;
 }
