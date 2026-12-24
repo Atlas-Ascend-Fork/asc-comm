@@ -15,6 +15,7 @@ This is a point-to-point verification: `<nranks>` may be >= 2, but only rank 0 (
 | Product | CANN Version |
 | --- | --- |
 | Ascend 950PR&950DT products | >= CANN 9.3.0 |
+| Ascend 960DT products | >= CANN 9.3.0 |
 
 ## Directory Structure
 
@@ -101,6 +102,7 @@ Perform the following steps in the root directory of this sample to compile and 
   ```bash
   mkdir -p build
   cd build
+  # For Ascend 960DT, replace dav-3510 with dav-9201 in the CMake command.
   cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 ..
   make -j
   ./simt_work_queue tcp://127.0.0.1:29628 2
@@ -140,7 +142,7 @@ Perform the following steps in the root directory of this sample to compile and 
   | Option | Allowed Values | Description |
   | --- | --- | --- |
   | `CMAKE_ASC_RUN_MODE` | `npu` (default) | Execution mode; this sample only supports NPU execution |
-  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510` | NPU architecture, corresponding to Ascend 950PR&950DT products |
+  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510` / `dav-9201` | Use `dav-3510` (default) for Ascend 950PR&950DT and `dav-9201` for Ascend 960DT. |
   | `SIMT_WORK_QUEUE_SGE_NUM` | `12` | Compile-time SGE count for the multi-SGE write mode; the contiguous write moves the same amount of data, range 1 to 12 |
   | `HCOMM_CCE_RES_USAGE` | `OFF` | When enabled, prints the SIMT VF stack and register usage at build time for resource checking without hardware |
 

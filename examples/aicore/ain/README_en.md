@@ -13,7 +13,7 @@ This directory provides ain one-sided communication samples. ain targets the ope
 
 ## Usage Notes
 
-- The samples support Ascend 950PR&950DT products. See each sample README for the exact CANN version requirement.
+- The samples support Ascend 950PR&950DT products and Ascend 960DT products. See each sample README for the exact CANN version requirement.
 - At least two NPUs are required to run the samples. Single-NPU environments only support compilation verification.
 
 See the README in each sample directory for build commands, expected results, and notes.

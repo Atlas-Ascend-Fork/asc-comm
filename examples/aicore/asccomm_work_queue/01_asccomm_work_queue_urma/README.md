@@ -15,6 +15,7 @@ Channel，数据面执行期间不需要Host逐次参与；各rank随后校验�
 | 产品 | CANN软件版本 |
 | --- | --- |
 | Ascend 950PR&950DT系列产品 | >= CANN 9.3.0 |
+| Ascend 960DT系列产品 | >= CANN 9.3.0 |
 
 ## 目录结构介绍
 
@@ -98,6 +99,7 @@ Channel，数据面执行期间不需要Host逐次参与；各rank随后校验�
   ```bash
   mkdir -p build
   cd build
+  # 在Ascend 960DT系列产品上编译时，将下方命令中的dav-3510替换为dav-9201。
   cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 ..
   make -j
   # 默认跑全部接口（mode=all）
@@ -120,7 +122,7 @@ Channel，数据面执行期间不需要Host逐次参与；各rank随后校验�
   | 选项 | 可选值 | 说明 |
   | --- | --- | --- |
   | `CMAKE_ASC_RUN_MODE` | `npu`（默认） | 运行模式，本样例仅支持NPU运行 |
-  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510` | NPU架构，对应Ascend 950PR&950DT系列产品 |
+  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510` / `dav-9201` | Ascend 950PR&950DT系列产品使用`dav-3510`（默认），Ascend 960DT系列产品使用`dav-9201`。 |
   | `ASCCOMM_EXAMPLE_AUTO_POLL_CQ` | `OFF`（默认）、`ON` | `OFF`：批尾发布后显式调用`drain()`。`ON`：批尾内联写在敲SQ门铃后轮询数据写和marker写的完成状态。 |
 
 - 执行结果

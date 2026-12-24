@@ -4,24 +4,27 @@
 
 ## Supported Products
 
-<!-- npu="950" id1 -->
-- Ascend 950PR&950DT products: Supported
+<!-- npu="960" id1 -->
+- Ascend 960DT products: Supported
 <!-- end id1 -->
-<!-- npu="A3" id2 -->
-- Atlas A3 products: Not supported
+<!-- npu="950" id2 -->
+- Ascend 950PR&950DT products: Supported
 <!-- end id2 -->
-<!-- npu="910b" id3 -->
-- Atlas A2 products: Not supported
+<!-- npu="A3" id3 -->
+- Atlas A3 products: Not supported
 <!-- end id3 -->
-<!-- npu="310b" id4 -->
-- Atlas 200I/500 A2 inference products: Not supported
+<!-- npu="910b" id4 -->
+- Atlas A2 products: Not supported
 <!-- end id4 -->
-<!-- npu="310p" id5 -->
-- Atlas inference products: Not supported
+<!-- npu="310b" id5 -->
+- Atlas 200I/500 A2 inference products: Not supported
 <!-- end id5 -->
-<!-- npu="910" id6 -->
-- Atlas training products: Not supported
+<!-- npu="310p" id6 -->
+- Atlas inference products: Not supported
 <!-- end id6 -->
+<!-- npu="910" id7 -->
+- Atlas training products: Not supported
+<!-- end id7 -->
 
 ## Function Description
 

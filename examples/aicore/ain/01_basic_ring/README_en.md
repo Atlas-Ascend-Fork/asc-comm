@@ -14,6 +14,7 @@ the Kernel side only submits data-plane communication tasks through the AIN inte
 | Product | CANN Software Version |
 | --- | --- |
 | Ascend 950PR&950DT products | >= CANN 9.3.0 |
+| Ascend 960DT products | >= CANN 9.3.0 |
 
 ## Directory Structure
 
@@ -80,6 +81,7 @@ Perform the following steps in the root directory of this sample to compile and 
   ```bash
   mkdir -p build
   cd build
+  # For Ascend 960DT, replace dav-3510 with dav-9201 in the CMake command.
   cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 ..
   make -j
   ./basic_ring_demo tcp://127.0.0.1:29622 <nranks>
@@ -97,7 +99,7 @@ Perform the following steps in the root directory of this sample to compile and 
   | Option | Allowed Values | Description |
   | --- | --- | --- |
   | `CMAKE_ASC_RUN_MODE` | `npu` (default) | Run mode; this sample supports NPU execution only |
-  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510` | NPU architecture, corresponding to Ascend 950PR&950DT products |
+  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510` / `dav-9201` | Use `dav-3510` (default) for Ascend 950PR&950DT and `dav-9201` for Ascend 960DT. |
 
 - Expected output
 

@@ -13,6 +13,7 @@
 | 产品 | CANN 软件版本 |
 | --- | --- |
 | Ascend 950PR 和 950DT 系列 | ≥ 9.3.0 |
+| Ascend 960DT 系列 | ≥ 9.3.0 |
 
 ## 目录结构介绍
 
@@ -84,6 +85,7 @@ source "${install_path}/cann/set_env.sh"
 cd examples/aicore/asccomm_work_queue/04_simt_asccomm_work_queue_perf
 mkdir -p build
 cd build
+# 在Ascend 960DT系列产品上编译时，将下方命令中的dav-3510替换为dav-9201。
 cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 ..
 make -j8
 ```

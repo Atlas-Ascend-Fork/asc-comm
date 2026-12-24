@@ -13,10 +13,14 @@ AIN（Ascend-Initiated Networking）是AI Core侧单边通信接口模板，提�
 | 通信协议 | `COMM_PROTOCOL_UB_CTP` |
 | 通信引擎 | `COMM_ENGINE_AIV` |
 
-<!-- npu="950" id1 -->
+<!-- npu="960" id1 -->
 > [!NOTE]说明
-> 仅Ascend 950PR&950DT系列产品支持实现AIN算子。单卡环境仅支持编译验证，实际运行需要至少2张NPU。
+> Ascend 960DT系列产品支持实现AIN算子。单卡环境仅支持编译验证，实际运行需要至少2张NPU。
 <!-- end id1 -->
+<!-- npu="950" id2 -->
+> [!NOTE]说明
+> Ascend 950PR&950DT系列产品支持实现AIN算子。单卡环境仅支持编译验证，实际运行需要至少2张NPU。
+<!-- end id2 -->
 
 ## 总体流程
 

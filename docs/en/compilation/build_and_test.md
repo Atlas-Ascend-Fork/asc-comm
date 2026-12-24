@@ -248,6 +248,7 @@ source /usr/local/Ascend/cann/set_env.sh
 cd examples/aicore/asccomm/01_asccomm_urma_write_read_nbi
 mkdir -p build
 cd build
+# For Ascend 960DT, replace dav-3510 with dav-9201 in the CMake command.
 cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 ..
 make -j
 ```
@@ -258,4 +259,4 @@ The sample executable forks all rank processes internally and can be launched as
 ./asccomm_write_read_nbi tcp://127.0.0.1:29623 <nranks>
 ```
 
-The sample supports Ascend 950PR&950DT products and requires CANN 9.3.0 or later. At least two NPUs are required to run the sample; single-NPU environments only support compilation verification.
+The sample supports Ascend 950PR&950DT products and Ascend 960DT products and requires CANN 9.3.0 or later. At least two NPUs are required to run the sample; single-NPU environments only support compilation verification.

@@ -28,7 +28,7 @@ After determining how communication is initiated, you also need to answer "who e
 | Communication Engine | Enum Value | Advantage | Constraint | Application Scenario | Supported Product Model |
 | --- | --- | --- | --- | --- | --- |
 | AICPU_TS | `COMM_ENGINE_AICPU_TS` | Does not occupy compute cores, offers high communication efficiency, and is suitable for large-data, high-bandwidth scenarios. | Has high static communication overhead and is not suitable for small-data communication scenarios. | High-bandwidth communication scenarios. | Ascend 950PR&950DT products |
-| AIV | `COMM_ENGINE_AIV` | Low latency. | Communication occupies Vector compute cores, and multiple Vector compute cores are required to fully utilize the communication bandwidth. Communication operators compete with compute operators for compute core resources, which may cause mutual interference. | Low-latency communication scenarios. | Ascend 950PR&950DT products |
+| AIV | `COMM_ENGINE_AIV` | Low latency. | Communication occupies Vector compute cores, and multiple Vector compute cores are required to fully utilize the communication bandwidth. Communication operators compete with compute operators for compute core resources, which may cause mutual interference. | Low-latency communication scenarios. | Ascend 950PR&950DT products, Ascend 960DT products |
 | CCU | `COMM_ENGINE_CCU` | Reduces memory access bandwidth and compute core usage.<br>High bandwidth and low latency. | Limited by on-chip resources, the number of supported communicators is limited. | High-bandwidth, low-latency communication scenarios. | Ascend 950PR&950DT products |
 
 ## Communication Protocol Classification and Selection

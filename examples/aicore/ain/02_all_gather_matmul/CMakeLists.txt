@@ -19,7 +19,7 @@ if(AGMM_HOST_TESTS_ONLY)
     return()
 endif()
 
-set(CMAKE_ASC_ARCHITECTURES "dav-3510" CACHE STRING "Ascend 950 architecture")
+set(CMAKE_ASC_ARCHITECTURES "dav-3510" CACHE STRING "NPU architecture: dav-3510 (Ascend 950PR/950DT) or dav-9201 (Ascend 960DT)")
 set(OPS_TENSOR_ROOT "" CACHE PATH "ops-tensor source with initialized include/tensor_api submodule")
 foreach(dep include/blaze/gemm/block/block_mmad_matmul_basic.h
             include/tensor_api/include/tensor_api/tensor.h examples/common/cce_pipe_stub.h)

@@ -15,10 +15,14 @@ This guide uses AllGather as an example to introduce the complete development fl
 | Communication protocol | Supports `COMM_PROTOCOL_UB_CTP` and `COMM_PROTOCOL_ROCE`. For the specific APIs supported by each protocol, see [AI Core Hcomm API](../../api/aicore/hcomm/README.md) |
 | Communication engine | `COMM_ENGINE_AIV` |
 
-<!-- npu="950" id1 -->
-> [!NOTE] Note
-> Only the Ascend 950PR&950DT products support implementing Hcomm operators. A single-device environment supports only compilation verification; actual running requires at least two NPUs.
+<!-- npu="960" id1 -->
+> [!NOTE]
+> Ascend 960DT products support implementing Hcomm operators. Running the sample requires at least two NPUs.
 <!-- end id1 -->
+<!-- npu="950" id2 -->
+> [!NOTE] Note
+> Ascend 950PR&950DT products support implementing Hcomm operators. A single-device environment supports only compilation verification; actual running requires at least two NPUs.
+<!-- end id2 -->
 
 ## Overall Process
 

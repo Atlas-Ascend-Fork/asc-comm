@@ -248,6 +248,7 @@ source /usr/local/Ascend/cann/set_env.sh
 cd examples/aicore/asccomm/01_asccomm_urma_write_read_nbi
 mkdir -p build
 cd build
+# 在Ascend 960DT系列产品上编译时，将下方命令中的dav-3510替换为dav-9201。
 cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 ..
 make -j
 ```
@@ -258,4 +259,4 @@ make -j
 ./asccomm_write_read_nbi tcp://127.0.0.1:29623 <nranks>
 ```
 
-样例支持Ascend 950PR&950DT系列产品，要求CANN 9.3.0或以上版本。运行样例需要至少2张NPU；单卡环境仅支持编译验证。
+样例支持Ascend 950PR&950DT系列产品和Ascend 960DT系列产品，要求CANN 9.3.0或以上版本。运行样例需要至少2张NPU；单卡环境仅支持编译验证。

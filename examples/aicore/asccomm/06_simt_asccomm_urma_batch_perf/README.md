@@ -22,6 +22,7 @@ Write GroupBatch支持每对rank并发使用多条通道。同一个SIMT线程�
 | 产品 | CANN软件版本 |
 |------|-------------|
 | Ascend 950PR&950DT系列产品 | >= CANN 9.3.0 |
+| Ascend 960DT系列产品 | >= CANN 9.3.0 |
 
 ## 目录结构介绍
 
@@ -153,6 +154,7 @@ if (group.thread_rank() == 0U) {
   ```bash
   mkdir -p build
   cd build
+  # 在Ascend 960DT系列产品上编译时，将下方命令中的dav-3510替换为dav-9201。
   cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 ..
   make -j
   ./simt_batch_perf tcp://127.0.0.1:29626 2 write
@@ -200,7 +202,7 @@ if (group.thread_rank() == 0U) {
   | 选项 | 可选值 | 说明 |
   |------|--------|------|
   | `CMAKE_ASC_RUN_MODE` | `npu`（默认） | 运行模式，本样例仅支持NPU运行 |
-  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510`（默认） | NPU架构：`dav-3510`对应Ascend 950PR&950DT系列产品 |
+  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510` / `dav-9201` | Ascend 950PR&950DT系列产品使用`dav-3510`（默认），Ascend 960DT系列产品使用`dav-9201`。 |
 
 - 执行结果
 

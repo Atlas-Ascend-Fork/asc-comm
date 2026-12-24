@@ -68,7 +68,7 @@ ain_barrier.sync(asc::AIN_MEMORY_ORDER_RELAX, asccomm_ubuf);
 
 ### 环境与依赖
 
-- **产品**：Ascend 950PR&950DT系列产品
+- **产品**：Ascend 950PR&950DT系列产品或Ascend 960DT系列产品
 - **CANN版本**：>= 9.3.0
 - **NPU数量**：运行需至少2张；单卡仅支持编译验证
 - **通信引擎**：`COMM_ENGINE_AIV`，协议`COMM_PROTOCOL_UB_CTP`
@@ -90,6 +90,7 @@ source /path/to/cann/set_env.sh
 cd examples/aicore/ain/01_basic_ring
 mkdir -p build
 cd build
+# Ascend 960DT系列产品使用dav-9201
 cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 ..
 make -j
 ./basic_ring_demo tcp://127.0.0.1:29622 <nranks>

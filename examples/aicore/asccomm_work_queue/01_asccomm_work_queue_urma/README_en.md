@@ -13,6 +13,7 @@ does not require Host involvement for each operation. Each rank then verifies th
 | Product | CANN Software Version |
 | --- | --- |
 | Ascend 950PR&950DT products | >= CANN 9.3.0 |
+| Ascend 960DT products | >= CANN 9.3.0 |
 
 ## Directory Structure
 
@@ -93,6 +94,7 @@ Follow the steps below in the root directory of this sample to compile and run i
   ```bash
   mkdir -p build
   cd build
+  # For Ascend 960DT, replace dav-3510 with dav-9201 in the CMake command.
   cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 ..
   make -j
   # Run all interfaces by default (mode=all)
@@ -115,7 +117,7 @@ Follow the steps below in the root directory of this sample to compile and run i
   | Option | Allowed Values | Description |
   | --- | --- | --- |
   | `CMAKE_ASC_RUN_MODE` | `npu` (default) | Execution mode; this sample only supports NPU execution |
-  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510` | NPU architecture, corresponding to Ascend 950PR&950DT products |
+  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510` / `dav-9201` | Use `dav-3510` (default) for Ascend 950PR&950DT and `dav-9201` for Ascend 960DT. |
   | `ASCCOMM_EXAMPLE_AUTO_POLL_CQ` | `OFF` (default), `ON` | With `OFF`, the sample calls `drain()` after publishing the batch. With `ON`, the final inline write rings the SQ doorbell and polls for completion of both the data write and the marker write. |
 
 - Expected output

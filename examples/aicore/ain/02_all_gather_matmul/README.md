@@ -12,13 +12,14 @@ Host 使用 HCCL 建域和对称 window/team 资源接口，数据面由 AIV 提
 
 ## 支持产品与环境要求
 
-本样例面向Ascend 950PR&950DT系列产品，目标架构为`dav-3510`，仅支持单机NPU运行。
+本样例支持Ascend 950PR&950DT系列产品（`dav-3510`）和Ascend 960DT系列产品（`dav-9201`），仅支持单机NPU运行。
 CANN开发套件需要提供AIN、HCCL team/window接口及对应运行库，并支持ASC编译。
 依赖与构建环境说明参见[三方依赖与兼容性](../../../../docs/zh/compilation/dependencies.md)。
 
 | 产品 | CANN软件版本 |
 |------|-------------|
 | Ascend 950PR&950DT系列产品 | >= CANN 9.3.0 |
+| Ascend 960DT系列产品 | >= CANN 9.3.0 |
 
 ## 目录结构
 
@@ -47,7 +48,7 @@ C_r[P*M,N] = Concat(A_0, ..., A_(P-1)) @ B_r
 
 `B_r` 可以在各 rank 上不同，输出按源 rank 排序。本版支持：
 
-- Ascend 950PR/950DT、`dav-3510`、单机同一互联组内的 2～64 rank（且不超过可用设备数）。
+- 单机同一互联组内的 2～64 rank（且不超过可用设备数）。
 - FP16/BF16 输入和同类型输出、FP32 累加、ND 连续内存、无转置、无 bias。
 - `M>0`，N/K 为正的 16 元素倍数；M 可以不对齐，支持通信和 Cube tile 尾块。
 - 独立示例接口，不提供 ACLNN 注册、量化、变长 rank 输入或公开的 gather_out 输出。
@@ -102,6 +103,7 @@ git -C "$OPS_TENSOR_ROOT" checkout e6cd0c20c716813ac4c76f2dba7152f63a4514ab
 git -C "$OPS_TENSOR_ROOT" submodule update --init --recursive include/tensor_api
 
 # 在本示例目录执行
+# 在Ascend 960DT系列产品上编译时，在下方命令末尾添加 -DCMAKE_ASC_ARCHITECTURES=dav-9201。
 cmake -S . -B build -DOPS_TENSOR_ROOT="$OPS_TENSOR_ROOT"
 cmake --build build -j
 ```

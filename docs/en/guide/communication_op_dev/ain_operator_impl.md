@@ -15,10 +15,14 @@ This guide uses AllGather as an example to describe the complete development pro
 | Communication protocol | `COMM_PROTOCOL_UB_CTP` |
 | Communication engine | `COMM_ENGINE_AIV` |
 
-<!-- npu="950" id1 -->
+<!-- npu="960" id1 -->
 > [!NOTE] Note
-> Only the Ascend 950PR&950DT products support implementing Ain operators. In a single-device environment, only compilation verification is supported. Actual running requires at least two NPUs.
+> Ascend 960DT products support implementing Ain operators. In a single-device environment, only compilation verification is supported. Actual running requires at least two NPUs.
 <!-- end id1 -->
+<!-- npu="950" id2 -->
+> [!NOTE] Note
+> Ascend 950PR&950DT products support implementing Ain operators. In a single-device environment, only compilation verification is supported. Actual running requires at least two NPUs.
+<!-- end id2 -->
 
 ## Overall Process
 

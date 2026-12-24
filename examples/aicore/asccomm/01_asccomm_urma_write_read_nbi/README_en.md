@@ -14,14 +14,15 @@ This mode is suitable for latency-sensitive scenarios such as MoE Dispatch/Combi
 | Product | CANN Software Version |
 | --- | --- |
 | Ascend 950PR&950DT products | >= CANN 9.3.0 |
+| Ascend 960DT products | >= CANN 9.3.0 |
 
 ## Directory Structure
 
 ```text
 01_asccomm_urma_write_read_nbi
 ├── CMakeLists.txt              // CMake build file
-├── write_read_nbi.asc    // Host resource setup and Kernel invocation
-├── write_read_nbi_kernel.cpp // CommRW calls from the AIV Kernel
+├── asccomm_write_read_nbi.asc    // Host resource setup and Kernel invocation
+├── asccomm_write_read_nbi_kernel.cpp // CommRW calls from the AIV Kernel
 ├── asccomm_rw_def.h              // Definitions shared by Host and Kernel
 ├── README.md                   // Chinese sample documentation
 └── README_en.md                // English sample documentation
@@ -100,9 +101,10 @@ Follow the steps below in the root directory of this sample to compile and run i
   ```bash
   mkdir -p build
   cd build
+  # For Ascend 960DT, replace dav-3510 with dav-9201 in the CMake command.
   cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 ..
   make -j
-  ./write_read_nbi tcp://127.0.0.1:29623 <nranks>
+  ./asccomm_write_read_nbi tcp://127.0.0.1:29623 <nranks>
   ```
 
 - Launch parameter description
@@ -117,7 +119,7 @@ Follow the steps below in the root directory of this sample to compile and run i
   | Option | Allowed Values | Description |
   | --- | --- | --- |
   | `CMAKE_ASC_RUN_MODE` | `npu` (default) | Execution mode; this sample only supports NPU execution |
-  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510` (default) | NPU architecture: `dav-3510` corresponds to Ascend 950PR&950DT products |
+  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510` / `dav-9201` | Use `dav-3510` (default) for Ascend 950PR&950DT and `dav-9201` for Ascend 960DT. |
 
 - Expected output
 
@@ -166,6 +168,7 @@ and rebuild the sample with:
 rm -rf build
 mkdir -p build
 cd build
+# For Ascend 960DT, replace dav-3510 with dav-9201 in the CMake command.
 cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 -DASCENDC_DEBUG=ON ..
 make -j
 ```

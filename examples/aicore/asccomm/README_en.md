@@ -25,7 +25,7 @@ This directory provides CommRW point-to-point communication samples, covering or
 
 ## Usage Notes
 
-- The samples support Ascend 950PR&950DT products. See each sample README for the exact CANN version requirement.
+- The samples support Ascend 950PR&950DT products and Ascend 960DT products. See each sample README for the exact CANN version requirement.
 - At least two NPUs are required to run the samples. Single-NPU environments only support compilation verification.
 - Sample build relies on CANN ASC CMake utilities and links against the CANN `hcomm` library.
 

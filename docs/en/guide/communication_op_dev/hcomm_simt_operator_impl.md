@@ -15,10 +15,14 @@ This guide uses AllGather as an example to introduce the complete development pr
 | Communication protocol | `COMM_PROTOCOL_UB_CTP` |
 | Communication engine | `COMM_ENGINE_AIV` |
 
-<!-- npu="950" id1 -->
-> [!NOTE] Note
-> Only the Ascend 950PR&950DT products support implementing SIMT operators based on Hcomm. A single-device environment supports compilation verification only; actual running requires at least 2 NPUs.
+<!-- npu="960" id1 -->
+> [!NOTE]
+> Ascend 960DT products support implementing SIMT operators based on Hcomm. Running the sample requires at least two NPUs.
 <!-- end id1 -->
+<!-- npu="950" id2 -->
+> [!NOTE] Note
+> Ascend 950PR&950DT products support implementing SIMT operators based on Hcomm. A single-device environment supports compilation verification only; actual running requires at least 2 NPUs.
+<!-- end id2 -->
 
 ## Overall Process
 

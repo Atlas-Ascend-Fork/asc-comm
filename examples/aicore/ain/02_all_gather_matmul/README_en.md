@@ -15,8 +15,7 @@ explanation of the data layout and ready/free notifications.
 
 ## Supported Products and Environment Requirements
 
-This example targets Ascend 950PR&950DT products with the `dav-3510` architecture and supports
-single-node NPU execution only. The CANN development kit must provide the AIN and HCCL
+This example runs on a single node with Ascend 950PR&950DT (`dav-3510`) or Ascend 960DT (`dav-9201`) NPUs. The CANN development kit must provide the AIN and HCCL
 team/window interfaces with their runtime libraries, and support ASC compilation.
 For dependency and build environment details, see
 [Dependencies and Compatibility](../../../../docs/en/compilation/dependencies.md).
@@ -24,6 +23,7 @@ For dependency and build environment details, see
 | Product | CANN Software Version |
 | --- | --- |
 | Ascend 950PR&950DT products | >= CANN 9.3.0 |
+| Ascend 960DT products | >= CANN 9.3.0 |
 
 ## Directory Structure
 
@@ -52,7 +52,7 @@ C_r[P*M,N] = Concat(A_0, ..., A_(P-1)) @ B_r
 
 `B_r` may differ across ranks, and the output is ordered by source rank. This version supports:
 
-- Ascend 950PR/950DT, `dav-3510`, 2–64 ranks within the same interconnect group on a single node
+- 2–64 ranks within the same interconnect group on a single node
   (and no more than the number of available devices).
 - FP16/BF16 input and same-type output, FP32 accumulation, contiguous ND memory, no transpose,
   no bias.
@@ -129,6 +129,7 @@ git -C "$OPS_TENSOR_ROOT" checkout e6cd0c20c716813ac4c76f2dba7152f63a4514ab
 git -C "$OPS_TENSOR_ROOT" submodule update --init --recursive include/tensor_api
 
 # Run in this example directory
+# For Ascend 960DT, append -DCMAKE_ASC_ARCHITECTURES=dav-9201 to the following command.
 cmake -S . -B build -DOPS_TENSOR_ROOT="$OPS_TENSOR_ROOT"
 cmake --build build -j
 ```

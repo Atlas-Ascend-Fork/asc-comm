@@ -14,6 +14,7 @@ reports its own results. By default, the sample runs both suites. Use `--lat-onl
 | Product | CANN version |
 | --- | --- |
 | Ascend 950PR and 950DT series | 9.3.0 or later |
+| Ascend 960DT series | 9.3.0 or later |
 
 ## Files
 
@@ -108,6 +109,7 @@ See [Build and test](../../../../docs/en/compilation/build_and_test.md).
 cd examples/aicore/asccomm_work_queue/04_simt_asccomm_work_queue_perf
 mkdir -p build
 cd build
+# For Ascend 960DT, replace dav-3510 with dav-9201 in the CMake command.
 cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 ..
 make -j8
 ```

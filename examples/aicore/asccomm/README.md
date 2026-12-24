@@ -25,7 +25,7 @@
 
 ## 使用说明
 
-- 样例支持Ascend 950PR&950DT系列产品，具体CANN版本要求以各子样例README为准。
+- 样例支持Ascend 950PR&950DT系列产品和Ascend 960DT系列产品，具体CANN版本要求以各子样例README为准。
 - 运行样例需要至少2张NPU；单卡环境仅支持编译验证。
 - 样例编译依赖CANN ASC CMake能力，并在链接阶段依赖CANN `hcomm`库。
 

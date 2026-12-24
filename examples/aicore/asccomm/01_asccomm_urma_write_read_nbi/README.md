@@ -14,14 +14,15 @@ Host侧只负责创建通信域、注册通信内存和建立通道；通信任�
 | 产品 | CANN软件版本 |
 |------|-------------|
 | Ascend 950PR&950DT系列产品 | >= CANN 9.3.0 |
+| Ascend 960DT系列产品 | >= CANN 9.3.0 |
 
 ## 目录结构介绍
 
 ```text
 01_asccomm_urma_write_read_nbi
 ├── CMakeLists.txt              // 编译工程文件
-├── write_read_nbi.asc    // Host侧资源准备与Kernel调用
-├── write_read_nbi_kernel.cpp // AIV Kernel侧CommRW调用
+├── asccomm_write_read_nbi.asc    // Host侧资源准备与Kernel调用
+├── asccomm_write_read_nbi_kernel.cpp // AIV Kernel侧CommRW调用
 ├── asccomm_rw_def.h              // Host与Kernel共享定义
 ├── README.md                   // 中文样例说明
 └── README_en.md                // 英文样例说明
@@ -100,9 +101,10 @@ asccomm.drain(channel);
   ```bash
   mkdir -p build
   cd build
+  # 在Ascend 960DT系列产品上编译时，将下方命令中的dav-3510替换为dav-9201。
   cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 ..
   make -j
-  ./write_read_nbi tcp://127.0.0.1:29623 <nranks>
+  ./asccomm_write_read_nbi tcp://127.0.0.1:29623 <nranks>
   ```
 
 - 启动参数说明
@@ -117,7 +119,7 @@ asccomm.drain(channel);
   | 选项 | 可选值 | 说明 |
   |------|--------|------|
   | `CMAKE_ASC_RUN_MODE` | `npu`（默认） | 运行模式，本样例仅支持NPU运行 |
-  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510`（默认） | NPU架构：`dav-3510`对应Ascend 950PR&950DT系列产品 |
+  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510` / `dav-9201` | Ascend 950PR&950DT系列产品使用`dav-3510`（默认），Ascend 960DT系列产品使用`dav-9201`。 |
 
 - 执行结果
 
@@ -165,6 +167,7 @@ CommRW调试日志通过编译宏`ASCENDC_DEBUG`控制，属于编译期选项�
 rm -rf build
 mkdir -p build
 cd build
+# 在Ascend 960DT系列产品上编译时，将下方命令中的dav-3510替换为dav-9201。
 cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 -DASCENDC_DEBUG=ON ..
 make -j
 ```

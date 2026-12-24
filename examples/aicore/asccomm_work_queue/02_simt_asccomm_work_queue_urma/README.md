@@ -15,6 +15,7 @@ Kernel侧通过`asccomm_peer`和`asccomm_work_queue`接口直接从GM work queue
 | 产品 | CANN软件版本 |
 | --- | --- |
 | Ascend 950PR&950DT系列产品 | >= CANN 9.3.0 |
+| Ascend 960DT系列产品 | >= CANN 9.3.0 |
 
 ## 目录结构介绍
 
@@ -96,6 +97,7 @@ READ和FAA模式每轮各执行两次立即提交，每次调用`drain`。随后
   ```bash
   mkdir -p build
   cd build
+  # 在Ascend 960DT系列产品上编译时，将下方命令中的dav-3510替换为dav-9201。
   cmake -DCMAKE_ASC_ARCHITECTURES=dav-3510 ..
   make -j
   ./simt_work_queue tcp://127.0.0.1:29628 2
@@ -135,7 +137,7 @@ READ和FAA模式每轮各执行两次立即提交，每次调用`drain`。随后
   | 选项 | 可选值 | 说明 |
   | --- | --- | --- |
   | `CMAKE_ASC_RUN_MODE` | `npu`（默认） | 运行模式，本样例仅支持NPU运行 |
-  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510` | NPU架构，对应Ascend 950PR&950DT系列产品 |
+  | `CMAKE_ASC_ARCHITECTURES` | `dav-3510` / `dav-9201` | Ascend 950PR&950DT系列产品使用`dav-3510`（默认），Ascend 960DT系列产品使用`dav-9201`。 |
   | `SIMT_WORK_QUEUE_SGE_NUM` | `12` | `write-sge`模式的编译期SGE数量；`write`模式按相同数量传输连续源内存，范围1到12 |
   | `HCOMM_CCE_RES_USAGE` | `OFF` | 开启后在编译阶段打印SIMT VF的栈和寄存器占用，用于无硬件时检查资源占用 |
 
