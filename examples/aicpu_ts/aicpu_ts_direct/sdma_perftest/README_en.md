@@ -6,7 +6,7 @@ Measure issue latency and bandwidth for local copy and reduce through the ASCCOM
 
 `--memory-type` selects the source memory. `device` uses the communicator CCL buffer. `host` explicitly requests 1 GiB hugetlb pages with `mmap(MAP_HUGETLB | MAP_HUGE_1GB)` and falls back to ordinary system-page-aligned memory on failure. Logs identify the actual allocation method. The destination is always local device CCL memory. For peer reads, the testcase registers the mapped device VA with the communicator and passes the registration handle to the operator.
 
-The host memory is mapped with `HcommMemHostMap2Dev`. On Ascend 950 with a PCIe H2D connection this interface registers through `rtHostRegisterByPciAtu` (PCIe ATU), while plain `aclrtHostRegister` bypasses the ATU and returns an address that SDMA cannot decode. The sample loads `HcommMemHostMap2Dev`/`HcommMemHostUnmapFromDev` with `dlopen`, so it requires a matching new CANN build and exits with a missing-symbol error on older ones.
+The host memory is mapped with `HcommMemHostMap2Dev`. On Ascend 950 with a PCIe H2D connection this interface registers through `rtHostRegisterByPciAtu` (PCIe ATU), while plain `aclrtHostRegister` bypasses the ATU and returns an address that SDMA cannot decode. The sample loads `HcommMemHostMap2Dev`/`HcommMemHostUnmapFromDev` with `dlopen`. **Testing host memory requires CANN 9.3.0 or a later matching release**; earlier CANN builds do not export these symbols and the sample exits with a missing-symbol error. Device-memory tests do not depend on them.
 
 `--target` selects where the host memory lives: `local` reads the local host memory into the local device through `asccomm_local_copy_on_thread` without peer channels, while `peer` reads the peer host memory through `asccomm_read_on_thread` and requires at least two NPUs.
 
@@ -45,7 +45,7 @@ The host entry point prepares the operator parameters. The AICPU kernel runs the
 
 ## Environment Preparation
 
-This sample supports Ascend 950PR&950DT products and requires at least two visible NPUs on one host. Each visible NPU runs the local copy and reduce tests.
+This sample supports Ascend 950PR&950DT products and requires at least two visible NPUs on one host. Each visible NPU runs the local copy and reduce tests. Host-memory tests require CANN 9.3.0 or a later matching release.
 
 ## Build the Custom Op Package
 

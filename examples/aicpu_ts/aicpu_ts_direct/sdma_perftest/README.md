@@ -6,7 +6,7 @@
 
 `--memory-type`选择测试内存：`device`使用通信域CCL buffer，`host`优先使用1 GiB大页内存。Host用`mmap(MAP_HUGETLB | MAP_HUGE_1GB)`显式申请1 GiB大页（失败时回退普通页，仅保证系统页对齐；日志记录实际分配方式），并调用`HcommMemHostMap2Dev`映射为device VA。该接口在950 PCIe场景下走`rtHostRegisterByPciAtu`（PCIe ATU方式），普通`aclrtHostRegister`不经过ATU，SDMA无法寻址其返回的地址。AICPU kernel用该device VA做本端拷贝，验证PCIe SDMA访问host内存的通路。
 
-样例通过`dlopen`动态加载`HcommMemHostMap2Dev`/`HcommMemHostUnmapFromDev`，需要配套的新版本CANN。旧版本会报符号缺失并退出。
+样例通过`dlopen`动态加载`HcommMemHostMap2Dev`/`HcommMemHostUnmapFromDev`。**测试host内存时，必须使用CANN 9.3.0或以上的配套版本**；更早的CANN未导出这两个符号，运行时会报符号缺失并退出。仅测试device内存时不依赖该接口。
 
 `--target`选择host内存的访问方式：`local`为本端SDMA访问本端host（用`asccomm_local_copy_on_thread`，本地数据通路，不申请peer通道），`peer`为本端SDMA访问对端host（用`asccomm_read_on_thread`，需要至少2张卡），`mte`为本端device按指针直接访问本端host（本地数据通路，不申请peer通道）。`mte`是保留的命令行名称，实际执行AICPU普通指针读写，并非AIV MTE指令；日志/CSV统一标为`aicpu_direct_read`。所有模式仍复用多rank通信控制面，要求至少2张可见NPU。该样例校验计时记录，不校验拷贝数据，不能仅凭运行通过判定数据正确性。
 
@@ -43,7 +43,7 @@ Host入口准备算子参数，AICPU kernel执行测试并计时。两套样例�
 
 ## 环境准备
 
-本样例支持Ascend 950PR&950DT系列产品，要求单机至少两张可见NPU。各可见NPU分别执行本地copy和reduce测试。
+本样例支持Ascend 950PR&950DT系列产品，要求单机至少两张可见NPU。各可见NPU分别执行本地copy和reduce测试。测试host内存时要求CANN 9.3.0或以上配套版本。
 
 ## 编译自定义算子包
 
