@@ -1,9 +1,9 @@
-# AI Core Work Queue API
+# AI Core urma_jetty API
 
-Low-level point-to-point communication interfaces on the AI Core side based on work queues: after resolving peer metadata via `asccomm_peer`, single-segment write, inline-value write and write-with-notify tasks are asynchronously submitted to remote Device memory. SIMD (`asc::asccomm_work_queue`) and SIMT (`asc::simt::asccomm_work_queue`) interface sets are provided.
+Low-level point-to-point communication interfaces on the AI Core side based on work queues: after resolving peer metadata via `asccomm_peer`, single-segment write, inline-value write, write-with-notify, read, and read-with-reduce tasks are asynchronously submitted to remote Device memory. SIMD (`asc::urma_jetty`) and SIMT (`asc::simt::urma_jetty`) interface sets are provided.
 
-- [asccomm_work_queue class](../../../../zh/api/aicore/asccomm_work_queue/_dump_node_asccomm_work_queue.md)
-  - [asccomm_work_queue](../../../../zh/api/aicore/asccomm_work_queue/asccomm_work_queue.md)
+- [SIMD APIs](../../../../zh/api/aicore/asccomm_work_queue/_dump_node_urma_jetty.md)
+  - [urma_jetty](../../../../zh/api/aicore/asccomm_work_queue/urma_jetty.md)
   - [set_wqe_buff](../../../../zh/api/aicore/asccomm_work_queue/set_wqe_buff.md)
   - [set_wq_buff](../../../../zh/api/aicore/asccomm_work_queue/set_wq_buff.md)
   - [get_wqe_buff](../../../../zh/api/aicore/asccomm_work_queue/get_wqe_buff.md)
@@ -12,11 +12,13 @@ Low-level point-to-point communication interfaces on the AI Core side based on w
   - [write_nbi](../../../../zh/api/aicore/asccomm_work_queue/write_nbi.md)
   - [write_value_nbi](../../../../zh/api/aicore/asccomm_work_queue/write_value_nbi.md)
   - [write_with_notify_nbi](../../../../zh/api/aicore/asccomm_work_queue/write_with_notify_nbi.md)
+  - [read_nbi](../../../../zh/api/aicore/asccomm_work_queue/read_nbi.md)
+  - [read_reduce_nbi](../../../../zh/api/aicore/asccomm_work_queue/read_reduce_nbi.md)
   - [drain](../../../../zh/api/aicore/asccomm_work_queue/drain.md)
   - [ring_doorbell](../../../../zh/api/aicore/asccomm_work_queue/ring_doorbell.md)
   - [write_nop_nbi](../../../../zh/api/aicore/asccomm_work_queue/write_nop_nbi.md)
-- [SIMT asccomm_work_queue class](../../../../zh/api/aicore/asccomm_work_queue/_dump_node_simt_asccomm_work_queue.md)
-  - [asccomm_work_queue](../../../../zh/api/aicore/asccomm_work_queue/simt_asccomm_work_queue.md)
+- [SIMT APIs](../../../../zh/api/aicore/asccomm_work_queue/_dump_node_simt_urma_jetty.md)
+  - [urma_jetty](../../../../zh/api/aicore/asccomm_work_queue/simt_urma_jetty.md)
   - [asccomm_peer](../../../../zh/api/aicore/asccomm_work_queue/simt_asccomm_peer.md)
   - [write_nbi](../../../../zh/api/aicore/asccomm_work_queue/simt_write_nbi.md)
   - [read_nbi](../../../../zh/api/aicore/asccomm_work_queue/simt_read_nbi.md)
