@@ -1,7 +1,7 @@
 # 通信类API
 
 - [通信API列表](./api_list.md)
-- [AI Core](./aicore/_dump_node_aicore.md)
+- [AI Core<a npu_parse_enabled="true"></a>](./aicore/_dump_node_aicore.md)
   - [简介](./aicore/README.md)
   - [AIN](./aicore/ain/README.md)
     - [ain类](./aicore/ain/_dump_node_ain.md)
@@ -83,7 +83,7 @@
     - [数据结构](./aicore/asccomm_work_queue/_dump_node_data_structures.md)
       - [asccomm_sge](./aicore/asccomm_work_queue/asccomm_sge.md)
 
-- [AI CPU+TS](./aicpu_ts/_dump_node_aicpu_ts.md)
+- [AI CPU+TS<a npu_parse_enabled="true"></a>](./aicpu_ts/_dump_node_aicpu_ts.md)
   - [简介](./aicpu_ts/README.md)
   - [CommRW](./aicpu_ts/asccomm/index.md)
     - [简介](./aicpu_ts/asccomm/README.md)
@@ -120,7 +120,7 @@
       - [简介](./aicpu_ts/asccomm/datatype_definition/README.md)
       - [asccomm_result](./aicpu_ts/asccomm/datatype_definition/asccomm_result.md)
 
-- [CPU+TS](./cpu_ts/_dump_node_cpu_ts.md)
+- [CPU+TS<a npu_parse_enabled="true"></a>](./cpu_ts/_dump_node_cpu_ts.md)
   - [简介](./cpu_ts/README.md)
   - [CommRW](./cpu_ts/asccomm/index.md)
     - [简介](./cpu_ts/asccomm/README.md)
@@ -129,7 +129,7 @@
       - [asccomm_cpu_thread_notify_record_on_thread](./cpu_ts/asccomm/synchronization/asccomm_cpu_thread_notify_record_on_thread.md)
       - [asccomm_cpu_thread_notify_wait_on_thread](./cpu_ts/asccomm/synchronization/asccomm_cpu_thread_notify_wait_on_thread.md)
 
-- [CCU](./ccu/_dump_node_ccu.md)
+- [CCU<a npu_parse_enabled="true"></a>](./ccu/_dump_node_ccu.md)
   - [简介](./ccu/README.md)
   - [Device侧接口](./ccu/device/_dump_node.md)
     - [简介](./ccu/device/README.md)
@@ -192,7 +192,7 @@
     - [ccu_remote_addr_handle](./ccu/datatype_definition/ccu_remote_addr_handle.md)
     - [ccu_kernel_arg](./ccu/datatype_definition/ccu_kernel_arg.md)
 
-- [HCCL通信类（MC²）<a name="sub_menu"></a>](https://gitcode.com/cann/asc-devkit/blob/9.3.0/docs/zh/api/SIMD-API/adv_api/HCCL_communication/HCCL_communication.md)
+- [HCCL通信类（MC²）<a name="sub_menu" npu_parse_enabled="true"></a>](https://gitcode.com/cann/asc-devkit/blob/9.3.0/docs/zh/api/SIMD-API/adv_api/HCCL_communication/HCCL_communication.md)
 
 - [预留接口](./reserve.md)
 
