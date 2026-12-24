@@ -167,6 +167,8 @@ rel_jmp_match match_rel_jmp_template(const std::vector<ccu_rep::ccu_instr>& vec,
     return match;
 }
 
+constexpr uint64_t k_instr_id_space = 0x10000ULL;
+
 // 识别 rel_jmp 原子块 (func-call / func-ret 运行期地址跳转), 返回逐指令保护掩码.
 // 用 match_rel_jmp_template 强指纹匹配: 命中的块为 [P+0, P+8] 共 9 条, 全部标记为块内禁止插 NOP
 // (块内固定跳距 5/3 与 P+2 相对 P+0 的换算关系依赖块内不被撕裂). 目标区间的距离修正由
@@ -191,6 +193,102 @@ std::vector<bool> mark_rel_jmp_protected_ranges(const std::vector<ccu_rep::ccu_i
         }
     }
     return mask;
+}
+
+// func-call 调用点识别结果: 返回地址 load 的原始下标.
+struct func_call_site {
+    size_t ret_load_idx = 0; // load_imd_to_xn(func_ret, ret_pc) 的原始下标
+};
+
+// 识别 func-call 调用点序列并登记其"返回地址 load"的原始下标, 供 fix_references 重映射.
+//
+// 背景: func_call 翻译产生的调用侧序列为 (ccu_ins_generater_v2.cc):
+//   [入参拷贝 add...]* (0..N 条)
+//   load_imd_to_xn(func_call, 函数入口绝对id)  或  add(func_call, func_addr_var)  ← 间接调用变体
+//   load_imd_to_xn(func_ret, 返回落点绝对id)   ←←← 本函数要定位的目标
+//   rel_jmp 9 条模板 (target_xn = func_call)
+//   jump(func_call, 无条件)
+//   nop
+// 其中 "返回落点绝对id" 是编译期写死的绝对 PC; cke_only 插 NOP 后指令流整体平移,
+// 该立即数如果不随 NOP 重映射, 函数体执行完毕 rel_jmp 消费 func_ret 跳回旧 PC,
+// 落在 NOP 中间或指令错位处 → 死循环/卡死.
+//
+// 识别策略 (结构指纹, 从 rel_jmp 模板回溯):
+//   1. match_rel_jmp_template 命中 (target_xn = func_call) 的 rel_jmp 块 (P+0..P+8);
+//   2. P+9 应为无条件 jump(target_xn) + P+10 为 nop → 初步确认为 func 序列尾;
+//      注意: func-ret 尾声同样带尾随 jump(func_ret) (rel_tar == target_xn 成立),
+//      且其后紧跟下一个 func_block 的入口 nop (P+10 也是 nop), 仅此两点无法区分调用点与尾声;
+//   3. 关键区分: P-2 必是为 target_xn (func_call 寄存器) 装载函数入口地址的
+//      load_imd_to_xn (编译期入口) 或 add (运行期间接入口). func-ret 尾声的 P-2 位于
+//      函数体内部, 不会写 func_ret 寄存器, 自然被排除;
+//   4. P-1 即为 load_imd_to_xn(func_ret_reg, ret_pc), 登记其原始下标.
+//      func_ret_reg 不在 rel_jmp 模板内部, 与模板寄存器天然不同, 不需限定具体值.
+//   5. 只登记 immediate < 0x10000 (绝对 PC 域) 的 ret load; 非法值放弃并告警.
+std::vector<func_call_site> mark_func_call_sites(const std::vector<ccu_rep::ccu_instr>& vec)
+{
+    using namespace rel_jmp_const;
+    const size_t count = vec.size();
+    std::vector<func_call_site> sites;
+    for (size_t i = 0; i < count; ++i) {
+        if (!is_ctrl_jmp(vec[i])) {
+            continue;
+        }
+        rel_jmp_match match = match_rel_jmp_template(vec, i);
+        if (!match.matched) {
+            continue;
+        }
+        // 调用点尾随结构: P+9 = jump(target_xn, 无条件), P+10 = nop.
+        const size_t p9 = match.p0 + 9;
+        const size_t p10 = match.p0 + 10;
+        if (p10 >= count) {
+            continue;
+        }
+        const auto& tail_jmp = vec[p9];
+        if (!is_ctrl_jmp(tail_jmp) || tail_jmp.v2.jmp.rel_tar_instr_xn_id != match.target_xn) {
+            continue; // func-ret (无尾随 jump) 不走此路径
+        }
+        if (vec[p10].header.type != instr_code_v2::load_type || vec[p10].header.code != instr_code_v2::nop_code) {
+            continue;
+        }
+        // 调用点确认: P-1 应为 load_imd_to_xn(func_ret_reg, ret_pc).
+        // 注: func_ret_reg 不在 rel_jmp 模板内部 (模板内部只用 xn0/xn1/target_xn=func_call;
+        // func_ret 是独立寄存器, 由 reference_manager 分配, 与模板寄存器天然不同),
+        // 故此处只检查 P-1 是一条合法的绝对 PC load, 不限定目标寄存器.
+        if (match.p0 < 2) {
+            continue; // 前方无空间放 func_call load/add (P-2) 与 func_ret load (P-1)
+        }
+        // 关键区分: func-ret 尾声同样带 jump(func_ret) (rel_tar == target_xn), 且其后紧跟
+        // 下一个 func_block 的入口 nop (P+10 也是 nop), 仅凭 P+9/P+10 无法排除;
+        // 必须要求 P-2 是为 target_xn (func_call 寄存器) 装载函数入口的 load_imd_to_xn 或 add.
+        // func-ret 尾声的 P-2 位于函数体内部, 不会写 func_ret 寄存器, 自然被排除.
+        const auto& entry_load = vec[match.p0 - 2];
+        const bool entry_is_load = is_load_imd(entry_load) && entry_load.v2.load_imd_to_x.xn_id == match.target_xn;
+        const bool entry_is_add =
+            is_arith(entry_load, instr_code_v2::add_code) && entry_load.v2.operate.xd_id == match.target_xn;
+        if (!entry_is_load && !entry_is_add) {
+            continue;
+        }
+        const size_t ret_load_idx = match.p0 - 1;
+        const auto& ret_load = vec[ret_load_idx];
+        if (!is_load_imd(ret_load)) {
+            continue;
+        }
+        // 排除: P-1 的目标寄存器与 rel_jmp 模板内部寄存器重叠 (正常生成端不会, 防御)
+        const uint16_t ret_reg = ret_load.v2.load_imd_to_x.xn_id;
+        if (ret_reg == match.xn0 || ret_reg == match.xn1 || ret_reg == match.target_xn) {
+            continue;
+        }
+        const uint64_t ret_pc = ret_load.v2.load_imd_to_x.immediate;
+        if (ret_pc >= k_instr_id_space) {
+            HCCL_WARNING(
+                "[instruction_scheduler] func-call site rel_jmp@%zu: ret-pc immediate %llu exceeds instr_id space; "
+                "validRange[0,0x10000), skip ret remap.",
+                match.inner_jmp, static_cast<unsigned long long>(ret_pc));
+            continue;
+        }
+        sites.push_back(func_call_site{ret_load_idx});
+    }
+    return sites;
 }
 
 // cke_only 顺序调度的可变状态: 输出序列、原->输出映射、统计信息, 以及只跟踪 CKE 写者发射
@@ -274,10 +372,6 @@ inline void recompute_mission_count(ccu_rep::ccu_instr_info& out, uint16_t start
         out.mission_instr_count = 0;
     }
 }
-
-// 与 get_relative_instr_id / jump_executor 的回绕空间一致. 用 uint64_t 承载, 使所有涉及 immediate
-// (字段本身为 uint64_t, 可存完整 64 位业务立即数) 的读取/运算全程 64 位, 杜绝中间隐式截断.
-constexpr uint64_t k_instr_id_space = 0x10000ULL;
 
 // 普通相对跳转 offset 修正.
 //
@@ -495,9 +589,12 @@ void fix_one_jump_reference(
 
 // 顺序扫描后处理: 修正 mission_start_instr_id / mission_instr_count 与 loop / loop_group 引用.
 // cke_only 只在原序上插入 NOP, 不重排, 故按 orig_to_out 平移引用即可.
+// func_call_sites 由 mark_func_call_sites 在预扫描阶段给出, 此处对其登记的"返回地址 load"
+// 做绝对 PC 重映射 (ret load 的立即数是编译期写死的返回落点, NOP 插入后需平移).
 void fix_references(
     const ccu_rep::ccu_instr_info& input, const std::vector<int32_t>& orig_to_out,
-    const std::vector<bool>& rel_jmp_protected, ccu_rep::ccu_instr_info& out)
+    const std::vector<bool>& rel_jmp_protected, const std::vector<func_call_site>& func_call_sites,
+    ccu_rep::ccu_instr_info& out)
 {
     using namespace instr_code_v2;
     const auto& orig_vec = input.instr_vec;
@@ -546,6 +643,33 @@ void fix_references(
             fix_one_jump_reference(input, orig_to_out, rel_jmp_protected, origin_idx, out, remap_global);
         }
     }
+
+    // func-call 调用点: 重映射返回地址 load 的绝对 PC 立即数.
+    // ret load (load_imd_to_xn(func_ret, ret_pc)) 的立即数是编译期写死的返回落点;
+    // cke_only 插 NOP 后指令流平移, 不修则函数体末尾 rel_jmp 消费 func_ret 跳回旧 PC → 卡死.
+    // mark_func_call_sites 已完成结构指纹识别 (rel_jmp 9条 + 尾随jump+nop + P-1 func_ret load),
+    // 此处只做数据修正: ret_pc 经 remap_global 平移到新位置, 越界则放弃并告警.
+    for (const auto& site : func_call_sites) {
+        const int32_t ret_out_pos = orig_to_out[site.ret_load_idx];
+        if (ret_out_pos < 0) {
+            continue; // cke_only 不删指令, 兜底防御.
+        }
+        auto& ret_load = out.instr_vec[ret_out_pos];
+        const uint64_t ret_pc = ret_load.v2.load_imd_to_x.immediate;
+        if (ret_pc >= k_instr_id_space) {
+            // mark_func_call_sites 已按 < 0x10000 过滤, 此处为防御性重复检查.
+            continue;
+        }
+        const uint64_t new_ret_pc = static_cast<uint64_t>(remap_global(static_cast<uint16_t>(ret_pc)));
+        if (new_ret_pc >= k_instr_id_space) {
+            HCCL_WARNING(
+                "[instruction_scheduler] func-call ret-pc %llu remapped to %llu exceeds instr_id space "
+                "after NOP insertion; validRange[0,0x10000), skip ret fix.",
+                static_cast<unsigned long long>(ret_pc), static_cast<unsigned long long>(new_ret_pc));
+            continue;
+        }
+        ret_load.v2.load_imd_to_x.immediate = new_ret_pc;
+    }
 }
 
 } // namespace
@@ -571,6 +695,9 @@ ccu_rep::ccu_instr_info instruction_scheduler::schedule_cke_only(const ccu_rep::
 
     // 预扫描识别 rel_jmp 原子块 (func-call / func-ret 运行期地址跳转), 块内禁止插 NOP.
     const std::vector<bool> rel_jmp_protected = mark_rel_jmp_protected_ranges(orig_vec);
+
+    // 预扫描识别 func-call 调用点, 登记返回地址 load 的原始下标 (fix_references 阶段重映射).
+    const std::vector<func_call_site> func_call_sites = mark_func_call_sites(orig_vec);
 
     // 只跟踪 CKE 写者的发射 cycle; 不做启发式放大, 保证补 NOP 有界.
     // 索引用 size_t 与 vector::size() 对齐, 避免 instr_count 逼近 65535 时 uint16_t 回绕死循环;
@@ -601,7 +728,7 @@ ccu_rep::ccu_instr_info instruction_scheduler::schedule_cke_only(const ccu_rep::
     }
     out.instr_count = static_cast<uint16_t>(out.instr_vec.size());
 
-    fix_references(input, orig_to_out, rel_jmp_protected, out);
+    fix_references(input, orig_to_out, rel_jmp_protected, func_call_sites, out);
 
     return out;
 }
