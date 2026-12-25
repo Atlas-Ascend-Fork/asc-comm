@@ -27,7 +27,7 @@ namespace ccu = ::asc::ccu;
 namespace ops_mm_ar {
 
 constexpr uint32_t CCU_MAX_RANK_SIZE = 16;
-constexpr uint32_t FREE_SLOT_STRIDE = 128;
+constexpr uint32_t BUFFER_NUM = 2;
 
 constexpr uint64_t ccu_ms_interleave = 8;
 constexpr uint64_t ccu_ms_size = 4096;
@@ -43,13 +43,11 @@ struct CcuAllReduceKernelArg {
     uint64_t tempGmToken{0};
     uint64_t outGmAddr{0}; // 本端 output（allreduce 结果，fp32）
     uint64_t outGmToken{0};
-    ccu_event_handle eventHandle{0}; // [0..PP_NUM*eventGroupNum-1]=正向就绪（按 buffer+分组复用）
+    ccu_event_handle eventHandle{0}; // [0..] = ready(buffer), free(buffer)
     uint32_t eventNum{0};
     uint32_t tileCount{0};
     uint32_t blockBytes{0};
-    uint32_t eventGroupMask[2]{0, 0}; // 每组 event 内核心完成掩码（满组 0xFFFF，最后一组按实际核数）
-    uint32_t eventGroupNum{1};        // 正向就绪事件分组数（NITER 超过 16 时 >1）
-    uint64_t freeGmAddr{0};           // 反向同步计数 GM 地址（ping/pong 各 128B 槽）
+    uint32_t eventMask{0};
 };
 
 struct loop_group_config {
@@ -336,7 +334,6 @@ __ccu_host__ void CcuAllReduceKernel(ccu_kernel_arg arg)
     // 循环复用的对象外提（CCU 对象默认构造会申请资源）
     ccu::variable offSrc;
     ccu::variable offDst;
-    ccu::variable freeVal;
     ccu::local_addr localSrc;
     localSrc.token = ctx.inputToken;
     ccu::local_addr localDst;
@@ -345,12 +342,15 @@ __ccu_host__ void CcuAllReduceKernel(ccu_kernel_arg arg)
     for (uint32_t p = 0; p < ka->rankSize; ++p) {
         peerOut[p].token = ctx.outputToken[p];
     }
+    const uint32_t freeBase = BUFFER_NUM;
 
     // 逐 tile 处理
     for (uint32_t t = 0; t < ka->tileCount; ++t) {
         const uint32_t bufIdx = t & 1U;
-        for (uint32_t g = 0; g < ka->eventGroupNum; ++g) {
-            ccu::event_wait(evts[bufIdx * ka->eventGroupNum + g], static_cast<uint16_t>(ka->eventGroupMask[g]));
+        ccu::event_wait(evts[bufIdx], static_cast<uint16_t>(ka->eventMask));
+        if (t >= 2U) {
+            // 复用同一 buffer：清除上一轮 free bit（AIC 已通过 ready 完成读取）
+            ccu::event_wait(evts[freeBase + bufIdx], 1U);
         }
 
         offSrc = static_cast<uint64_t>((t & 1U) * ka->blockBytes);
@@ -390,9 +390,10 @@ __ccu_host__ void CcuAllReduceKernel(ccu_kernel_arg arg)
         }
         ccu::event_wait(ctx.event, remoteMask);
 
-        // 释放当前 buffer：freeCount[t & 1] = t / 2 + 1
-        freeVal = static_cast<uint64_t>((t / 2U) + 1U);
-        ccu::store(ka->freeGmAddr + static_cast<uint64_t>((t & 1U) * FREE_SLOT_STRIDE), freeVal);
+        // 后续还会复用当前 buffer：置 free 事件通知 AIC
+        if (t + 2U < ka->tileCount) {
+            ccu::event_record(evts[freeBase + bufIdx], 1U);
+        }
     }
 
     // 后同步：告知所有对端本 rank 完成，并等所有对端完成

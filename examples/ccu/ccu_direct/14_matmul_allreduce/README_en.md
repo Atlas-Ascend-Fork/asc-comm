@@ -59,28 +59,28 @@ Both scenarios share the same M and N, so output and AllReduce communication vol
    - Initialize ACL and the HCCL communication domain, query visible NPU devices, and determine `rankSize`.
    - Create one rank per device; read each rank's slice from `input/x1_gm.bin` and `input/x2_gm.bin` according to `KLocal = KK / rankSize` to obtain `A_local[M,KLocal]` and `B^T_local[N,KLocal]`.
 2. Data preparation (Host)
-   - Allocate `tempGm` (ping/pong buffers, each `BASE_M * NN * sizeof(float)`), full `outGm` (`MM * NN * sizeof(float)`), and reverse-sync counter region `freeGm` (one counter slot per ping/pong buffer).
-   - Obtain CCU memory tokens for `tempGm` and `outGm`; reserve forward ready CKE events (reused per buffer and core group).
-   - Reserve CCU channels and CCU instance on the HCCL communication domain; assemble `CcuMappedAddrs` (`eventVa[]`, `freeGmAddr`, `kLocal`) and `CcuAllReduceKernelArg` (channels, addresses/tokens, `eventGroupNum`, `eventGroupMask[]`, `freeGmAddr`, etc.).
+   - Allocate `tempGm` (ping/pong buffers, each `BASE_M * NN * sizeof(float)`) and full `outGm` (`MM * NN * sizeof(float)`).
+   - Obtain CCU memory tokens for `tempGm` and `outGm`; reserve CKE events: forward ready (reused per buffer and core group) and reverse free (ping/pong).
+   - Reserve CCU channels and CCU instance on the HCCL communication domain; assemble `CcuMappedAddrs` (`eventVa[]`, `freeEventVa[]`, `kLocal`) and `CcuAllReduceKernelArg` (channels, addresses/tokens, `eventMask`, etc.).
 3. AIC MatMul computation
    - AIC computes `baseM × baseN` sub-tiles, accumulating along K in `baseK` steps, and writes fp32 results to `tempGm` via `Fixpipe`; loop order is `mBlockIdx` (row-block/communication tile) outer, `nBlockIdx` middle, `kBlockIdx` inner.
    - Each row-block covers `BASE_M × NN`; `CopyOut` writes to ping/pong by tile parity: tile `t` writes to `buffer[t & 1]`.
    - Base tiling parameters remain compile-time constants; `kLocal = KK / rankSize` is passed at runtime via `CcuMappedAddrs.kLocal` for GM offsets, `kLoopCount`, and `DataCopy` strides, supporting different `rankSize/KK`.
 4. Forward sync (AIC -> CCU)
-   - After writing a tile, each N-direction core sets its bit in the corresponding buffer's CKE event (one event mask has limited bit width; multiple groups are used via `eventGroupNum`/`eventGroupMask[]` when needed); CCU waits until all bits of each group are set.
+   - After writing a tile, each N-direction core sets its bit in the corresponding buffer's CKE event (8 cores set bit0..7, mask `0xFF`); CCU waits until all bits are set.
    - `SignalTile` uses `SetFlag/WaitFlag<HardEvent::FIX_S>` for PIPE_S to wait for PIPE_FIX, ensuring `Fixpipe` finishes writing `tempGm` before setting the event.
-   - Forward ready events are reused per ping/pong buffer and cleared automatically by `ccu::event_wait`; before reusing a buffer, AIC waits for the reverse release counter, so new bits do not collide with unconsumed old bits.
+   - Forward ready events are reused per ping/pong buffer and cleared automatically by `ccu::event_wait`; before reusing a buffer, AIC waits for the reverse free event, so new bits do not collide with unconsumed old bits.
 5. Reverse sync (CCU -> AIC)
    - Before reusing a buffer, AIC must wait until CCU finishes reading the previous tile in the same buffer.
-   - After the tile's `GroupCopy` and all peer `write_reduce` operations complete, CCU updates the release counter to the current reuse generation (monotonically increasing) via `ccu::store`.
-   - Before writing a tile (before the first nBlock's `CopyOut`), AIC polls via `ReadGmBypassDCache` (with `Nop` backoff) until the counter reaches the expected generation, then writes the ping/pong buffer; placing the wait after the first nBlock computation and before its `CopyOut` overlaps sub-tile computation with CCU release.
-   - Before each round, Host zeroes `freeGm` with `aclrtMemsetAsync` on `streamAic` to avoid counter residue across rounds.
+   - After the tile's `GroupCopy` and all peer `write_reduce` operations complete, CCU sets the buffer's free event via `ccu::event_record` (when the buffer will still be reused).
+   - Before writing a tile (before the first nBlock's `CopyOut`), AIC polls bit0 of the free event Va via `ReadGmBypassDCache` (with `Nop` backoff); after seeing it set, AIC writes the ping/pong buffer. Placing the wait after the first nBlock computation and before its `CopyOut` overlaps sub-tile computation with CCU release.
+   - When CCU processes the next tile in the same buffer, after waiting for that tile's forward ready (which proves AIC has read the previous free bit and finished writing), it clears the previous free bit via `event_wait`; the last two tiles do not set free, so state is cleared automatically at round end without Host counter reset.
 6. CCU AllReduce (per-tile processing, unrolled at translation time in `__ccu_host__`)
    1. Execute `ccu::event_wait` on each core-group event, waiting for AIC readiness on that buffer.
    2. `GroupCopy`: copy local `tempGm[tile]` to local `outGm[tile]` through MS/ccu_buffer using `loop`/`loop_group`.
    3. `INIT_SYNC`: all ranks synchronize via `notify_record`/`notify_wait` to ensure `outGm[tile]` is initialized.
    4. `write_reduce`: reduce local `tempGm[tile]` into peers' `outGm[tile]` with FP32 SUM, and `event_wait` for all peers to complete.
-   5. Publish release counter: update via `ccu::store` to notify AIC that the buffer can be reused.
+   5. Release buffer: set the free event via `ccu::event_record` to notify AIC that the buffer can be reused.
    - Finally `outGm` holds the complete `[M,N]` fp32 row-major result; Host copies it to `output/output.bin`.
 7. Two-stream launch and multi-round execution
    - Two-stream launch: AIC(matmul) on `streamAic`, CCU(allreduce) on `streamCcu`, running concurrently; synchronize both streams after each round.
@@ -144,4 +144,4 @@ Run the following steps in the sample root directory to build and run the sample
 - Set `HCCL_OP_EXPANSION_MODE=CCU_SCHED` before running.
 - The sample uses all visible NPU devices; device count must not exceed `CCU_MAX_RANK_SIZE`.
 - All N-direction cores of a tile must be simultaneously resident; `NUM_BLOCKS` must not exceed concurrently schedulable AIC cores, otherwise scheduling deadlock may occur.
-- Reverse sync uses a GM counter zeroed before each round; rerun `gen_data.py` with the same `-M/-K/-N` after changing shape.
+- Reverse sync uses a free event: CCU sets free, AIC polls it, and CCU clears it after waiting for the next tile's ready; state is cleared at round end. Rerun `gen_data.py` with the same `-M/-K/-N` after changing shape.

@@ -17,12 +17,12 @@
 namespace ops_mm_ar {
 
 constexpr uint32_t CCU_MAX_TILES = 64;
-constexpr uint32_t FREE_SLOT_BYTES = 128;
+constexpr uint32_t PP_NUM = 2;
 
 // Host 填充的映射/同步信息
 struct CcuMappedAddrs {
     uint64_t eventVa[CCU_MAX_TILES]; // 正向就绪事件槽（按 buffer+核分组）
-    uint64_t freeGmAddr;             // 反向同步计数 GM 地址（CCU 写释放计数，AIC 轮询）
+    uint64_t freeEventVa[PP_NUM];    // CCU 释放事件槽（event_record 置位）
     uint64_t kLocal;                 // AIC matmul 运行期 K 分片长度（= KK / rankSize）
 };
 
@@ -300,17 +300,15 @@ private:
         mte1DBFlag ^= 1;
     }
 
-    // tile t>=2 写 buffer b 前等待 CCU 释放：freeCount[b] >= t/2
+    // tile t>=2 写 buffer b 前等待 CCU 释放：freeEventVa[b] bit0 置位后继续
     __aicore__ inline void WaitBufferFree(uint32_t mBlockIdx)
     {
         if (mBlockIdx < 2U) {
             return;
         }
         const uint32_t bufIdx = mBlockIdx & 1U;
-        const uint64_t expected = static_cast<uint64_t>(mBlockIdx / 2U);
-        __gm__ uint64_t* freeAddr = reinterpret_cast<__gm__ uint64_t*>(
-            mappedAddrs.freeGmAddr + static_cast<uint64_t>(bufIdx) * FREE_SLOT_BYTES);
-        while (AscendC::ReadGmBypassDCache(freeAddr) < expected) {
+        __gm__ uint64_t* freeVa = reinterpret_cast<__gm__ uint64_t*>(mappedAddrs.freeEventVa[bufIdx]);
+        while ((AscendC::ReadGmBypassDCache(freeVa) & 1ULL) == 0ULL) {
             AscendC::Nop<10>();
         }
     }
@@ -335,18 +333,15 @@ private:
         AscendC::Fixpipe(cGM[bufIdx * baseM * N + nBlockIdx * baseN], cLocal, fixpipeParams);
     }
 
-    // 在当前 buffer 分组的 event 上置本核 bit（event mask 16 bit，超过 16 核按组拆分）
+    // 在当前 buffer 的 event 上置本核 bit（event mask 16 bit）
     __aicore__ inline void SignalTile(uint32_t mBlockIdx)
     {
-        constexpr uint32_t eventGroupNum = ((N / singleCoreN) + 15U) / 16U;
         AscendC::SetFlag<AscendC::HardEvent::FIX_S>(EVENT_ID0);
         AscendC::WaitFlag<AscendC::HardEvent::FIX_S>(EVENT_ID0); // PIPE_S 等 PIPE_FIX 写完 tempGm
         uint32_t bufIdx = mBlockIdx & 1U;
-        uint32_t group = nIterIdx / 16U;
-        uint32_t bitIdx = nIterIdx % 16U;
-        uint64_t bit = static_cast<uint64_t>(1) << bitIdx;
-        uint32_t evtIdx = bufIdx * eventGroupNum + group;
-        AscendC::WriteGmBypassDCache<uint64_t>(reinterpret_cast<__gm__ uint64_t*>(mappedAddrs.eventVa[evtIdx]), bit);
+        uint64_t bit = static_cast<uint64_t>(1) << nIterIdx;
+        // 针对CKE映射的Va地址，写入数据是或运算的关系，由此来判断全部的aic计算完成
+        AscendC::WriteGmBypassDCache<uint64_t>(reinterpret_cast<__gm__ uint64_t*>(mappedAddrs.eventVa[bufIdx]), bit);
         AscendC::DataSyncBarrier<AscendC::MemDsbT::ALL>();
     }
 

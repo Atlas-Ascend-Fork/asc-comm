@@ -59,28 +59,28 @@
    - 初始化ACL和HCCL通信域，获取当前环境中的NPU数量并确定`rankSize`。
    - 每个Device创建一个rank，按`KLocal = KK / rankSize`读取输入文件（`input/x1_gm.bin`、`input/x2_gm.bin`）的本rank分片，得到`A_local[M,KLocal]`与`B^T_local[N,KLocal]`。
 2. 数据准备（Host）
-   - 申请`tempGm`（ping/pong两块，每块`BASE_M * NN * sizeof(float)`）、完整`outGm`（`MM * NN * sizeof(float)`）及反向同步计数区`freeGm`（ping/pong各一个计数槽）。
-   - 为`tempGm`、`outGm`申请CCU内存Token；预留正向就绪CKE event（按buffer与核分组复用）。
-   - 基于HCCL通信域申请CCU Channel、CCU实例，组装`CcuMappedAddrs`（`eventVa[]`、`freeGmAddr`、`kLocal`）与`CcuAllReduceKernelArg`（通道、地址/token、`eventGroupNum`、`eventGroupMask[]`、`freeGmAddr`等）。
+   - 申请`tempGm`（ping/pong两块，每块`BASE_M * NN * sizeof(float)`）和完整`outGm`（`MM * NN * sizeof(float)`）。
+   - 为`tempGm`、`outGm`申请CCU内存Token；预留CKE event：正向就绪（按buffer与核分组复用）和反向free（ping/pong）。
+   - 基于HCCL通信域申请CCU Channel、CCU实例，组装`CcuMappedAddrs`（`eventVa[]`、`freeEventVa[]`、`kLocal`）与`CcuAllReduceKernelArg`（通道、地址/token、`eventMask`等）。
 3. AIC MatMul计算
    - AIC按`baseM × baseN`子块计算，K方向按`baseK`累加，fp32结果`Fixpipe`到`tempGm`；循环顺序为`mBlockIdx`（row-block/通信tile）外层、`nBlockIdx`内层、`kBlockIdx`最内。
    - 每个row-block大小为`BASE_M × NN`；`CopyOut`按tile奇偶写入ping/pong：tile `t`写入`buffer[t & 1]`。
    - Kernel模板保留基础切分参数为编译期常量，`kLocal = KK / rankSize`作为运行期参数经`CcuMappedAddrs.kLocal`传入，用于GM偏移、`kLoopCount`与`DataCopy`步长，便于适配不同`rankSize/KK`。
 4. 正向同步（AIC → CCU）
-   - 写回完成后，各N方向核心在对应buffer的CKE event上置入自己的bit（单event mask位宽有限，核心数超过上限时按核分组拆分`eventGroupNum`/`eventGroupMask[]`），由CCU等待整组bit置满。
+   - 写回完成后，各N方向核心在对应buffer的CKE event上置入自己的bit（当前8核写bit0..7，掩码`0xFF`），由CCU等待全部bit置满。
    - `SignalTile`使用`SetFlag/WaitFlag<HardEvent::FIX_S>`做PIPE_S等待PIPE_FIX，确保`Fixpipe`写完`tempGm`后再写event。
-   - 正向就绪event按ping/pong buffer复用，`ccu::event_wait`消费后自动清零；AIC复用同一buffer前会等待反向释放计数，因此不会与未消费的旧bit冲突。
+   - 正向就绪event按ping/pong buffer复用，`ccu::event_wait`消费后自动清零；AIC复用同一buffer前会等待反向free事件，因此不会与未消费的旧bit冲突。
 5. 反向同步（CCU → AIC）
    - AIC复用同一buffer前必须等CCU完成对上一个同buffer tile的读取。
-   - CCU在tile的`GroupCopy`和所有对端`write_reduce`完成后，通过`ccu::store`将释放计数更新为当前复用代次（单调递增）。
-   - AIC在写tile前（首个nBlock的`CopyOut`之前）通过`ReadGmBypassDCache`轮询释放计数是否达到期望代次（带`Nop`退避），满足后再写ping/pong buffer；等待点放在首个nBlock计算之后、`CopyOut`之前，可让首个子块计算与CCU释放重叠。
-   - 每轮下发前Host在`streamAic`上`aclrtMemsetAsync`清零`freeGm`，避免多轮之间计数残留。
+   - CCU在tile的`GroupCopy`和所有对端`write_reduce`完成后，通过`ccu::event_record`置位对应buffer的free event（后续仍会复用该buffer时）。
+   - AIC在写tile前（首个nBlock的`CopyOut`之前）通过`ReadGmBypassDCache`轮询free event Va的bit0（带`Nop`退避），读到位后再写ping/pong buffer；等待点放在首个nBlock计算之后、`CopyOut`之前，可让首个子块计算与CCU释放重叠。
+   - CCU处理下一同buffer tile时，在等待到该tile的正向就绪（说明AIC已读取上一轮free并完成写回）后，通过`event_wait`清除上一轮free bit；轮末两个tile不再置free，轮间状态自动清空，无需Host清计数。
 6. CCU AllReduce（逐tile处理，`__ccu_host__`翻译期展开）
    1. 对每个核分组执行`ccu::event_wait`，等待该buffer的AIC正向就绪信号。
    2. `GroupCopy`：本端`tempGm[tile]`经MS/ccu_buffer拷贝到本端`outGm[tile]`（使用`loop`/`loop_group`多路克隆）。
    3. `INIT_SYNC`：各rank通过`notify_record`/`notify_wait`确认`outGm[tile]`已初始化。
    4. `write_reduce`：将本端`tempGm[tile]`以FP32 SUM归约写入各对端`outGm[tile]`，并`event_wait`等全部对端完成。
-   5. 发布释放计数：通过`ccu::store`更新通知AIC该buffer可复用。
+   5. 释放buffer：通过`ccu::event_record`置位free event通知AIC该buffer可复用。
    - `outGm`最终为完整`[M,N]` fp32行主序结果，Host直接拷出写`output/output.bin`。
 7. 双流下发与多轮执行
    - 双流下发：AIC(matmul)在`streamAic`，CCU(allreduce)在`streamCcu`并发执行，每轮结束分别synchronize。
@@ -144,4 +144,4 @@
 - 运行前必须设置`HCCL_OP_EXPANSION_MODE=CCU_SCHED`。
 - 当前样例会使用环境中可见的全部NPU设备，设备数量不能超过`CCU_MAX_RANK_SIZE`。
 - 同一tile的全部N方向核心需能同时驻留，`NUM_BLOCKS`不应超过设备可同时调度的AIC核数，否则可能形成调度死锁。
-- 反向同步采用GM计数，每轮下发前清零；修改shape后需用相同`-M/-K/-N`重新生成输入数据。
+- 反向同步采用free event：CCU置位free，AIC轮询读取，CCU在等待下一tile就绪后清零，轮末自动清空；修改shape后需用相同`-M/-K/-N`重新生成输入数据。
