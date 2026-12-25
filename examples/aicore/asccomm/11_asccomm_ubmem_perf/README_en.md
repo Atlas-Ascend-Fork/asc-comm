@@ -4,7 +4,7 @@
 
 This sample uses the HCCL Resource API to establish a UB_MEM channel and obtain the address of the peer HCCL buffer. It uses the MTE on AIV cores to measure read and write latency and bandwidth across devices for different transfer sizes and block counts.
 
-The sample uses Device 0 (rank 0) and Device 1 (rank 1) on the same server. The devices must have a `COMM_PROTOCOL_UB_MEM` link.
+The sample supports single-machine and cross-machine two-device deployments. In single-machine mode, the executable forks rank 0 and rank 1 on Device 0 and Device 1. In multi-machine mode, each machine starts one rank process and specifies its local device ID (for example, Device 0 on both machines). The two ranks must have a `COMM_PROTOCOL_UB_MEM` link.
 
 ## Supported Products and CANN Versions
 
@@ -74,7 +74,8 @@ Only rank 0 reports unidirectional results. For bidirectional tests, each rank r
 | Invocation Method | HCCL Resource API for UB_MEM channel creation + AIV-side AscendC DataCopy |
 | Test Types | `read`, `write`, `bi_read`, `bi_write` |
 | Metrics | `lat` (latency of one copy), `bw` (end-to-end bandwidth) |
-| Supported Ranks | 2 (Device 0 and Device 1) |
+| Supported Ranks | 2 |
+| Deployment | Single machine with two devices or two machines with one device each |
 | Data Scale | `DataSize` from 8B to 256MB with `BlockDim × max(DataSize, 512 B)` not exceeding the region capacity; 8B to 128KB by default |
 
 ## Build and Run
@@ -91,9 +92,9 @@ Perform the following steps in the sample root directory to compile and run the 
 
   > **Note:** `${install_path}` is the CANN package installation directory. If not specified, the default installation directory is `/usr/local/Ascend`.
 
-- Run the sample
+- Single-machine run with two devices
 
-  Run the following commands in the sample directory. The executable internally forks all rank processes:
+  Run the following commands in the sample directory. In single-machine mode, the executable internally forks rank 0 and rank 1 on Device 0 and Device 1:
 
   ```bash
   mkdir -p build
@@ -106,15 +107,37 @@ Perform the following steps in the sample root directory to compile and run the 
   ./build/ubmem_perf tcp://127.0.0.1:29627 -t bi_read --block_dim 1,8,16 --exponent-range 15 24
   ```
 
+- Cross-machine run with two devices
+
+  When each of two machines has one NPU, start one rank process on each machine. Both processes use the same `<tcp://ip:port>` pointing to the rank 0 machine. Start the rank 0 machine first; rank 1 fails after retries if started first. Both machines must use the same measurement options:
+
+  ```bash
+  # Machine A: rank 0 on local Device 0
+  ./build/ubmem_perf tcp://<machine_A_IP>:29627 2 0 0 -t all --block_dim 1,8,16 --exponent-range 10 20
+  # Machine B: rank 1 on local Device 0
+  ./build/ubmem_perf tcp://<machine_A_IP>:29627 2 1 0 -t all --block_dim 1,8,16 --exponent-range 10 20
+  ```
+
 - Launch parameter description
+
+  Single-machine mode:
 
   ```bash
   ./build/ubmem_perf <tcp://ip:port> [options]
   ```
 
+  Cross-machine mode:
+
+  ```bash
+  ./build/ubmem_perf <tcp://ip:port> <rank_size> <rank> <device> [options]
+  ```
+
   | Parameter | Default | Description |
   | --- | --- | --- |
-  | `<tcp://ip:port>` | None | Control channel address that rank 0 listens on, used for root info exchange and Host-side barriers; use different ports when running multiple instances in parallel |
+  | `<tcp://ip:port>` | None | Control channel address that rank 0 listens on, used for root info exchange and Host-side barriers; in cross-machine mode, use the IP and port of the rank 0 machine; use different ports when running multiple instances in parallel |
+  | `<rank_size>` | None (cross-machine mode only) | Total number of ranks; fixed to 2 in this sample |
+  | `<rank>` | None (cross-machine mode only) | Rank ID of this process, 0 or 1 |
+  | `<device>` | None (cross-machine mode only) | Local device ID; both machines may use the same device ID |
   | `--exponent-range` | `3 17` | Data size exponent range of one block (`DataSize` = 2^exp, both ends included; supported range 3-28, default 3 17, i.e. 8B-128KB) |
   | `--exponent` | None | Single exponent (equivalent to `--exponent-range exp exp`, runs one case only) |
   | `-t`/`--test-type` | `all` | Test types to measure: `all` or `read`/`write`/`bi_read`/`bi_write` separated by commas; for `read`/`write` only rank 0 issues, for `bi_read`/`bi_write` both ranks issue |
@@ -143,11 +166,13 @@ Perform the following steps in the sample root directory to compile and run the 
   RESULT | Example=ubmem_perf | Status=PASS
   ```
 
-  Only ranks with `PERF_DATA` rows write `perf_data_rank<rank>.csv` in the running directory. If all tests are unidirectional, only rank 0 writes a CSV file. The sample succeeds when the `RESULT` line is `PASS` and the validation of every case is `PASS`.
+  Only ranks with `PERF_DATA` rows write `perf_data_rank<rank>.csv` in the running directory. If all tests are unidirectional, only rank 0 writes a CSV file. In cross-machine mode, each rank process outputs its own logs, `PERF_DATA`, and `RESULT` lines; for bidirectional tests, both machines write CSV files in their own working directories, so collect both files. The sample succeeds when the `RESULT` line is `PASS` and the validation of every case is `PASS`.
 
 ## Notes
 
-- Running the sample requires at least 2 NPUs; a single-card environment supports compilation verification only.
-- The default scenario requires Device 0 and Device 1 to be available with a `COMM_PROTOCOL_UB_MEM` link between them. The message `no UB_MEM link found` means that no `COMM_PROTOCOL_UB_MEM` link is available between the two devices.
+- Running the sample requires two NPUs in total (two devices on one machine or one device on each of two machines); a single-card environment supports compilation verification only.
+- Single-machine mode requires Device 0 and Device 1 to be available; cross-machine mode requires a valid local device ID on each machine. A `COMM_PROTOCOL_UB_MEM` link must exist between rank 0 and rank 1. The message `no UB_MEM link found` means that no `COMM_PROTOCOL_UB_MEM` link is available between the two ranks.
+- In cross-machine mode, both machines must use the same `<rank_size>` and `<tcp://ip:port>` (pointing to the rank 0 machine), `<rank>` must cover 0 and 1 without duplicates, and the measurement options must match.
+- The `<tcp://ip:port>` control channel is used only for `HcclRootInfo` exchange and Host-side synchronization; it does not select the HCCL data link.
 - `--block_dim` must not exceed 56 or the available AIV core count on the initiating device.
 - Compilation depends on the CANN ASC CMake capability and links against the CANN `hcomm` library.
