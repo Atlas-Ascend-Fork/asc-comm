@@ -1596,10 +1596,13 @@ def build_start_skews(
 
     Multi-node Device timestamps are first mapped to each Host wall clock.
     A fixed Host clock offset must not be interpreted as launch skew, so the
-    signed median offset for each node is learned across the complete logical
-    MPI command (execution scope, path, operator and dtype).  Each iteration
-    then reports both the worst within-node rank spread and the residual spread
-    among node median starts after subtracting those fixed offsets.
+    signed median offset for each node is learned across the complete data
+    sizes of the logical MPI command (execution scope, path, operator and
+    dtype).  Incomplete data sizes (missing ranks or iterations) are skipped
+    individually and excluded from both the baseline and output instead of
+    invalidating the remaining complete points.  Each iteration then reports
+    both the worst within-node rank spread and the residual spread among node
+    median starts after subtracting those fixed offsets.
     """
 
     def percentile_and_max(values: Sequence[Decimal]) -> tuple[float, float]:
@@ -1681,11 +1684,14 @@ def build_start_skews(
         complete_iterations: dict[
             tuple[str, str, str, str, int, int],
             list[tuple[int, dict[str, Decimal], dict[str, Decimal]]],
-        ] = defaultdict(list)
-        command_invalid = False
+        ] = {}
+        skipped_sizes: list[int] = []
         for key, by_iteration in groups:
             data_size = key[4]
             missing: list[str] = []
+            key_iterations: list[
+                tuple[int, dict[str, Decimal], dict[str, Decimal]]
+            ] = []
             for iteration in range(1, iters + 1):
                 by_node = by_iteration.get(iteration, {})
                 flattened = sorted(
@@ -1714,16 +1720,19 @@ def build_start_skews(
                     starts = list(by_node[node_key].values())
                     node_medians[node_key] = statistics.median(starts)
                     node_skews[node_key] = max(starts) - min(starts)
-                complete_iterations[key].append((iteration, node_medians, node_skews))
-            if missing or len(complete_iterations[key]) != iters:
+                key_iterations.append((iteration, node_medians, node_skews))
+            if missing or len(key_iterations) != iters or not key_iterations:
                 log_message(
                     "ERROR",
                     f"cannot calculate {path_type} start skew for "
-                    f"{operator}/{dtype}/{data_size} scope={execution_scope}: "
-                    + "; ".join(missing[:5]),
+                    f"{operator}/{dtype}/{data_size} scope={execution_scope} "
+                    "(skipping this data size): "
+                    + ("; ".join(missing[:5]) if missing else f"iters={iters}"),
                 )
-                command_invalid = True
-        if command_invalid:
+                skipped_sizes.append(data_size)
+                continue
+            complete_iterations[key] = key_iterations
+        if not complete_iterations:
             continue
 
         node_offset_samples: dict[str, list[Decimal]] = defaultdict(list)
@@ -1739,11 +1748,16 @@ def build_start_skews(
             for node_key in node_keys
         }
         if len(node_keys) > 1:
+            skipped_note = (
+                f", skipped_sizes={sorted(skipped_sizes)}" if skipped_sizes else ""
+            )
             log_message(
                 "INFO",
                 f"multi-node start baseline for {path_type} "
                 f"{operator}/{dtype} scope={execution_scope}, "
-                f"reference={reference_node}: "
+                f"reference={reference_node}, "
+                f"complete_sizes={len(complete_iterations)}/{len(groups)}"
+                f"{skipped_note}: "
                 + ", ".join(
                     f"{node_key}={quantize_time(node_offsets[node_key])}us"
                     for node_key in node_keys

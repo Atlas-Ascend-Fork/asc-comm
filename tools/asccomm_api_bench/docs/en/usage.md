@@ -190,7 +190,8 @@ The terminal prints `Run directory:`, progress, and the performance table. Resul
 | `report/summary.json` | Run results and measurement counts |
 | `report/diagnostics.json` | Runtime issues and error details |
 | `console.log` | Full terminal and lifecycle log (set `MC2_BENCH_VERBOSE=1` to also print verbose lifecycle lines to the terminal) |
-| `collected/ranks/rank_*/stdout.log`, `stderr.log` | Logs from each rank |
+| `collected/ranks/rank_*/stdout.log`, `stderr.log` | Standard output and error logs from each rank |
+| `collected/ranks/rank_*/logs/{debug,run}/plog/plog-*.log` | CANN plog files from each rank (under `hccl/attempts/attempt_*/` for HCCL runs and `hccl/algorithm_collection/attempt_*/` for HCCL algorithm collection) |
 
 `api算法` shows the public name of the algorithm actually executed, such as `sole[mesh]`. If execution falls back to another algorithm, that algorithm is shown. The cell is blank when the algorithm cannot be confirmed.
 
@@ -213,7 +214,7 @@ Time metrics use microseconds (us), and bandwidth uses GB/s. The main metrics ar
 
 When `CcuSchedAllGatherSoleNHR` signals turn-end early, the CCU notifies the client during the algorithm execution interval and then runs `PostSync` and `MissionPostSync`. Both `Probe(1)` and `Probe(5)` may occur after the client exits. Use `api通信耗时(us)` to compare client wait times.
 
-For multiple algorithms, the terminal compares results at the same data size under the same test conditions (best vs. runner-up algorithm, `api通信耗时(us)`, and lead percentage) and saves the summary to `report/summary.txt`; multi-scenario batch runs also consolidate all scenario comparisons at the end of the terminal output.
+For multiple algorithms, the terminal compares results at the same data size under the same test conditions (best vs. runner-up algorithm, latency, and lead percentage: `api通信耗时(us)` for AICPU, `api纯算法耗时(us)` / terminal `api算法执行段耗时(us)` for CCU when probes are available, falling back to `api通信耗时(us)` when probes are absent) and saves the summary to `report/summary.txt`; multi-scenario batch runs also consolidate all scenario comparisons at the end of the terminal output.
 
 A metric showing `-` is unavailable, `NA` means not applicable, and `PARSE_FAIL` means analysis failed. `NO MEASUREMENTS` means the run has no available performance data. Check the error details and rank logs for troubleshooting.
 
@@ -227,5 +228,35 @@ A metric showing `-` is unavailable, `NA` means not applicable, and `PARSE_FAIL`
 | No query candidates or unmatched algorithm | Use `-query-only` to check topology, engine, and candidates; skipped entries do not constitute a performance pass |
 | Empty metrics or analysis failure | Check `report/diagnostics.json` and the error messages in each rank's logs |
 | CCU export failure | Check that the SDK msprof and its dependencies match |
+
+### plog Paths and Log Level Control
+
+The launcher sets `ASCEND_PROCESS_LOG_PATH=<rank_dir>/logs` per rank and collects logs into the run directory (default `build_out/runs/<timestamp>_<scenario>/`, symlinked at `build_out/runs/latest/`):
+
+| Stage | plog Path (`rank_000000` for rank 0, etc.) |
+| --- | --- |
+| API benchmark (`-mode api` / `-mode all`) | `<run_dir>/collected/ranks/rank_000000/logs/{debug,run}/plog/plog-*.log` |
+| HCCL baseline (`-mode hccl` / `-mode all`) | `<run_dir>/hccl/attempts/attempt_0000/collected/ranks/rank_000000/logs/{debug,run}/plog/plog-*.log` |
+| HCCL algorithm collection (`-mode hccl` / `-mode all`) | `<run_dir>/hccl/algorithm_collection/attempt_0000/collected/ranks/rank_000000/logs/{debug,run}/plog/plog-*.log` |
+
+The default log settings are `ASCEND_GLOBAL_LOG_LEVEL=3` (`ERROR`) and `ASCEND_SLOG_PRINT_TO_STDOUT=0` (file only). Override them via exported environment variables or `-env`:
+
+- Log levels: `0` (DEBUG), `1` (INFO), `2` (WARNING), `3` (ERROR, default), `4` (NULL, disabled).
+- Via exported environment variables (`ASCEND_GLOBAL_LOG_LEVEL` and `ASCEND_SLOG_PRINT_TO_STDOUT` are forwarded automatically to ranks):
+
+```bash
+export ASCEND_GLOBAL_LOG_LEVEL=1
+export ASCEND_SLOG_PRINT_TO_STDOUT=0
+bash run_alg_bench.sh -ranks 8 -devices 8 -op allreduce -engine aicpu_ts -size 256K:16M
+```
+
+- Per-run override via `-env` (also supports module-scoped levels, e.g., DEBUG for HCCL only):
+
+```bash
+bash run_alg_bench.sh -ranks 8 -devices 8 -op allreduce -engine aicpu_ts -size 256K:16M \
+  -env ASCEND_GLOBAL_LOG_LEVEL=3 -env ASCEND_MODULE_LOG_LEVEL=HCCL:0
+```
+
+> Note: The HCCL algorithm collection sub-run internally forces `ASCEND_GLOBAL_LOG_LEVEL=0` to capture selector logs. Enabling `DEBUG(0)` during timed runs adds overhead on small sizes; keep the default `3` for performance measurements.
 
 Run `bash run_alg_bench.sh -help` for common arguments, or `bash run_alg_bench.sh -help-all` for advanced and debug options.

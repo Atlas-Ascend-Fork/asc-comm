@@ -88,12 +88,62 @@ def _format_bytes(length):
     return str(length)
 
 
+def _valid_comparison_value(record, metric_key):
+    value = record.get("metrics", {}).get(metric_key)
+    actual = record.get("actual_algorithm")
+    public_name = actual_algorithm_name(record)
+    confirmed = (
+        record.get("status") in {"hit", "fallback"}
+        or record.get("algorithm_observation", {}).get("confirmed") is True
+    )
+    if (
+        record.get("status") not in {"hit", "fallback", "algorithm_unconfirmed"}
+        or record.get("ret") != 0
+        or not actual
+        or not public_name
+        or not confirmed
+        or type(value) not in {int, float}
+        or not math.isfinite(value)
+        or value <= 0
+    ):
+        return None
+    return actual, public_name, Decimal(str(value))
+
+
+def _select_comparison_metric(groups, options):
+    """Choose one consistent timing metric for the whole comparison table.
+
+    CCU runs prefer api_algorithm_us (pure algorithm / execution-stage time
+    from CCU probes) whenever it can compare at least two algorithms on some
+    data size, falling back to api_comm_us when CCU probes are unavailable.
+    """
+    engine = (options or {}).get("engine")
+    if engine in {"ccu_sched", "ccu_ms"}:
+        for records in groups.values():
+            requests = {
+                record["entry"]["algorithm"]
+                for record in records
+                if record["entry"]["algorithm"]
+            }
+            if len(requests) < 2:
+                continue
+            valid_actuals = set()
+            for record in records:
+                parsed = _valid_comparison_value(record, "api_algorithm_us")
+                if parsed is not None:
+                    valid_actuals.add(parsed[0])
+            if len(valid_actuals) >= 2:
+                return "api_algorithm_us", "api纯算法耗时"
+    return "api_comm_us", "api通信耗时"
+
+
 def _print_algorithm_comparison(diagnostics, output, options=None):
     # One report already has a single op/engine/dtype/reduce/rank context.
-    # Compare its final communication values, without deriving new timings.
+    # Compare its final timing values, without deriving new timings.
     groups = defaultdict(list)
     for record in diagnostics:
         groups[record["entry"]["requested_bytes"]].append(record)
+    metric_key, metric_label = _select_comparison_metric(groups, options)
     rows, notes = [], []
     has_partial = False
     has_duplicate_merged = False
@@ -110,25 +160,11 @@ def _print_algorithm_comparison(diagnostics, output, options=None):
         public_names = {}
         valid = 0
         for record in records:
-            value = record.get("metrics", {}).get("api_comm_us")
-            actual = record.get("actual_algorithm")
-            public_name = actual_algorithm_name(record)
-            confirmed = (
-                record.get("status") in {"hit", "fallback"}
-                or record.get("algorithm_observation", {}).get("confirmed") is True
-            )
-            if (
-                record.get("status") not in {"hit", "fallback", "algorithm_unconfirmed"}
-                or record.get("ret") != 0
-                or not actual
-                or not public_name
-                or not confirmed
-                or type(value) not in {int, float}
-                or not math.isfinite(value)
-                or value <= 0
-            ):
+            parsed = _valid_comparison_value(record, metric_key)
+            if parsed is None:
                 continue
-            measured[actual].append((Decimal(str(value)), record["entry"]["algorithm"]))
+            actual, public_name, value = parsed
+            measured[actual].append((value, record["entry"]["algorithm"]))
             public_names[actual] = public_name
             valid += 1
         size_label = _format_bytes(length)
@@ -206,7 +242,7 @@ def _print_algorithm_comparison(diagnostics, output, options=None):
     ]
     prefix = " / ".join(context_parts) + "，" if context_parts else ""
     print(
-        "\n同数据量算法对比（{}按 api通信耗时 升序）".format(prefix),
+        "\n同数据量算法对比（{}按 {} 升序）".format(prefix, metric_label),
         file=output,
     )
     if rows:

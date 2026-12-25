@@ -58,11 +58,9 @@ REGISTRATIONS = {
         "AicpuAllReduceSoleNHR",
         "AicpuAllReduceSoleNHRAicpuReduce",
         "CcuSchedAllReduceSoleNHR",
-    ),
-    ("allreduce", "sole[nhr.multi_channel]"): (
-        "AicpuAllReduceSoleNHRMultiLink",
         "CcuSchedAllReduceSoleNHRMultiLink",
     ),
+    ("allreduce", "sole[nhr.multi_channel]"): ("AicpuAllReduceSoleNHRMultiLink",),
     ("allreduce", "sole[mesh]"): ("CcuSchedAllReduceSoleMesh",),
     ("alltoall", "sole[mesh]"): (
         "AicpuAllToAllSoleMesh",
@@ -121,10 +119,16 @@ REGISTRATIONS = {
 
 # Additional registrations since SOURCE_COMMIT. Keep earlier spellings for
 # installed SDKs that still report them, including the AllReduce case change.
-ADDITIONAL_COMMIT = "b1ff0440018fcbbd22dc33e4fab4f8f3b379f43e"
+ADDITIONAL_COMMIT = "bd5712214c2d2a78d00c9f87b8f858d2646045c6"
 ADDITIONAL_REGISTRATIONS = {
-    ("allgather", "concur[mesh,nhr]"): ("AicpuAllGatherConcurMeshMesh",),
-    ("allgather", "parallel[mesh,nhr]"): ("AicpuAllGatherParallelMeshNHR",),
+    ("allgather", "concur[mesh,mesh]"): (
+        "AicpuAllGatherConcurMeshMesh",
+        "AicpuAllGatherSoleMeshZAxisDetour",
+    ),
+    ("allgather", "parallel[mesh,nhr]"): (
+        "AicpuAllGatherParallelMeshNHR",
+        "CcuSchedAllGatherParallelMeshNHR",
+    ),
     ("allgather", "parallel[mesh,nhr.multi_channel]"): (
         "AicpuAllGatherParallelMeshNHRMultiJetty",
     ),
@@ -136,6 +140,7 @@ ADDITIONAL_REGISTRATIONS = {
     ("allreduce", "parallel[mesh,nhr]"): ("AicpuAllReduceParallelMeshNHRPcie",),
     ("alltoall", "sole[mesh]"): ("AicpuAllToAllSoleMeshMultiJetty",),
     ("alltoall", "sole[mesh.multi_channel]"): ("CcuSchedAllToAllSoleMeshMultiJetty",),
+    ("reducescatter", "concur[mesh,mesh]"): ("AicpuReduceScatterSoleMeshZAxisDetour",),
     ("reducescatter", "parallel[mesh,nhr]"): (
         "AicpuReduceScatterParallelMeshNHR",
         "AicpuReduceScatterParallelMeshNHRMultiJetty",

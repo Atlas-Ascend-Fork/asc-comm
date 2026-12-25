@@ -856,7 +856,40 @@ def _dedup_expected_groups(
     return distinct, groups
 
 
-def _match_cached_dedup_sequence(
+def _match_subsequence_for_seq(
+    observed: Sequence[int | None],
+    mapped: Sequence[str | None],
+    expected_seq: Sequence[int | None],
+    insensitive_flags: Sequence[bool],
+) -> list[str | None] | None:
+    """Match observed distinct sizes as a strict ordered subsequence of dedup expected_seq."""
+    dedup = _dedup_expected_groups(expected_seq)
+    if dedup is None:
+        return None
+    distinct, groups = dedup
+    if len(set(distinct)) != len(distinct) or len(observed) > len(distinct):
+        return None
+    exp_to_group = {val: idx for idx, val in enumerate(distinct)}
+    matched_groups: list[int] = []
+    prev_group = -1
+    for obs in observed:
+        if obs is None:
+            return None
+        group_idx = exp_to_group.get(obs)
+        if group_idx is None or group_idx <= prev_group:
+            return None
+        matched_groups.append(group_idx)
+        prev_group = group_idx
+    if not any(insensitive_flags[i] for g in matched_groups for i in groups[g]):
+        return None
+    expanded: list[str | None] = [None] * len(expected_seq)
+    for name, group_idx in zip(mapped, matched_groups):
+        for idx in groups[group_idx]:
+            expanded[idx] = name
+    return expanded
+
+
+def _match_ordered_subsequence(
     observed: Sequence[int | None],
     mapped: Sequence[str | None],
     sizes: Sequence[int],
@@ -864,49 +897,68 @@ def _match_cached_dedup_sequence(
     ranks: int | None,
     dtype: str | None = None,
 ) -> list[str | None] | None:
-    """Handle resourceReuse cache hits where adjacent aligned sizes emit one selector log.
+    """Attribute by exact dataSize order when sizes collapse (cache hit) or drop out.
 
-    For example, 8P AllGather fp16 over 8:1M aligns both 8B and 16B to 2B/rank;
-    HCCL logs dataSize[2] once on 8B and reuses the cached resource on 16B,
-    producing 17 distinct selector records for 18 sizes.
+    Handles both:
+    - resourceReuse cache hits (e.g. 8B and 16B both align to 2B/rank and emit
+      only one selector record -> 17 observed records for 18 sizes);
+    - genuinely missing sizes (e.g. first size emitted no selector record ->
+      missing size stays None while remaining matched sizes are preserved).
+
+    Requires a single unambiguous convention (per_slice vs total) locked by at
+    least one alignment-insensitive point. Ambiguous matches (where observed
+    could fit both total and per_slice) are rejected.
     """
-    if not sizes or len(observed) >= len(sizes):
+    if not sizes or not observed or len(observed) >= len(sizes):
         return None
     allow_slice = bool(
         operator_name in PER_SLICE_OPERATORS and ranks is not None and ranks > 0
     )
     dtype_size = DTYPE_BYTE_SIZES.get(dtype.lower()) if isinstance(dtype, str) else None
     slice_seq: list[int | None] = []
-    total_seq: list[int | None] = []
-    has_insensitive = False
+    total_aligned_seq: list[int | None] = []
+    total_raw_seq: list[int | None] = []
+    insensitive_flags: list[bool] = []
     for size in sizes:
         total_set, slice_val, insensitive = _expected_selector_bytes(
             size, allow_slice, ranks, dtype_size
         )
         slice_seq.append(slice_val)
-        total_seq.append(max(total_set))
-        if insensitive:
-            has_insensitive = True
-    if not has_insensitive:
-        return None
+        total_aligned_seq.append(max(total_set))
+        total_raw_seq.append(size)
+        insensitive_flags.append(insensitive)
 
-    candidates = []
+    matched_by_convention: dict[str, list[str | None]] = {}
     if allow_slice:
-        candidates.append(slice_seq)
-    candidates.append(total_seq)
+        slice_match = _match_subsequence_for_seq(
+            observed, mapped, slice_seq, insensitive_flags
+        )
+        if slice_match is not None:
+            matched_by_convention["per_slice"] = slice_match
 
-    for seq in candidates:
-        dedup = _dedup_expected_groups(seq)
-        if dedup is None:
-            continue
-        distinct, groups = dedup
-        if len(distinct) < len(sizes) and list(observed) == distinct:
-            expanded: list[str | None] = [None] * len(sizes)
-            for name, group_indices in zip(mapped, groups):
-                for idx in group_indices:
-                    expanded[idx] = name
-            return expanded
-    return None
+    total_candidates: list[list[str | None]] = []
+    aligned_match = _match_subsequence_for_seq(
+        observed, mapped, total_aligned_seq, insensitive_flags
+    )
+    if aligned_match is not None:
+        total_candidates.append(aligned_match)
+    if total_raw_seq != total_aligned_seq:
+        raw_match = _match_subsequence_for_seq(
+            observed, mapped, total_raw_seq, insensitive_flags
+        )
+        if raw_match is not None:
+            total_candidates.append(raw_match)
+    if len(total_candidates) == 1:
+        matched_by_convention["total"] = total_candidates[0]
+    elif len(total_candidates) == 2:
+        aligned_res, raw_res = total_candidates
+        matched_by_convention["total"] = [
+            a if a == b else None for a, b in zip(aligned_res, raw_res)
+        ]
+
+    if len(matched_by_convention) != 1:
+        return None
+    return next(iter(matched_by_convention.values()))
 
 
 def _map_rank_algorithms(
@@ -932,17 +984,19 @@ def _map_rank_algorithms(
             for start in range(0, len(records), CALLS_PER_SIZE)
         ]
 
-    observed, mapped = [], []
+    grouped_observed, grouped_mapped = [], []
     for size, group in groupby(records, key=lambda item: item[0]):
         names = [name for _, name in group]
-        observed.append(size)
-        mapped.append(
+        grouped_observed.append(size)
+        grouped_mapped.append(
             names[0] if len(names) <= CALLS_PER_SIZE and len(set(names)) == 1 else None
         )
+
+    observed, mapped = grouped_observed, grouped_mapped
     if len(observed) != len(sizes):
         # Adjacent small sizes (e.g. 16B and 32B on 16P fp16) can align to the
-        # same per-slice byte length and collapse under groupby; fall back to
-        # exact fixed-stride pairing when record count matches 2N or N.
+        # same per-slice byte length and collapse under groupby; try exact
+        # fixed-stride pairing first when record count matches 2N or N.
         if len(records) == len(sizes) * CALLS_PER_SIZE:
             observed = []
             mapped = []
@@ -958,18 +1012,19 @@ def _map_rank_algorithms(
         elif len(records) == len(sizes):
             observed = [size for size, _ in records]
             mapped = [name for _, name in records]
-        else:
-            cached = _match_cached_dedup_sequence(
-                observed, mapped, sizes, operator_name, ranks, dtype=dtype
-            )
-            if cached is not None:
-                return cached
+
     convention, matched = _resolve_selector_convention(
         observed, sizes, operator_name, ranks, dtype=dtype
     )
-    if convention is None:
-        return missing
-    return [name if ok else None for name, ok in zip(mapped, matched)]
+    if convention is not None:
+        return [name if ok else None for name, ok in zip(mapped, matched)]
+
+    subseq = _match_ordered_subsequence(
+        grouped_observed, grouped_mapped, sizes, operator_name, ranks, dtype=dtype
+    )
+    if subseq is not None:
+        return subseq
+    return missing
 
 
 def _checked_pairs(records, sizes, rank, issues):

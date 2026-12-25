@@ -190,7 +190,8 @@ HCCL模式支持`allgather`、`allreduce`、`reducescatter`、`alltoall`和`allt
 | `report/summary.json` | 本轮测试结果和测量数量 |
 | `report/diagnostics.json` | 运行问题和错误详情 |
 | `console.log` | 本轮完整打屏与过程日志（设置`MC2_BENCH_VERBOSE=1`可同步在终端打印详细过程） |
-| `collected/ranks/rank_*/stdout.log`、`stderr.log` | 各Rank的运行日志 |
+| `collected/ranks/rank_*/stdout.log`、`stderr.log` | 各Rank的标准输出与错误日志 |
+| `collected/ranks/rank_*/logs/{debug,run}/plog/plog-*.log` | 各Rank的CANN plog日志（HCCL测速在`hccl/attempts/attempt_*/`下，算法采集在`hccl/algorithm_collection/attempt_*/`下） |
 
 `api算法`展示实际执行算法的对外名称，例如`sole[mesh]`。发生算法回退时展示实际执行的算法，无法确认时留空。
 
@@ -213,7 +214,7 @@ HCCL模式支持`allgather`、`allreduce`、`reducescatter`、`alltoall`和`allt
 
 `CcuSchedAllGatherSoleNHR`提前发出turn-end时，CCU在算法执行段内通知客户端，随后继续执行`PostSync`和`MissionPostSync`。`Probe(1)`和`Probe(5)`可能晚于客户端退出。比较客户端等待时间时请看`api通信耗时(us)`。
 
-多算法测试会在终端展示同一测试条件、同一数据量下的算法对比（最优与次优算法、`api通信耗时(us)`及领先幅度），并同步写入`report/summary.txt`；多场景批跑结束后会在终端末尾集中汇总全部场景的对比表。
+多算法测试会在终端展示同一测试条件、同一数据量下的算法对比（最优与次优算法、耗时及领先幅度：AICPU按`api通信耗时(us)`，CCU开启探针且可比时按`api纯算法耗时(us)`即终端主表`api算法执行段耗时(us)`，无探针时回退按`api通信耗时(us)`），并同步写入`report/summary.txt`；多场景批跑结束后会在终端末尾集中汇总全部场景的对比表。
 
 指标显示`-`表示未获得该项数据，`NA`表示不适用，`PARSE_FAIL`表示解析失败。若提示`NO MEASUREMENTS`，表示本轮没有可用性能数据，可查看错误详情和运行日志排查。
 
@@ -227,5 +228,35 @@ HCCL模式支持`allgather`、`allreduce`、`reducescatter`、`alltoall`和`allt
 | 查询无候选或算法未命中 | 先用`-query-only`核对拓扑、引擎和候选，不能把跳过作为性能通过 |
 | 性能列为空或解析失败 | 查看`report/diagnostics.json`和各Rank运行日志中的错误信息 |
 | CCU导出失败 | 核对SDK的msprof及其依赖是否配套 |
+
+### plog日志路径与日志级别控制
+
+工具在启动每个Rank时自动设置`ASCEND_PROCESS_LOG_PATH=<rank_dir>/logs`，执行结束后统一回收到本轮运行目录（默认`build_out/runs/<时间戳>_<场景>/`，软链为`build_out/runs/latest/`）：
+
+| 阶段 | plog路径（`rank_000000`为0卡，多卡依次类推） |
+| --- | --- |
+| API测速（`-mode api` / `-mode all`） | `<运行目录>/collected/ranks/rank_000000/logs/{debug,run}/plog/plog-*.log` |
+| HCCL基准测速（`-mode hccl` / `-mode all`） | `<运行目录>/hccl/attempts/attempt_0000/collected/ranks/rank_000000/logs/{debug,run}/plog/plog-*.log` |
+| HCCL算法采集子任务（`-mode hccl` / `-mode all`） | `<运行目录>/hccl/algorithm_collection/attempt_0000/collected/ranks/rank_000000/logs/{debug,run}/plog/plog-*.log` |
+
+默认日志级别为`ASCEND_GLOBAL_LOG_LEVEL=3`（`ERROR`），`ASCEND_SLOG_PRINT_TO_STDOUT=0`（仅写文件）。可通过环境变量导出或启动器`-env`参数覆盖：
+
+- 日志级别取值：`0`（DEBUG）、`1`（INFO）、`2`（WARNING）、`3`（ERROR，默认）、`4`（NULL，关闭）。
+- 导出环境变量方式（`ASCEND_GLOBAL_LOG_LEVEL`与`ASCEND_SLOG_PRINT_TO_STDOUT`自动透传至各Rank）：
+
+```bash
+export ASCEND_GLOBAL_LOG_LEVEL=1
+export ASCEND_SLOG_PRINT_TO_STDOUT=0
+bash run_alg_bench.sh -ranks 8 -devices 8 -op allreduce -engine aicpu_ts -size 256K:16M
+```
+
+- 按次通过`-env`传入（也支持分模块控制，例如仅开启HCCL模块DEBUG以减少日志量）：
+
+```bash
+bash run_alg_bench.sh -ranks 8 -devices 8 -op allreduce -engine aicpu_ts -size 256K:16M \
+  -env ASCEND_GLOBAL_LOG_LEVEL=3 -env ASCEND_MODULE_LOG_LEVEL=HCCL:0
+```
+
+> 说明：HCCL算法采集子任务为获取选路日志会内部强制使用`ASCEND_GLOBAL_LOG_LEVEL=0`；正式测速阶段开启`DEBUG(0)`会显著增加小包耗时，性能测试建议保持默认`3`。
 
 常用命令参数可执行`bash run_alg_bench.sh -help`查看，进阶与调测参数可执行`bash run_alg_bench.sh -help-all`查看。
