@@ -10,7 +10,7 @@
 
 /*!
  * \file asccomm_simt_base.h
- * \brief Hcomm SIMT base class
+ * \brief asccomm SIMT base class
  */
 
 #if !defined(ASCCOMM_INCLUDE_INTERNAL_HEADERS)
@@ -42,93 +42,56 @@ public:
         return ASCCOMM_FAILED;
     }
 
+    template <typename coop_group>
     __simt_callee__ inline ubc_ctp_batch_handle make_batch_handle(
-        ChannelHandle channel, __ubuf__ uint8_t* buff, uint32_t buff_len)
+        ChannelHandle channel, __ubuf__ uint8_t* buff, uint32_t buff_len, const coop_group& group)
     {
         (void)channel;
         (void)buff;
         (void)buff_len;
+        (void)group;
         return {};
     }
 
-    template <bool commit = true, auto const& config = URMA_DEFAULT_CFG>
-    __simt_callee__ inline int32_t write_nbi(ChannelHandle channel, __gm__ void* dst, __gm__ void* src, uint64_t len)
-    {
-        (void)channel;
-        (void)dst;
-        (void)src;
-        (void)len;
-        return ASCCOMM_FAILED;
-    }
-
-    template <typename T, bool commit = true, auto const& config = URMA_DEFAULT_CFG>
-    __simt_callee__ inline int32_t write_value_nbi(ChannelHandle channel, __gm__ void* dst, T value)
-    {
-        (void)channel;
-        (void)dst;
-        (void)value;
-        return ASCCOMM_FAILED;
-    }
-
-    template <auto const& config = URMA_DEFAULT_CFG>
+    template <auto const& config = URMA_DEFAULT_CFG, typename coop_group>
     __simt_callee__ inline int32_t write_nbi(
-        ubc_ctp_batch_handle& batch_handle, __gm__ void* dst, __gm__ void* src, uint64_t len)
+        ubc_ctp_batch_handle& batch_handle, __gm__ void* dst, __gm__ void* src, uint64_t len, const coop_group& group)
     {
         (void)batch_handle;
         (void)dst;
         (void)src;
         (void)len;
+        (void)group;
         return ASCCOMM_FAILED;
     }
 
-    template <typename T, auto const& config = URMA_INLINE_CFG>
-    __simt_callee__ inline int32_t write_value_nbi(ubc_ctp_batch_handle& batch_handle, __gm__ void* dst, T value)
+    template <typename T, auto const& config = URMA_INLINE_CFG, typename coop_group>
+    __simt_callee__ inline int32_t write_value_nbi(
+        ubc_ctp_batch_handle& batch_handle, __gm__ void* dst, T value, const coop_group& group)
     {
         (void)batch_handle;
         (void)dst;
         (void)value;
+        (void)group;
         return ASCCOMM_FAILED;
     }
 
-    template <bool commit = true, auto const& config = URMA_DEFAULT_CFG>
-    __simt_callee__ inline int32_t read_nbi(ChannelHandle channel, __gm__ void* dst, __gm__ void* src, uint64_t len)
-    {
-        (void)channel;
-        (void)dst;
-        (void)src;
-        (void)len;
-        return ASCCOMM_FAILED;
-    }
-
-    template <bool commit = true, auto const& config = URMA_DEFAULT_CFG>
-    __simt_callee__ inline int32_t write_with_notify_nbi(
-        ChannelHandle channel, __gm__ void* dst, __gm__ void* src, uint64_t len, __gm__ void* notify_addr,
-        uint64_t notify_val)
-    {
-        (void)channel;
-        (void)dst;
-        (void)src;
-        (void)len;
-        (void)notify_addr;
-        (void)notify_val;
-        return ASCCOMM_FAILED;
-    }
-
-    template <auto const& config = URMA_DEFAULT_CFG>
+    template <auto const& config = URMA_DEFAULT_CFG, typename coop_group>
     __simt_callee__ inline int32_t read_nbi(
-        ubc_ctp_batch_handle& batch_handle, __gm__ void* dst, __gm__ void* src, uint64_t len)
+        ubc_ctp_batch_handle& batch_handle, __gm__ void* dst, __gm__ void* src, uint64_t len, const coop_group& group)
     {
         (void)batch_handle;
         (void)dst;
         (void)src;
         (void)len;
+        (void)group;
         return ASCCOMM_FAILED;
     }
 
-    template <auto const& config = URMA_DEFAULT_CFG>
+    template <auto const& config = URMA_DEFAULT_CFG, typename coop_group>
     __simt_callee__ inline int32_t write_with_notify_nbi(
         ubc_ctp_batch_handle& batch_handle, __gm__ void* dst, __gm__ void* src, uint64_t len, __gm__ void* notify_addr,
-        uint64_t notify_val)
+        uint64_t notify_val, const coop_group& group)
     {
         (void)batch_handle;
         (void)dst;
@@ -136,65 +99,42 @@ public:
         (void)len;
         (void)notify_addr;
         (void)notify_val;
+        (void)group;
         return ASCCOMM_FAILED;
     }
 
-    template <typename T, bool commit = true, auto const& config = URMA_DEFAULT_CFG>
+    template <typename T, auto const& config = URMA_DEFAULT_CFG, typename coop_group>
     __simt_callee__ inline int32_t atomic_faa_nbi(
-        ChannelHandle channel, __gm__ void* dst, __gm__ void* fetch_addr, T add_val)
-    {
-        (void)channel;
-        (void)dst;
-        (void)fetch_addr;
-        (void)add_val;
-        return ASCCOMM_FAILED;
-    }
-
-    template <typename T, bool commit = true, auto const& config = URMA_DEFAULT_CFG>
-    __simt_callee__ inline int32_t atomic_cas_nbi(
-        ChannelHandle channel, __gm__ void* dst, __gm__ void* fetch_addr, T compare_val, T swap_val)
-    {
-        (void)channel;
-        (void)dst;
-        (void)fetch_addr;
-        (void)compare_val;
-        (void)swap_val;
-        return ASCCOMM_FAILED;
-    }
-
-    template <auto pipe = 0>
-    __simt_callee__ inline int32_t drain(ChannelHandle channel)
-    {
-        (void)channel;
-        return ASCCOMM_FAILED;
-    }
-
-    template <typename T, auto const& config = URMA_DEFAULT_CFG>
-    __simt_callee__ inline int32_t atomic_faa_nbi(
-        ubc_ctp_batch_handle& batch_handle, __gm__ void* dst, __gm__ void* fetch_addr, T add_val)
+        ubc_ctp_batch_handle& batch_handle, __gm__ void* dst, __gm__ void* fetch_addr, T add_val,
+        const coop_group& group)
     {
         (void)batch_handle;
         (void)dst;
         (void)fetch_addr;
         (void)add_val;
+        (void)group;
         return ASCCOMM_FAILED;
     }
 
-    template <typename T, auto const& config = URMA_DEFAULT_CFG>
+    template <typename T, auto const& config = URMA_DEFAULT_CFG, typename coop_group>
     __simt_callee__ inline int32_t atomic_cas_nbi(
-        ubc_ctp_batch_handle& batch_handle, __gm__ void* dst, __gm__ void* fetch_addr, T compare_val, T swap_val)
+        ubc_ctp_batch_handle& batch_handle, __gm__ void* dst, __gm__ void* fetch_addr, T compare_val, T swap_val,
+        const coop_group& group)
     {
         (void)batch_handle;
         (void)dst;
         (void)fetch_addr;
         (void)compare_val;
         (void)swap_val;
+        (void)group;
         return ASCCOMM_FAILED;
     }
 
-    __simt_callee__ inline int32_t batch_commit(ubc_ctp_batch_handle& batch_handle)
+    template <typename coop_group>
+    __simt_callee__ inline int32_t batch_commit(ubc_ctp_batch_handle& batch_handle, const coop_group& group)
     {
         (void)batch_handle;
+        (void)group;
         return ASCCOMM_FAILED;
     }
 

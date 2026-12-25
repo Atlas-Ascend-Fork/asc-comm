@@ -162,11 +162,16 @@ Perform the following steps in the root directory of this sample to compile and 
 - At least two NPUs are required to run the sample; a single-card environment only supports build verification.
 - The sample only actually uses rank 0 and rank 1; the remaining ranks print `SKIP` and exit without joining the communicator.
 - This sample only supports single-node multi-card execution and does not support multi-node execution.
-- When the Kernel side resolves a buffer base address through `asc::simt::get_local_buffer_addr` / `asc::simt::get_remote_buffer_addr`, the argument is an
-  index into the channel buffer table, not the `memHandles` array index: local table index 0 is reserved for the
-  CCL buffer and the first explicitly registered buffer uses index 1; the remote buffer index is looked up by tag
+- The kernel-side write source and target addresses are passed in by the host: the local write source is the
+  registered `send_buf` address, and the remote write target is the peer's recv buffer address looked up by tag
   through `HcclChannelGetRemoteMems`.
 - The build relies on the CANN ASC CMake utilities and links against the CANN `hcomm` library.
+
+## Migration Notes
+
+- This change removes the SIMT CommRW public header `asccomm/asccomm_simt.h` and compatibility header `hcomm/hcomm_simt.h` without deprecated forwarding stubs; code using `asc::simt::asccomm`, `asc::simt::get_local_buffer_addr`, or `asc::simt::get_remote_buffer_addr` must be migrated.
+- Address-resolution migration: the kernel-side `get_local_buffer_addr(channel, send_buf_idx)` becomes the host-side registered `send_buf` address; `get_remote_buffer_addr(channel, recv_buf_idx)` becomes the host-side lookup of the peer's recv buffer address via `HcclChannelGetRemoteMems` by tag (`RECV_BUF_TAG` in this sample); both are passed to the kernel directly as the `local_src`/`remote_dst` arguments of `launch_simt_work_queue`.
+- For point-to-point communication in the SIMT execution space, migrate to the AI Core Work Queue interface (`asccomm_work_queue/asccomm_work_queue_simt.h`); for non-SIMT paths, use the SIMD CommRW interface (`asccomm/asccomm.h`).
 
 ## Queue operations
 

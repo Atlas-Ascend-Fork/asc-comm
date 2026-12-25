@@ -11,7 +11,6 @@
 #include "kernel_operator.h"
 #include "simt_api/asc_simt.h"
 
-#include "asccomm/asccomm_simt.h"
 #include "asccomm_work_queue/asccomm_work_queue.h"
 #include "asccomm_work_queue/asccomm_work_queue_simt.h"
 
@@ -34,13 +33,11 @@ __simt_callee__ __forceinline__ __ubuf__ simt_work_queue_ub_layout* get_simt_wor
 
 template <bool multi_sge>
 __simt_callee__ inline void simt_work_queue_warp_write_impl(
-    uint64_t channel, uint32_t send_buf_idx, uint32_t recv_buf_idx,
+    __gm__ uint8_t* local_src, __gm__ uint8_t* remote_dst,
     const asc::simt::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP>& peer,
     asc::simt::asccomm_work_queue<asc::COMM_PROTOCOL_UB_CTP>& work_queue)
 {
     const asc::simt::asccomm_coop_warp warp{};
-    __gm__ uint8_t* local_src = asc::simt::get_local_buffer_addr(channel, send_buf_idx);
-    __gm__ uint8_t* remote_dst = asc::simt::get_remote_buffer_addr(channel, recv_buf_idx);
     if constexpr (multi_sge) {
         asc::simt::asccomm_sge sges[CONFIGURED_SGE_NUM] = {};
         for (uint32_t sge_idx = 0U; sge_idx < CONFIGURED_SGE_NUM; ++sge_idx) {
@@ -100,8 +97,8 @@ __simt_callee__ inline void simt_work_queue_fetch(
 }
 
 __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_vf(
-    uint64_t channel, __gm__ void* work_queue_ptr_table, uint32_t send_buf_idx, uint32_t recv_buf_idx,
-    uint32_t iterations, uint32_t mode)
+    __gm__ void* work_queue_ptr_table, __gm__ void* local_src, __gm__ void* remote_dst, uint32_t iterations,
+    uint32_t mode)
 {
     const asc::simt::asccomm_coop_warp warp{};
     auto* ub_layout = get_simt_work_queue_ub_layout();
@@ -115,16 +112,16 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_vf(
     asc::simt::asccomm_peer<asc::COMM_PROTOCOL_UB_CTP> peer(&ub_layout->peer_info);
     asc::simt::asccomm_work_queue<> queue(
         &ub_layout->work_queue_info, reinterpret_cast<__ubuf__ uint8_t*>(ub_layout->dwqe_stage));
+    auto* local = reinterpret_cast<__gm__ uint8_t*>(local_src);
+    auto* remote = reinterpret_cast<__gm__ uint8_t*>(remote_dst);
 
     for (uint32_t i = 0U; i < iterations; ++i) {
         if (mode == MODE_WRITE) {
-            simt_work_queue_warp_write_impl<false>(channel, send_buf_idx, recv_buf_idx, peer, queue);
+            simt_work_queue_warp_write_impl<false>(local, remote, peer, queue);
         } else if (mode == MODE_WRITE_SGE) {
-            simt_work_queue_warp_write_impl<true>(channel, send_buf_idx, recv_buf_idx, peer, queue);
+            simt_work_queue_warp_write_impl<true>(local, remote, peer, queue);
         } else {
-            simt_work_queue_fetch(
-                mode, asc::simt::get_local_buffer_addr(channel, send_buf_idx),
-                asc::simt::get_remote_buffer_addr(channel, recv_buf_idx), peer, queue);
+            simt_work_queue_fetch(mode, local, remote, peer, queue);
         }
     }
 }
@@ -132,17 +129,14 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_vf(
 } // namespace
 
 extern "C" __global__ __vector__ void simt_work_queue_kernel(
-    uint64_t channel, __gm__ void* work_queue_ptr_table, uint32_t send_buf_idx, uint32_t recv_buf_idx,
-    uint32_t iterations, uint32_t mode)
+    __gm__ void* work_queue_ptr_table, __gm__ void* local_src, __gm__ void* remote_dst, uint32_t iterations,
+    uint32_t mode)
 {
-    asc_vf_call<simt_work_queue_vf>(
-        dim3(32), channel, work_queue_ptr_table, send_buf_idx, recv_buf_idx, iterations, mode);
+    asc_vf_call<simt_work_queue_vf>(dim3(32), work_queue_ptr_table, local_src, remote_dst, iterations, mode);
 }
 
 void launch_simt_work_queue(
-    void* stream, uint64_t channel, void* work_queue_ptr_table, uint32_t send_buf_idx, uint32_t recv_buf_idx,
-    uint32_t mode, uint32_t iterations)
+    void* stream, void* work_queue_ptr_table, void* local_src, void* remote_dst, uint32_t mode, uint32_t iterations)
 {
-    simt_work_queue_kernel<<<1, 0, stream>>>(
-        channel, work_queue_ptr_table, send_buf_idx, recv_buf_idx, iterations, mode);
+    simt_work_queue_kernel<<<1, 0, stream>>>(work_queue_ptr_table, local_src, remote_dst, iterations, mode);
 }

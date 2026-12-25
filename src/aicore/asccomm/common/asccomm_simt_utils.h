@@ -65,44 +65,6 @@ __simt_callee__ inline uint64_t asccomm_simt_advance_head(uint64_t head_val, uin
     return static_cast<uint64_t>(next_head) | (static_cast<uint64_t>(next_wqe_cnt) << 32U);
 }
 
-// Reserves SQ space for one submission without overwriting basic blocks the NIC has not consumed
-// yet, and reports the pre-reservation head_addr value through head_val.
-//
-// bb_cnt counts all occupied 64-byte blocks, including zero-SGE WRITE padding for a committed
-// inline WRITE. The padding requests no CQE and contributes nothing to cqe_cnt.
-// This keeps the high half of head_addr comparable with the CQ tail consumed by poll_cq.
-// required_free_bb_cnt may exceed bb_cnt because a deferred post must leave room for the
-// immediate 2-BB DWQE that publishes it.
-//
-// The update is a plain read-modify-write rather than an atomic one because a channel is driven
-// by a single lane (see hcomm_simt.h). Supporting several producers would need more than an
-// atomic claim here: a doorbell publishes a head covering every slot below it, including a
-// neighbour's half-written WQE.
-//
-// head_val is written before any capacity check so a failing caller can still read the submitted
-// wqe_cnt out of it to decide how many CQEs are outstanding.
-__simt_callee__ inline bool asccomm_simt_try_reserve(
-    __gm__ uint64_t* head_addr, __gm__ uint32_t* tail_addr, uint32_t sq_depth, uint32_t bb_cnt,
-    uint32_t required_free_bb_cnt, uint32_t cqe_cnt, uint64_t& head_val)
-{
-    head_val = *head_addr;
-    if (sq_depth == 0U || required_free_bb_cnt > sq_depth) {
-        return false;
-    }
-
-    uint32_t cur_head = asccomm_simt_head_idx(head_val);
-
-    // Both counters are free-running, so the subtraction is done in modular arithmetic; the
-    // used_bb_cnt > sq_depth guard rejects a head/tail pair that cannot be consistent.
-    uint32_t used_bb_cnt = cur_head - *tail_addr;
-    if (used_bb_cnt > sq_depth || required_free_bb_cnt > sq_depth - used_bb_cnt) {
-        return false;
-    }
-
-    *head_addr = asccomm_simt_advance_head(head_val, bb_cnt, cqe_cnt);
-    return true;
-}
-
 __simt_callee__ inline __gm__ asccomm_simt_channel_entity* asccomm_simt_get_channel_entity(ChannelHandle channel)
 {
     ASCCOMM_SIMT_DEBUG_TRAP_IF(

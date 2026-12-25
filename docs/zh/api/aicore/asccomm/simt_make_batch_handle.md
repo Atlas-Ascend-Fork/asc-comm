@@ -1,0 +1,97 @@
+# make_batch_handle
+
+## 产品支持情况
+
+<!-- npu="960" id1 -->
+- Ascend 960DT系列产品：支持
+<!-- end id1 -->
+<!-- npu="950" id2 -->
+- Ascend 950PR&950DT系列产品：支持
+<!-- end id2 -->
+<!-- npu="A3" id3 -->
+- Atlas A3系列产品：不支持
+<!-- end id3 -->
+<!-- npu="910b" id4 -->
+- Atlas A2系列产品：不支持
+<!-- end id4 -->
+<!-- npu="310b" id5 -->
+- Atlas 200I/500 A2推理产品：不支持
+<!-- end id5 -->
+<!-- npu="310p" id6 -->
+- Atlas推理系列产品：不支持
+<!-- end id6 -->
+<!-- npu="910" id7 -->
+- Atlas训练系列产品：不支持
+<!-- end id7 -->
+
+## 功能说明
+
+头文件路径：`"asccomm/asccomm_simt.h"`。
+
+创建批量句柄，并绑定批量操作所需的UB工作区。返回的批量句柄类型为`batch_handle<ChannelHandle>`（即`ubc_ctp_batch_handle`），独占使用一个通道，通过该句柄添加的批量任务所访问的远端数据区间和通知地址必须落在该通道的远端注册内存内。本接口由组内线程共同向同一句柄添加任务，任务通过[batch_commit](./simt_batch_commit.md)提交，通过[drain](./simt_drain.md)等待完成。
+
+## 函数原型
+
+```cpp
+template <typename coop_group>
+__simt_callee__ inline batch_handle<ChannelHandle> make_batch_handle(
+    ChannelHandle channel, __ubuf__ uint8_t* buff, uint32_t buff_len, const coop_group& group);
+```
+
+## 参数说明
+
+**表1** 模板参数说明
+
+| 参数名 | 描述 |
+| --- | --- |
+| `Group` | SIMT协作组类型，由`simt_api/cooperative_groups.h`提供（如`cooperative_groups::this_thread_block()`构造的线程块组）。 |
+
+**表2** 接口参数说明
+
+| 参数名 | 输入/输出 | 描述 |
+| --- | --- | --- |
+| `channel` | 输入 | 通信通道句柄，由返回的批量句柄独占使用。 |
+| `buff` | 输入 | 调用方提供的UB批量工作区，起始地址为`__ubuf__`类型指针。 |
+| `buff_len` | 输入 | 批量工作区可用长度，单位为字节，至少需要256字节。 |
+| `group` | 输入 | SIMT协作组，由组内所有参与本轮的线程传入。 |
+
+## 返回值说明
+
+参数满足约束时，返回与`channel`对应的批量句柄。调用方应在调用前保证参数有效，并将返回值作为不透明句柄使用。返回值不用于报告参数错误。
+
+## 约束说明
+
+- 仅支持UB_CTP协议。
+- `channel`必须有效，并且对应的通信资源已完成初始化。
+- 批量工作区由调用方提供，`buff`须为非空指针且起始地址按16字节对齐，`buff_len`不能小于256字节。
+- 通过返回句柄添加的每个远端数据区间和通知地址必须落在该通道的远端注册内存内，该约束由调用方保证。
+- 每轮所有组成员执行同一个带`group`参数的通信调用。例如，一轮写操作中，所有组成员都调用`write_nbi(batch_handle, dst, src, len, group)`。各线程可传入各自的地址和长度。若显式指定`config`或数据类型模板参数，组内须一致。一个批次可连续添加多轮，各轮须使用相同的WQE宽度。
+- 创建批量句柄时，组内所有成员必须传入相同的`channel`、`buff`和`buff_len`。句柄生命周期内使用同一协作组，组成员、rank及大小保持固定。
+- `group`必须至少包含16个线程。
+- 一个通道同一时刻只能被一个有效批量句柄独占使用；句柄存活期间，不得在该通道上使用其他批量句柄或SIMD路径的通信接口。
+- 并行使用的批量句柄须使用互不重叠的UB工作区。
+- batch_handle、通道资源和`buff`的生命周期由调用方负责。batch_handle使用完成前，不得释放或并发复用这些资源。
+
+## 调用示例
+
+make_batch_handle接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，完整样例参见[12_simt_asccomm_urma_batch_perf](../../../../../examples/aicore/asccomm/12_simt_asccomm_urma_batch_perf/README.md)。
+
+```cpp
+#include "simt_api/cooperative_groups.h"
+
+// 批量工作区大小：不小于256字节，不随组内线程数增长
+constexpr uint32_t BATCH_BUF_SIZE = 256U;
+
+__simt_callee__ void simt_group_make_batch_handle_op(ChannelHandle channel)
+{
+    // 声明批量UB工作区，组内所有线程传入相同的工作区；起始地址按16字节对齐
+    alignas(16) __ubuf__ uint8_t asccomm_local[BATCH_BUF_SIZE];
+
+    asc::simt::asccomm<> asccomm;
+    asccomm.init(nullptr, 0);
+
+    // 取当前线程块作为协作组，组内所有线程以相同实参调用，共同创建批量句柄
+    auto group = cooperative_groups::this_thread_block();
+    auto batch_handle = asccomm.make_batch_handle(channel, asccomm_local, BATCH_BUF_SIZE, group);
+}
+```

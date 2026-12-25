@@ -22,9 +22,7 @@ inline ulonglong2 make_ulonglong2(uint64_t x, uint64_t y) { return {{x}, y}; }
 inline ulonglong4 make_ulonglong4(uint64_t x, uint64_t y, uint64_t z, uint64_t w) { return {{{{x}, y}, z}, w}; }
 
 template <typename T>
-inline void asc_stwt(T* addr, T value)
+inline void asc_stcg(T* addr, T value)
 {
     std::memcpy(addr, &value, sizeof(value));
 }
-
-inline void asc_stcg(uint64_t* addr, uint64_t value) { *addr = value; }

@@ -83,7 +83,7 @@ __aicore__ inline batch_handle<T> make_batch_handle(
 
 ## 调用示例
 
-make_batch_handle接口的调用示例如下，完整样例参见[02_asccomm_urma_batch_write](../../../../../examples/aicore/asccomm/02_asccomm_urma_batch_write/README.md)与[08_asccomm_roce_batch_write_read](../../../../../examples/aicore/asccomm/08_asccomm_roce_batch_write_read/README.md)（RoCE协议）。
+make_batch_handle接口的调用示例如下，完整样例参见[02_asccomm_urma_batch_write](../../../../../examples/aicore/asccomm/02_asccomm_urma_batch_write/README.md)与[05_asccomm_roce_batch_write_read](../../../../../examples/aicore/asccomm/05_asccomm_roce_batch_write_read/README.md)（RoCE协议）。
 
 ```cpp
 // 前置条件：以下符号由调用环境提供

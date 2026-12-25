@@ -408,7 +408,7 @@ AllGather：遍历全部对端通道，将本端分片（位于`rank_id * SHARD_
 
 `remote_addr`用于指定本批任务访问的远端注册内存：`COMM_PROTOCOL_UB_CTP`协议下该参数不生效，固定使用第一个远端注册buffer；`COMM_PROTOCOL_ROCE`协议必须显式传入（多SGE场景见[多SGE批量读写](#多sge批量读写)）。`batch_commit`提交成功后，可以复用批量句柄和工作区继续添加并提交下一批任务。
 
-完整流程参见样例[asccomm_roce_batch_write_read](../../../../examples/aicore/asccomm/08_asccomm_roce_batch_write_read/README.md)（COMM_PROTOCOL_ROCE协议）。
+完整流程参见样例[asccomm_roce_batch_write_read](../../../../examples/aicore/asccomm/05_asccomm_roce_batch_write_read/README.md)（COMM_PROTOCOL_ROCE协议）。
 
 #### 多通道批量
 
@@ -484,7 +484,7 @@ AI Core侧通过`get_handle_ref`选择逻辑通道（对应`channel_descs`数组
   ret = asccomm.drain(batch_handle);
   ```
 
-完整流程参见样例[asccomm_roce_multi_sge](../../../../examples/aicore/asccomm/09_asccomm_roce_multi_sge/README.md)。
+完整流程参见样例[asccomm_roce_multi_sge](../../../../examples/aicore/asccomm/06_asccomm_roce_multi_sge/README.md)。
 
 ## 多AI Core共享通道
 

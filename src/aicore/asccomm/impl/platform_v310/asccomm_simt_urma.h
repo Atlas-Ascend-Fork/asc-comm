@@ -38,47 +38,14 @@ __simt_callee__ inline uint32_t asccomm_simt_urma_flag()
            ((config.cqe & 0x1U) << 5U) | ((asccomm_config_inline_en(config) & 0x1U) << 6U);
 }
 
-// Every post stages its WQE here, in lane-private storage that lives only for the duration of
-// the call. The window is always a full DWQE (two basic blocks) so that a committed post can
-// ring the doorbell straight out of it; a deferred one-BB post simply leaves the upper half
-// untouched and never copies it.
-struct alignas(sizeof(ulonglong2)) asccomm_simt_wqe_stage {
-    uint64_t words[ASCCOMM_URMA_DWQE_SIZE / sizeof(uint64_t)];
-};
-static_assert(
-    sizeof(asccomm_simt_wqe_stage) == ASCCOMM_URMA_DWQE_SIZE, "The WQE stage must match the 128-byte DWQE window");
-
-// A WQE that occupies a single basic block must not write past it: the next block may
-// already hold another lane's WQE.
-template <uint32_t byte_size>
-__simt_callee__ inline void asccomm_simt_copy_stage_to_sq(__gm__ uint8_t* dst, const asccomm_simt_wqe_stage& stage)
-{
-    static_assert(byte_size % sizeof(uint64_t) == 0U, "WQE copy must use whole words");
-    static_assert(byte_size <= ASCCOMM_URMA_DWQE_SIZE, "WQE copy must stay inside the DWQE window");
-
-    __gm__ ulonglong2* dst_words = reinterpret_cast<__gm__ ulonglong2*>(dst);
-#pragma unroll
-    for (uint32_t i = 0; i < byte_size / sizeof(ulonglong2); ++i) {
-        uint32_t word_idx = i * 2U;
-        asc_stwt(&dst_words[i], make_ulonglong2(stage.words[word_idx], stage.words[word_idx + 1U]));
-    }
-}
-
 static_assert(sizeof(asccomm_urma_sqe_ctx) == 48U, "Packed SIMT SQE assumes a 48-byte SQE context");
 static_assert(sizeof(asccomm_urma_notify_ctx) == 32U, "Packed SIMT Notify assumes a 32-byte notify context");
 static_assert(sizeof(asccomm_urma_sge_ctx) == 16U, "Packed SIMT SQE assumes a 16-byte SGE context");
 
 // Word offsets of the URMA WQE areas. Every layout below writes whole 64-bit words rather
-// than struct bit-fields, so these offsets are the single description of the WQE layout;
-// the structs above only pin down the sizes they are derived from.
+// than struct bit-fields, so these offsets are the single description of the WQE layout.
 constexpr uint32_t ASCCOMM_SIMT_WQE_WORDS = ASCCOMM_URMA_DWQE_SIZE / sizeof(uint64_t);
 constexpr uint32_t ASCCOMM_SIMT_DWQE_LANES = ASCCOMM_SIMT_WQE_WORDS;
-constexpr uint32_t ASCCOMM_SIMT_BB_WORDS = ASCCOMM_URMA_WQE_BB_SIZE / sizeof(uint64_t);
-constexpr uint32_t ASCCOMM_SIMT_SQE_WORDS = sizeof(asccomm_urma_sqe_ctx) / sizeof(uint64_t);
-constexpr uint32_t ASCCOMM_SIMT_NOTIFY_WORDS = sizeof(asccomm_urma_notify_ctx) / sizeof(uint64_t);
-constexpr uint32_t ASCCOMM_SIMT_SGE_WORDS = sizeof(asccomm_urma_sge_ctx) / sizeof(uint64_t);
-// The inline payload and the first SGE both start right after the SQE header.
-constexpr uint32_t ASCCOMM_SIMT_INLINE_FIRST_WORD = ASCCOMM_SIMT_SQE_WORDS;
 
 // Static queue/Jetty fields and the accumulated producer cursor are shared by all lanes. The
 // second 128-byte workspace block holds the final publisher WQE used to ring DWQE.
@@ -111,230 +78,12 @@ static_assert(
     sizeof(asccomm_simt_batch_static_context) <= ASCCOMM_SIMT_BATCH_CONTEXT_BYTES,
     "The shared SIMT batch context must fit in the public UB workspace");
 
-// Copies a staged WQE into its reserved SQ slot. A 2-BB WQE landing on the last slot of the ring
-// is split: the first basic block goes to the slot, the second wraps to the base of the SQ. The
-// WQE stays logically contiguous for the NIC, which reads the ring modulo its depth, but the
-// bytes must not run off the end of the SQ allocation.
-template <uint32_t bb_cnt>
-__simt_callee__ inline void asccomm_simt_copy_stage_wqe_to_sq(
-    uint64_t sq_base_addr, __gm__ uint8_t* sqe_addr, uint32_t sq_depth, uint32_t cur_head,
-    const asccomm_simt_wqe_stage& stage)
-{
-    static_assert(
-        bb_cnt == ASCCOMM_URMA_WQE_BB_CNT || bb_cnt == ASCCOMM_URMA_DWQE_BB_CNT,
-        "SIMT SQ copy supports one-BB or two-BB WQEs");
-    if constexpr (bb_cnt == ASCCOMM_URMA_DWQE_BB_CNT) {
-        if ((cur_head % sq_depth) == sq_depth - 1U) {
-            asccomm_simt_wqe_stage second_bb;
-#pragma unroll
-            for (uint32_t i = 0; i < ASCCOMM_SIMT_BB_WORDS; ++i) {
-                second_bb.words[i] = stage.words[ASCCOMM_SIMT_BB_WORDS + i];
-            }
-            asccomm_simt_copy_stage_to_sq<ASCCOMM_URMA_WQE_BB_SIZE>(sqe_addr, stage);
-            asccomm_simt_copy_stage_to_sq<ASCCOMM_URMA_WQE_BB_SIZE>(
-                reinterpret_cast<__gm__ uint8_t*>(sq_base_addr), second_bb);
-            return;
-        }
-    }
-    asccomm_simt_copy_stage_to_sq<bb_cnt * ASCCOMM_URMA_WQE_BB_SIZE>(sqe_addr, stage);
-}
-
-// Words a layout leaves unused are not cleared: the NIC reads only as far as the fields the
-// SQE header describes, so stale bytes from an earlier post on the same slot are never consumed.
-// Each writer below instead asserts that its own fields fit the window.
-template <uint32_t used_words, uint32_t word_cnt>
-__simt_callee__ inline constexpr void asccomm_simt_assert_wqe_fits()
-{
-    static_assert(used_words <= word_cnt, "WQE layout must not overflow its basic-block window");
-}
-
-// The SQE header, identical for every opcode. Bit positions match asccomm_urma_sqe_ctx:
-// word 0 holds sqe_bb_idx/flag/token_en/rmt_jetty_type/owner/opcode/inline_msg_len, word 1 holds
-// tp_id/sge_num/rmt_jetty_or_seg_id, words 2..3 the remote EID, word 4 the token value and
-// word 5 the 64-bit remote address. inline_msg_len stays 0 unless the payload rides inline.
-template <asccomm_urma_op_code op_code, uint32_t sge_num, auto const& config, typename word_ptr>
-__simt_callee__ inline void asccomm_simt_write_sqe_header(
-    word_ptr words, __gm__ uint8_t* remote_addr, const asccomm_simt_packed_sqe_template& sqe_template,
-    uint32_t cur_head, uint32_t next_head, uint32_t inline_msg_len = 0U)
-{
-    static_assert(sge_num <= 2U, "SIMT URMA supports at most two SGEs per WQE");
-    // The owner bit flips each lap of the ring so the NIC can tell a freshly written slot from
-    // the previous lap's. `head & sq_depth` isolates the lap parity only because sq_depth is a power
-    // of two -- it is `(head / sq_depth) & 1` -- and a non-power-of-two depth would silently yield
-    // the wrong owner, letting the NIC consume stale WQEs. poll_cq masks on the same assumption.
-    uint64_t owner = (cur_head & sqe_template.sq_depth) == 0U ? 1U : 0U;
-    words[0] = static_cast<uint64_t>(next_head & 0xFFFFU) |
-               (static_cast<uint64_t>(asccomm_simt_urma_flag<config>() & 0xFFU) << 16U) | (1ULL << 28U) |
-               (1ULL << 29U) | (owner << 31U) | (static_cast<uint64_t>(static_cast<uint32_t>(op_code) & 0xFFU) << 40U) |
-               (static_cast<uint64_t>(inline_msg_len & 0x3FFU) << 54U);
-    words[1] = sqe_template.word1;
-    words[2] = sqe_template.remote_eid_l;
-    words[3] = sqe_template.remote_eid_h;
-    words[4] = sqe_template.token_word;
-    words[5] = reinterpret_cast<uint64_t>(remote_addr);
-}
-
-// One SGE: the 32-bit length in the low half of the first word (tokenId, the high half,
-// stays 0) and the local address in the second.
-template <uint32_t first_word, typename word_ptr>
-__simt_callee__ inline void asccomm_simt_write_sge(word_ptr words, __gm__ uint8_t* local_addr, uint32_t len)
-{
-    words[first_word] = static_cast<uint64_t>(len);
-    words[first_word + 1U] = reinterpret_cast<uint64_t>(local_addr);
-}
-
-// Write/Read. sge_num == 2 splits the payload so an immediate post fills the whole 128B
-// DWQE window; sge_num == 1 keeps the WQE inside one basic block, which is what a deferred
-// Write/Read needs because the next block may already hold another lane's WQE.
-template <asccomm_urma_op_code op_code, uint32_t sge_num, uint32_t word_cnt, auto const& config, typename word_ptr>
-__simt_callee__ inline void asccomm_simt_write_data_wqe(
-    word_ptr words, __gm__ uint8_t* remote_addr, __gm__ uint8_t* local_addr, uint64_t len,
-    const asccomm_simt_packed_sqe_template& sqe_template, uint32_t cur_head, uint32_t next_head)
-{
-    static_assert(sge_num == 1U || sge_num == 2U, "SIMT URMA supports one or two SGEs per WQE");
-    asccomm_simt_write_sqe_header<op_code, sge_num, config>(words, remote_addr, sqe_template, cur_head, next_head);
-    if constexpr (sge_num == 1U) {
-        asccomm_simt_write_sge<ASCCOMM_SIMT_SQE_WORDS>(words, local_addr, static_cast<uint32_t>(len));
-        asccomm_simt_assert_wqe_fits<ASCCOMM_SIMT_SQE_WORDS + ASCCOMM_SIMT_SGE_WORDS, word_cnt>();
-    } else {
-        uint32_t first_len = static_cast<uint32_t>(len >> 1);
-        uint32_t last_len = static_cast<uint32_t>(len - first_len);
-        asccomm_simt_write_sge<ASCCOMM_SIMT_SQE_WORDS>(words, local_addr, first_len);
-        asccomm_simt_write_sge<ASCCOMM_SIMT_SQE_WORDS + ASCCOMM_SIMT_SGE_WORDS>(
-            words, local_addr + first_len, last_len);
-        asccomm_simt_assert_wqe_fits<ASCCOMM_SIMT_SQE_WORDS + 2U * ASCCOMM_SIMT_SGE_WORDS, word_cnt>();
-    }
-}
-
-// Write-with-notify: a 32-byte notify context between the SQE header and the single SGE.
-// The notify token repeats the remote token, so both fields come from the SQE template.
-template <uint32_t word_cnt, auto const& config, typename word_ptr>
-__simt_callee__ inline void asccomm_simt_write_notify_wqe(
-    word_ptr words, __gm__ uint8_t* remote_addr, __gm__ uint8_t* local_addr, uint64_t len, __gm__ uint8_t* notify_addr,
-    uint64_t notify_val, const asccomm_simt_packed_sqe_template& sqe_template, uint32_t cur_head, uint32_t next_head)
-{
-    constexpr uint32_t notify_word = ASCCOMM_SIMT_SQE_WORDS;
-    constexpr uint32_t sge_word = notify_word + ASCCOMM_SIMT_NOTIFY_WORDS;
-    asccomm_simt_write_sqe_header<asccomm_urma_op_code::WRITE_WITH_NOTIFY, 1U, config>(
-        words, remote_addr, sqe_template, cur_head, next_head);
-    words[notify_word] = static_cast<uint64_t>((sqe_template.word1 >> 32U) & 0xFFFFFU) |
-                         ((sqe_template.token_word & 0xFFFFFFFFULL) << 32U);
-    words[notify_word + 1U] = reinterpret_cast<uint64_t>(notify_addr);
-    words[notify_word + 2U] = notify_val;
-    words[notify_word + 3U] = 0U;
-    asccomm_simt_write_sge<sge_word>(words, local_addr, static_cast<uint32_t>(len));
-    asccomm_simt_assert_wqe_fits<sge_word + ASCCOMM_SIMT_SGE_WORDS, word_cnt>();
-}
-
 // Keep the second BB's original index and owner. The padding WRITE requests no CQE.
 __simt_callee__ inline uint64_t asccomm_simt_inline_padding_header(uint32_t next_head, uint32_t sq_depth)
 {
     const uint64_t owner = (next_head & sq_depth) == 0U ? 1U : 0U;
     return static_cast<uint64_t>((next_head + 1U) & 0xFFFFU) | (1ULL << 28U) | (1ULL << 29U) | (owner << 31U) |
            (static_cast<uint64_t>(asccomm_urma_op_code::WRITE) << 40U);
-}
-
-// Packs the inline payload into the whole 64-bit words that follow the SQE header. A type
-// shorter than a word occupies the low bytes of the first payload word, because the SQE
-// header is a whole number of words long.
-//
-// When commit is true the WQE spans two basic blocks: the inline Write, then a zero-SGE WRITE padding the
-// DWQE window to 128B, because a 1BB WQE cannot be published through the doorbell on its own.
-template <typename T, uint32_t word_cnt, auto const& config, bool commit, typename word_ptr>
-__simt_callee__ inline void asccomm_simt_write_inline_wqe(
-    word_ptr words, __gm__ uint8_t* remote_addr, T value, const asccomm_simt_packed_sqe_template& sqe_template,
-    uint32_t cur_head, uint32_t next_head)
-{
-    constexpr uint32_t payload_words = (sizeof(T) + sizeof(uint64_t) - 1U) / sizeof(uint64_t);
-    asccomm_simt_assert_wqe_fits<ASCCOMM_SIMT_INLINE_FIRST_WORD + payload_words, word_cnt>();
-    asccomm_simt_write_sqe_header<asccomm_urma_op_code::WRITE, 0U, config>(
-        words, remote_addr, sqe_template, cur_head, next_head, sizeof(T));
-
-    // Each payload word is assembled in a register and then assigned, so this does not depend
-    // on the target words having been zeroed first. A type shorter than the payload area leaves
-    // the bytes above it zero, because the accumulator starts at zero.
-    const uint8_t* value_addr = reinterpret_cast<const uint8_t*>(&value);
-#pragma unroll
-    for (uint32_t word = 0; word < payload_words; ++word) {
-        uint64_t packed = 0U;
-#pragma unroll
-        for (uint32_t byte = 0; byte < sizeof(uint64_t); ++byte) {
-            uint32_t idx = word * sizeof(uint64_t) + byte;
-            if (idx < sizeof(T)) {
-                packed |= static_cast<uint64_t>(value_addr[idx]) << (byte * 8U);
-            }
-        }
-        words[ASCCOMM_SIMT_INLINE_FIRST_WORD + word] = packed;
-    }
-
-    if constexpr (commit) {
-        static_assert(word_cnt == ASCCOMM_SIMT_WQE_WORDS, "Inline padding requires a 2BB staging buffer");
-        auto* pad = words + ASCCOMM_SIMT_BB_WORDS;
-        pad[0] = asccomm_simt_inline_padding_header(next_head, sqe_template.sq_depth);
-        pad[1] = sqe_template.word1; // Inline WRITE already has sge_num=0.
-        pad[2] = sqe_template.remote_eid_l;
-        pad[3] = sqe_template.remote_eid_h;
-        pad[4] = sqe_template.token_word;
-        pad[5] = 0U;
-        pad[6] = 1U; // Same length field as the Jetty zero-SGE padding.
-        pad[7] = 0U;
-    }
-}
-
-// FAA/CAS: one SGE pointing at the local fetch buffer, then the 16-byte AMO operand area.
-// A 32-bit type packs both operands into one word; CAS puts the compare value second.
-template <asccomm_urma_op_code op_code, typename T, uint32_t word_cnt, auto const& config, typename word_ptr>
-__simt_callee__ inline void asccomm_simt_write_atomic_wqe(
-    word_ptr words, __gm__ uint8_t* remote_addr, __gm__ uint8_t* fetch_addr, T value, T cond,
-    const asccomm_simt_packed_sqe_template& sqe_template, uint32_t cur_head, uint32_t next_head)
-{
-    static_assert(
-        sizeof(T) == sizeof(uint32_t) || sizeof(T) == sizeof(uint64_t),
-        "Atomic operation only supports 32-bit or 64-bit data types");
-    constexpr uint32_t amo_word = ASCCOMM_SIMT_SQE_WORDS + ASCCOMM_SIMT_SGE_WORDS;
-    asccomm_simt_write_sqe_header<op_code, 1U, config>(words, remote_addr, sqe_template, cur_head, next_head);
-    asccomm_simt_write_sge<ASCCOMM_SIMT_SQE_WORDS>(words, fetch_addr, sizeof(T));
-    if constexpr (sizeof(T) == sizeof(uint32_t)) {
-        words[amo_word] = static_cast<uint64_t>(static_cast<uint32_t>(value)) |
-                          (static_cast<uint64_t>(
-                               static_cast<uint32_t>(op_code == asccomm_urma_op_code::CAS ? cond : static_cast<T>(0)))
-                           << 32U);
-        words[amo_word + 1U] = 0U;
-    } else {
-        words[amo_word] = static_cast<uint64_t>(value);
-        words[amo_word + 1U] = op_code == asccomm_urma_op_code::CAS ? static_cast<uint64_t>(cond) : 0U;
-    }
-    asccomm_simt_assert_wqe_fits<amo_word + 2U, word_cnt>();
-}
-
-// The doorbell window must be written with 128-bit stores, and the leading header words must
-// land last: the NIC can start consuming the window once the header is in place (with plain
-// 64-bit stores it has been observed to consume the header and the fetch SGE while losing the
-// atomic operand words behind them), so the payload goes first, mirroring the header-last
-// publish order of asccomm_simt_ring_batch_dwqe.
-__simt_callee__ inline void asccomm_simt_copy_stage_to_dwqe(__gm__ uint8_t* dst, const asccomm_simt_wqe_stage& stage)
-{
-    __gm__ ulonglong2* dst_words = reinterpret_cast<__gm__ ulonglong2*>(dst);
-#pragma unroll
-    for (uint32_t i = 1; i < ASCCOMM_URMA_DWQE_SIZE / sizeof(ulonglong2); ++i) {
-        uint32_t word_idx = i * 2U;
-        asc_stwt(&dst_words[i], make_ulonglong2(stage.words[word_idx], stage.words[word_idx + 1U]));
-    }
-    asc_stwt(&dst_words[0], make_ulonglong2(stage.words[0], stage.words[1U]));
-}
-
-template <uint32_t sge_num>
-__simt_callee__ inline void asccomm_simt_build_packed_sqe_template(
-    const asccomm_simt_post_meta& meta, asccomm_simt_packed_sqe_template& sqe_template)
-{
-    // sge_num == 0 is the inline case: the payload rides in the WQE, so there is no SGE.
-    static_assert(sge_num <= 2U, "SIMT URMA supports at most two SGEs per WQE");
-    sqe_template.word1 = static_cast<uint64_t>(meta.tp_id & 0xFFFFFFU) | (static_cast<uint64_t>(sge_num) << 24U) |
-                         (static_cast<uint64_t>(meta.remote_token_id & 0xFFFFFU) << 32U);
-    sqe_template.remote_eid_l = meta.remote_eid_l;
-    sqe_template.remote_eid_h = meta.remote_eid_h;
-    sqe_template.token_word = meta.remote_token_value;
-    sqe_template.sq_depth = meta.sq_depth;
 }
 
 __simt_callee__ inline void asccomm_simt_load_batch_static_post(
@@ -376,7 +125,7 @@ __simt_callee__ inline void asccomm_simt_store_batch_vector(
     uint32_t vector_idx, uint64_t word0, uint64_t word1, uint64_t word2, uint64_t word3)
 {
     __gm__ uint8_t* vector_addr = (vector_idx < 2U ? first_bb : second_bb) + (vector_idx % 2U) * sizeof(ulonglong4);
-    asc_stwt(reinterpret_cast<__gm__ ulonglong4*>(vector_addr), make_ulonglong4(word0, word1, word2, word3));
+    asc_stcg(reinterpret_cast<__gm__ ulonglong4*>(vector_addr), make_ulonglong4(word0, word1, word2, word3));
     if constexpr (publisher) {
         __ubuf__ uint64_t* publisher_words = asccomm_simt_batch_publisher_words(context) + vector_idx * 4U;
         publisher_words[0] = word0;
@@ -407,7 +156,7 @@ __simt_callee__ inline bool asccomm_simt_has_batch_sq_space(
     return used_bb <= context->sq_depth && total_bb <= context->sq_depth - used_bb;
 }
 
-// Re-plan the single-lane batch at the supplied head.
+// Re-plan the batch at the supplied head.
 __simt_callee__ inline bool asccomm_simt_plan_batch_from_head(
     __ubuf__ asccomm_simt_batch_static_context* context, uint64_t head_val, uint32_t item_bb = 0U)
 {
@@ -436,38 +185,6 @@ __simt_callee__ inline bool asccomm_simt_has_batch_cq_space(__ubuf__ asccomm_sim
     return used_cq <= context->cq_depth && context->group_size <= context->cq_depth - used_cq;
 }
 
-// Rings the doorbell by copying the staged 128B WQE into the DWQE window. The fence and
-// invalidation sequence matches asccomm_simt_ring_batch_dwqe: the first fence orders the
-// preceding SQ write against the doorbell, the second one orders the window stores before the
-// two cache invalidations (which cover both basic blocks of the window), and the trailing one
-// keeps the invalidations ahead of whatever this lane issues next. A channel is driven by a
-// single lane, so every step is lane-local.
-__simt_callee__ inline void asccomm_simt_ring_dwqe(__gm__ uint8_t* dwqe_addr, const asccomm_simt_wqe_stage& stage)
-{
-    asc_threadfence();
-    asccomm_simt_copy_stage_to_dwqe(dwqe_addr, stage);
-    asc_threadfence();
-    asc_dcci_single(dwqe_addr);
-    asc_dcci_single(dwqe_addr + ASCCOMM_URMA_WQE_BB_SIZE);
-    asc_threadfence();
-}
-
-__simt_callee__ inline void asccomm_simt_ring_batch_dwqe(__gm__ uint8_t* dwqe_addr, const __ubuf__ uint64_t* words)
-{
-    asc_threadfence();
-    __gm__ ulonglong2* dst_words = reinterpret_cast<__gm__ ulonglong2*>(dwqe_addr);
-#pragma unroll
-    for (uint32_t i = 1; i < ASCCOMM_URMA_DWQE_SIZE / sizeof(ulonglong2); ++i) {
-        const uint32_t word = i * 2U;
-        asc_stwt(&dst_words[i], make_ulonglong2(words[word], words[word + 1U]));
-    }
-    asc_stwt(&dst_words[0], make_ulonglong2(words[0], words[1U]));
-    asc_threadfence();
-    asc_dcci_single(dwqe_addr);
-    asc_dcci_single(dwqe_addr + ASCCOMM_URMA_WQE_BB_SIZE);
-    asc_threadfence();
-}
-
 __simt_callee__ inline asccomm_impl<COMM_PROTOCOL_UB_CTP>::asccomm_impl() {}
 
 __simt_callee__ inline asccomm_impl<COMM_PROTOCOL_UB_CTP>::~asccomm_impl() {}
@@ -476,7 +193,6 @@ __simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::init(__ubuf__
 {
     (void)buff;
     (void)len;
-    initialized = true;
     return ASCCOMM_SUCCESS;
 }
 
@@ -516,12 +232,6 @@ __simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::resolve_post(
     post.meta.remote_token_id = remote_mem_info->bufferInfo.rma.protectionInfo.memInfo.ub.tokenId;
     post.meta.remote_token_value = remote_mem_info->bufferInfo.rma.protectionInfo.memInfo.ub.tokenValue;
     return ASCCOMM_SUCCESS;
-}
-
-__simt_callee__ inline ubc_ctp_batch_handle asccomm_impl<COMM_PROTOCOL_UB_CTP>::make_batch_handle(
-    ChannelHandle channel, __ubuf__ uint8_t* buff, uint32_t buff_len)
-{
-    return make_batch_handle(channel, buff, buff_len, 0U, 1U);
 }
 
 __simt_callee__ inline ubc_ctp_batch_handle asccomm_impl<COMM_PROTOCOL_UB_CTP>::make_batch_handle(
@@ -623,21 +333,11 @@ struct asccomm_simt_data_desc {
     __gm__ uint8_t* remote_addr;
     __gm__ uint8_t* local_addr;
     uint64_t target_len;
-
-    template <uint32_t word_cnt, typename word_ptr>
-    __simt_callee__ inline void store(
-        word_ptr words, const asccomm_simt_packed_sqe_template& sqe_template, uint32_t cur_head,
-        uint32_t next_head) const
-    {
-        asccomm_simt_write_data_wqe<op_code, sge_num, word_cnt, config>(
-            words, remote_addr, local_addr, target_len, sqe_template, cur_head, next_head);
-    }
 };
 
 template <bool commit_flag, auto const& config>
 struct asccomm_simt_notify_desc {
     static constexpr bool commit = commit_flag;
-    static constexpr uint32_t sge_num = 1U;
     static constexpr uint32_t bb_cnt = ASCCOMM_URMA_DWQE_BB_CNT;
     static constexpr uint32_t cqe_cnt = config.cqe;
 
@@ -646,47 +346,22 @@ struct asccomm_simt_notify_desc {
     uint64_t target_len;
     __gm__ uint8_t* notify_addr;
     uint64_t notify_val;
-
-    template <uint32_t word_cnt, typename word_ptr>
-    __simt_callee__ inline void store(
-        word_ptr words, const asccomm_simt_packed_sqe_template& sqe_template, uint32_t cur_head,
-        uint32_t next_head) const
-    {
-        asccomm_simt_write_notify_wqe<word_cnt, config>(
-            words, remote_addr, local_addr, target_len, notify_addr, notify_val, sqe_template, cur_head, next_head);
-    }
 };
 
 template <typename T, bool commit_flag, auto const& config>
 struct asccomm_simt_inline_desc {
     static constexpr bool commit = commit_flag;
-    static constexpr uint32_t sge_num = 0U;
     // A committed inline WRITE adds one zero-SGE WRITE to fill the 128B DWQE window.
     static constexpr uint32_t bb_cnt = commit ? ASCCOMM_URMA_DWQE_BB_CNT : ASCCOMM_URMA_WQE_BB_CNT;
     static constexpr uint32_t cqe_cnt = config.cqe;
 
     __gm__ uint8_t* remote_addr;
     T value;
-    uint64_t target_len = sizeof(T);
-
-    template <uint32_t word_cnt, typename word_ptr>
-    __simt_callee__ inline void store(
-        word_ptr words, const asccomm_simt_packed_sqe_template& sqe_template, uint32_t cur_head,
-        uint32_t next_head) const
-    {
-        static_assert(asccomm_config_inline_en(config) == 1, "write_value_nbi requires inline data in WQE");
-        static_assert(
-            sizeof(T) <= ASCCOMM_URMA_WQE_BB_SIZE - sizeof(asccomm_urma_sqe_ctx),
-            "WriteValue<T>: sizeof(T) must be less equal than primitive type");
-        asccomm_simt_write_inline_wqe<T, word_cnt, config, commit>(
-            words, remote_addr, value, sqe_template, cur_head, next_head);
-    }
 };
 
 template <typename T, bool commit_flag, asccomm_urma_op_code op_code, auto const& config>
 struct asccomm_simt_atomic_desc {
     static constexpr bool commit = commit_flag;
-    static constexpr uint32_t sge_num = 1U;
     static constexpr uint32_t bb_cnt = ASCCOMM_URMA_DWQE_BB_CNT;
     static constexpr uint32_t cqe_cnt = config.cqe;
 
@@ -694,16 +369,6 @@ struct asccomm_simt_atomic_desc {
     __gm__ uint8_t* fetch_addr;
     T value;
     T cond;
-    uint64_t target_len = sizeof(T);
-
-    template <uint32_t word_cnt, typename word_ptr>
-    __simt_callee__ inline void store(
-        word_ptr words, const asccomm_simt_packed_sqe_template& sqe_template, uint32_t cur_head,
-        uint32_t next_head) const
-    {
-        asccomm_simt_write_atomic_wqe<op_code, T, word_cnt, config>(
-            words, remote_addr, fetch_addr, value, cond, sqe_template, cur_head, next_head);
-    }
 };
 
 template <bool publisher, bool commit_flag, asccomm_urma_op_code op_code, auto const& config>
@@ -858,20 +523,6 @@ __simt_callee__ inline int32_t asccomm_simt_append_planned_batch_wqe(
     return ASCCOMM_SUCCESS;
 }
 
-// Single-lane append: no other lane races the plan, so no barrier is needed between the passes.
-template <typename post_desc>
-__simt_callee__ inline int32_t asccomm_simt_append_final_batch_wqe(
-    __ubuf__ asccomm_simt_batch_static_context* context, uint32_t rank, uint32_t size, const post_desc& desc)
-{
-    context->item_bb = post_desc::bb_cnt;
-    asccomm_simt_plan_batch_from_head(context, context->reserved_head);
-    const int32_t status = asccomm_simt_append_planned_batch_wqe<false>(context, rank, size, desc);
-    if (status == ASCCOMM_SUCCESS) {
-        asc_threadfence();
-    }
-    return status;
-}
-
 // Collective append: rank 0 re-plans with the appended request's width and the sync publishes the
 // plan, so every lane reads the same item_bb and reservation_status before deciding whether to
 // write its WQE. The closing sync keeps the plan stable until all lanes have finished.
@@ -918,7 +569,7 @@ __simt_callee__ inline uint32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::poll_cq(Chan
     uint64_t cq_base_addr = cq_ctx->contextInfo.ubJfc.scqVa;
     uint32_t cqe_size = cq_ctx->contextInfo.ubJfc.cqeSize;
     uint32_t cq_depth = cq_ctx->contextInfo.ubJfc.cqDepth;
-    // Both depths are powers of two (see the owner-bit computation in asccomm_simt_write_sqe_header),
+    // Both depths are powers of two (see the owner-bit computation in asccomm_simt_batch_sqe_word0),
     // so the wrap arithmetic below uses masks instead of modulo. Depth is loop-invariant, so the
     // masks are computed once here.
     uint32_t cq_mask = cq_depth - 1U;
@@ -978,118 +629,6 @@ __simt_callee__ inline uint32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::poll_cq(Chan
     return ASCCOMM_SUCCESS;
 }
 
-// Claims SQ space for one submission. The fast path is a single reservation attempt; when the
-// queue is full it consumes completed CQEs one at a time to let poll_cq advance sq_tail, retrying
-// after each. Waiting for every submitted WQE would be wrong: wqe_cnt may include deferred WQEs
-// that no doorbell has published yet, so those completions never arrive.
-template <typename post_desc>
-__simt_callee__ inline bool asccomm_impl<COMM_PROTOCOL_UB_CTP>::reserve_post(
-    ChannelHandle channel, const asccomm_simt_resolved_post& post, uint64_t& head_val)
-{
-    constexpr bool commit = post_desc::commit;
-    constexpr uint32_t bb_cnt = post_desc::bb_cnt;
-    constexpr uint32_t cqe_cnt = post_desc::cqe_cnt;
-    // SIMT has no standalone commit interface, so a deferred post must also leave room for the
-    // immediate 2-BB DWQE that will later publish the batch it belongs to.
-    constexpr uint32_t extra_free_bb_cnt = commit ? 0U : ASCCOMM_URMA_DWQE_BB_CNT;
-    uint32_t required_free_bb_cnt = bb_cnt + extra_free_bb_cnt;
-
-    if (asccomm_simt_try_reserve(
-            post.head_addr, post.sq_tail_addr, post.meta.sq_depth, bb_cnt, required_free_bb_cnt, cqe_cnt, head_val)) {
-        return true;
-    }
-    if (post.meta.sq_depth == 0U || required_free_bb_cnt > post.meta.sq_depth) {
-        return false;
-    }
-
-    __gm__ asccomm_simt_channel_entity* channel_entity = reinterpret_cast<__gm__ asccomm_simt_channel_entity*>(channel);
-    __gm__ CqContext* cq_contexts = reinterpret_cast<__gm__ CqContext*>(channel_entity->cqContextAddr);
-    __gm__ CqContext* cq_ctx = &cq_contexts[ASCCOMM_URMA_DEFAULT_QP_IDX];
-    __gm__ uint32_t* cq_tail_addr = reinterpret_cast<__gm__ uint32_t*>(cq_ctx->contextInfo.ubJfc.tailAddr);
-    while (true) {
-        // head_val was refreshed by the failed attempt, so its wqe_cnt is the number of CQEs the
-        // channel has submitted so far. Once the CQ tail has reached it there is nothing left to
-        // reap and the queue cannot free up any further.
-        uint32_t cq_tail = *cq_tail_addr;
-        if (cq_tail == asccomm_simt_wqe_cnt(head_val) || poll_cq<false>(channel, cq_tail + 1U) != ASCCOMM_SUCCESS) {
-            return false;
-        }
-        if (asccomm_simt_try_reserve(
-                post.head_addr, post.sq_tail_addr, post.meta.sq_depth, bb_cnt, required_free_bb_cnt, cqe_cnt,
-                head_val)) {
-            return true;
-        }
-    }
-}
-
-template <uint32_t bb_cnt, bool commit>
-__simt_callee__ inline void asccomm_simt_publish_reserved_stage(
-    const asccomm_simt_resolved_post& post, uint32_t cur_head, const asccomm_simt_wqe_stage& stage)
-{
-    __gm__ uint8_t* sqe_addr =
-        reinterpret_cast<__gm__ uint8_t*>(post.sq_base_addr + post.sq_wqe_size * (cur_head % post.meta.sq_depth));
-    asccomm_simt_copy_stage_wqe_to_sq<bb_cnt>(post.sq_base_addr, sqe_addr, post.meta.sq_depth, cur_head, stage);
-    if constexpr (commit) {
-        asccomm_simt_ring_dwqe(post.dwqe_addr, stage);
-    }
-}
-
-// The single posting path: resolve the target, claim SQ space, lay the WQE down and, when the
-// task is committed, ring the doorbell. Every step is lane-local; a caller that needs several
-// lanes to post must serialize them itself.
-template <typename post_desc>
-__simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::post_wqe(
-    ChannelHandle channel, const post_desc& desc)
-{
-    constexpr uint32_t bb_cnt = post_desc::bb_cnt;
-    constexpr uint32_t word_cnt = bb_cnt * ASCCOMM_SIMT_BB_WORDS;
-    static_assert(
-        bb_cnt == ASCCOMM_URMA_WQE_BB_CNT || bb_cnt == ASCCOMM_URMA_DWQE_BB_CNT, "A WQE spans one or two BBs");
-    // Only a deferred task may occupy a single basic block: an immediate one is published
-    // through the 128B DWQE window, which is two blocks wide.
-    static_assert(
-        post_desc::commit ? bb_cnt == ASCCOMM_URMA_DWQE_BB_CNT : true, "An immediate WQE must fill the DWQE window");
-
-    ASCCOMM_SIMT_DEBUG_TRAP_IF(!initialized, "SIMT URMA post_wqe failed before init\n");
-    // asccomm_urma_sge_ctx::len is 32-bit; URMA transfers cap at 256MB.
-    ASCCOMM_SIMT_DEBUG_TRAP_IF(
-        desc.target_len > ASCCOMM_URMA_MAX_TRANSFER_BYTES,
-        "SIMT URMA post_wqe failed: target_len=%llu bytes exceeds max=%u bytes\n",
-        static_cast<uint64_t>(desc.target_len), ASCCOMM_URMA_MAX_TRANSFER_BYTES);
-
-    asccomm_simt_resolved_post post;
-    const int32_t resolve_status = resolve_post(channel, post);
-    ASCCOMM_SIMT_DEBUG_TRAP_IF(resolve_status != ASCCOMM_SUCCESS, "SIMT URMA post_wqe failed to resolve post\n");
-    (void)resolve_status;
-
-    uint64_t head_val = 0U;
-    if (!reserve_post<post_desc>(channel, post, head_val)) {
-        return ASCCOMM_FAILED;
-    }
-    uint32_t cur_head = asccomm_simt_head_idx(head_val);
-    uint32_t next_head = cur_head + bb_cnt;
-
-    asccomm_simt_packed_sqe_template sqe_template;
-    asccomm_simt_build_packed_sqe_template<post_desc::sge_num>(post.meta, sqe_template);
-
-    // Stage the WQE in lane-private storage, then copy it into the SQ. The SQ copy is what the
-    // NIC always reads, so it happens on every path; a committed post then publishes the
-    // doorbell out of the same staged bytes.
-    asccomm_simt_wqe_stage stage;
-    desc.template store<word_cnt>(stage.words, sqe_template, cur_head, next_head);
-    asccomm_simt_publish_reserved_stage<bb_cnt, post_desc::commit>(post, cur_head, stage);
-    return ASCCOMM_SUCCESS;
-}
-
-template <typename post_desc>
-__simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::batch_post_wqe(
-    ubc_ctp_batch_handle& batch_handle, const post_desc& desc)
-{
-    __ubuf__ asccomm_simt_batch_static_context* context =
-        reinterpret_cast<__ubuf__ asccomm_simt_batch_static_context*>(batch_handle.context);
-    return asccomm_simt_append_final_batch_wqe(context, 0U, 1U, desc);
-}
-
 template <typename post_desc, typename coop_group>
 __simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::batch_post_wqe(
     ubc_ctp_batch_handle& batch_handle, const post_desc& desc, const coop_group& group)
@@ -1098,24 +637,6 @@ __simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::batch_post_wq
         reinterpret_cast<__ubuf__ asccomm_simt_batch_static_context*>(batch_handle.context);
     ASCCOMM_SIMT_DEBUG_TRAP_IF(context == nullptr, "SIMT URMA group batch_post failed with null batch context\n");
     return asccomm_simt_append_final_batch_wqe(context, batch_handle.group_rank, batch_handle.group_size, desc, group);
-}
-
-template <bool commit, auto const& config>
-__simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::write_nbi(
-    ChannelHandle channel, __gm__ void* dst, __gm__ void* src, uint64_t len)
-{
-    return post_wqe(
-        channel, asccomm_simt_data_desc<commit, asccomm_urma_op_code::WRITE, config>{
-                     reinterpret_cast<__gm__ uint8_t*>(dst), reinterpret_cast<__gm__ uint8_t*>(src), len});
-}
-
-template <auto const& config>
-__simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::write_nbi(
-    ubc_ctp_batch_handle& batch_handle, __gm__ void* dst, __gm__ void* src, uint64_t len)
-{
-    return batch_post_wqe(
-        batch_handle, asccomm_simt_data_desc<false, asccomm_urma_op_code::WRITE, config>{
-                          reinterpret_cast<__gm__ uint8_t*>(dst), reinterpret_cast<__gm__ uint8_t*>(src), len});
 }
 
 template <auto const& config, typename coop_group>
@@ -1129,22 +650,6 @@ __simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::write_nbi(
         group);
 }
 
-template <typename T, bool commit, auto const& config>
-__simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::write_value_nbi(
-    ChannelHandle channel, __gm__ void* dst, T value)
-{
-    return post_wqe(
-        channel, asccomm_simt_inline_desc<T, commit, config>{reinterpret_cast<__gm__ uint8_t*>(dst), value});
-}
-
-template <typename T, auto const& config>
-__simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::write_value_nbi(
-    ubc_ctp_batch_handle& batch_handle, __gm__ void* dst, T value)
-{
-    return batch_post_wqe(
-        batch_handle, asccomm_simt_inline_desc<T, false, config>{reinterpret_cast<__gm__ uint8_t*>(dst), value});
-}
-
 template <typename T, auto const& config, typename coop_group>
 __simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::write_value_nbi(
     ubc_ctp_batch_handle& batch_handle, __gm__ void* dst, T value, const coop_group& group)
@@ -1154,24 +659,6 @@ __simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::write_value_n
 }
 
 // Read swaps dst/src relative to Write: src is the remote address, dst the local one.
-template <bool commit, auto const& config>
-__simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::read_nbi(
-    ChannelHandle channel, __gm__ void* dst, __gm__ void* src, uint64_t len)
-{
-    return post_wqe(
-        channel, asccomm_simt_data_desc<commit, asccomm_urma_op_code::READ, config>{
-                     reinterpret_cast<__gm__ uint8_t*>(src), reinterpret_cast<__gm__ uint8_t*>(dst), len});
-}
-
-template <auto const& config>
-__simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::read_nbi(
-    ubc_ctp_batch_handle& batch_handle, __gm__ void* dst, __gm__ void* src, uint64_t len)
-{
-    return batch_post_wqe(
-        batch_handle, asccomm_simt_data_desc<false, asccomm_urma_op_code::READ, config>{
-                          reinterpret_cast<__gm__ uint8_t*>(src), reinterpret_cast<__gm__ uint8_t*>(dst), len});
-}
-
 template <auto const& config, typename coop_group>
 __simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::read_nbi(
     ubc_ctp_batch_handle& batch_handle, __gm__ void* dst, __gm__ void* src, uint64_t len, const coop_group& group)
@@ -1181,28 +668,6 @@ __simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::read_nbi(
         asccomm_simt_data_desc<false, asccomm_urma_op_code::READ, config>{
             reinterpret_cast<__gm__ uint8_t*>(src), reinterpret_cast<__gm__ uint8_t*>(dst), len},
         group);
-}
-
-template <bool commit, auto const& config>
-__simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::write_with_notify_nbi(
-    ChannelHandle channel, __gm__ void* dst, __gm__ void* src, uint64_t len, __gm__ void* notify_addr,
-    uint64_t notify_val)
-{
-    return post_wqe(
-        channel, asccomm_simt_notify_desc<commit, config>{
-                     reinterpret_cast<__gm__ uint8_t*>(dst), reinterpret_cast<__gm__ uint8_t*>(src), len,
-                     reinterpret_cast<__gm__ uint8_t*>(notify_addr), notify_val});
-}
-
-template <auto const& config>
-__simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::write_with_notify_nbi(
-    ubc_ctp_batch_handle& batch_handle, __gm__ void* dst, __gm__ void* src, uint64_t len, __gm__ void* notify_addr,
-    uint64_t notify_val)
-{
-    return batch_post_wqe(
-        batch_handle, asccomm_simt_notify_desc<true, config>{
-                          reinterpret_cast<__gm__ uint8_t*>(dst), reinterpret_cast<__gm__ uint8_t*>(src), len,
-                          reinterpret_cast<__gm__ uint8_t*>(notify_addr), notify_val});
 }
 
 template <auto const& config, typename coop_group>
@@ -1218,26 +683,6 @@ __simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::write_with_no
         group);
 }
 
-template <typename T, bool commit, auto const& config>
-__simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::atomic_faa_nbi(
-    ChannelHandle channel, __gm__ void* dst, __gm__ void* fetch_addr, T add_val)
-{
-    return post_wqe(
-        channel, asccomm_simt_atomic_desc<T, commit, asccomm_urma_op_code::FAA, config>{
-                     reinterpret_cast<__gm__ uint8_t*>(dst), reinterpret_cast<__gm__ uint8_t*>(fetch_addr), add_val,
-                     static_cast<T>(0)});
-}
-
-template <typename T, auto const& config>
-__simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::atomic_faa_nbi(
-    ubc_ctp_batch_handle& batch_handle, __gm__ void* dst, __gm__ void* fetch_addr, T add_val)
-{
-    return batch_post_wqe(
-        batch_handle, asccomm_simt_atomic_desc<T, true, asccomm_urma_op_code::FAA, config>{
-                          reinterpret_cast<__gm__ uint8_t*>(dst), reinterpret_cast<__gm__ uint8_t*>(fetch_addr),
-                          add_val, static_cast<T>(0)});
-}
-
 template <typename T, auto const& config, typename coop_group>
 __simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::atomic_faa_nbi(
     ubc_ctp_batch_handle& batch_handle, __gm__ void* dst, __gm__ void* fetch_addr, T add_val, const coop_group& group)
@@ -1248,26 +693,6 @@ __simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::atomic_faa_nb
             reinterpret_cast<__gm__ uint8_t*>(dst), reinterpret_cast<__gm__ uint8_t*>(fetch_addr), add_val,
             static_cast<T>(0)},
         group);
-}
-
-template <typename T, bool commit, auto const& config>
-__simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::atomic_cas_nbi(
-    ChannelHandle channel, __gm__ void* dst, __gm__ void* fetch_addr, T compare_val, T swap_val)
-{
-    return post_wqe(
-        channel, asccomm_simt_atomic_desc<T, commit, asccomm_urma_op_code::CAS, config>{
-                     reinterpret_cast<__gm__ uint8_t*>(dst), reinterpret_cast<__gm__ uint8_t*>(fetch_addr), swap_val,
-                     compare_val});
-}
-
-template <typename T, auto const& config>
-__simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::atomic_cas_nbi(
-    ubc_ctp_batch_handle& batch_handle, __gm__ void* dst, __gm__ void* fetch_addr, T compare_val, T swap_val)
-{
-    return batch_post_wqe(
-        batch_handle, asccomm_simt_atomic_desc<T, true, asccomm_urma_op_code::CAS, config>{
-                          reinterpret_cast<__gm__ uint8_t*>(dst), reinterpret_cast<__gm__ uint8_t*>(fetch_addr),
-                          swap_val, compare_val});
 }
 
 template <typename T, auto const& config, typename coop_group>
@@ -1281,26 +706,6 @@ __simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::atomic_cas_nb
             reinterpret_cast<__gm__ uint8_t*>(dst), reinterpret_cast<__gm__ uint8_t*>(fetch_addr), swap_val,
             compare_val},
         group);
-}
-
-__simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::batch_commit(ubc_ctp_batch_handle& batch_handle)
-{
-    __ubuf__ asccomm_simt_batch_static_context* context =
-        reinterpret_cast<__ubuf__ asccomm_simt_batch_static_context*>(batch_handle.context);
-    if (context->item_bb == 0U || context->reservation_status != ASCCOMM_SUCCESS) {
-        return ASCCOMM_FAILED;
-    }
-    asccomm_simt_resolved_post post;
-    asccomm_simt_load_batch_static_post(context, post);
-    const uint64_t published_head =
-        asccomm_simt_advance_head(context->reserved_head, asccomm_simt_batch_total_bb(1U, context->item_bb), 1U);
-    *post.head_addr = published_head;
-    asc_dcci_single(post.head_addr);
-    asc_threadfence();
-    asccomm_simt_ring_batch_dwqe(post.dwqe_addr, asccomm_simt_batch_publisher_words(context));
-    asccomm_simt_plan_batch_from_head(context, published_head);
-    context->item_bb = 0U;
-    return ASCCOMM_SUCCESS;
 }
 
 template <typename coop_group>
@@ -1363,12 +768,6 @@ __simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::drain_channel
     uint32_t wqe_cnt = asccomm_simt_wqe_cnt(head_val);
     uint32_t poll_ret = poll_cq<refresh_cache>(channel, wqe_cnt);
     return poll_ret == ASCCOMM_SUCCESS ? ASCCOMM_SUCCESS : ASCCOMM_FAILED;
-}
-
-template <auto pipe>
-__simt_callee__ inline int32_t asccomm_impl<COMM_PROTOCOL_UB_CTP>::drain(ChannelHandle channel)
-{
-    return drain_channel<false, pipe>(channel);
 }
 
 template <auto pipe>

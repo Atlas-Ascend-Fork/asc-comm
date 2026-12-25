@@ -94,6 +94,7 @@ RoCE网卡通过模板参数选择：`asc::asccomm<asc::COMM_PROTOCOL_ROCE>`（`
 
 - 调用通信接口前，通信通道资源需要由调用方完成初始化。
 - 使用batch_handle期间必须独占其关联的通道资源，不能混用普通接口或并发使用多个batch_handle，详细约束见[make_batch_handle](./make_batch_handle.md)和[drain](./drain.md)。
+- 本类不可与SIMT的`asc::simt::asccomm`混用。
 
 各接口的工作区要求、任务提交容量、完成记录配置等细节约束见对应API文档，如[init](./init.md)、[write_nbi](./write_nbi.md)、[commit](./commit.md)。
 
@@ -101,7 +102,7 @@ RoCE网卡通过模板参数选择：`asc::asccomm<asc::COMM_PROTOCOL_ROCE>`（`
 
 ## 调用示例
 
-asccomm接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，普通接口完整样例参见[01_asccomm_urma_write_read_nbi](../../../../../examples/aicore/asccomm/01_asccomm_urma_write_read_nbi/README.md)，批量接口完整样例参见[02_asccomm_urma_batch_write](../../../../../examples/aicore/asccomm/02_asccomm_urma_batch_write/README.md)。RoCE协议的完整样例参见[07_asccomm_roce_normal_write_read](../../../../../examples/aicore/asccomm/07_asccomm_roce_normal_write_read/README.md)（普通接口）与[08_asccomm_roce_batch_write_read](../../../../../examples/aicore/asccomm/08_asccomm_roce_batch_write_read/README.md)（批量接口）。
+asccomm接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，普通接口完整样例参见[01_asccomm_urma_write_read_nbi](../../../../../examples/aicore/asccomm/01_asccomm_urma_write_read_nbi/README.md)，批量接口完整样例参见[02_asccomm_urma_batch_write](../../../../../examples/aicore/asccomm/02_asccomm_urma_batch_write/README.md)。RoCE协议的完整样例参见[04_asccomm_roce_normal_write_read](../../../../../examples/aicore/asccomm/04_asccomm_roce_normal_write_read/README.md)（普通接口）与[05_asccomm_roce_batch_write_read](../../../../../examples/aicore/asccomm/05_asccomm_roce_batch_write_read/README.md)（批量接口）。
 
 普通接口：
 

@@ -45,7 +45,7 @@ ranks' WQEs land, each rank checks the received data slots and markers, as well 
 | Communication Protocol | `COMM_PROTOCOL_UB_CTP` |
 | Communication Engine | `COMM_ENGINE_AIV` |
 | Invocation Method | `asccomm_work_queue::write_nbi`/`write_value_nbi`/`read_nbi`/`read_reduce_nbi`/`drain` within an AIV Kernel |
-| Test Modes | Single-interface modes `write`, `write_value`, `read`, `read_reduce`, and the all-interface mode `all` (default); the mode mechanism matches [04_simt_asccomm_urma](../../asccomm/04_simt_asccomm_urma/README_en.md) |
+| Test Modes | Single-interface modes `write`, `write_value`, `read`, `read_reduce`, and the all-interface mode `all` (default) |
 | Configurable Option | Reduction op (`--reduce-op`), only meaningful for modes that include a reduce interface, default `sum` |
 | Supported Rank Count | 2 to 16, not exceeding the number of available NPUs |
 

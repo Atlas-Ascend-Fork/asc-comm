@@ -29,7 +29,8 @@ API自顶向下分为面向Rank编程和面向Channel编程两个编程层次。
 | 编程层次 | 头文件 | 说明 |
 | --- | --- | --- |
 | 面向Rank编程 | aicore/ain/ain.h | 提供AI Core侧AIN对外接口。 |
-| 面向Channel编程 | aicore/asccomm/asccomm.h | 提供AI Core侧CommRW对外接口。 |
+| 面向Channel编程 | aicore/asccomm/asccomm.h | 提供AI Core侧CommRW的SIMD对外接口。 |
+| 面向Channel编程 | aicore/asccomm/asccomm_simt.h | 提供AI Core侧CommRW的SIMT对外接口。 |
 | 面向Channel编程 | aicore/asccomm/asccomm_host.h | 提供CommRW的Host侧多通道资源管理对外接口。 |
 | 面向Channel编程 | aicore/asccomm_work_queue/asccomm_work_queue.h | 提供AI Core侧urma_jetty的SIMD编程对外接口。 |
 | 面向Channel编程 | aicore/asccomm_work_queue/asccomm_work_queue_simt.h | 提供AI Core侧urma_jetty的SIMT编程对外接口。 |

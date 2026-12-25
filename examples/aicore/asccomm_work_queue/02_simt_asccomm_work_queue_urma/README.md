@@ -157,10 +157,15 @@ READ和FAA模式每轮各执行两次立即提交，每次调用`drain`。随后
 - 运行样例需要至少2张NPU；单卡环境仅支持编译验证。
 - 样例只实际使用rank 0和rank 1，其余rank打印`SKIP`后直接退出，不加入通信域。
 - 样例仅支持单机多卡运行，不支持跨节点多机运行。
-- Kernel侧通过`asc::simt::get_local_buffer_addr` / `asc::simt::get_remote_buffer_addr`解析缓冲区基址时，传入的是通道缓冲区表的下标，而不是
-  `memHandles`数组下标：本地表下标0由CCL buffer预留，第一个显式注册的缓冲区使用下标1；远端缓冲区
-  下标通过`HcclChannelGetRemoteMems`按tag查找。
+- Kernel侧的写入源与写入目标地址由Host侧直接下发：本端写入源为注册的`send_buf`地址，远端写入目标为
+  通过`HcclChannelGetRemoteMems`按tag查得的对端recv buffer地址。
 - 编译依赖CANN ASC CMake能力，并在链接阶段依赖CANN `hcomm`库。
+
+## 迁移说明
+
+- 本改动删除SIMT CommRW公开头文件`asccomm/asccomm_simt.h`和兼容头`hcomm/hcomm_simt.h`，不保留废弃转发桩；原使用`asc::simt::asccomm`或`asc::simt::get_local_buffer_addr`/`get_remote_buffer_addr`的代码需要迁移。
+- 地址获取迁移对照：原Kernel侧`get_local_buffer_addr(channel, send_buf_idx)`改为Host侧直接使用已注册的`send_buf`地址；原`get_remote_buffer_addr(channel, recv_buf_idx)`改为Host侧通过`HcclChannelGetRemoteMems`按tag（本样例为`RECV_BUF_TAG`）查询对端recv buffer地址；两者通过`launch_simt_work_queue`的`local_src`/`remote_dst`参数直接传入Kernel。
+- SIMT执行空间的点对点通信可改用AI Core Work Queue接口（`asccomm_work_queue/asccomm_work_queue_simt.h`），非SIMT场景使用SIMD CommRW接口（`asccomm/asccomm.h`）。
 
 ## 队列调用流程
 

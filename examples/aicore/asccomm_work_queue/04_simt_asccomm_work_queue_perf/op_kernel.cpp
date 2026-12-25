@@ -24,7 +24,6 @@
 #include "simt_api/asc_simt.h"
 #include "simt_api/device_atomic_functions.h"
 
-#include "asccomm/asccomm_simt.h"
 #include "asccomm_work_queue/asccomm_work_queue.h"
 #include "asccomm_work_queue/asccomm_work_queue_simt.h"
 
