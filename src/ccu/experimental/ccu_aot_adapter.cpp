@@ -17,10 +17,10 @@
 
 #include "ccu_aot_adapter.h"
 #include "ccu_launch_profiling.h"
+#include "detail/ccu_aot_env.h"
 
 #include <cctype>
 #include <cstring>
-#include <cstdlib> // getenv, atoi (sync-timeout override)
 #include <vector>
 #include <stdexcept>
 #include <memory>
@@ -66,6 +66,7 @@
 
 using CcuInsHandle = uint64_t;
 using CcuKernelHandle = uint64_t;
+namespace aot = ccu::experimental::aot;
 
 // ============================================================================
 // ELF kernel data consumed by the AOT adapter
@@ -151,12 +152,7 @@ static bool isMissionTimeout(aclError rc)
            rc == kRtTsError; // TS 错误的 mission 须 device abort 清干净，否则污染 die
 }
 
-static bool shouldAbortDeviceTasks(aclError rc)
-{
-    if (const char* d = getenv("CCU_AOT_DEVICE_ABORT"))
-        return atoi(d) == 1;
-    return isMissionTimeout(rc);
-}
+static bool shouldAbortDeviceTasks(aclError rc) { return aot::kDeviceAbort.enabled(isMissionTimeout(rc)); }
 
 struct DeviceQuiescenceResult {
     aclError rc = ACL_SUCCESS;
@@ -1279,7 +1275,7 @@ static void appendChannelPod(
         "rank=%u kernel[%u] channel[%u] peerRank=%u handle=0x%lx -> "
         "physChannelId=%u\n",
         logRank, parsed.kernelIndex, channelIndex, peerRank, static_cast<unsigned long>(channel), channelPod.channelId);
-    if (!getenv("CCU_AOT_TRACE_CHANNEL_POD"))
+    if (!aot::kTraceChannelPod.enabled())
         return;
     CCU_AOT_LOGI(
         "rank=%u kernel[%u] channel[%u] pod die=%u "
@@ -1531,7 +1527,7 @@ static bool applyExternalRelocPhase(
     ccu::reloc::ExternalLookups lookups{externalXn, externalCke, &externalCtx};
     ccu::reloc::applyExternalRelocs(
         instrBytes.data(), parsed.relocs.data(), parsed.relocs.size(), lookups, parsed.instrCount);
-    if (getenv("CCU_AOT_TRACE_EXTERNAL_RELOCS")) {
+    if (aot::kTraceExternalRelocs.enabled()) {
         for (const auto& reloc : parsed.relocs) {
             const auto pool = static_cast<ccu::reloc::RelocPool>(reloc.pool);
             if ((pool != ccu::reloc::RelocPool::ExternalXn && pool != ccu::reloc::RelocPool::ExternalCke) ||
@@ -1561,11 +1557,11 @@ static bool applyRelocPhases(
     std::vector<uint8_t>& instrBytes)
 {
     applyPhysicalResourceRelocs(instrBytes, parsed, resBase);
-    if (getenv("CCU_AOT_TRACE_MS_RELOCS"))
+    if (aot::kTraceMsRelocs.enabled())
         logMsRelocs(instrBytes, parsed, resBase, rank);
     if (!applyChannelNotifyPhase(instrBytes, parsed, resBase, rank))
         return false;
-    if (getenv("CCU_AOT_TRACE_CHANNEL_RELOCS"))
+    if (aot::kTraceChannelRelocs.enabled())
         logChannelRelocs(instrBytes, parsed, rank);
     if (!applyExternalRelocPhase(instrBytes, parsed, externalArgs, externalArgCount, rank))
         return false;
@@ -2064,6 +2060,7 @@ static bool resolveExternalRegistrationArgs(
         return false;
 
     resolvedArgs.reserve(externalArgCount);
+    const bool traceExternalRelocs = aot::kTraceExternalRelocs.enabled();
     auto& resourceManager = asc::ccu_var_event_res_mgr::get_instance(deviceLogicId);
     for (uint32_t argIndex = 0; argIndex < externalArgCount; ++argIndex) {
         const CcuAotExternalArg& source = externalArgs[argIndex];
@@ -2085,7 +2082,7 @@ static bool resolveExternalRegistrationArgs(
                 return false;
             }
             resolved.ids.push_back(physicalId);
-            if (getenv("CCU_AOT_TRACE_EXTERNAL_RELOCS")) {
+            if (traceExternalRelocs) {
                 CCU_AOT_LOGI(
                     "die=%u external-arg=%u kind=%u index=%u resource-die=%u "
                     "physical-id=%u\n",

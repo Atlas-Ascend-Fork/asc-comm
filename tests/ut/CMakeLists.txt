@@ -363,7 +363,7 @@ run_llt_test(
     FILTERS TestCcuHostLaunch.*
 )
 
-# 参数装载及loop打包两类JIT计划的UT。不链 intf_llt_pub_basic——它的 -w 是 GCC
+# JIT 计划、ELF 资源和 AOT 环境开关的宿主机 UT。不链 intf_llt_pub_basic——它的 -w 是 GCC
 # 总开关，加了之后 -Wall/-Wextra 无法重新启用警告，UT 的编译警告
 # 看护会失效。直接链 gtest + pthread，flags 与主构建的 ccu_runtime
 # target 保持一致（-Wall -Wextra -Werror）。
@@ -372,6 +372,7 @@ add_executable(asccomm_ut_ccu_jit_plan
     ${ASCCOMM_UT_ROOT}/ccu/experimental/jit_plan_validation_test.cpp
     ${ASCCOMM_UT_ROOT}/ccu/experimental/jit_load_relocation_test.cpp
     ${ASCCOMM_UT_ROOT}/ccu/experimental/ut_elf_kernel_resources.cc
+    ${ASCCOMM_UT_ROOT}/ccu/experimental/ut_ccu_aot_env.cc
 )
 target_include_directories(asccomm_ut_ccu_jit_plan PRIVATE
     ${ASCCOMM_ROOT}
@@ -393,7 +394,7 @@ target_link_libraries(asccomm_ut_ccu_jit_plan PRIVATE
 run_llt_test(
     TARGET asccomm_ut_ccu_jit_plan
     TASK_NUM 1
-    FILTERS LoopPlanPatch.* JitArgumentPlan.* ElfKernelResources.*
+    FILTERS LoopPlanPatch.* JitArgumentPlan.* ElfKernelResources.* CcuAotEnv.*
 )
 
 # external预约/绑定/生命周期与JIT缓存共用真实runtime实现和测试替身。
