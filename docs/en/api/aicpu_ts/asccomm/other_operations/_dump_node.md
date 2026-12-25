@@ -1,5 +1,5 @@
-# Other Operations
+# Others
 
-<!-- md-trans-meta sourceCommit=e0aec142dc7ea9a47f1450a1f4a83ddab29157bc translatedAt=2026-11-04T10:05:47.866Z pushedAt=2026-11-09T06:47:54.985Z nl=2 -->
+<!-- md-trans-meta sourceCommit=fd5b9f8863518f80d989c5f5c14521b37eb5aa3b translatedAt=2026-12-22T07:53:08.975Z pushedAt=2026-12-23T09:31:20.186Z nl=2 -->
 
-This section provides batch mode control and timeout setting APIs for AICPU_TS Asccomm.
+Provides APIs for batch mode control and timeout setting of AICPU_TS Asccomm.

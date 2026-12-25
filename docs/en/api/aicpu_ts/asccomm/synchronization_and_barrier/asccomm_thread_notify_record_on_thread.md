@@ -1,6 +1,6 @@
 # asccomm_thread_notify_record_on_thread
 
-<!-- md-trans-meta sourceCommit=e0aec142dc7ea9a47f1450a1f4a83ddab29157bc translatedAt=2026-11-04T10:22:09.782Z pushedAt=2026-11-09T06:47:55.000Z nl=2 -->
+<!-- md-trans-meta sourceCommit=149ae51b40c146ccbe3226f22c468d0e1d83295c translatedAt=2026-12-22T08:06:16.032Z pushedAt=2026-12-23T09:31:20.201Z nl=2 -->
 
 ## Supported Products
 
@@ -29,7 +29,7 @@ Header file path: `"aicpu_ts/asccomm/asccomm_primitives.h"`.
 
 Sends a synchronization signal to the Notify of the target thread. It is mainly used in multi-thread synchronization wait scenarios.
 
-## Function Prototype
+## Prototype
 
 ```cpp
 int32_t asccomm_thread_notify_record_on_thread(ThreadHandle thread, ThreadHandle dstThread, uint32_t dstNotifyIdx)
@@ -53,15 +53,16 @@ The return value is `int32_t`, with the following meanings.
 | `ASCCOMM_E_PTR` | `thread` or `dstThread` is 0, or the thread resource or local task cache pointer is null. |
 | `ASCCOMM_E_PARA` | The thread resource, communication task submission queue, target Notify index, or Notify resource parameter is invalid. |
 | `ASCCOMM_E_TIMEOUT` | Timed out waiting for space in the communication task submission queue when triggering task submission. |
-| `ASCCOMM_E_INTERNAL` | Internal execution failed, such as task generation, driver query or configuration, or local task cache operation. |
+| `ASCCOMM_E_INTERNAL` | Internal execution failed, such as task creation, driver query or configuration, or local task cache operations. |
 
-## Usage Constraints
+## Constraints
 
 - `dstNotifyIdx` must be less than the number of Notify resources of the target thread resource, and the corresponding Notify resource must be of a type supported by the current implementation.
 - This API must be used together with [asccomm_thread_notify_wait_on_thread](asccomm_thread_notify_wait_on_thread.md).
 - The timing of notification task submission is consistent with the submission policy of the thread resource; in normal mode it can be submitted immediately, while in batch mode or when the cache is full it is submitted according to the current implementation.
+- The same `ThreadHandle` does not support concurrent access from multiple threads.
 
-## Call Example
+## Examples
 
 ```cpp
 // thread and dstThread are both valid ThreadHandle resource handles passed in by the control plane.

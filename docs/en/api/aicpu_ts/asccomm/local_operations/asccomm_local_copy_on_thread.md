@@ -1,6 +1,6 @@
 # asccomm_local_copy_on_thread
 
-<!-- md-trans-meta sourceCommit=e0aec142dc7ea9a47f1450a1f4a83ddab29157bc translatedAt=2026-11-04T10:05:19.655Z pushedAt=2026-11-09T06:47:54.984Z nl=2 -->
+<!-- md-trans-meta sourceCommit=149ae51b40c146ccbe3226f22c468d0e1d83295c translatedAt=2026-12-22T07:52:35.802Z pushedAt=2026-12-23T09:31:20.187Z nl=2 -->
 
 ## Supported Products
 
@@ -29,7 +29,7 @@ Header file path: `"aicpu_ts/asccomm/asccomm_primitives.h"`.
 
 Provides local memory copy. It copies the memory data of length **len** pointed to by **src** to the memory of the same length pointed to by **dst**.
 
-## Function Prototype
+## Prototype
 
 ```cpp
 int32_t asccomm_local_copy_on_thread(ThreadHandle thread, void *dst, const void *src, uint64_t len)
@@ -53,18 +53,19 @@ The return value is `int32_t`, with the following meanings.
 | `ASCCOMM_SUCCESS` (0) | The task is generated (no task is generated when `len` is 0), which does not mean that the copy is complete. |
 | `ASCCOMM_E_PTR` | The thread handle is 0, the source or destination address is null, or the thread internal task buffer address is null. |
 | `ASCCOMM_E_PARA` | The thread resource description or the communication task submission queue parameter is invalid. |
-| `ASCCOMM_E_TIMEOUT` | The communication task submission queue has insufficient space, and the wait for available space timed out. |
+| `ASCCOMM_E_TIMEOUT` | The communication task submission queue has insufficient space, and waiting for available space timed out. |
 | `ASCCOMM_E_INTERNAL` | An internal operation failed, such as obtaining the task ID, querying or configuring the communication task submission queue, or submitting the copy task. |
 
-## Usage Constraints
+## Constraints
 
-- **dst** and **src** must be non-NULL valid device addresses that can be directly accessed by the AI CPU.
+- dst and src must be non-NULL and valid device addresses directly accessible by the AI CPU.
 - No local copy task is generated when `len` is **0**.
+- The same `ThreadHandle` does not support concurrent access from multiple threads.
 
-## Call Example
+## Examples
 
 ```cpp
-// thread is a valid ThreadHandle resource handle passed in from the control plane; src and dst are device addresses that can be directly accessed by the AI CPU.
+// thread is a valid ThreadHandle resource handle passed in by the control plane; src and dst are device addresses directly accessible by the AI CPU.
 uint64_t len = 1024;
 int32_t ret = asccomm_local_copy_on_thread(thread, dst, src, len);
 ```

@@ -1,6 +1,6 @@
 # Execution Model
 
-<!-- md-trans-meta sourceCommit=5ed547c8af0b4fe59c907ddcd1d49348087706f5 translatedAt=2026-11-05T01:52:16.698Z pushedAt=2026-11-09T06:49:19.132Z nl=2 -->
+<!-- md-trans-meta sourceCommit=149ae51b40c146ccbe3226f22c468d0e1d83295c translatedAt=2026-12-22T07:36:30.836Z pushedAt=2026-12-23T09:31:28.296Z nl=2 -->
 
 ## Overview
 
@@ -15,7 +15,7 @@ Communication tasks support two execution modes based on the relationship betwee
 | Direct-drive mode | Communication engine | Communication engine | The communication engine directly dispatches and executes communication tasks. Users control task submission, ordering, and synchronization through the data plane API. | Scenarios that require fine-grained control over communication timing and resource usage |
 | Proxy mode | AI Core client | AICPU_TS or CCU server | The initiator and executor are separated. The client describes the task and publishes execution conditions, while the server parses the task, initiates the communication algorithm, and executes it through the channel. | Scenarios that merge compute and communication within the AI Core kernel |
 
-Both modes are built on the concepts defined in [Communication Model](./communication_model.md), such as communication devices (endpoint), communication channels (channel), and communication memory (CommMem). Cross-rank data transfer is completed through the channel. In direct-drive mode, the communication engine directly operates the channel. In proxy mode, the server operates the channel, and the client interacts with the server through a proxy media (message area or CCU registers).
+Both modes are built on the concepts defined in [Communication Model](./communication_model.md), such as communication devices (endpoint), communication channels (channel), and communication memory (CommMem). Cross-rank data transfer is completed through the channel. In direct-drive mode, the communication engine directly operates the channel. In proxy mode, the server operates the channel, and the client interacts with the server through a proxy medium (message area or CCU registers).
 
 This document first introduces the execution mechanisms of the three types of communication engines (AICPU_TS, CCU, and AIV) in direct-drive mode. It then introduces the execution mechanism of proxy mode and the merged communication-computing orchestration approach in proxy mode. Finally, it introduces the transaction order that constrains the execution order and completion order of transactions, as well as the local synchronization and remote synchronization mechanisms that control the execution timing of multiple execution entities.
 
@@ -126,13 +126,13 @@ The proxy mode involves the following participants:
 
 ### Merged Communication-Compute Orchestration
 
-In proxy mode, communication tasks are handed over to an independent server for execution, so that the server and the client can perform communication and compute separately, providing a parallel execution basis for merged communication-compute. A MC2 operator can arrange communication and compute based on data dependencies. A typical orchestration is shown in [Figure 5](#fig-proxy-execution-parallel):
+In proxy mode, communication tasks are handed over to an independent server for execution, so that the server and the client can perform communication and compute separately, providing a parallel execution basis for merged communication-compute. An MC² operator can arrange communication and compute based on data dependencies. A typical orchestration is shown in [Figure 5](#fig-proxy-execution-parallel):
 
 **Figure 5** Merged communication-compute orchestration in proxy mode<a id="fig-proxy-execution-parallel"></a>
 
 ![Merged communication-compute orchestration in proxy mode](./figures/proxy_execution_parallel.svg "Merged communication-compute orchestration in proxy mode")
 
-In this orchestration, after Commit publishes the task execution conditions, the server starts reading the current round of data from the source memory and writes the communication results to the destination memory, while the client continues to use other data areas to perform compute that has no data dependency on the current round of communication. The client executes Wait at the position where the communication results are first needed; after Wait completes, the communication results in the destination memory can be used for subsequent compute. By scheduling independent compute between Commit and Wait, the MC2 operator can overlap the execution time of communication and compute.
+In this orchestration, after Commit publishes the task execution conditions, the server starts reading the current round of data from the source memory and writes the communication results to the destination memory, while the client continues to use other data areas to perform compute that has no data dependency on the current round of communication. The client executes Wait at the position where the communication results are first needed; after Wait completes, the communication results in the destination memory can be used for subsequent compute. By scheduling independent compute between Commit and Wait, the MC² operator can overlap the execution time of communication and compute.
 
 ## Transaction Order
 
@@ -194,7 +194,7 @@ Synchronization in distributed communication scenarios can be mainly divided int
 
 > [!NOTE] Note
 >
-> The code in this section uses the Ain API as an example and is pseudocode, intended only to illustrate the usage of the synchronization mechanism. It cannot be used directly. For details about how to use the Ain API, see [Ain-based Communication Operator Development Guide](../communication_op_dev/ain_operator_impl.md).
+> The code in this section uses the AIN API as an example and is pseudocode, intended only to illustrate the usage of the synchronization mechanism. It cannot be used directly. For details about how to use the AIN API, see [AIN-based Communication Operator Development](../communication_op_dev/ain_operator_impl.md).
 
 ### Local Synchronization
 
@@ -204,25 +204,25 @@ Take a remote read operation as an example. After the local end reads data from 
 
 ```cpp
 // Initialize the UBuf workspace size: it must not be less than 512B.
-constexpr uint32_t HCOMM_BUF_SIZE = 512U;
+constexpr uint32_t ASCCOMM_BUF_SIZE = 512U;
 
-// The team and symmetric window handles are created on the host side and then delivered. For details about how to create them, see Ain-Based Communication Operator Development Guide.
+// The team and symmetric window handles are created and delivered by the host side. For details about how to create them, see "communication operator development based on AIN".
 extern "C" __global__ __aicore__ void local_sync_kernel(
     __gm__ void* team,
-    __gm__ void* dstWin, // Destination symmetric window
-    __gm__ void* srcWin, // Source symmetric window
+    __gm__ void* dst_win, // destination symmetric window
+    __gm__ void* src_win, // source symmetric window
     uint32_t peer)       // Peer rank ID
 {
-    __ubuf__ uint8_t hcommLocal[HCOMM_BUF_SIZE];
-    AscendC::AinDescriptorUbuf hcommUbuf{hcommLocal, HCOMM_BUF_SIZE, 0U};
-    AscendC::Ain ain(0);
+    __ubuf__ uint8_t asccomm_ubuf_data[ASCCOMM_BUF_SIZE];
+    asc::ain_descriptor_ubuf asccomm_ubuf{asccomm_ubuf_data, ASCCOMM_BUF_SIZE, 0U};
+    asc::ain ain(0);
 
-    // One-sided read (non-blocking): read 4 bytes of data starting at offset 0 of the peer's srcWin into the local dstWin starting at offset 0.
-    ain.Get(team, peer, dstWin, 0, srcWin, 0, sizeof(uint32_t), hcommUbuf);
+    // One-sided read (non-blocking): read the 4-byte data starting at offset 0 of the peer-end src_win into the location starting at offset 0 of the local-end dst_win.
+    ain.get(team, peer, dst_win, 0, src_win, 0, sizeof(uint32_t), asccomm_ubuf);
     // Local synchronization (blocking): wait for all submitted communication tasks on all peer channels in the team to complete, ensuring that this read has completed.
-    ain.Flush(team);
-    // Local synchronization is complete. The read result has been written to the local buffer registered by dstWin and can be safely accessed.
-    Process(dstWin);
+    ain.flush(team);
+    // Local-end synchronization complete. The read result has been written to the local-end buffer registered by dst_win and can be safely accessed.
+    process(dst_win);
 }
 ```
 
@@ -238,31 +238,31 @@ Take a remote write operation as an example. Rank 0 writes data to Rank 1. Rank 
 
 ```cpp
 // Initialize the UBuf workspace size: it must not be less than 512B.
-constexpr uint32_t HCOMM_BUF_SIZE = 512U;
+constexpr uint32_t ASCCOMM_BUF_SIZE = 512U;
 
-// The team and symmetric window handles are created and delivered by the host. For details about how to create them, see Ain-based Communication Operator Development Guide.
+// The team and symmetric window handles are created on the host side and then delivered. For details about how to create them, see "Communication Operator Development Based on AIN".
 extern "C" __global__ __aicore__ void p2p_sync_kernel(
     __gm__ void* team,
-    __gm__ void* sendWin,   // Symmetric window where the send data resides
-    __gm__ void* recvWin,   // Symmetric window where the receive data resides
-    __gm__ void* signalWin, // Symmetric window where the synchronization signal resides
-    uint32_t rankId,        // Local rank ID
-    uint64_t signalVal)     // Initial value of the synchronization signal
+    __gm__ void* send_win,   // symmetric window where the sent data is located
+    __gm__ void* recv_win,   // symmetric window where the received data is located
+    __gm__ void* signal_win, // symmetric window where the synchronization signal is located
+    uint32_t rank_id,        // local rank ID
+    uint64_t signal_val)     // initial value of the synchronization signal
 {
-    __ubuf__ uint8_t hcommLocal[HCOMM_BUF_SIZE];
-    AscendC::AinDescriptorUbuf hcommUbuf{hcommLocal, HCOMM_BUF_SIZE, 0U};
-    AscendC::Ain ain(0);
+    __ubuf__ uint8_t asccomm_ubuf_data[ASCCOMM_BUF_SIZE];
+    asc::ain_descriptor_ubuf asccomm_ubuf{asccomm_ubuf_data, ASCCOMM_BUF_SIZE, 0U};
+    asc::ain ain(0);
 
-    if (rankId == 0) {
-        // Append a remote signal atomic add operation after the Rank 0 write task: add 1 to the signal count at offset 0 of Rank 1's signalWin.
-        ain.Put(team, 1, recvWin, 0, sendWin, 0, sizeof(uint32_t), AscendC::AinSignalInc{signalWin, 0}, hcommUbuf);
+    if (rank_id == 0) {
+        // After the Rank 0 write task, append a remote-end signal atomic add operation: increment the signal count at offset 0 of Rank 1's signal_win by 1.
+        ain.put(team, 1, recv_win, 0, send_win, 0, sizeof(uint32_t), asc::ain_signal_inc{signal_win, 0}, asccomm_ubuf);
         // Local synchronization: wait for the submitted write task to complete
-        ain.Flush(team);
-    } else if (rankId == 1) {
+        ain.flush(team);
+    } else if (rank_id == 1) {
         // Point-to-point synchronization: Rank 1 blocks until the signal count is incremented by 1, ensuring that Rank 0's data has been fully written.
-        ain.WaitSignal(team, signalWin, 0, signalVal + 1);
-        // Point-to-point synchronization is complete, and subsequent processes can safely access the data.
-        Process(recvWin);
+        ain.wait_signal(team, signal_win, 0, signal_val + 1);
+        // Point-to-point synchronization is complete, and subsequent processes can safely access.
+        process(recv_win);
     }
 }
 ```
@@ -275,29 +275,29 @@ Take the AllGather collective communication operation as an example: all ranks i
 
 ```cpp
 // Initialize the UBuf workspace size: it must not be less than 512B.
-constexpr uint32_t HCOMM_BUF_SIZE = 512U;
+constexpr uint32_t ASCCOMM_BUF_SIZE = 512U;
 
-// The team and symmetric window handles are created on the host side and then delivered. For details about how to create them, see Ain-based Communication Operator Development Guide.
+// The team and symmetric window handles are created on the host side and then delivered. For details about how to create them, see "Communication Operator Development Based on AIN".
 extern "C" __global__ __aicore__ void barrier_sync_kernel(
     __gm__ void* team,
-    __gm__ void* sendWin, // Symmetric window where the send data resides
-    __gm__ void* recvWin) // Symmetric window where the receive data resides
+    __gm__ void* send_win, // symmetric location of sent data window
+    __gm__ void* recv_win) // symmetric location of received data window
 {
-    __ubuf__ uint8_t hcommLocal[HCOMM_BUF_SIZE];
-    AscendC::AinDescriptorUbuf hcommUbuf{hcommLocal, HCOMM_BUF_SIZE, 0U};
-    AscendC::Ain ain(0);
-    // Create a barrier session: the third parameter is the barrier resource index, which must be consistent with contextIndex (0) used when constructing Ain.
-    AscendC::AinBarrierSession ainBarrier(&ain, team, 0);
+    __ubuf__ uint8_t asccomm_ubuf_data[ASCCOMM_BUF_SIZE];
+    asc::ain_descriptor_ubuf asccomm_ubuf{asccomm_ubuf_data, ASCCOMM_BUF_SIZE, 0U};
+    asc::ain ain(0);
+    // Create a barrier session: the third parameter is the barrier resource index, which must be consistent with context_index (0) used when constructing the AIN.
+    asc::ain_barrier_session ain_barrier(&ain, team, 0);
     // Preprocess the send data.
-    PreProcess(sendWin);
+    pre_process(send_win);
     // Front barrier (blocking): block until all ranks reach the synchronization point to ensure that the send data of all ranks is ready.
-    ainBarrier.Sync(AscendC::AinMemoryOrder::AIN_MEMORY_ORDER_RELAX, hcommUbuf);
+    ain_barrier.sync(asc::AIN_MEMORY_ORDER_RELAX, asccomm_ubuf);
     // All ranks in the communication group aggregate data.
-    AllGather(team, sendWin, recvWin);
+    all_gather(team, send_win, recv_win);
     // Back barrier (blocking): block until all ranks reach the synchronization point to ensure that data aggregation of all ranks is complete.
-    ainBarrier.Sync(AscendC::AinMemoryOrder::AIN_MEMORY_ORDER_RELAX, hcommUbuf);
-    // Postprocess the send data and receive data.
-    PostProcess(sendWin, recvWin);
+    ain_barrier.sync(asc::AIN_MEMORY_ORDER_RELAX, asccomm_ubuf);
+    // Post-process the send data and receive data.
+    post_process(send_win, recv_win);
 }
 ```
 

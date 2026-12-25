@@ -1,6 +1,6 @@
 # asccomm_read_reduce_on_thread
 
-<!-- md-trans-meta sourceCommit=5ed547c8af0b4fe59c907ddcd1d49348087706f5 translatedAt=2026-11-04T10:14:00.138Z pushedAt=2026-11-09T06:47:54.993Z nl=2 -->
+<!-- md-trans-meta sourceCommit=149ae51b40c146ccbe3226f22c468d0e1d83295c translatedAt=2026-12-22T07:58:04.068Z pushedAt=2026-12-23T09:31:20.194Z nl=2 -->
 
 ## Supported Products
 
@@ -29,7 +29,7 @@ Header file path: `"aicpu_ts/asccomm/asccomm_primitives.h"`.
 
 Initiates a reduction read on the specified channel: reads `count` elements of the `dataType` type from the remote `src`, computes them with the corresponding elements in the local `dst` according to `reduceOp`, and writes the result back to `dst`. The API caller is the node where `dst` resides.
 
-## Function Prototype
+## Prototype
 
 ```cpp
 int32_t asccomm_read_reduce_on_thread(ThreadHandle thread, ChannelHandle channel, void *dst, const void *src, uint64_t count, asccomm_data_type dataType, asccomm_reduce_op reduceOp)
@@ -40,7 +40,7 @@ int32_t asccomm_read_reduce_on_thread(ThreadHandle thread, ChannelHandle channel
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
 | thread | Input | Communication thread handle. After the control plane creates the thread resource, this handle is passed in as an AI CPU kernel parameter; it must not be 0 when called. The type is `ThreadHandle`, which can be used after including `"aicpu_ts/asccomm/asccomm_primitives.h"`. |
-| channel | Input | Communication channel handle. After the control plane creates the channel resource, this handle is passed in as an AI CPU kernel parameter; it must not be **0** when called. The type is `ChannelHandle`, which can be used after including `"aicpu_ts/asccomm/asccomm_primitives.h"`. |
+| channel | Input | Communication channel handle. After the control plane creates the channel resource, this handle is passed in as an AI CPU kernel parameter; it must not be 0 when called. The type is `ChannelHandle`, which can be used after including `"aicpu_ts/asccomm/asccomm_primitives.h"`. |
 | dst | Output | Local destination address, used to store the reduction result. |
 | src | Input | Remote source address, providing the data to be read. |
 | count | Input | Number of elements. |
@@ -51,23 +51,23 @@ int32_t asccomm_read_reduce_on_thread(ThreadHandle thread, ChannelHandle channel
 
 Only the Ascend 950PR&950DT products support this API. In the current implementation, the behavior of each `asccomm_data_type` value is as follows.
 
-| dataType | [UB-type Protocol](../../../../guide/programming_model/communication_pattern_selection.md#communication-protocol-classification-and-selection) | [RoCE Protocol](../../../../guide/programming_model/communication_pattern_selection.md#communication-protocol-classification-and-selection) |
-| --- | --- | --- |
-| `ASCCOMM_DATA_TYPE_INT8`, `ASCCOMM_DATA_TYPE_INT16`, `ASCCOMM_DATA_TYPE_INT32`, `ASCCOMM_DATA_TYPE_UINT8`, `ASCCOMM_DATA_TYPE_UINT16`, `ASCCOMM_DATA_TYPE_UINT32`, `ASCCOMM_DATA_TYPE_FP16`, `ASCCOMM_DATA_TYPE_FP32`, `ASCCOMM_DATA_TYPE_BFP16` | Supports reduction read. | Returns success directly, but does not execute the reduction read. `dst` is not updated. |
-| `ASCCOMM_DATA_TYPE_INT64`, `ASCCOMM_DATA_TYPE_UINT64`, `ASCCOMM_DATA_TYPE_FP64`, `ASCCOMM_DATA_TYPE_INT128` | Not supported. The current implementation returns `ASCCOMM_E_INTERNAL`. | Returns success directly, but does not execute the reduction read. `dst` is not updated. |
-| `ASCCOMM_DATA_TYPE_HIF8`, `ASCCOMM_DATA_TYPE_FP8E4M3`, `ASCCOMM_DATA_TYPE_FP8E5M2`, `ASCCOMM_DATA_TYPE_FP8E8M0`, `ASCCOMM_DATA_TYPE_RESERVED` | Not accepted by the current implementation. Returns `ASCCOMM_E_PARA`. | Not accepted by the current implementation. Returns `ASCCOMM_E_PARA`. |
+| dataType | Support Status |
+| --- | --- |
+| `ASCCOMM_DATA_TYPE_INT8`, `ASCCOMM_DATA_TYPE_INT16`, `ASCCOMM_DATA_TYPE_INT32`, `ASCCOMM_DATA_TYPE_UINT8`, `ASCCOMM_DATA_TYPE_UINT16`, `ASCCOMM_DATA_TYPE_UINT32`, `ASCCOMM_DATA_TYPE_FP16`, `ASCCOMM_DATA_TYPE_FP32`, `ASCCOMM_DATA_TYPE_BFP16` | Supports reduction read. |
+| `ASCCOMM_DATA_TYPE_INT64`, `ASCCOMM_DATA_TYPE_UINT64`, `ASCCOMM_DATA_TYPE_FP64`, `ASCCOMM_DATA_TYPE_INT128` | Not supported. Returns `ASCCOMM_E_NOT_SUPPORT`. |
+| `ASCCOMM_DATA_TYPE_HIF8`, `ASCCOMM_DATA_TYPE_FP8E4M3`, `ASCCOMM_DATA_TYPE_FP8E5M2`, `ASCCOMM_DATA_TYPE_FP8E8M0`, `ASCCOMM_DATA_TYPE_RESERVED` | Not accepted by the current implementation. Returns `ASCCOMM_E_PARA`. |
 
 ### reduceOp Description
 
-`asccomm_reduce_op` includes `ASCCOMM_REDUCE_SUM`, `ASCCOMM_REDUCE_PROD`, `ASCCOMM_REDUCE_MAX`, `ASCCOMM_REDUCE_MIN`, and `ASCCOMM_REDUCE_RESERVED`. The current support status of each channel protocol is as follows.
+`asccomm_reduce_op` includes `ASCCOMM_REDUCE_SUM`, `ASCCOMM_REDUCE_PROD`, `ASCCOMM_REDUCE_MAX`, `ASCCOMM_REDUCE_MIN`, and `ASCCOMM_REDUCE_RESERVED`. The current implementation supports them as follows.
 
-| reduceOp | UB-type Protocol | RoCE Protocol |
-| --- | --- | --- |
-| `ASCCOMM_REDUCE_SUM` | Supports reduction read. | Returns success directly but does not execute reduction read. `dst` is not updated. |
-| `ASCCOMM_REDUCE_PROD` | Not supported. The current implementation returns `ASCCOMM_E_INTERNAL`. | Returns success directly but does not execute reduction read. `dst` is not updated. |
-| `ASCCOMM_REDUCE_MAX` | Supports reduction read. | Returns success directly but does not execute reduction read. `dst` is not updated. |
-| `ASCCOMM_REDUCE_MIN` | Supports reduction read. | Returns success directly but does not execute reduction read. `dst` is not updated. |
-| `ASCCOMM_REDUCE_RESERVED` | Invalid reserved value. Returns `ASCCOMM_E_PARA`. | Invalid reserved value. Returns `ASCCOMM_E_PARA`. |
+| reduceOp | Support Status |
+| --- | --- |
+| `ASCCOMM_REDUCE_SUM` | Supports reduction read. |
+| `ASCCOMM_REDUCE_PROD` | Not supported. Returns `ASCCOMM_E_NOT_SUPPORT`. |
+| `ASCCOMM_REDUCE_MAX` | Supports reduction read. |
+| `ASCCOMM_REDUCE_MIN` | Supports reduction read. |
+| `ASCCOMM_REDUCE_RESERVED` | Invalid reserved value. Returns `ASCCOMM_E_PARA`. |
 
 ## Return Value
 
@@ -75,24 +75,24 @@ The return value is `int32_t`, with the following meanings.
 
 | Return Value | Description |
 | --- | --- |
-| `ASCCOMM_SUCCESS` (0) | The UB-type protocol reduction read task is submitted successfully. The RoCE protocol returns success directly but does not execute reduction read, and `dst` is not updated by this call. |
-| `ASCCOMM_E_PTR` | `dst` or `src` is null, the thread or channel handle is 0, or the resource address required by the UB-type protocol is null. |
+| `ASCCOMM_SUCCESS` (0) | The reduction read task has been generated: in batch submission mode, it is first cached and then submitted uniformly by `asccomm_batch_mode_end`; in non-batch mode, it is submitted immediately. |
+| `ASCCOMM_E_PTR` | `dst` or `src` is null, the thread or channel handle is 0, or the required resource address is null. |
 | `ASCCOMM_E_PARA` | `dataType` or `reduceOp` is invalid, `count * sizeof(dataType)` overflows, or the thread/channel resources or memory protection parameters are invalid. |
-| `ASCCOMM_E_NOT_SUPPORT` | The channel protocol is neither the currently supported UB-type protocol nor the RoCE protocol. |
-| `ASCCOMM_E_TIMEOUT` | The communication task submission queue has insufficient space and the wait times out when submitting the UB task. |
-| `ASCCOMM_E_INTERNAL` | An exception occurs during UB reduction task encoding, task submission, or other internal operations. |
+| `ASCCOMM_E_NOT_SUPPORT` | The Channel protocol is not a currently supported communication protocol, or the specified data type or reduction operation is not supported. |
+| `ASCCOMM_E_TIMEOUT` | The communication task submission queue times out while waiting. |
+| `ASCCOMM_E_INTERNAL` | An exception occurs in reduction task encoding, task submission, or other internal operations. |
 
-## Usage Constraints
+## Constraints
 
-- The UB class protocol supports the reduction read operation.
-- The RoCE protocol currently does not execute the reduction read operation and returns success directly. A successful call does not mean that the destination memory has been updated.
 - `dst` and `src` should use the local and remote communication memory addresses corresponding to the channel. The `src` address range must fall within the communication memory range registered on the remote end.
 - `ASCCOMM_E_PARA` is returned when `count * sizeof(dataType)` overflows.
+- The same `ThreadHandle` does not support concurrent access from multiple threads.
+- The same `ChannelHandle` does not support concurrent access from multiple threads.
 
-## Call Example
+## Examples
 
 ```cpp
-// thread is the valid ThreadHandle resource handle passed in from the control plane; channel is the valid ChannelHandle resource handle passed in from the control plane.
+// thread is a valid ThreadHandle resource handle passed in by the control plane; channel is a valid ChannelHandle resource handle passed in by the control plane.
 // src is the remote communication memory address; dst is the local destination address.
 uint64_t count = 256;
 int32_t ret = asccomm_read_reduce_on_thread(

@@ -1,23 +1,23 @@
-# CCU API Introduction
+# Overview
 
-<!-- md-trans-meta sourceCommit=c91963b8b6f91b9b3ce4e0ac6f43937ae3995108 translatedAt=2026-11-04T10:26:13.686Z pushedAt=2026-11-09T06:47:55.003Z nl=2 -->
+<!-- md-trans-meta sourceCommit=adb33c61e5182fa6188267a1542bd97e0cac35df translatedAt=2026-12-22T08:51:53.168Z pushedAt=2026-12-23T09:31:20.249Z nl=2 -->
 
-CCU programming APIs fall into two categories: control plane and data plane. Control-plane APIs are called on the host side and handle preparatory work such as link establishment, resource reservation, and kernel compilation and dispatch. For details, see [hcomm control-plane API](https://gitcode.com/cann/hcomm/tree/master/docs/en/api_ref/comm_opdev/control_plane_api). Data-plane APIs are called inside the kernel function body and describe communication logic such as data movement and synchronization, which is the focus of this chapter. A CCU communication task is completed by the two categories of APIs working together: the control plane passes the prepared links and resources into the kernel, and the communication logic described by the data plane is compiled and translated before being executed by the CCU hardware.
+The CCU programming APIs are classified into control plane and data plane APIs. The control plane API is called on the Host side and is responsible for preparatory work such as link establishment, resource reservation, and Kernel translation and delivery. For details about the API, see [HCOMM control plane API](https://gitcode.com/cann/hcomm/tree/9.3.0/docs/en/api_ref/comm_opdev/control_plane_api) and [host](./host/README.md). The data plane API is called within the Kernel function body and is responsible for describing communication logic such as data movement and synchronization. For details, see [device](./device/README.md). A CCU communication task is completed through the cooperation of the two types of APIs: the control plane passes the prepared links and resources into the Kernel, and the communication logic described by the data plane is executed by the CCU hardware after translation.
 
-## Data-Plane API Execution Mechanism
+## Execution Mechanism of the Data Plane API
 
-The lifecycle of a data-plane API consists of two phases: compilation and dispatch.
+The lifecycle of the data plane API consists of two phases: translation and execution.
 
-- **Compilation phase**: During `<<<>>>` direct call, the kernel function body is executed once. The data-plane API calls within it do not trigger hardware operations; they are only translated into CCU instructions one by one.
-- **Dispatch phase**: After `<<<>>>` dispatches a task, the CCU hardware executes the translated instruction sequence to perform the actual data movement and synchronization.
+- **Translation phase**: During `<<<>>>` direct invocation, the Kernel function body is executed once. The data plane API calls within it do not trigger hardware operations; instead, they are translated into CCU instructions one by one.
+- **Execution phase**: After `<<<>>>` delivers the task, the CCU hardware executes the translated instruction sequence to complete the actual data movement and synchronization.
 
-## Data-Plane API Classification
+## API Type
 
-CCU data-plane APIs are classified by function as follows:
+The CCU data plane APIs are classified into the following two types based on the call location:
 
-- [Resource Creation and Operations](./resource_allocation_operation/README.md)
-- [Parameter Loading/Storage](./arg_load_store/README.md)
-- [Data Movement](./data_movement/README.md)
-- [Synchronization](./synchronization/README.md)
-- [Flow Control](./execution_control/README.md)
-- [Data Type Definition](./datatype_definition/README.md)
+- [Device](./device/README.md): Data plane API.
+- [Host](./host/README.md): Control plane API.
+
+## Data Type Definition
+
+For the data type definitions used by the CCU APIs, see [Data Type Definition](./datatype_definition/README.md).

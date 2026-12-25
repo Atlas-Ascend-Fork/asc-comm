@@ -1,6 +1,6 @@
 # asccomm_local_reduce_on_thread
 
-<!-- md-trans-meta sourceCommit=e0aec142dc7ea9a47f1450a1f4a83ddab29157bc translatedAt=2026-11-04T10:05:35.624Z pushedAt=2026-11-09T06:47:54.986Z nl=2 -->
+<!-- md-trans-meta sourceCommit=149ae51b40c146ccbe3226f22c468d0e1d83295c translatedAt=2026-12-22T07:53:15.872Z pushedAt=2026-12-23T09:31:20.187Z nl=2 -->
 
 ## Supported Products
 
@@ -29,7 +29,7 @@ Header file path: `"aicpu_ts/asccomm/asccomm_primitives.h"`.
 
 Provides local reduction: computes the `count` elements of type `dataType` in `src` with the corresponding elements in `dst` according to `reduceOp`, and writes the results back to `dst`.
 
-## Function Prototype
+## Prototype
 
 ```cpp
 int32_t asccomm_local_reduce_on_thread(ThreadHandle thread, void *dst, const void *src, uint64_t count, asccomm_data_type dataType, asccomm_reduce_op reduceOp)
@@ -39,7 +39,7 @@ int32_t asccomm_local_reduce_on_thread(ThreadHandle thread, void *dst, const voi
 
 | Parameter | Input/Output | Description |
 | --- | --- | --- |
-| thread | Input | Communication thread handle. After the control plane creates the thread resource, this handle is passed in as an AI CPU kernel parameter; it must not be **0** when called. The type is `ThreadHandle`, which can be used after including `"aicpu_ts/asccomm/asccomm_primitives.h"`. |
+| thread | Input | Communication thread handle. After the control plane creates the thread resource, this handle is passed in as an AI CPU kernel parameter; it must not be 0 when called. The type is `ThreadHandle`, which can be used after including `"aicpu_ts/asccomm/asccomm_primitives.h"`. |
 | dst | Output | Destination address in device memory. |
 | src | Input | Source address in device memory. |
 | count | Input | Number of elements. When `count` is **0**, no reduction task is generated. |
@@ -83,14 +83,15 @@ The return value is `int32_t`, with the following meanings.
 | `ASCCOMM_E_TIMEOUT` | The communication task submission queue has insufficient space, and waiting for available space timed out. |
 | `ASCCOMM_E_INTERNAL` | Internal operations such as obtaining the task ID, querying or configuring the communication task submission queue, or submitting the reduction task failed. |
 
-## Usage Constraints
+## Constraints
 
-- **dst** and **src** must be non-NULL and valid device addresses directly accessible by the AI CPU.
+- dst and src must be non-NULL and valid device addresses directly accessible by the AI CPU.
+- The same `ThreadHandle` does not support concurrent access from multiple threads.
 
-## Call Example
+## Examples
 
 ```cpp
-// thread is a valid ThreadHandle resource handle passed from the control plane; src and dst are device addresses directly accessible by the AI CPU.
+// thread is a valid ThreadHandle resource handle passed in from the control plane; src and dst are device addresses directly accessible by the AI CPU.
 uint64_t count = 256;
 int32_t ret = asccomm_local_reduce_on_thread(
     thread, dst, src, count, ASCCOMM_DATA_TYPE_FP32, ASCCOMM_REDUCE_SUM);

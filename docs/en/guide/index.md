@@ -1,7 +1,11 @@
-# Ascend C Communication Programming
+# Programming Guide (Communication)
 
-<!-- md-trans-meta sourceCommit=5ed547c8af0b4fe59c907ddcd1d49348087706f5 translatedAt=2026-11-05T01:34:40.897Z pushedAt=2026-11-09T06:49:19.123Z nl=2 -->
+<!-- md-trans-meta sourceCommit=267704b2a79113632a402243e061e60833488715 translatedAt=2026-12-22T07:39:43.758Z pushedAt=2026-12-23T09:31:28.299Z nl=2 -->
 
+- [Getting Started](./getting_started/README.md)
+  - [Introduction to MC² Operators](./getting_started/general_fusion_overview.md)
+  - [Environment Setup](./getting_started/environment_setup.md)
+  - [Quick Start](./getting_started/quick_start.md)
 - [Programming Model](./programming_model/README.md)
   - [Overview](./programming_model/overview.md)
   - [Abstract Hardware Architecture](./programming_model/abstract_hardware_architecture.md)
@@ -10,10 +14,15 @@
   - [Memory Model](./programming_model/memory_model.md)
   - [Execution Model](./programming_model/execution_model.md)
   - [CCU Programming](./programming_model/ccu_programming.md)
-- [CCU MC2 Operator Development Guide](./communication_op_dev/ccu_comm_compute_op_dev.md)
-- [CCU Communication Operator Development Guide](./communication_op_dev/ccu_comm_op_dev.md)
-- [MC2-based Communication Operator Development Guide](./communication_op_dev/mc2_operator_impl.md)
-- [Ain-based Communication Operator Development Guide](./communication_op_dev/ain_operator_impl.md)
-- [Hcomm-based Communication Operator Development Guide](./communication_op_dev/hcomm_operator_impl.md)
-- [Hcomm-based SIMT Communication Operator Development Guide](./communication_op_dev/hcomm_simt_operator_impl.md)
-- [API Reference<a name="sub_menu"></a>](../api/index.md)
+- [Operator Development](./communication_op_dev/README.md)
+  - [AIV Direct-Drive Communication Operator Development Based on CommRW](./communication_op_dev/aiv_asccomm_operator_impl.md)
+  - [AIN-based Communication Operator Development](./communication_op_dev/ain_operator_impl.md)
+  - [MC² Operator Development](./communication_op_dev/mc2_operator_impl/README.md)
+    - [Overview](./communication_op_dev/mc2_operator_impl/overview.md)
+    - [Development Mode of Sharing a Single Kernel Launch for Computation and Communication](./communication_op_dev/mc2_operator_impl/single_kernel_launch.md)
+    - [Development Mode of Dispatching Separate Kernel Launches for Computation and Communication](./communication_op_dev/mc2_operator_impl/separate_kernel_launch.md)
+  - [CCU Communication Operator Development](./communication_op_dev/ccu_comm_op_dev.md)
+  - [CCU MC² Operator Development](./communication_op_dev/ccu_comm_compute_op_dev.md)
+- [Reference](./reference/README.md)
+  - [MC² Operator Performance Tuning Case](./reference/mc_operator_tuning.md)
+  - [Re-execution Feature](./reference/re_execution.md)

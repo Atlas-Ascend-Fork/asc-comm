@@ -1,12 +1,12 @@
-# CCU MC2 Operator Development Guide
+# CCU MC² Operator Development
 
-<!-- md-trans-meta sourceCommit=5ed547c8af0b4fe59c907ddcd1d49348087706f5 translatedAt=2026-11-05T01:35:17.386Z pushedAt=2026-11-09T06:49:19.125Z nl=2 -->
+<!-- md-trans-meta sourceCommit=13d8c088e4fd2c24e43af82b345a9df8bee8a3b6 translatedAt=2026-12-22T07:16:20.299Z pushedAt=2026-12-23T09:48:23.866Z nl=2 -->
 
 ## Overview
 
-An MC2 operator fuses the computation on the AI Core and the collective communication on the CCU into a single operator. Based on the [add_allgather](../../../../examples/ccu/ccu_direct/12_add_allgather/README.md) sample, this guide uses Add + AllGather as an example to describe how to develop an MC2 operator through `<<<>>>` direct call.
+An MC² operator fuses the computation on the AI Core and the collective communication on the CCU into a single operator. Based on the [add_allgather](../../../../examples/ccu/ccu_direct/12_add_allgather/README_en.md) sample, this section uses Add + AllGather as an example to describe how to develop an MC² operator through `<<<>>>` direct call.
 
-## Supported Scope
+## Support Scope
 
 | Item | Description |
 | --- | --- |
@@ -20,15 +20,15 @@ An MC2 operator fuses the computation on the AI Core and the collective communic
 
 ## Overall Process
 
-Using the [add_allgather](../../../../examples/ccu/ccu_direct/12_add_allgather/README.md) sample as an example, the complete implementation process of an MC2 operator consists of two phases: host-side resource preparation and kernel-side communication execution. After communication completion, resources are destroyed.
+Using the [add_allgather](../../../../examples/ccu/ccu_direct/12_add_allgather/README_en.md) sample as an example, the complete implementation process of an MC² operator consists of two phases: host-side resource preparation and kernel-side communication execution. After communication completion, resources are destroyed.
 
-**Host-side resource preparation** (control plane): completes the resource preparation, task dispatch, and resource reclamation required for MC2 task execution on the host side.
+**Host-side resource preparation** (control plane): completes the resource preparation, task dispatch, and resource reclamation required for MC² task execution on the host side.
 
 1. Initialize the operating environment: initialize the ACL and HCCL communicator, and obtain the number of NPUs in the current environment.
 2. Allocate memory and initialize input data: create a rank for each device and initialize the input buffer.
-3. Request CCU resources: request CCU channel, CCU instance, CCU variable, and CCU event resources based on the HCCL communicator.
+3. Allocate CCU resources: request CCU channel, CCU instance, CCU variable, and CCU event resources based on the HCCL communicator.
 4. Dispatch the AI Core compute task: directly call the AI Core vector kernel through `vector_add<<<1, nullptr, streamAiv>>>` to generate the local computation result.
-5. Obtain the memory token and prepare task parameters: Call `HcommCcuGetMemToken` to obtain the memory token of `computeBuf`, and prepare the CCU task parameters.
+5. Obtain the memory token and prepare task parameters: Obtain the `computeBuf` memory token through [`HcommCcuGetMemToken`](https://gitcode.com/cann/hcomm/blob/9.3.0/docs/en/api_ref/comm_opdev/control_plane_api/ccu_kernel_launch_execution/HcommCcuGetMemToken.md), and prepare the CCU task parameters.
 6. Dispatch the CCU communication task: Directly call the CCU kernel through `CcuAllGatherMesh1DMem2MemKernel<<<schd, insHandle, streamCcu>>>` to complete AllGather.
 7. Destroy resources: Destroy the HCCL communicator, streams, and device-side memory.
 
@@ -41,15 +41,15 @@ Using the [add_allgather](../../../../examples/ccu/ccu_direct/12_add_allgather/R
 5. Post-synchronization: Notify the peer that the transfer is complete, and wait for all peers to complete.
 6. Notify compute completion: After AllGather completes, set the event to notify AI Core to exit polling.
 
-The association between the host side and the kernel side is reflected as follows: after the host side completes resource preparation, it dispatches the AI Core and CCU kernel direct calls to the compute and communication streams respectively in steps 4 and 6, and delivers the channel handle, shared variables and event handles, and task parameters (**taskArgs**, **kernelArg**) along with the tasks. On the kernel side, after the AI Core completes computation, it writes the communication address into the shared variable and sets the event. The CCU side loads the task parameters through `ccu::load_arg`, binds the variable through `ccu::get_res_by_channel`, and then performs pre-synchronization, operator execution, and post-synchronization in sequence. After completion, it sets the event to notify the AI Core to exit polling. The shared variables and events requested in step 3, as well as the dispatch of the compute and communication kernels to two streams in steps 4 and 6, are the key differences between MC2 and communication-only operators: AI Core computation and CCU communication are carried by two streams, the communication address is passed through shared variables, and bidirectional synchronization is achieved through events.
+The association between the host side and the kernel side is reflected as follows: after the host side completes resource preparation, it dispatches the AI Core and CCU kernel direct calls to the compute and communication streams respectively in steps 4 and 6, and delivers the channel handle, shared variables and event handles, and task parameters (**taskArgs**, **kernelArg**) along with the tasks. On the kernel side, after the AI Core completes computation, it writes the communication address into the shared variable and sets the event. The CCU side loads the task parameters through `ccu::load_arg`, binds the variable through `ccu::get_res_by_channel`, and then performs pre-synchronization, operator execution, and post-synchronization in sequence. After completion, it sets the event to notify the AI Core to exit polling. The shared variables and events allocated in step 3, as well as the dispatch of the compute and communication kernels to two streams in steps 4 and 6, are the key differences between MC² and communication-only operators: AI Core computation and CCU communication are carried by two streams, the communication address is passed through shared variables, and bidirectional synchronization is achieved through events.
 
-The subsequent content of this chapter is organized according to this process, and the key code snippets are all taken from the [add_allgather](../../../../examples/ccu/ccu_direct/12_add_allgather/README.md) sample.
+The subsequent content of this chapter is organized according to this process, and the key code snippets are all taken from the [add_allgather](../../../../examples/ccu/ccu_direct/12_add_allgather/README_en.md) sample.
 
 ## Host-Side Resource Preparation
 
 ### Initializing the Operating Environment
 
-- Initializing ACL, generating **rootInfo**, and initializing the communicator for each rank are consistent with communication-only operators. For details, see ["Initializing the Operating Environment" in the CCU Communication Operator Development Guide](ccu_comm_op_dev.md#initializing-the-operating-environment). This section does not expand on them.
+- Initializing ACL, generating **rootInfo**, and initializing the communicator for each rank are consistent with communication-only operators. For details, see [CCU Communication Operator Development > Initializing the Operating Environment](ccu_comm_op_dev.md#initializing-the-operating-environment). This section does not elaborate on them.
 
 - Create two streams for computing and communication: the AI Core compute task and the CCU communication task are carried by `streamAiv` and `streamCcu` respectively, enabling parallel communication and computing:
 
@@ -63,7 +63,7 @@ The subsequent content of this chapter is organized according to this process, a
 
 ### Allocating Memory and Initializing Input Data
 
-- Compared with a communication-only operator, an MC2 operator additionally requests a `computeBuf` to store the compute result (that is, the communication input).
+- Compared with a communication-only operator, an MC² operator additionally requests a `computeBuf` to store the compute result (that is, the communication input).
 
     ```cpp
     // computeBuf stores the compute result (communication input), and recvBuf stores the AllGather result
@@ -76,9 +76,9 @@ The subsequent content of this chapter is organized according to this process, a
 
 ### Allocating CCU Resources
 
-- The allocation of CCU channels and CCU instances is consistent with that of communication-only operators. For details, see ["Allocating CCU Resources" in the CCU Communication Operator Development Guide](ccu_comm_op_dev.md#allocating-ccu-resources). This section does not introduce it.
+- The application for CCU channels and CCU instances is consistent with communication-only operators. For details, see [CCU Communication Operator Development > Allocating CCU Resources](ccu_comm_op_dev.md#allocating-ccu-resources). This section does not elaborate on it.
 
-- Allocating shared variables and events: AI Core and CCU belong to different streams, so dependencies cannot be established through intra-stream ordering. An MC2 operator implements cross-engine data interaction and synchronization through shared variables and events allocated from the CCU instance resource pool on the host side: AI Core directly reads and writes variables in GM and sets events, while the CCU kernel reads variables and waits for events.
+- Allocating shared variables and events: AI Core and CCU belong to different streams, so dependencies cannot be established through intra-stream ordering. An MC² operator implements cross-engine data interaction and synchronization through shared variables and events allocated from the CCU instance resource pool on the host side: AI Core directly reads and writes variables in GM and sets events, while the CCU kernel reads variables and waits for events.
 
     ```cpp
     // Allocate MAPPED_VARIABLE_NUM shared variables: store the communication input (computeBuf) and output (recvBuf) addresses respectively.
@@ -97,7 +97,7 @@ The subsequent content of this chapter is organized according to this process, a
     }
     ```
 
-    The `asccomm_ccu_*` APIs return `ccu_result`. In the sample, the result is converted to `HcclResult` through `ConvertCcuToHccl` and then checked by `HCCLCHECK`.
+    The `asccomm_ccu_*` APIs return `ccu_result`. In the sample, it is converted to `HcclResult` through `ConvertCcuToHccl` and then checked by `HCCLCHECK`.
 
     The VA address of the variable (`mappedAddrs.startVa`) is dispatched along with the AI Core kernel parameters for writing the communication address. The handles of the variable and event (`varHandle` and `eventHandle`) are written into `kernelArg` and dispatched along with the CCU kernel for reading the address and waiting for/setting events.
 
@@ -249,17 +249,17 @@ The subsequent content of this chapter is organized according to this process, a
 
 - Then bind the remote variable unit and load the token and split parameters through `ccu::load_arg`, which is consistent with communication-only operators.
 
-### Pre-Synchronization
+### Performing Pre-Synchronization
 
-The pre-synchronization process is consistent with that of communication-only operators. For details, see [CCU Communication Operator Development Guide* · Pre-synchronization](ccu_comm_op_dev.md#pre-synchronization). This section does not introduce it.
+The pre-synchronization process is consistent with communication-only operators. For details, see [CCU Communication Operator Development > Pre-Synchronization](ccu_comm_op_dev.md#performing-pre-synchronization). This section does not elaborate on it.
 
-### Operator Execution
+### Executing the Operator
 
-The execution process is consistent with that of the communication-only AllGather (writing data to each peer rank completes sending, and local placement plus waiting for data arrival completes receiving). For details, see ["Operator Execution" in the CCU Communication Operator Development Guide](ccu_comm_op_dev.md#operator-execution). This section does not introduce it.
+The execution process is consistent with the pure communication AllGather (writing data to each peer rank completes sending, and local placement plus waiting for data arrival completes receiving). For details, see [CCU Communication Operator Development > Operator Execution](ccu_comm_op_dev.md#executing-the-operator). This section does not elaborate on it.
 
-### Post-Synchronization
+### Performing Post-Synchronization
 
-The post-synchronization process is consistent with that of communication-only operators. For details, see ["Post-Synchronization" in the CCU Communication Operator Development Guide](ccu_comm_op_dev.md#post-synchronization). This section does not introduce it.
+The post-synchronization process is consistent with communication-only operators. For details, see [CCU Communication Operator Development > Post-Synchronization](ccu_comm_op_dev.md#performing-post-synchronization). This section does not elaborate on it.
 
 ### Notifying Compute Completion
 
@@ -275,6 +275,6 @@ The post-synchronization process is consistent with that of communication-only o
 
 - Before running, you must set `HCCL_OP_EXPANSION_MODE=CCU_SCHED`.
 - Compute and communication must be synchronized through `aclrtSynchronizeStream` for `streamAiv` and `streamCcu` respectively. The dependency between them is guaranteed only by events. Avoid forcing serialization through inter-stream synchronization.
-- Shared variables and events are allocated from the CCU instance resource pool through `asccomm_ccu_variable_reserved` and `asccomm_ccu_event_reserved`. The number must not exceed the corresponding resource quota within the instance.
+- Shared variables and events are allocated from the CCU instance resource pool through `asccomm_ccu_variable_reserved` and `asccomm_ccu_event_reserved`. The quantity must not exceed the corresponding resource quota within the instance.
 - A CCU cannot use the network device of another IO die across dies. The channels used in the kernel must belong to the same die.
 - The sample uses all NPU devices visible in the environment. The number of devices must not exceed `CCU_MAX_RANK_SIZE`.

@@ -1,5 +1,5 @@
 # Local Operations
 
-<!-- md-trans-meta sourceCommit=e0aec142dc7ea9a47f1450a1f4a83ddab29157bc translatedAt=2026-11-04T10:03:44.473Z pushedAt=2026-11-09T06:47:54.984Z nl=2 -->
+<!-- md-trans-meta sourceCommit=fd5b9f8863518f80d989c5f5c14521b37eb5aa3b translatedAt=2026-12-22T07:52:05.747Z pushedAt=2026-12-23T09:31:20.184Z nl=2 -->
 
-This section provides local copy and local reduction APIs for AICPU_TS Asccomm.
+Provides the local copy and local reduction APIs of AICPU_TS Asccomm.

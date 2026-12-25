@@ -1,18 +1,18 @@
-# CCU Communication Operator Development Guide
+# CCU Communication Operator Development
 
-<!-- md-trans-meta sourceCommit=5ed547c8af0b4fe59c907ddcd1d49348087706f5 translatedAt=2026-11-05T01:35:20.757Z pushedAt=2026-11-09T06:49:19.126Z nl=2 -->
+<!-- md-trans-meta sourceCommit=13d8c088e4fd2c24e43af82b345a9df8bee8a3b6 translatedAt=2026-12-22T07:21:33.001Z pushedAt=2026-12-23T09:31:28.281Z nl=2 -->
 
 ## Overview
 
-This guide describes how to develop CCU communication operators using the [`<<<>>>`](../programming_model/ccu_programming.md#kernel-function) direct call method, covering the entire process of host-side resource preparation, task dispatch, and kernel-side communication execution.
+This section describes how to develop CCU communication operators using the [`<<<>>>`](../programming_model/ccu_programming.md#kernel-function) direct call method, covering the entire process of host-side resource preparation, task dispatch, and kernel-side communication execution.
 
-This guide uses AllGather as an example. AllGather is a collective communication operator that concatenates the inputs of all ranks in the communicator in ascending order of **rankId**, and then sends the concatenated result to the output buffers of all ranks, as shown in [Figure 1](#fig-allgather).
+The following uses AllGather as an example. AllGather is a collective communication operator that concatenates the inputs of all ranks in the communicator in ascending order of **rankId**, and then sends the concatenated result to the output buffers of all ranks, as shown in [Figure 1](#fig-allgather).
 
 **Figure 1** AllGather semantics<a id="fig-allgather"></a>
 
 ![AllGather semantics](./figures/allgather.svg)
 
-## Supported Scope
+## Support Scope
 
 | Item | Description |
 | --- | --- |
@@ -26,7 +26,7 @@ This guide uses AllGather as an example. AllGather is a collective communication
 
 ## Overall Process
 
-Taking the [allgather](../../../../examples/ccu/ccu_direct/01_allgather/README.md) sample as an example, the complete implementation process of the CCU AllGather operator is divided into two stages: host-side resource preparation and kernel-side communication execution. Resources are destroyed after communication is completed.
+Taking the [allgather](../../../../examples/ccu/ccu_direct/01_allgather/README_en.md) sample as an example, the complete implementation process of the CCU AllGather operator is divided into two stages: host-side resource preparation and kernel-side communication execution. Resources are destroyed after communication is completed.
 
 **Host-side resource preparation** (control plane): resource preparation, task dispatch, and resource reclamation required for communication task execution are completed on the host side.
 
@@ -46,7 +46,7 @@ Taking the [allgather](../../../../examples/ccu/ccu_direct/01_allgather/README.m
 
 The relationship between the host side and the kernel side is reflected as follows: after the host side completes resource preparation, it directly calls the kernel through step 5 "Dispatch the CCU communication task", dispatching the channel handle and task parameters (**taskArgs** and **kernelArg**) to the stream along with the task. The kernel side then loads the task parameters through `ccu::load_arg`, binds the variable through `ccu::get_res_by_channel`, and sequentially performs pre-synchronization, operator execution, and post-synchronization. Among these, pre-synchronization is an extension of resource preparation on the data plane: the communication memory information such as the token prepared on the host side must be exchanged to the peer through pre-synchronization before cross-rank data movement can be initiated.
 
-The subsequent content of this chapter is organized according to this process, and the key code snippets are all taken from the [allgather](../../../../examples/ccu/ccu_direct/01_allgather/README.md) sample.
+The subsequent content of this chapter is organized according to this process, and the key code snippets are all taken from the [allgather](../../../../examples/ccu/ccu_direct/01_allgather/README_en.md) sample.
 
 ## Host-Side Resource Preparation
 
@@ -202,11 +202,11 @@ The subsequent content of this chapter is organized according to this process, a
     HCCLCHECK(ConvertCcuToHccl(HcommCcuGetMemToken(baseInputAddr, inputSize, &token)));
     ```
 
-    The `asccomm_ccu_*` APIs return `ccu_result`. In the sample, it is converted to `HcclResult` through `ConvertCcuToHccl` and then checked by `HCCLCHECK`.
+    The `asccomm_ccu_*` APIs return `ccu_result`. In the example, it is converted to `HcclResult` through `ConvertCcuToHccl` and then checked by `HCCLCHECK`.
 
 - Preparing **taskArgs**
 
-    `taskArgs` is the runtime parameter array, which corresponds one-to-one with the SQE parameters of the kernel function. In the AllGather scenario, it contains the input and output addresses, tokens, inter-card offsets, shard sizes, and the split parameters for the local copy:
+    `taskArgs` is the runtime parameter array, which corresponds one-to-one with the SQE parameters of the kernel function. In the AllGather scenario, it contains the input and output addresses, tokens, inter-device offsets, shard sizes, and the split parameters for the local copy:
 
     ```cpp
     uint64_t taskArgs[CCU_DIRECT_TASK_ARG_NUM] = {  // CCU_DIRECT_TASK_ARG_NUM is the number of parameters, which is 10 in the sample.
@@ -317,7 +317,7 @@ Before task orchestration, complete the initialization of programming objects an
 
     The resources required for the local copy, such as `ccu_buffer` and `event`, as well as the source/destination addresses for the transfer, are also declared and assembled at this stage (in the sample, they are encapsulated in `InitGroupCopyResources` and `ExecuteAllGatherTransfer`).
 
-### Pre-Synchronization
+### Performing Pre-Synchronization
 
 - Pre-synchronization ensures that all ranks complete resource preparation and exchange communication memory information before data transfer. Use `ccu::write_variable_with_notify` to write the local output address and token value to the peer, and simultaneously send a synchronization signal to the peer notify unit. Then `ccu::notify_wait` blocks until the synchronization signal from the peer rank arrives:
 
@@ -341,7 +341,7 @@ Before task orchestration, complete the initialization of programming objects an
 
     After pre-synchronization is complete, all ranks hold the peer output address and token, and can assemble the remote address to initiate the transfer.
 
-### Operator Execution
+### Executing the Operator
 
 The execution of AllGather consists of two parts: writing the local rank data to other ranks, and placing the local rank data in its local position.
 
@@ -387,7 +387,7 @@ The execution of AllGather consists of two parts: writing the local rank data to
 
 - Locally copy data.
 
-    The data of this rank is transferred between local memory regions through `ccu::local_copy`. When the data volume is large, the transfer is split into multiple shards, relayed through the CCU Buffer, and executed concurrently by multiple loops to fully utilize the bandwidth (see the "Concurrent Execution" section in [CCU Programming](../programming_model/ccu_programming.md); in the sample, this is encapsulated as `GroupCopy`):
+    The data of this rank is transferred between local memory regions through `ccu::local_copy`. When the data volume is large, the transfer is split into multiple shards, relayed through the CCU Buffer, and executed concurrently by multiple loops to fully utilize the bandwidth (see the "Concurrent Execution" section in [CCU Programming](../programming_model/ccu_programming.md); in the example, this is encapsulated as `GroupCopy`):
 
     ```cpp
     // Loop execution body: on-chip memory -> CcuBuffer -> on-chip memory, with event_wait used between the two transfers to confirm completion
@@ -407,7 +407,7 @@ The execution of AllGather consists of two parts: writing the local rank data to
     CCU_CHK_RET(ccu::event_wait(ctx.event, totalMask));
     ```
 
-### Post-Synchronization
+### Performing Post-Synchronization
 
 - Post-synchronization ensures that AllGather is not considered complete until all ranks have finished receiving data. A transfer completion notification is sent to each peer, and then the completion notifications from all peers are awaited:
 

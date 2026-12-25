@@ -1,6 +1,6 @@
 # asccomm_channel_fence_on_thread
 
-<!-- md-trans-meta sourceCommit=e0aec142dc7ea9a47f1450a1f4a83ddab29157bc translatedAt=2026-11-04T10:19:44.599Z pushedAt=2026-11-09T06:47:54.997Z nl=2 -->
+<!-- md-trans-meta sourceCommit=149ae51b40c146ccbe3226f22c468d0e1d83295c translatedAt=2026-12-22T08:03:38.489Z pushedAt=2026-12-23T09:31:20.198Z nl=2 -->
 
 ## Supported Products
 
@@ -29,7 +29,7 @@ Header file path: `"aicpu_ts/asccomm/asccomm_primitives.h"`.
 
 Sets a fence flag on the specified channel to ensure that channel read/write operations before the fence complete before channel read/write operations after the fence.
 
-## Function Prototype
+## Prototype
 
 ```cpp
 int32_t asccomm_channel_fence_on_thread(ThreadHandle thread, ChannelHandle channel)
@@ -52,14 +52,17 @@ The return value is `int32_t`, with the following meanings.
 | `ASCCOMM_E_PTR` | The thread or channel handle is 0, or the thread resource pointer is null. |
 | `ASCCOMM_E_PARA` | The thread/channel resource or communication context parameter is invalid. |
 
-## Usage Constraints
+## Constraints
 
 - This API only sets the fence flag of the channel. The flag is consumed by the next related transfer task and is automatically cleared after consumption.
 - The channel resource must already have an available communication context. If the context is missing, `ASCCOMM_E_PARA` is returned.
+- When the API is called on the AI CPU side, the communication engine is AICPU_TS, and the communication protocols UB_CTP, UBoE, and UB_RTP are supported.
+- The same `ThreadHandle` does not support concurrent access from multiple threads.
+- The same `ChannelHandle` does not support concurrent access from multiple threads.
 
-## Call Example
+## Examples
 
 ```cpp
-// thread is a valid ThreadHandle resource handle passed in from the control plane; channel is a valid ChannelHandle resource handle passed in from the control plane.
+// thread is a valid ThreadHandle resource handle passed in by the control plane; channel is a valid ChannelHandle resource handle passed in by the control plane.
 int32_t ret = asccomm_channel_fence_on_thread(thread, channel);
 ```

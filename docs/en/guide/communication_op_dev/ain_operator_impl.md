@@ -1,14 +1,14 @@
-# Ain-Based Communication Operator Development Guide
+# AIN-Based Communication Operator Development
 
-<!-- md-trans-meta sourceCommit=5ed547c8af0b4fe59c907ddcd1d49348087706f5 translatedAt=2026-11-05T01:35:12.629Z pushedAt=2026-11-09T06:49:19.124Z nl=2 -->
+<!-- md-trans-meta sourceCommit=fa4a3a8086dae0493282d452137335d88a390535 translatedAt=2026-12-22T07:12:58.794Z pushedAt=2026-12-23T09:31:28.277Z nl=2 -->
 
 ## Overview
 
-Ain (Ascend-Initiated Networking) is a unilateral communication API template on the AI Core side. It provides unilateral communication capabilities such as `Put`/`Get`/`PutValue`/`Signal` and synchronization capabilities such as `Flush`/`WaitSignal`/`Sync`. Developers do not need to maintain remote physical addresses on the kernel side. Ain automatically resolves the communication channel and communication memory address based on the communication team, peer rank, and symmetric window handle.
+AIN (Ascend-Initiated Networking) is a unilateral communication API template on the AI Core side. It provides unilateral communication capabilities such as `put`/`get`/`put_value`/`signal` and synchronization capabilities such as `flush`/`wait_signal`/`sync`. Developers do not need to maintain remote physical addresses on the kernel side. AIN automatically resolves the communication channel and communication memory address based on the communication team, peer rank, and symmetric window handle.
 
-This guide uses AllGather as an example to describe the complete development process of an Ain communication operator.
+This section uses AllGather as an example to describe the complete development process of an AIN communication operator.
 
-## Supported Scope
+## Support Scope
 
 | Item | Description |
 | --- | --- |
@@ -17,12 +17,12 @@ This guide uses AllGather as an example to describe the complete development pro
 
 <!-- npu="950" id1 -->
 > [!NOTE] Note
-> Only the Ascend 950PR&950DT products support implementing Ain operators. In a single-device environment, only compilation verification is supported. Actual running requires at least two NPUs.
+> Only the Ascend 950PR&950DT products support implementing AIN operators. In a single-device environment, only compilation verification is supported. Actual running requires at least two NPUs.
 <!-- end id1 -->
 
 ## Overall Process
 
-Ain communication operator development consists of two phases: control plane resource preparation and data plane communication execution.
+AIN communication operator development consists of two phases: control plane resource preparation and data plane communication execution.
 
 Control plane process:
 
@@ -46,7 +46,7 @@ Data plane process:
 ### Initializing the Operating Environment
 
   ```cpp
-  uint32_t rank;   // Current rankId
+  uint32_t rank;   // Current rank_id
   uint32_t nranks; // Total number of ranks
   aclInit(nullptr);
   aclrtSetDevice(rank);
@@ -56,35 +56,35 @@ Data plane process:
 
 ### Creating a Communicator
 
-All ranks in a communicator must share the same **rootInfo** to create the domain: the root node (rank 0 in this example) calls [`HcclGetRootInfo`](https://gitcode.com/cann/hcomm/blob/master/docs/en/api_ref/comm_mgr_c/HcclGetRootInfo.md) to generate **rootInfo**, and distributes the same **rootInfo** to all ranks through inter-rank information exchange. After each rank obtains the **rootInfo**, all ranks jointly call [`HcclCommInitRootInfo`](https://gitcode.com/cann/hcomm/blob/master/docs/en/api_ref/comm_mgr_c/HcclCommInitRootInfo.md) to create the communicator.
+All ranks in a communicator must share the same copy of root_info to create the domain: the root node (rank 0 in this example) calls [`HcclGetRootInfo`](https://gitcode.com/cann/hcomm/blob/9.3.0/docs/en/api_ref/comm_mgr_c/HcclGetRootInfo.md) to generate root_info, and distributes the same copy of root_info to all ranks through inter-rank information exchange. After each rank obtains root_info, all ranks jointly call [`HcclCommInitRootInfo`](https://gitcode.com/cann/hcomm/blob/9.3.0/docs/en/api_ref/comm_mgr_c/HcclCommInitRootInfo.md) to create the communicator.
 
-The sample project exchanges **rootInfo** through a TCP socket control channel centered on rank 0. For details, see [`examples/aicore/utils/rank_sync.h`](../../../../examples/aicore/utils/rank_sync.h) (control channel) and [`examples/aicore/utils/hccl_comm_init.h`](../../../../examples/aicore/utils/hccl_comm_init.h) (**rootInfo** exchange and domain creation).
+The sample project exchanges root_info through a TCP socket control channel centered on rank 0. For details, see [`examples/aicore/utils/rank_sync.h`](../../../../examples/aicore/utils/rank_sync.h) (control channel) and [`examples/aicore/utils/hccl_comm_init.h`](../../../../examples/aicore/utils/hccl_comm_init.h) (root_info exchange and domain creation).
 
   ```cpp
   // Control channel endpoint (passed from the command line), in the format "tcp://ip:port".
   std::string endpoint;
   // Establish the TCP control channel: rank 0 listens on the endpoint, and the other ranks connect.
-  examples::RankSyncContext sync = (rank == 0) ?
-      examples::RankSyncContext::Listen(endpoint, nranks) :
-      examples::RankSyncContext::Connect(rank, nranks, endpoint);
-  // Generate the rank identifier information of the root node: generated by the root node, and all ranks in the communicator must share the same rootInfo.
-  HcclRootInfo rootInfo;
+  examples::rank_sync_context sync = (rank == 0) ?
+      examples::rank_sync_context::make_listen(endpoint, nranks) :
+      examples::rank_sync_context::make_connect(rank, nranks, endpoint);
+  // Generate the rank identification information of the root node: generated by the root node, all ranks in the communicator must share the same copy of root_info
+  HcclRootInfo root_info;
   if (rank == 0) {
-      HcclGetRootInfo(&rootInfo);
+      HcclGetRootInfo(&root_info);
   }
-  // Exchange rootInfo through the control channel AllGather, and all ranks use the rootInfo of rank 0.
-  std::vector<HcclRootInfo> allRootInfo(nranks);
-  sync.Allgather(examples::kTagRootInfo, &rootInfo, sizeof(rootInfo), allRootInfo.data());
-  // Initialize the communicator with the same rootInfo on all ranks.
-  HcclComm hcclComm;
-  HcclCommInitRootInfo(nranks, &allRootInfo[0], rank, &hcclComm);
+  // Exchange root_info through the control channel AllGather, and all ranks obtain the root_info of rank 0
+  std::vector<HcclRootInfo> all_root_info(nranks);
+  sync.allgather(examples::TAG_ROOT_INFO, &root_info, sizeof(root_info), all_root_info.data());
+  // All ranks use the same copy of root_info to initialize the communicator
+  HcclComm hccl_comm;
+  HcclCommInitRootInfo(nranks, &all_root_info[0], rank, &hccl_comm);
   ```
 
-Other methods such as file exchange can also be used: the root node writes **rootInfo** to a file under a shared path, and the other ranks wait for the file to be ready and then read the same **rootInfo**.
+Other methods such as file exchange can also be used: the root node writes root_info to a file under a shared path, and the other ranks wait for the file to be ready and then read the same copy of root_info.
 
 ### Allocating Memory Resources
 
-Allocate memory: each rank allocates a send buffer, a receive buffer, and a synchronization signal buffer through `HcommMemAlloc`. For details, see [`HcommMemAlloc`](https://gitcode.com/cann/hcomm/blob/master/docs/en/api_ref/comm_mgr_c/HcommMemAlloc.md).
+Allocate memory: each rank is allocated a send buffer, a receive buffer, and a synchronization signal buffer through `HcommMemAlloc`. For details, see [`HcommMemAlloc`](https://gitcode.com/cann/hcomm/blob/9.3.0/docs/en/api_ref/comm_mgr_c/HcommMemAlloc.md).
 
 In the AllGather scenario, the size of a single shard is one `uint32_t`, and the receive buffer must accommodate `nranks` shards.
 
@@ -94,53 +94,53 @@ In the AllGather scenario, the size of a single shard is one `uint32_t`, and the
   const uint64_t RECV_BUF_SIZE = SEND_BUF_SIZE * nranks; // Accommodates nranks shards
   constexpr uint64_t SIGNAL_BUF_SIZE = sizeof(uint64_t); // Synchronization signal width
 
-  void* sendBuf = nullptr;
-  void* recvBuf = nullptr;
-  void* signalBuf = nullptr;
-  HcommMemAlloc(&sendBuf, SEND_BUF_SIZE);
-  HcommMemAlloc(&recvBuf, RECV_BUF_SIZE);
-  HcommMemAlloc(&signalBuf, SIGNAL_BUF_SIZE);
+  void* send_buf = nullptr;
+  void* recv_buf = nullptr;
+  void* signal_buf = nullptr;
+  HcommMemAlloc(&send_buf, SEND_BUF_SIZE);
+  HcommMemAlloc(&recv_buf, RECV_BUF_SIZE);
+  HcommMemAlloc(&signal_buf, SIGNAL_BUF_SIZE);
   ```
 
 After allocation, initialize the local data.
 
   ```cpp
   // Initialize the local input: each shard stores a uint32_t value, which is the local rank ID.
-  uint32_t sendVal = rank;
-  aclrtMemcpy(sendBuf, SEND_BUF_SIZE, &sendVal, sizeof(sendVal), ACL_MEMCPY_HOST_TO_DEVICE);
+  uint32_t send_val = rank;
+  aclrtMemcpy(send_buf, SEND_BUF_SIZE, &send_val, sizeof(send_val), ACL_MEMCPY_HOST_TO_DEVICE);
 
-  // Self-fill the local shard: copy sendBuf to the rankId shard of the local recvBuf.
-  aclrtMemcpy(static_cast<uint8_t*>(recvBuf) + static_cast<uint64_t>(rank) * SEND_BUF_SIZE, SEND_BUF_SIZE,
-      sendBuf, SEND_BUF_SIZE, ACL_MEMCPY_DEVICE_TO_DEVICE);
+  // Local-side fragment self-fill: copy send_buf to the rank_id fragment of the local recv_buf
+  aclrtMemcpy(static_cast<uint8_t*>(recv_buf) + static_cast<uint64_t>(rank) * SEND_BUF_SIZE, SEND_BUF_SIZE,
+      send_buf, SEND_BUF_SIZE, ACL_MEMCPY_DEVICE_TO_DEVICE);
   ```
 
 ### Registering Symmetric Windows
 
-Register the local send buffer, receive buffer, and synchronization signal buffer as symmetric windows respectively. Each rank must register the corresponding window with the same memory address and size to implement symmetric access. For details, see [`HcclCommSymWinRegister`](https://gitcode.com/cann/hcomm/blob/master/docs/en/api_ref/comm_mgr_c/HcclCommSymWinRegister.md).
+Register the local send buffer, receive buffer, and synchronization signal buffer as symmetric windows respectively. Each rank must register the corresponding window with the same memory address and size to implement symmetric access. For details, see [`HcclCommSymWinRegister`](https://gitcode.com/cann/hcomm/blob/9.3.0/docs/en/api_ref/comm_mgr_c/HcclCommSymWinRegister.md).
 
   ```cpp
-  HcclCommSymWindow sendWin{nullptr};
-  HcclCommSymWinRegister(hcclComm, sendBuf, SEND_BUF_SIZE, &sendWin, 1);
+  HcclCommSymWindow send_win{nullptr};
+  HcclCommSymWinRegister(hccl_comm, send_buf, SEND_BUF_SIZE, &send_win, 1);
 
-  HcclCommSymWindow recvWin{nullptr};
-  HcclCommSymWinRegister(hcclComm, recvBuf, RECV_BUF_SIZE, &recvWin, 1);
+  HcclCommSymWindow recv_win{nullptr};
+  HcclCommSymWinRegister(hccl_comm, recv_buf, RECV_BUF_SIZE, &recv_win, 1);
 
-  HcclCommSymWindow signalWin{nullptr};
-  HcclCommSymWinRegister(hcclComm, signalBuf, SIGNAL_BUF_SIZE, &signalWin, 1);
+  HcclCommSymWindow signal_win{nullptr};
+  HcclCommSymWinRegister(hccl_comm, signal_buf, SIGNAL_BUF_SIZE, &signal_win, 1);
   ```
 
 ### Creating a Communication Team
 
-Configure the team description and create the team. For details, see [`HcclTeamCreateDescInit`](https://gitcode.com/cann/hcomm/blob/master/docs/en/api_ref/comm_opdev/control_plane_api/comms_domain_resource_mgmt/HcclTeamCreateDescInit.md) and [`HcclTeamCreate`](https://gitcode.com/cann/hcomm/blob/master/docs/en/api_ref/comm_opdev/control_plane_api/comms_domain_resource_mgmt/HcclTeamCreate.md).
+Configure the team description and create the team. For details, see [`HcclTeamCreateDescInit`](https://gitcode.com/cann/hcomm/blob/9.3.0/docs/en/api_ref/comm_opdev/control_plane_api/comms_domain_resource_mgmt/HcclTeamCreateDescInit.md) and [`HcclTeamCreate`](https://gitcode.com/cann/hcomm/blob/9.3.0/docs/en/api_ref/comm_opdev/control_plane_api/comms_domain_resource_mgmt/HcclTeamCreate.md).
 
   ```cpp
   HcclTeamCreateDesc desc;
   HcclTeamCreateDescInit(&desc);
-  std::vector<uint32_t> worldRankIds;
+  std::vector<uint32_t> world_rank_ids;
   for (uint32_t idx = 0; idx < nranks; idx++) {
-      worldRankIds.emplace_back(idx);
+      world_rank_ids.emplace_back(idx);
   }
-  desc.rankIds = worldRankIds.data();
+  desc.rankIds = world_rank_ids.data();
   desc.rankNum = nranks;
   desc.selfRankId = rank;
   desc.netLayer = 0;
@@ -149,15 +149,15 @@ Configure the team description and create the team. For details, see [`HcclTeamC
   desc.protocol = COMM_PROTOCOL_UB_CTP;
   desc.channelCnt = 1;
   HcommTeamHandle team{nullptr};
-  HcclTeamCreate(hcclComm, &desc, &team);
+  HcclTeamCreate(hccl_comm, &desc, &team);
   ```
 
 ### Delivering Handles to the Kernel
 
-Deliver the device-side handles such as `team`, `sendWin`, `recvWin`, and `signalWin` to the kernel as input parameters.
+Deliver the device-side handles such as `team`, `send_win`, `recv_win`, and `signal_win` to the kernel as input parameters.
 
   ```cpp
-  all_gather_kernel<<<1U, nullptr, stream>>>(team, sendWin, recvWin, signalWin, nranks, rank);
+  all_gather_kernel<<<1U, nullptr, stream>>>(team, send_win, recv_win, signal_win, nranks, rank);
   aclrtSynchronizeStream(stream);
   ```
 
@@ -169,15 +169,15 @@ After the communication task is complete, destroy the communication resources. T
   // Destroy the team.
   HcclTeamDestroy(team);
   // Unregister the windows.
-  HcclCommSymWinDeregister(signalWin);
-  HcclCommSymWinDeregister(recvWin);
-  HcclCommSymWinDeregister(sendWin);
+  HcclCommSymWinDeregister(signal_win);
+  HcclCommSymWinDeregister(recv_win);
+  HcclCommSymWinDeregister(send_win);
   // Release the allocated memory.
-  HcommMemFree(sendBuf);
-  HcommMemFree(recvBuf);
-  HcommMemFree(signalBuf);
+  HcommMemFree(send_buf);
+  HcommMemFree(recv_buf);
+  HcommMemFree(signal_buf);
   // Destroy the communicator.
-  HcclCommDestroy(hcclComm);
+  HcclCommDestroy(hccl_comm);
   // Deinitialize.
   aclrtDestroyStream(stream);
   aclrtResetDevice(static_cast<uint32_t>(rank));
@@ -190,8 +190,8 @@ The kernel entry function is as follows. The team and symmetric window handles a
 
   ```cpp
   extern "C" __global__ __aicore__ void all_gather_kernel(
-      __gm__ void* team, __gm__ void* sendWin, __gm__ void* recvWin, __gm__ void* signalWin,
-      uint32_t rankNum, uint32_t rankId)
+      __gm__ void* ain_team, __gm__ void* send_win, __gm__ void* recv_win, __gm__ void* signal_win,
+      uint32_t rank_num, uint32_t rank_id)
   {
       // The subsequent kernel-side communication execution tasks are carried out within this function
   }
@@ -202,37 +202,38 @@ The kernel entry function is as follows. The team and symmetric window handles a
 The following preparations are required before a communication task is delivered.
 
   ```cpp
-  // Prepare the UBuf workspace: the Put/Get/PutValue/Signal APIs require a UBuf temporary workspace of no less than 512B.
+  // Prepare the UBuf workspace: the put/get/put_value/signal APIs require a UBuf temporary workspace of no less than 512B.
+  constexpr uint32_t ASCCOMM_BUF_SIZE = 512U;
   // alignas(32) ensures that the start address is 32-byte aligned.
-  alignas(32) __ubuf__ uint8_t hcommLocal[AscendC::HCOMM_URMA_TMP_BUF_SIZE];
-  AscendC::AinDescriptorUbuf hcommUbuf{hcommLocal, AscendC::HCOMM_URMA_TMP_BUF_SIZE, 0U};
-  // Create the Ain and AinBarrierSession objects.
-  AscendC::Ain ain(0);
-  AscendC::AinBarrierSession ainBarrier(&ain, team, 0);
+  alignas(32) __ubuf__ uint8_t asccomm_ubuf_data[ASCCOMM_BUF_SIZE];
+  asc::ain_descriptor_ubuf asccomm_ubuf{asccomm_ubuf_data, ASCCOMM_BUF_SIZE, 0U};
+  // Create the ain and ain_barrier_session objects
+  asc::ain ain(0);
+  asc::ain_barrier_session ain_barrier(&ain, ain_team, 0);
   // Read the initial value of the synchronization signal.
-  uint64_t signalVal = ain.ReadSignal(team, signalWin, 0);
+  uint64_t signal_val = ain.read_signal(ain_team, signal_win, 0);
   ```
 
 ### Performing Pre-Synchronization
 
-Pre-Synchronization: ensures that all ranks complete preprocessing, that the initial signal value read is not contaminated by remote communication, and that subsequent communication is executed only after preprocessing is ready.
+Pre-synchronization: ensures that all ranks complete preprocessing, that the initial signal value read is not contaminated by remote communication, and that subsequent communication is executed only after preprocessing is ready.
 
   ```cpp
-  ainBarrier.Sync(AscendC::AinMemoryOrder::AIN_MEMORY_ORDER_RELAX, hcommUbuf);
+  ain_barrier.sync(asc::AIN_MEMORY_ORDER_RELAX, asccomm_ubuf);
   ```
 
 ### Initiating a Communication Task
 
-AllGather: submits a `Put` communication task to other ranks and sends a `Signal` synchronization signal to the peer.
+AllGather: submits a `put` communication task to other ranks and sends a `signal` synchronization signal to the peer.
 
   ```cpp
-  for (uint32_t peer = 0; peer < rankNum; peer++) {
-      if (peer == rankId) {
+  for (uint32_t peer = 0; peer < rank_num; peer++) {
+      if (peer == rank_id) {
           continue;
       }
-      ain.Put(
-          team, peer, recvWin, rankId * SEND_BUF_SIZE, sendWin, 0U, SEND_BUF_SIZE,
-          AscendC::AinSignalInc{signalWin, 0}, hcommUbuf);
+      ain.put(
+          ain_team, peer, recv_win, rank_id * SEND_BUF_SIZE, send_win, 0U, SEND_BUF_SIZE,
+          asc::ain_signal_inc{signal_win, 0}, asccomm_ubuf);
   }
   ```
 
@@ -241,45 +242,45 @@ AllGather: submits a `Put` communication task to other ranks and sends a `Signal
 Block until all ranks have received data from other ranks and AllGather is complete.
 
   ```cpp
-  // Local synchronization: wait for the Put communication task to complete.
-  ain.Flush(team);
+  // Local side synchronization: wait for the put communication task to complete.
+  ain.flush(ain_team);
   // Remote point-to-point synchronization: block until data from all other ranks is received.
-  ain.WaitSignal(team, signalWin, 0, signalVal + rankNum - 1);
+  ain.wait_signal(ain_team, signal_win, 0, signal_val + rank_num - 1);
   // Barrier synchronization: block until all ranks have received data from other ranks.
-  ainBarrier.Sync(AscendC::AinMemoryOrder::AIN_MEMORY_ORDER_RELAX, hcommUbuf);
+  ain_barrier.sync(asc::AIN_MEMORY_ORDER_RELAX, asccomm_ubuf);
   ```
 
-## Delayed Commit and Batch Optimization
+## Delayed Submission and Batch Optimization
 
 The default commit mode is `AIN_COMMIT_IMMED`, which commits immediately on each call. When multiple communication tasks need to be committed, you can use `AIN_COMMIT_DELAYED` to delay the commit, and set `AIN_COMMIT_IMMED` only on the last task to implement batch commit, thereby reducing overhead.
 
   ```cpp
   // Config for delayed commit
-  static constexpr struct AscendC::UrmaWqeEntry COMMIT_DELAYED_CONFIG = {
+  static constexpr struct asc::wqe_entry COMMIT_DELAYED_CONFIG = {
     .odr = 5,   // Relax order
     .fence = 1, // Enable fence. The operation can be executed only after the preceding read or atomic operations are complete.
     .se = 0,    // Do not generate a request event.
     .cqe = 0,   // Do not generate a CQE in the delayed commit scenario.
-    .inlineEn = 0,
+    .inline_en = 0,
   };
   // Config for the last commit
-  static constexpr struct AscendC::UrmaWqeEntry COMMIT_IMMED_CONFIG = {
+  static constexpr struct asc::wqe_entry COMMIT_IMMED_CONFIG = {
     .odr = 6,   // Strong order
     .fence = 1, // Enable fence. The operation can be executed only after the preceding read or atomic operations are complete.
     .se = 0,    // No request event is generated.
     .cqe = 1,   // A CQE is generated in the last commit.
-    .inlineEn = 0,
+    .inline_en = 0,
   };
   // Delayed commit: only assemble the WQE without committing.
-  ain.Put<AscendC::AinRemoteNone, AscendC::AinDescriptorUbuf, AscendC::AIN_COMMIT_DELAYED, COMMIT_DELAYED_CONFIG>(
-      team, peer, recvWin, dstOffset,
-      sendWin, 0U, dataLen, AscendC::AinRemoteNone{}, hcommUbuf);
+  ain.put<asc::ain_remote_none, asc::ain_descriptor_ubuf, asc::AIN_COMMIT_DELAYED, COMMIT_DELAYED_CONFIG>(
+      ain_team, peer, recv_win, dst_offset,
+      send_win, 0U, data_len, asc::ain_remote_none{}, asccomm_ubuf);
   // ... More delayed commit tasks
   // Use AIN_COMMIT_IMMED for the last commit to trigger submission in a unified manner.
-  ain.Put<AscendC::AinRemoteNone, AscendC::AinDescriptorUbuf, AscendC::AIN_COMMIT_IMMED, COMMIT_IMMED_CONFIG>(
-      team, peer, recvWin, dstOffset2,
-      sendWin, 0U, dataLen2, AscendC::AinRemoteNone{}, hcommUbuf);
-  ain.Flush(team);
+  ain.put<asc::ain_remote_none, asc::ain_descriptor_ubuf, asc::AIN_COMMIT_IMMED, COMMIT_IMMED_CONFIG>(
+      ain_team, peer, recv_win, dst_offset2,
+      send_win, 0U, data_len2, asc::ain_remote_none{}, asccomm_ubuf);
+  ain.flush(ain_team);
   ```
 
 Constraints:
@@ -289,21 +290,21 @@ Constraints:
 
 ## Asynchronous Wait
 
-`Flush` blocks and waits for the communication channel tasks of all peers in the team to complete. If you only need to wait for the communication channel task of a specific peer, use `FlushAsync`+`Wait` to implement asynchronous waiting, avoiding blocking the current kernel execution.
+`flush` blocks and waits for the communication channel tasks of all peers in the team to complete. If only the communication channel task of a specific peer needs to be waited for, use `flush_async`+`wait` to implement asynchronous waiting, avoiding blocking the current kernel execution.
 
   ```cpp
   // Obtain the channel handle of the specified peer.
-  AscendC::ChannelHandle handle;
-  ain.FlushAsync(team, peer, &handle);
+  asc::ChannelHandle handle;
+  ain.flush_async(ain_team, peer, &handle);
   // ... Perform other computations.
   // Wait for the communication channel task of this peer to complete.
-  ain.Wait(handle);
+  ain.wait(handle);
   ```
 
 ## Precautions
 
-- The single data length range of `Put`/`Get` is `0 < bytes <= 256MB`.
-- `Ain` currently supports only the `COMM_PROTOCOL_UB_CTP` protocol path.
-- `AinDescriptorUbuf` requires a UBuf (Unified Buffer) temporary workspace of no less than 512 B.
-- A symmetric window must be registered with the same memory address and size on all ranks. `Put`/`Get`/`PutValue`/`Signal` locate data by offset.
-- The `Signal` address shall be prepared according to `uint64_t` alignment access requirements.
+- The single data length range of `put`/`get` is `0 < bytes <= 256MB`.
+- `ain` currently supports only the `COMM_PROTOCOL_UB_CTP` protocol path.
+- `ain_descriptor_ubuf` requires a UBuf (Unified Buffer) temporary workspace of no less than 512B.
+- A symmetric window must be registered with the same memory address and size on all ranks. `put`/`get`/`put_value`/`signal` locate data by offset.
+- The `signal` address shall be prepared according to `uint64_t` alignment access requirements.

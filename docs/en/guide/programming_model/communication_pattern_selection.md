@@ -1,6 +1,6 @@
 # Communication Pattern Classification and Selection
 
-<!-- md-trans-meta sourceCommit=5ed547c8af0b4fe59c907ddcd1d49348087706f5 translatedAt=2026-11-05T01:49:59.114Z pushedAt=2026-11-09T06:49:19.130Z nl=2 -->
+<!-- md-trans-meta sourceCommit=9667c3037dd84dd345b4a39c29c42572083f988b translatedAt=2026-12-22T07:34:52.267Z pushedAt=2026-12-23T09:31:28.294Z nl=2 -->
 
 In large-scale distributed training and inference, the communication method simultaneously affects communication latency, bandwidth utilization, computing resource usage, and networking scope. This section describes the communication method from three interrelated dimensions: drive mode, communication engine, and communication protocol:
 
@@ -21,14 +21,14 @@ The drive mode describes the initiation relationship between the current operato
 
 ## Communication Engine Classification and Selection
 
-After determining how communication is initiated, you also need to answer "who executes the communication", that is, select the hardware entity that actually undertakes the communication task. AICPU_TS, AIV, and CCU differ in scheduling overhead, compute core occupancy, memory access overhead, and applicable message sizes. Therefore, the selection of the communication engine should match the latency, bandwidth, and resource occupancy objectives. The programming API uses the `CommEngine` enum type to represent the communication engine. The enum values and applicable scenarios of each engine are as follows:
+After determining how communication is initiated, you also need to answer "who executes the communication", that is, select the hardware entity that actually undertakes the communication task. AIV, AI CPU+TS, and CCU differ in scheduling overhead, compute core occupation, memory access overhead, and applicable message size. Therefore, the selection of the communication engine should match the latency, bandwidth, and resource occupation objectives. The programming API uses the `CommEngine` enum type to represent the communication engine. The enum values and applicable scenarios of each engine are as follows:
 
 **Table 2** Applicable scenarios of different communication engines
 
 | Communication Engine | Enum Value | Advantage | Constraint | Application Scenario | Supported Product Model |
 | --- | --- | --- | --- | --- | --- |
-| AICPU_TS | `COMM_ENGINE_AICPU_TS` | Does not occupy compute cores, offers high communication efficiency, and is suitable for large-data, high-bandwidth scenarios. | Has high static communication overhead and is not suitable for small-data communication scenarios. | High-bandwidth communication scenarios. | Ascend 950PR&950DT products |
-| AIV | `COMM_ENGINE_AIV` | Low latency. | Communication occupies Vector compute cores, and multiple Vector compute cores are required to fully utilize the communication bandwidth. Communication operators compete with compute operators for compute core resources, which may cause mutual interference. | Low-latency communication scenarios. | Ascend 950PR&950DT products |
+| AIV | `COMM_ENGINE_AIV` | Low latency. | Communication occupies Vector compute cores, and multiple Vector compute cores are required to fully utilize the communication bandwidth. Communication operators compete with compute operators for compute core resources, which may cause mutual interference. | Low-latency communication, meeting the requirements of most scenarios. | Ascend 950PR&950DT products |
+| AI CPU + TS | `COMM_ENGINE_AICPU_TS` | Does not occupy compute cores, offers high communication efficiency, and is suitable for large-data, high-bandwidth scenarios. | Has high static communication overhead and is not suitable for small-data communication scenarios. | High-bandwidth communication scenarios. | Ascend 950PR&950DT products |
 | CCU | `COMM_ENGINE_CCU` | Reduces memory access bandwidth and compute core usage.<br>High bandwidth and low latency. | Limited by on-chip resources, the number of supported communicators is limited. | High-bandwidth, low-latency communication scenarios. | Ascend 950PR&950DT products |
 
 ## Communication Protocol Classification and Selection

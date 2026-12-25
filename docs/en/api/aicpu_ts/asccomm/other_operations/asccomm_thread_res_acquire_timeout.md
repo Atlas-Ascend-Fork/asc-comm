@@ -1,6 +1,6 @@
 # asccomm_thread_res_acquire_timeout
 
-<!-- md-trans-meta sourceCommit=e0aec142dc7ea9a47f1450a1f4a83ddab29157bc translatedAt=2026-11-04T10:08:12.551Z pushedAt=2026-11-09T06:47:54.988Z nl=2 -->
+<!-- md-trans-meta sourceCommit=149ae51b40c146ccbe3226f22c468d0e1d83295c translatedAt=2026-12-22T07:55:43.156Z pushedAt=2026-12-23T09:31:20.191Z nl=2 -->
 
 ## Supported Products
 
@@ -29,7 +29,7 @@ Header file path: `"aicpu_ts/asccomm/asccomm_primitives.h"`.
 
 Sets the timeout duration for waiting when the communication task submission queue of the current AI CPU execution thread is full. When the communication task submission queue is full, task submission waits until space becomes available or the timeout expires.
 
-## Function Prototype
+## Prototype
 
 ```cpp
 int32_t asccomm_thread_res_acquire_timeout(float timeOut)
@@ -50,17 +50,18 @@ The return value is `int32_t`, with the following meanings.
 | `ASCCOMM_SUCCESS` (0) | The timeout duration for waiting when the communication task submission queue is full is set successfully. |
 | `ASCCOMM_E_PARA` | `timeOut` is negative, NaN, or greater than `UINT32_MAX`. |
 
-## Usage Constraints
+## Constraints
 
 - This timeout duration applies only to communication task submissions subsequently triggered by the current AI CPU execution thread.
 - If not set, the current implementation uses a default timeout duration of 1856 seconds.
 - A timeout duration of 0 means never time out, which may cause a long wait. Use it with caution.
 - A non-negative floating-point `timeOut` is allowed, but it is truncated toward zero to an integer number of seconds. `ASCCOMM_E_PARA` is returned for negative values, NaN, and values greater than `UINT32_MAX`.
+- Concurrency note: This API is a global configuration API and must be called serially.
 
-## Call Example
+## Examples
 
 ```cpp
-// timeout is the queue-full wait duration selected for this example. The actual value is determined by the caller based on the submission policy.
-float timeout = 1800.0f;  // 1800 seconds; 0 means never time out
+// timeout is the queue full waiting duration selected for this example. The actual value is determined by the caller based on the submission policy.
+float timeout = 1800.0f;  // 1800 seconds; 0 indicates never timing out
 int32_t ret = asccomm_thread_res_acquire_timeout(timeout);
 ```

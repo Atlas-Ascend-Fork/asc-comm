@@ -1,5 +1,5 @@
 # Synchronization and Barrier
 
-<!-- md-trans-meta sourceCommit=e0aec142dc7ea9a47f1450a1f4a83ddab29157bc translatedAt=2026-11-04T10:18:30.966Z pushedAt=2026-11-09T06:47:54.996Z nl=2 -->
+<!-- md-trans-meta sourceCommit=fd5b9f8863518f80d989c5f5c14521b37eb5aa3b translatedAt=2026-12-22T08:02:24.947Z pushedAt=2026-12-23T09:31:20.196Z nl=2 -->
 
-This section provides the Notify synchronization, fence, and drain APIs of AICPU_TS Asccomm.
+Provides the Notify synchronization, Fence, and Drain APIs of AICPU_TS Asccomm.

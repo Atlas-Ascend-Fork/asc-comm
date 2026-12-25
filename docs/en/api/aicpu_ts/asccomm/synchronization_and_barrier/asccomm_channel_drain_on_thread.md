@@ -1,6 +1,6 @@
 # asccomm_channel_drain_on_thread
 
-<!-- md-trans-meta sourceCommit=5ed547c8af0b4fe59c907ddcd1d49348087706f5 translatedAt=2026-11-04T10:19:35.871Z pushedAt=2026-11-09T06:47:54.997Z nl=2 -->
+<!-- md-trans-meta sourceCommit=149ae51b40c146ccbe3226f22c468d0e1d83295c translatedAt=2026-12-22T08:03:11.937Z pushedAt=2026-12-23T09:31:20.197Z nl=2 -->
 
 ## Supported Products
 
@@ -31,7 +31,7 @@ Waits for the submitted communication operations on the specified channel to com
 
 This API is used to wait for the tasks submitted before the call to complete, and does not add order preservation constraints for tasks submitted after the call. If you need to guarantee the read/write operation order on the channel before and after the fence, call [asccomm_channel_fence_on_thread](asccomm_channel_fence_on_thread.md).
 
-## Function Prototype
+## Prototype
 
 ```cpp
 int32_t asccomm_channel_drain_on_thread(ThreadHandle thread, ChannelHandle channel)
@@ -50,20 +50,20 @@ The return value is `int32_t`, with the following meanings.
 
 | Return Value | Description |
 | --- | --- |
-| `ASCCOMM_SUCCESS` (0) | The wait is processed successfully. Success is returned directly when the internal drain resources of the [RoCE protocol](../../../../guide/programming_model/communication_pattern_selection.md#communication-protocol-classification-and-selection) or [UB protocol](../../../../guide/programming_model/communication_pattern_selection.md#communication-protocol-classification-and-selection) are missing. |
+| `ASCCOMM_SUCCESS` (0) | The wait is processed successfully; when internal drain resources are missing, success is returned directly. |
 | `ASCCOMM_E_PTR` | The thread or channel handle is 0, or the thread resource or local task cache pointer is null. |
 | `ASCCOMM_E_PARA` | The thread/channel resource, communication task submission queue, or UB drain resource parameter is invalid. |
-| `ASCCOMM_E_NOT_SUPPORT` | The channel protocol is neither a currently supported UB protocol nor the RoCE protocol. |
-| `ASCCOMM_E_TIMEOUT` | A timeout occurs while waiting for space in the communication task submission queue when task submission is triggered. |
-| `ASCCOMM_E_INTERNAL` | Internal execution fails, such as task generation, driver query or configuration, or local task cache operations. |
+| `ASCCOMM_E_NOT_SUPPORT` | The channel protocol is not a currently supported communication protocol. |
+| `ASCCOMM_E_TIMEOUT` | Timed out waiting for space in the communication task submission queue when triggering task submission. |
+| `ASCCOMM_E_INTERNAL` | Internal execution failed, such as task creation, driver query or configuration, or local task cache operations. |
 
-## Usage Constraints
+## Constraints
 
-- The current implementation supports UB protocols and the RoCE protocol; `ASCCOMM_E_NOT_SUPPORT` is returned for other protocols.
-- When this API is called with the RoCE protocol, it returns success directly without performing additional waiting.
-- UB protocols wait through internal completion notifications; when internal drain resources are missing, the wait is skipped and success is returned.
+- This API waits through internal completion notifications; when internal drain resources are missing, the wait is skipped and success is returned.
+- The same `ThreadHandle` does not support concurrent access from multiple threads.
+- The same `ChannelHandle` does not support concurrent access from multiple threads.
 
-## Call Example
+## Examples
 
 ```cpp
 // thread is a valid ThreadHandle resource handle passed in by the control plane; channel is a valid ChannelHandle resource handle passed in by the control plane.

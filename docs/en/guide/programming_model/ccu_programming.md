@@ -1,6 +1,6 @@
 # CCU Programming
 
-<!-- md-trans-meta sourceCommit=5ed547c8af0b4fe59c907ddcd1d49348087706f5 translatedAt=2026-11-05T01:45:52.970Z pushedAt=2026-11-09T06:49:19.131Z nl=2 -->
+<!-- md-trans-meta sourceCommit=13d8c088e4fd2c24e43af82b345a9df8bee8a3b6 translatedAt=2026-12-22T07:33:27.446Z pushedAt=2026-12-23T09:31:28.288Z nl=2 -->
 
 The CCU is a dedicated hardware engine for collective communication on the Ascend 950PR&950DT products. This document describes the architecture and programming model of the CCU.
 
@@ -129,7 +129,7 @@ General-purpose registers and address registers support assignment and addition 
     addr2 = addr1 + x;
     ```
 
-#### On-chip Reduction
+#### On-Chip Reduction
 
 The CCU Buffer supports in-order Reduce computation on up to eight slices. The input type is the same as the output type. The supported Reduce operations include `ADD`, `MAX`, and `MIN`, and the supported data types include FP32, FP16, BF16, INT32, INT16, INT8, and UINT8.
 
@@ -312,7 +312,7 @@ The relationship of LoopGroup replicating loops is shown in [Figure 6](#fig-ccu-
 
 ![CCU LoopGroup](./figures/ccu_loopgroup.svg)
 
-**Usage Example**
+**Usage example**
 
 ```cpp
 ChannelHandle chann;     // Passed in by the kernel parameter after link establishment
@@ -378,7 +378,7 @@ The following rules must be followed when defining a CCU kernel.
 
 #### Kernel Function Call
 
-`<<<>>>` is the kernel call operator. Insert `<<<...>>>` between the function name and the parameter list to issue the execution configuration. Its concept and usage are consistent with [Ascend C Kernel Function)](https://gitcode.com/cann/asc-devkit/blob/master/docs/zh/guide/programming_guide/programming_model/ai_core_simd_programming/kernel_function.md). The following is a code example:
+`<<<>>>` is the kernel call operator. Insert `<<<...>>>` between the function name and the parameter list to issue the execution configuration. Its concept and usage are consistent with [Ascend C Kernel Function](https://gitcode.com/cann/asc-devkit/blob/9.3.0/docs/en/guide/programming_guide/programming_model/ai_core_simd_programming/kernel_function.md). The following is a code example:
        
 ```cpp
 kernel_name<<<schd, insHandle, stream>>>(argument list);
@@ -412,7 +412,7 @@ The parameters inside `<<<...>>>` are the execution configuration of the kernel 
 
     If the communicator has not created a CCU instance yet, this call automatically creates one and then returns it. The returned handle is managed by the communicator and is provided for borrowing only; the caller must not destroy it.
 
-- **stream**: of the type `aclrtStream`. It specifies the associated stream. CCU tasks are dispatched to this stream and maintain the asynchronous execution order together with other tasks. For stream creation and other management APIs, see [Runtime API](https://gitcode.com/cann/runtime/blob/master/docs/zh/api_ref/README.md).
+- **Stream**: of the type `aclrtStream`. It specifies the associated stream. CCU tasks are dispatched to this stream and maintain the asynchronous execution order together with other tasks. For stream creation and other management APIs, see [Runtime APIs](https://gitcode.com/cann/runtime/blob/9.3.0/docs/en/api_ref/README.md).
 
     ```cpp
     aclrtStream stream;
@@ -436,22 +436,7 @@ The kernel function call is asynchronous. After the call, control is immediately
 
 Each direct `<<<>>>` kernel call executes the complete registration process: executing the kernel function body to record the intermediate representation, translating it into CCU instructions, and applying for instruction space, which incurs significant overhead. Communication tasks often repeatedly issue the same kernel in a loop. You can enable the handle cache through the `binary_cache_tag` field in `schd`: when it is non-zero, repeated calls with the same label (and on the same CCU instance and the same die) directly reuse the registered kernel handle, skipping registration and translation; on a cache miss, the kernel is registered once and written into the cache. The cache only reuses the kernel registration result, while runtime parameters such as `taskArgs` are still issued normally with each call.
 
-The label value is generated through the host-side API `asccomm_ccu_get_launch_hash_tag` (header file `#include "ccu/ccu_host_launch.h"`), which hashes an arbitrary label string into a `uint64_t`; passing `nullptr` returns 0, meaning the cache is not enabled.
-
-Constraints:
-
-- The same label must correspond to the same kernel: after a cache hit, the kernel function body is no longer executed, so different kernels sharing the same label (on the same instance and the same die) will reuse an incorrect handle.
-- When multiple ranks share a process or a CCU instance, the label must include a distinguishing dimension such as rank to prevent kernels of different ranks from being incorrectly reused.
-
-The call method with the cache enabled is as follows (taken from the [add_allgather](../../../../examples/ccu/ccu_direct/12_add_allgather/README.md) sample, where the label is generated by **rankId** to ensure uniqueness across ranks):
-
-```cpp
-const std::string launchTag = "CcuAllGatherMesh1DMem2MemKernel_rank_" + std::to_string(rankId);
-uint64_t tag = asccomm_ccu_get_launch_hash_tag(launchTag.c_str());
-
-asccomm_ccu_schd schd = {1, 0, dieMask, tag};   // Enable the kernel handle cache.
-
-```
+The label value is generated by the host-side API [`asccomm_ccu_get_launch_hash_tag`](../../api/ccu/host/asccomm_ccu_get_launch_hash_tag.md). For the label generation rules, usage constraints, and call examples, see the API document.
 
 #### Mission
 

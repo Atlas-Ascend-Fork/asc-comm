@@ -1,8 +1,8 @@
-# Introduction
+# Overview
 
-<!-- md-trans-meta sourceCommit=e0aec142dc7ea9a47f1450a1f4a83ddab29157bc translatedAt=2026-11-04T10:24:23.435Z pushedAt=2026-11-09T06:47:55.001Z nl=2 -->
+<!-- md-trans-meta sourceCommit=fd5b9f8863518f80d989c5f5c14521b37eb5aa3b translatedAt=2026-12-22T08:08:14.152Z pushedAt=2026-12-23T09:31:20.203Z nl=2 -->
 
-This section describes the synchronization and fence APIs of AICPU_TS Asccomm: Thread Notify is used for synchronization between threads, Channel Notify for synchronization between the two ends of a communication channel, Fence for ensuring the order of communication operations before and after the fence, and Drain for waiting until submitted tasks are complete.
+This section provides the synchronization and barrier APIs of AICPU_TS Asccomm: Thread Notify is used for synchronization between threads, Channel Notify is used for synchronization between the two ends of a communication channel, Fence is used to ensure the order of communication operations before and after the barrier, and Drain is used to wait for submitted tasks to complete.
 
 ## API List
 

@@ -1,6 +1,6 @@
 # asccomm_batch_transfer_on_thread
 
-<!-- md-trans-meta sourceCommit=5ed547c8af0b4fe59c907ddcd1d49348087706f5 translatedAt=2026-11-04T10:12:30.561Z pushedAt=2026-11-09T06:47:54.991Z nl=2 -->
+<!-- md-trans-meta sourceCommit=149ae51b40c146ccbe3226f22c468d0e1d83295c translatedAt=2026-12-22T07:57:30.793Z pushedAt=2026-12-23T09:31:20.193Z nl=2 -->
 
 ## Supported Products
 
@@ -29,7 +29,7 @@ Header file path: `"aicpu_ts/asccomm/asccomm_primitives.h"`.
 
 Asynchronously submits a group of transfer tasks on the specified thread and channel. Each transfer task is described by `asccomm_batch_transfer_desc`, which is defined in `"aicpu_ts/asccomm/asccomm_res_defs.h"`, and supports operation types such as one-sided write, one-sided read, write reduction, reduction read, write with notification, reduction write with notification, and notification record.
 
-## Function Prototype
+## Prototype
 
 ```cpp
 int32_t asccomm_batch_transfer_on_thread(ThreadHandle thread, ChannelHandle channel,
@@ -81,8 +81,8 @@ The return values for unsupported types are as follows:
 
 | Scenario | Return Value |
 | --- | --- |
-| `ASCCOMM_REDUCE_PROD` | `ASCCOMM_E_INTERNAL` |
-| `ASCCOMM_DATA_TYPE_INT64`, `ASCCOMM_DATA_TYPE_UINT64`, `ASCCOMM_DATA_TYPE_FP64`, `ASCCOMM_DATA_TYPE_INT128` | `ASCCOMM_E_INTERNAL` |
+| `ASCCOMM_REDUCE_PROD` | `ASCCOMM_E_NOT_SUPPORT` |
+| `ASCCOMM_DATA_TYPE_INT64`, `ASCCOMM_DATA_TYPE_UINT64`, `ASCCOMM_DATA_TYPE_FP64`, `ASCCOMM_DATA_TYPE_INT128` | `ASCCOMM_E_NOT_SUPPORT` |
 | `ASCCOMM_DATA_TYPE_HIF8`, `ASCCOMM_DATA_TYPE_FP8E4M3`, `ASCCOMM_DATA_TYPE_FP8E5M2`, `ASCCOMM_DATA_TYPE_FP8E8M0`, `ASCCOMM_DATA_TYPE_RESERVED` | `ASCCOMM_E_PARA` |
 | `ASCCOMM_REDUCE_RESERVED` | `ASCCOMM_E_PARA` |
 | `count * sizeof(dataType)` overflow | `ASCCOMM_E_PARA` |
@@ -93,41 +93,42 @@ The return value is `int32_t`, with the following meanings.
 
 | Return Value | Description |
 | --- | --- |
-| `ASCCOMM_SUCCESS`(0) | The transfer task is processed and submitted successfully. |
+| `ASCCOMM_SUCCESS` (0) | The transfer task has been generated: in batch submission mode, it is first cached and submitted uniformly by `asccomm_batch_mode_end`; in non-batch mode, it is submitted immediately. |
 | `ASCCOMM_E_PARA` | The parameter or communication resource configuration is invalid. |
 | `ASCCOMM_E_PTR` | The handle, pointer, or task address is null or invalid. |
-| `ASCCOMM_E_NOT_SUPPORT` | The channel uses a protocol that is not supported by the current implementation. |
+| `ASCCOMM_E_NOT_SUPPORT` | The channel uses a protocol that is not supported by the current implementation, or the specified data type or reduction operation is not supported. |
 | `ASCCOMM_E_TIMEOUT` | The communication queue has insufficient space during immediate submission and the wait times out. |
 | `ASCCOMM_E_INTERNAL` | An internal execution exception occurs. |
 
-## Usage Constraints
+## Constraints
 
 - `transferDescs` cannot be **NULL**, and `transferDescNum` must be greater than 0.
-- The current implementation supports only the [UB protocol](../../../../guide/programming_model/communication_pattern_selection.md#communication-protocol-classification-and-selection); the [RoCE protocol](../../../../guide/programming_model/communication_pattern_selection.md#communication-protocol-classification-and-selection) returns `ASCCOMM_E_NOT_SUPPORT`.
 - Except for `ASCCOMM_TRANSFER_TYPE_NOTIFY_RECORD`, the source address and destination address of each descriptor cannot be **NULL**, and the address range must fall within the communication memory range registered for the channel.
 - For transfer tasks with notification and notification record tasks, `notifyIdx` must correspond to a valid remote Notify resource of the channel.
+- The same `ThreadHandle` does not support concurrent access from multiple threads.
+- The same `ChannelHandle` does not support concurrent access from multiple threads.
 
-## Call Example
+## Examples
 
 ```cpp
-// thread is a valid ThreadHandle resource handle passed in from the control plane; channel is a valid ChannelHandle resource handle passed in from the control plane.
+// thread is a valid ThreadHandle resource handle passed in by the control plane; channel is a valid ChannelHandle resource handle passed in by the control plane.
 // localBuffer/localBuffer2 are the local registered communication memory source addresses, corresponding to the src field of the descriptor; remoteBuffer/remoteBuffer2 are the remote registered communication memory destination addresses, corresponding to the dst field of the descriptor.
 asccomm_batch_transfer_desc descs[2] = {};
 
-// Descriptor 1: one-sided write.
+// Descriptor 1: one-sided write
 descs[0].transType = ASCCOMM_TRANSFER_TYPE_WRITE;
 descs[0].transferInfo.write.len = 4096;
-descs[0].transferInfo.write.dst = remoteBuffer;    // Remote address.
-descs[0].transferInfo.write.src = localBuffer;     // Local address.
+descs[0].transferInfo.write.dst = remoteBuffer;    // Remote address
+descs[0].transferInfo.write.src = localBuffer;     // Local address
 
-// Descriptor 2: one-sided write (with notification).
+// Descriptor 2: one-sided write (with notification)
 descs[1].transType = ASCCOMM_TRANSFER_TYPE_WRITE_WITH_NOTIFY;
 descs[1].transferInfo.writeWithNotify.len = 8192;
-descs[1].transferInfo.writeWithNotify.dst = remoteBuffer2;    // Remote address.
-descs[1].transferInfo.writeWithNotify.src = localBuffer2;     // Local address.
-descs[1].transferInfo.writeWithNotify.notifyIdx = 0;          // Notification index.
+descs[1].transferInfo.writeWithNotify.dst = remoteBuffer2;    // Remote address
+descs[1].transferInfo.writeWithNotify.src = localBuffer2;     // Local address
+descs[1].transferInfo.writeWithNotify.notifyIdx = 0;          // Notification index
 
-// Submit the batch transfer. Error handling is omitted here. Check ret in actual calls.
+// Submit the batch transfer. Error handling is omitted here; ret should be checked in actual calls.
 int32_t ret = asccomm_batch_transfer_on_thread(thread, channel, descs, 2);
 (void)ret;
 ```

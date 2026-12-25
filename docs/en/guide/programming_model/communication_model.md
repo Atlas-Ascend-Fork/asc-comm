@@ -1,6 +1,6 @@
 # Communication Model
 
-<!-- md-trans-meta sourceCommit=5ed547c8af0b4fe59c907ddcd1d49348087706f5 translatedAt=2026-11-05T01:48:47.848Z pushedAt=2026-11-09T06:49:19.130Z nl=2 -->
+<!-- md-trans-meta sourceCommit=13d8c088e4fd2c24e43af82b345a9df8bee8a3b6 translatedAt=2026-12-22T07:33:50.820Z pushedAt=2026-12-23T09:31:28.290Z nl=2 -->
 
 ## Overview
 
@@ -18,7 +18,7 @@ A communication process is built between two communication entities through the 
 
 | Concept | Brief Description | Main Hardware |
 |------|-----------|---------|
-| **Endpoint** | Logical interface for network communication, including the protocol and address. | NPU network port/Host NIC |
+| **Endpoint** | Logical API for network communication, including the protocol and address. | NPU network port/Host NIC |
 | **Channel** | Data channel between the communication devices at both ends (including synchronization Notify). | RoCE QP/UB Jetty connection |
 | **CommMem** | A memory segment registered to the communicator and accessible by the endpoint. | NPU HBM/Host memory |
 | **CommEngine** | The module that executes communication tasks, including threads and a thread scheduler, driving the communication hardware to move data. | AICPU_TS, CCU, AIV |
@@ -42,9 +42,9 @@ The communication process between the two communication entities, rank 0 and ran
 
 ### Control Plane: Creating Communication Resources
 
-1. Create an endpoint ([`HcommEndpointCreate`](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/latest/commlib/commopdev/docs/en/api_ref/comm_opdev/control_plane_api/basic_resource_mgmt/HcommEndpointCreate.md)) and specify the communication protocol, address, and location information.
-2. Register CommMem with the endpoint ([`HcommMemReg`](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/latest/commlib/commopdev/docs/en/api_ref/comm_opdev/control_plane_api/basic_resource_mgmt/HcommMemReg.md)) so that the memory can be accessed by the remote end.
-3. Create a channel based on the endpoint ([`HcommChannelCreate`](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/latest/commlib/commopdev/docs/en/api_ref/comm_opdev/control_plane_api/basic_resource_mgmt/HcommChannelCreate.md)) and pass in `EndpointHandle` to complete resource binding. Meanwhile, the local end and the remote end exchange the registered memory information.
+1. Create an endpoint ([`HcommEndpointCreate`](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/930/commlib/commopdev/docs/en/api_ref/comm_opdev/control_plane_api/basic_resource_mgmt/HcommEndpointCreate.md)) and specify the communication protocol, address, and location information.
+2. Register CommMem with the endpoint ([`HcommMemReg`](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/930/commlib/commopdev/docs/en/api_ref/comm_opdev/control_plane_api/basic_resource_mgmt/HcommMemReg.md)) so that the memory can be accessed by the remote end.
+3. Create a channel based on the endpoint ([`HcommChannelCreate`](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/930/commlib/commopdev/docs/en/api_ref/comm_opdev/control_plane_api/basic_resource_mgmt/HcommChannelCreate.md)) and pass in `EndpointHandle` to complete resource binding. Meanwhile, the local end and the remote end exchange the registered memory information.
 
 ### Data Plane: Communication Engine Dispatches Communication Tasks to Drive Hardware Execution
 

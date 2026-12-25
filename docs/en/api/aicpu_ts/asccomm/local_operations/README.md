@@ -1,8 +1,8 @@
-# Introduction
+# Overview
 
-<!-- md-trans-meta sourceCommit=e0aec142dc7ea9a47f1450a1f4a83ddab29157bc translatedAt=2026-11-04T10:05:42.645Z pushedAt=2026-11-09T06:47:54.985Z nl=2 -->
+<!-- md-trans-meta sourceCommit=fd5b9f8863518f80d989c5f5c14521b37eb5aa3b translatedAt=2026-12-22T07:52:57.122Z pushedAt=2026-12-23T09:31:20.185Z nl=2 -->
 
-This section provides the local operation APIs of AICPU_TS Asccomm, including local copy and local reduction operations on threads.
+This section provides the local operation APIs of AICPU_TS Asccomm, including local copy and local reduction operations on thread.
 
 ## API List
 

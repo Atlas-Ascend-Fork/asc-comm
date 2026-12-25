@@ -1,6 +1,6 @@
 # Memory Model
 
-<!-- md-trans-meta sourceCommit=5ed547c8af0b4fe59c907ddcd1d49348087706f5 translatedAt=2026-11-05T01:54:01.408Z pushedAt=2026-11-09T06:49:19.134Z nl=2 -->
+<!-- md-trans-meta sourceCommit=f34b37ec2d73b1c87479a0ab69a405eeed76bd83 translatedAt=2026-12-22T07:36:39.359Z pushedAt=2026-12-23T09:31:28.296Z nl=2 -->
 
 Communication involves multiple memory resources. The following table summarizes the physical locations of common memory types in communication programming and their cross-device access capabilities.
 
@@ -14,7 +14,7 @@ Communication involves multiple memory resources. The following table summarizes
 | CCU Buffer | On-chip CCU | Can serve as the local source during remote write and as the local destination during remote read. | Not supported as an operand for remote read/write. |
 | CCU register | On-chip CCU | Can write communication parameters such as the address, `Token`, and data length to the peer through a channel, or send synchronization notifications. | Can receive communication parameters or synchronization notifications written by the peer through a channel. |
 
-- By primary purpose, GM can be divided into compute memory and communication memory. Compute memory stores the input, output, and intermediate results of computation; communication memory carries the source data and destination data transferred across devices. After a remote write request passes access verification, it is written to the L2 Cache corresponding to the target GM address. Data consistency between the L2 Cache and GM is maintained by hardware.
+- GM can be divided into compute memory and communication memory by primary use. Compute memory stores the input, output, and intermediate results of computation; communication memory carries the source data and destination data of cross-end transmission. After a remote write request passes access verification, it is directly written to the target GM address.
 - Unified Buffer is located inside the AI Core. During compute-communication fusion, compute data is moved between the compute unit and GM through Unified Buffer. When a computation result needs to participate in communication, it is first moved from Unified Buffer to the communication memory in GM. After communication data arrives at the local GM, it can also be moved into Unified Buffer to continue computation.
 - CCU Buffer is the on-chip storage resource inside the CCU, used for temporarily storing, relaying, and reducing communication data.
 - The CCU register is located inside the CCU, used to store communication parameters such as the access address, `Token`, and data length, as well as synchronization states.
@@ -25,7 +25,7 @@ The memory hierarchy and communication capabilities are shown in [Figure 1](#fig
 
 ![Memory hierarchy and communication capabilities](./figures/memory_model.svg "Memory hierarchy and communication capabilities")
 
-[Figure 1](#fig-memory-hierarchy-communication-capability) shows, from top to bottom, the hierarchical relationship among GM, L2 Cache, and the on-chip resources of the execution engine. The local side and the remote side each have their own GM, L2 Cache, and on-chip resources. The arrows in [Figure 1](#fig-memory-hierarchy-communication-capability) represent only the data paths related to communication, and do not expand on the computational data flow among the Unified Buffer, SIMD/SIMT registers, and compute units inside the AI Core. [Figure 1](#fig-memory-hierarchy-communication-capability) illustrates only the write direction from the local side to the remote side; the read or write path from the remote side to the local side is symmetric.
+[Figure 1](#fig-memory-hierarchy-communication-capability) shows, from top to bottom, the hierarchical relationship between GM and the on-chip resources of the execution engine. The local end and the remote end each have their own GM and on-chip resources. The arrows in [Figure 1](#fig-memory-hierarchy-communication-capability) indicate only the data paths related to communication, and do not expand the compute data flow among Unified Buffer, SIMD/SIMT registers, and compute units inside the AI Core. [Figure 1](#fig-memory-hierarchy-communication-capability) shows only the write direction from the local end to the remote end; the read or write path from the remote end to the local end is symmetric with it.
 
 Among these resources, communication memory and CCU on-chip resources can directly participate in cross-device communication: communication memory can serve as the source range of a remote read or the destination range of a remote write; the CCU Buffer of the CCU can move data with the peer GM in a transfer initiated by the local CCU, and CCU registers can pass communication parameters and synchronization notifications to the peer through channels. The Unified Buffer and AI Core registers mainly handle local caching, data staging, and computation. Based on this difference in capabilities, the following sections focus on the organization and access mechanism of communication memory, as well as the communication mode of CCU on-chip resources.
 
@@ -58,7 +58,7 @@ After remote visibility is established, remote access is initiated using the fol
 - The remote address and access length are used to describe the target range in the peer memory.
 - Access credentials are used to indicate that this operation has obtained access authorization for the target memory range.
 
-For the specific communication memory registration, channel creation, and remote memory acquisition process, see the [Hcomm AIV direct-drive URMA sample](../../../../examples/aicore/asccomm/01_asccomm_urma_write_read_nbi/README.md).
+For the specific communication memory registration, channel creation, and remote memory acquisition process, see [CommRW AIV Direct-Drive URMA Example](../../../../examples/aicore/asccomm/01_asccomm_urma_write_read_nbi/README_en.md).
 
 ### Access Credentials
 
@@ -87,7 +87,7 @@ Using member 0 writing its local memory A into memory B of member 1 as an exampl
 
 A single RoCE remote write uses both the `lkey` of the initiator-side local source memory and the `rkey` of the target-side destination memory. The two respectively protect the local operand and the remote operand, and each matches its own registered memory range.
 
-#### UB Protocol Access Process
+#### UB-Type Protocol Access Process
 
 Still using the example where member 0 writes local memory A to memory B of member 1, the access process is shown in [Figure 4](#fig-ub-remote-write):
 
@@ -97,9 +97,9 @@ Still using the example where member 0 writes local memory A to memory B of memb
 4. The target-side communication hardware locates the protection information corresponding to memory B based on `tokenId_B`, uses `tokenValue_B` to verify the access permission, and checks whether the remote address and access length fall within the registered range corresponding to that protection information.
 5. Only after both the `Token` and the target memory range match can the data be written to memory B.
 
-**Figure 4** UB protocol remote write access process<a id="fig-ub-remote-write"></a>
+**Figure 4** UB-type protocol remote write access process<a id="fig-ub-remote-write"></a>
 
-![UB protocol remote write access process](./figures/ub_remote_write.svg "UB protocol remote write access process")
+![UB-type protocol remote write access process](./figures/ub_remote_write.svg "UB-type protocol remote write access process")
 
 After memory registration, channel establishment, and access credential exchange are completed, both communication parties have the basic conditions for accessing the peer's communication memory. The upper-layer programming model also needs to provide users with a way to specify the target member and its memory location.
 
@@ -130,9 +130,9 @@ Channel + local address + remote address + access length
         -> Match the access credentials and transfer data.
 ```
 
-Both Hcomm primitive programming and direct programming based on CCU raw instructions use the asymmetric memory organization. The following example scenario further illustrates asymmetric memory.
+Both CommRW primitive programming and direct programming based on CCU raw instructions use asymmetric memory organization. The following example scenario further illustrates asymmetric memory.
 
-Assume that member 0 needs to write 256 bytes of data starting at an offset of 64 bytes in its local source GM memory A to the position at an offset of 128 bytes in the communication memory B of member 1. A and B are prepared by the two members separately, and their start addresses and memory layouts do not need to be the same. When the channel is established, the memory B of member 1 and its remote access credentials have already been exchanged to member 0. The Hcomm pseudocode implementation is as follows:
+Assume that member 0 writes 256 bytes of data starting at offset 64 bytes in its local source GM memory A to the position at offset 128 bytes in communication memory B of member 1. A and B are prepared separately by the two members, and their start addresses and memory layouts do not need to be the same. When the Channel is established, memory B of member 1 and its remote access credential have already been exchanged to member 0. The CommRW pseudocode implementation is as follows:
 
 ```cpp
 // localMemA: start address of local source GM memory A
@@ -140,14 +140,14 @@ Assume that member 0 needs to write 256 bytes of data starting at an offset of 6
 auto localAddr = localMemA + 64;
 auto remoteAddr = remoteMemB + 128;
 
-hcomm.WriteNbi(
+asccomm.write_nbi(
     channelToMember1, // channel to member 1
     remoteAddr,       // remote destination location
     localAddr,        // local source location
     256);             // transfer length, in bytes
 ```
 
-In the call, `channelToMember1`, `localAddr`, and `remoteAddr` determine the target member, the local source location, and the remote destination location, respectively. The Hcomm primitive then performs the following processing:
+In the call, `channelToMember1`, `localAddr`, and `remoteAddr` determine the target member, the local source location, and the remote destination location, respectively. The CommRW primitive then completes the following processing:
 
 1. Determine target member 1 based on the channel.
 2. Determine the local source range based on `localAddr` and the transfer length, and determine the remote destination range based on `remoteAddr` and the transfer length.
@@ -155,7 +155,7 @@ In the call, `channelToMember1`, `localAddr`, and `remoteAddr` determine the tar
 Depending on the communication protocol used by the channel, the address range and access credentials are matched as follows:
 
 - RoCE path: The local `src` and remote `dst` are matched against the local and remote registered memory respectively, and the local `lkey` and remote `rkey` are obtained.
-- UB-type protocol path: The remote `dst` is matched against the remote buffer registered in the channel and its `Token`; the local `src` only needs to satisfy the GM address and length constraints of the `WriteNbi` API, without querying the local registered memory or matching local access credentials.
+- UB-type protocol path: The remote `dst` is matched against the remote Buffer registered in the Channel and its `Token`; the local `src` only needs to satisfy the GM address and length constraints of the `write_nbi` API, and does not query the local registered memory or match the local access credential.
 
 After the corresponding range and credential matching is completed, data transfer is initiated. In this write operation, the local address always represents the data source, and the remote address always represents the data destination. RoCE also requires matching the `lkey` for the local source, while the UB-type protocol only matches the `Token` for the remote destination.
 
@@ -172,12 +172,12 @@ target member + logical window + offset within window + access length
 
 Symmetry is reflected in that all members use consistent logical organization and offset rules, while the actual addresses of the corresponding memory of each member may differ. Each member in the window corresponds to a segment of actual GM. The underlying layer selects the channel corresponding to the target member, converts the offset to the actual address, and uses the access credentials that match that memory range.
 
-Programming communication based on the Ain API is an example of using symmetric memory. The following example scenario further illustrates symmetric memory.
+Communication implemented through AIN API programming is an example of using symmetric memory. The following example scenario further illustrates symmetric memory.
 
-Assume that a logical window consists of a segment of communication memory provided by member 0, member 1, and member 2 respectively, and the actual start addresses of these three memory segments can be different. Member 0 wants to write 256 bytes of data starting from offset 64 bytes in its local window to offset 128 bytes in the window of member 2. The Ain pseudocode implementation is as follows:
+Assume that a logical window consists of a segment of communication memory provided by each of member 0, member 1, and member 2, and the actual start addresses of these three segments of memory may differ. Member 0 writes 256 bytes of data starting at offset 64 bytes in the local window to the position at window offset 128 bytes of member 2. The AIN pseudocode implementation is as follows:
 
 ```cpp
-ain.Put(
+ain.put(
     communicationGroup, // current communication group
     2,                  // target member
     window, 128,        // destination window and offset within the window
@@ -186,14 +186,14 @@ ain.Put(
     /* other parameters omitted */);
 ```
 
-Compared with the Hcomm primitive programming example, this call does not directly provide the channel to member 2 and the remote GM address. Instead, it expresses the access location through the target member, the window, and the offset within the window. Ain then performs the following processing:
+Compared with the CommRW primitive programming example, this call does not directly provide the Channel to member 2 and the remote GM address. Instead, the access location is expressed through the target member, the window, and the in-window offset. AIN then completes the following processing:
 
 1. Select the channel to the target member based on target member 2.
 2. Use the actual start address of member 0 recorded in the window plus the source offset to obtain the local GM address.
 3. Add the destination offset to the actual memory start address of member 2 recorded in the window to obtain the remote GM address.
-4. Match the corresponding access credentials through the underlying Hcomm API and initiate a write operation.
+4. Match the corresponding access credentials through the underlying CommRW API, and initiate a write operation.
 
-Users work with a unified logical window, target member, and offset within the window. The underlying channel, actual GM address, and access credentials are resolved and matched by Ain and its reused Hcomm API.
+The user is presented with a unified logical window, target member, and in-window offset. The underlying Channel, actual GM address, and access credentials are resolved and matched by AIN and the CommRW API it reuses.
 
 ## CCU On-Chip Memory Model
 

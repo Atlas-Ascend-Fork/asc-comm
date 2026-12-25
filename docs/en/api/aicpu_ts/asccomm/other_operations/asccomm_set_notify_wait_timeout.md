@@ -1,6 +1,6 @@
 # asccomm_set_notify_wait_timeout
 
-<!-- md-trans-meta sourceCommit=e0aec142dc7ea9a47f1450a1f4a83ddab29157bc translatedAt=2026-11-04T10:08:21.799Z pushedAt=2026-11-09T06:47:54.989Z nl=2 -->
+<!-- md-trans-meta sourceCommit=149ae51b40c146ccbe3226f22c468d0e1d83295c translatedAt=2026-12-22T07:54:13.696Z pushedAt=2026-12-23T09:31:20.189Z nl=2 -->
 
 ## Supported Products
 
@@ -31,7 +31,7 @@ Sets the default timeout duration for notification waiting on the current AI CPU
 
 The [asccomm_channel_notify_wait_on_thread](../synchronization_and_barrier/asccomm_channel_notify_wait_on_thread.md) and [asccomm_thread_notify_wait_on_thread](../synchronization_and_barrier/asccomm_thread_notify_wait_on_thread.md) APIs, which specify the timeout duration manually, are not affected by this API.
 
-## Function Prototype
+## Prototype
 
 ```cpp
 int32_t asccomm_set_notify_wait_timeout(float timeOut)
@@ -52,17 +52,18 @@ The return value is `int32_t`, with the following meanings.
 | `ASCCOMM_SUCCESS` (0) | The default timeout duration is set successfully. |
 | `ASCCOMM_E_PARA` | `timeOut` is negative, NaN, or greater than `UINT32_MAX`. |
 
-## Usage Constraints
+## Constraints
 
 - The timeout duration set by this API takes effect only for the `*WithDefaultTimeout` APIs of the current AI CPU execution thread.
 - The [asccomm_channel_notify_wait_on_thread](../synchronization_and_barrier/asccomm_channel_notify_wait_on_thread.md) and [asccomm_thread_notify_wait_on_thread](../synchronization_and_barrier/asccomm_thread_notify_wait_on_thread.md) APIs, which pass the timeout duration manually, are not affected by this API.
 - If not set, the current implementation uses a default timeout duration of 1836 seconds.
 - A non-negative floating-point `timeOut` is allowed, but it is truncated toward zero to an integer number of seconds. `ASCCOMM_E_PARA` is returned for negative values, NaN, and values greater than `UINT32_MAX`.
+- Concurrency note: This API is a global configuration API and must be called serially.
 
-## Call Example
+## Examples
 
 ```cpp
 // timeout is the wait duration selected for this example. The actual value is determined by the caller based on the synchronization policy.
-float timeout = 1800.0f;  // 1800 seconds.
+float timeout = 1800.0f;  // 1800 seconds
 int32_t ret = asccomm_set_notify_wait_timeout(timeout);
 ```

@@ -1,6 +1,6 @@
 # Overview
 
-<!-- md-trans-meta sourceCommit=5ed547c8af0b4fe59c907ddcd1d49348087706f5 translatedAt=2026-11-05T01:54:47.595Z pushedAt=2026-11-09T06:49:19.133Z nl=2 -->
+<!-- md-trans-meta sourceCommit=9c21ba612fe0a349a6578aed7d4b0626e8e36cdf translatedAt=2026-12-22T07:36:30.690Z pushedAt=2026-12-23T09:31:28.295Z nl=2 -->
 
 ## Introduction
 
@@ -41,24 +41,3 @@ Table 1 describes the content of the subsequent chapters.
 | [Memory Model](./memory_model.md) | Describes communication-related storage resources, remote visibility of communication memory, access authorization, and addressing modes. |
 | [Execution Model](./execution_model.md) | Describes the process of a communication task from preparation, submission, execution, and synchronization to completion. |
 | [CCU Programming](./ccu_programming.md) | Describes the architecture and programming model of the CCU. |
-
-## Supported Products
-
-<!-- npu="950" id1 -->
-- Ascend 950PR&950DT products: Supported
-<!-- end id1 -->
-<!-- npu="A3" id2 -->
-- Atlas A3 products: Not supported
-<!-- end id2 -->
-<!-- npu="910b" id3 -->
-- Atlas A2 products: Not supported
-<!-- end id3 -->
-<!-- npu="310b" id4 -->
-- Atlas 200I/500 A2 inference products: Not supported
-<!-- end id4 -->
-<!-- npu="310p" id5 -->
-- Atlas inference products: Not supported
-<!-- end id5 -->
-<!-- npu="910" id6 -->
-- Atlas training products: Not supported
-<!-- end id6 -->

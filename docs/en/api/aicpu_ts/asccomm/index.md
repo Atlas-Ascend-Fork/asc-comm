@@ -1,8 +1,8 @@
-# AICPU_TS Asccomm
+# AICPU_TS CommRW
 
-<!-- md-trans-meta sourceCommit=e0aec142dc7ea9a47f1450a1f4a83ddab29157bc translatedAt=2026-11-04T10:02:25.439Z pushedAt=2026-11-09T06:47:54.982Z nl=2 -->
+<!-- md-trans-meta sourceCommit=adb33c61e5182fa6188267a1542bd97e0cac35df translatedAt=2026-12-22T08:08:47.885Z pushedAt=2026-12-23T09:31:20.204Z nl=2 -->
 
-- [AICPU_TS Asccomm API Introduction](./README.md)
+- [Introduction](./README.md)
 - [Local Operations](./local_operations/_dump_node.md)
   - [Introduction](./local_operations/README.md)
   - [asccomm_local_copy_on_thread](./local_operations/asccomm_local_copy_on_thread.md)
@@ -32,6 +32,6 @@
   - [asccomm_batch_mode_end](./other_operations/asccomm_batch_mode_end.md)
   - [asccomm_set_notify_wait_timeout](./other_operations/asccomm_set_notify_wait_timeout.md)
   - [asccomm_thread_res_acquire_timeout](./other_operations/asccomm_thread_res_acquire_timeout.md)
-- [Data Type Definition](./datatype_definition/_dump_node.md)
+- [Data Type Definitions](./datatype_definition/_dump_node.md)
   - [Introduction](./datatype_definition/README.md)
   - [asccomm_result](./datatype_definition/asccomm_result.md)

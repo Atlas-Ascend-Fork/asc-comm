@@ -1,6 +1,6 @@
 # asccomm_thread_notify_wait_on_thread
 
-<!-- md-trans-meta sourceCommit=e0aec142dc7ea9a47f1450a1f4a83ddab29157bc translatedAt=2026-11-04T10:25:04.617Z pushedAt=2026-11-09T06:47:55.003Z nl=2 -->
+<!-- md-trans-meta sourceCommit=149ae51b40c146ccbe3226f22c468d0e1d83295c translatedAt=2026-12-22T08:07:35.931Z pushedAt=2026-12-23T09:31:20.202Z nl=2 -->
 
 ## Supported Products
 
@@ -29,7 +29,7 @@ Header file path: `"aicpu_ts/asccomm/asccomm_primitives.h"`.
 
 Creates a local Notify waiting task to wait for the synchronization signal on the specified thread.
 
-## Function Prototype
+## Prototype
 
 ```cpp
 int32_t asccomm_thread_notify_wait_on_thread(ThreadHandle thread, uint32_t notifyIdx, uint32_t timeOut)
@@ -55,14 +55,15 @@ The return value is `int32_t`, with the following meanings.
 | `ASCCOMM_E_TIMEOUT` | When triggering task submission, waiting for space in the communication task submission queue timed out; this does not mean the Notify waiting task timed out. |
 | `ASCCOMM_E_INTERNAL` | Internal execution failed, such as task creation, driver query or configuration, or local task cache operations. |
 
-## Usage Constraints
+## Constraints
 
 - `notifyIdx` must be less than the number of Notify resources in the local thread resource.
 - This API must be used together with [asccomm_thread_notify_record_on_thread](asccomm_thread_notify_record_on_thread.md).
 - The submission timing of the Notify waiting task is consistent with the submission policy of the thread resource. In normal mode, it can be submitted immediately; in batch mode or when the cache is full, it is submitted according to the current implementation.
 - `timeOut` applies only to the Notify waiting task itself. This API returns immediately after submitting the waiting task, and a Notify waiting timeout is not reported through the return value.
+- The same `ThreadHandle` does not support concurrent access from multiple threads.
 
-## Call Example
+## Examples
 
 ```cpp
 // thread is a valid ThreadHandle resource handle passed in by the control plane; notifyIdx is the local Notify index.

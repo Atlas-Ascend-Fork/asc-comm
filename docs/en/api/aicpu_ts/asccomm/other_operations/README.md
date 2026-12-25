@@ -1,8 +1,8 @@
-# Introduction
+# Overview
 
-<!-- md-trans-meta sourceCommit=e0aec142dc7ea9a47f1450a1f4a83ddab29157bc translatedAt=2026-11-04T10:10:59.886Z pushedAt=2026-11-09T06:47:54.989Z nl=2 -->
+<!-- md-trans-meta sourceCommit=fd5b9f8863518f80d989c5f5c14521b37eb5aa3b translatedAt=2026-12-22T07:55:46.448Z pushedAt=2026-12-23T09:31:20.190Z nl=2 -->
 
-This section provides other AICPU_TS Asccomm APIs, including batch mode control, Notify wait default timeout setting, and thread resource acquisition timeout setting.
+This section provides other APIs of AICPU_TS Asccomm, including batch mode control, default timeout setting for Notify wait, and timeout setting for acquiring Thread resources.
 
 ## API List
 
