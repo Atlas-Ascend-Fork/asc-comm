@@ -59,6 +59,7 @@ public:
     void operator+=(const address& other) const;                // address就地加address
     /*内部表达式对象*/ operator+(const address& that) const;    // address+address
     /*内部表达式对象*/ operator+(const variable& var) const;    // address+variable
+    /*内部表达式对象*/ operator+(uint16_t immediate) const;    // address+立即数
 
     ccu_address_handle handle{0};                                 // 虚拟句柄
 };
@@ -90,6 +91,7 @@ public:
 | --- | --- |
 | `r = a + b;`（`a/b`均为`address`） | `r ← a + b`。 |
 | `r = addr + var;` / `r = var + addr;` | `r ← addr + var`。两种写法语义相同（交换律）。 |
+| `r = addr + imm;`（`imm`为`uint16_t`） | `r ← addr + imm`。立即数编码进指令，无须先赋给一个`variable`。仅Ascend 960DT系列产品支持。 |
 | `addr += var;`（`var`为`variable`） | `addr ← addr + var`（就地操作，比`addr = addr + var`节省一条指令）。 |
 | `addr += other;`（`other`为`address`） | `addr ← addr + other`。 |
 
@@ -101,7 +103,12 @@ public:
 - 不应在kernel之外保存或比较`handle`值，翻译完成后句柄即失效。
 - `address`不可被赋值到`variable`，即不提供`variable = address`操作。
 - 当前仅支持加法运算，不支持减法、乘法、除法。
-- 立即数不可直接参与算术，`addr + 0x100`不合法，须先将偏移量赋给一个`variable`后再参与运算。
+<!-- npu="950" id8 -->
+- 对于Ascend 950PR&950DT系列产品：立即数不可直接参与算术，`addr + 0x100`不合法，须先将偏移量赋给一个`variable`后再参与运算。
+<!-- end id8 -->
+<!-- npu="960" id9 -->
+- 对于Ascend 960DT系列产品：支持`address + uint16_t`立即数加法，立即数在翻译期编码进指令。
+<!-- end id9 -->
 
 ## 调用示例
 
