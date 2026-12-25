@@ -52,6 +52,7 @@ __simt_callee__ __forceinline__ void ring_doorbell(const coop_group& group) cons
 
 - 当前仅支持UB_CTP协议。
 - 调用前需通过[asccomm_work_queue](./simt_asccomm_work_queue.md)构造函数绑定工作队列。
+- SIMT发布非空批次时额外占用2个填充WQEBB，均不请求CQE。空批次不发布，不推进SQ和CQ生产游标。
 - 发布组至少需有16个线程，首个warp的lane 0～15须同时参与。线程数不足16时，接口触发Trap。
 - 以`do_commit`为`false`入队的表项，需通过本接口发布，否则硬件不会处理已入队表项。
 - 跨核场景下（如本路径组装WQE、SIMD路径的[ring_doorbell](./ring_doorbell.md)敲门铃），需先完成全部WQE写操作再敲门铃，否则已入队表项可能不被硬件处理。

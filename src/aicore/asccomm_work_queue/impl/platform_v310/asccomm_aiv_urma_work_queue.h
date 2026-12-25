@@ -188,14 +188,11 @@ __aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::ring_doorb
 template <uint64_t timeout_cycles>
 __aicore__ inline void asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP>::poll_cq_when_sq_overflow()
 {
-    // Poll once the outstanding CQEs (expected minus completed) come within the threshold of
-    // cq_depth. Use >= instead of ==: multiple WQEs may be posted between two checks, so the
-    // distance can jump past an exact value and an equality test would never fire.
-    constexpr uint32_t near_full_threshold = 10U;
     constexpr uint32_t reclaim_batch = 100U;
     uint32_t completions = static_cast<uint32_t>(jetty_info->packed_head >> 32U);
     uint32_t tail = ReadGmBypassDCache(reinterpret_cast<__gm__ uint32_t*>(jetty_info->completion_tail_addr));
-    if (completions - tail + near_full_threshold >= jetty_info->cq_depth) {
+    // Use the full documented CQ capacity: reclaim before posting when all cq_depth entries are outstanding.
+    if (completions - tail >= jetty_info->cq_depth) {
         poll_cq<ASCCOMM_POLLCQ_CYCLES>(tail + reclaim_batch < completions ? tail + reclaim_batch : completions);
     }
 }

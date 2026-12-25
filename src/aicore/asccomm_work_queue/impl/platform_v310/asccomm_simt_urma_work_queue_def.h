@@ -42,6 +42,8 @@ enum class asccomm_post_opcode : uint8_t {
 };
 
 namespace detail {
+struct padding_context;
+
 template <bool with_notify = false>
 struct post_send_args {
     GM_ADDR dst_addr;
@@ -118,8 +120,6 @@ public:
         const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, GM_ADDR src_addr, uint64_t num_bytes,
         GM_ADDR notify_addr, uint64_t notify_value) const;
 
-    __simt_callee__ __forceinline__ void ring_doorbell() const;
-
     template <typename coop_group>
     __simt_callee__ __forceinline__ void ring_doorbell(const coop_group& group) const;
 
@@ -149,8 +149,11 @@ private:
 
     __simt_callee__ __forceinline__ uint64_t reserve_batch_sq(const uint32_t reserve_wqebbs) const;
 
-    __simt_callee__ __forceinline__ void advance_sq() const;
+    template <typename coop_group>
+    __simt_callee__ __forceinline__ void commit_doorbell_padding(
+        const coop_group& group, const detail::padding_context& pad, uint64_t end_pi) const;
 
+    template <bool tail_finalized = false>
     __simt_callee__ __forceinline__ void advance_implicit_sq() const;
 
     template <
@@ -170,8 +173,6 @@ private:
     mutable uint32_t implicit_begin_head = 0U;
 
     mutable uint32_t implicit_wqebbs = 0U;
-
-    mutable uint32_t implicit_payload_wqebbs = 0U;
 
     mutable bool implicit_active = false;
 
@@ -195,8 +196,8 @@ private:
     __simt_callee__ __forceinline__ static uint32_t count_scalar_sges(const asccomm_sge* sges);
 
     template <
-        uint32_t sge_num, asccomm_post_opcode opcode, uint32_t inline_bytes, uint32_t wqebb_count, typename coop_group,
-        typename post_args>
+        uint32_t sge_num, asccomm_post_opcode opcode, uint32_t inline_bytes, uint32_t wqebb_count, bool do_commit,
+        typename coop_group, typename post_args>
     __simt_callee__ __forceinline__ void fill_sq_warp_lane(
         const coop_group& group, const peer_info& peer, const post_args& args, const uint32_t head,
         const uint32_t runtime_wqebb_count, const uint32_t scalar_sge_num) const;
@@ -207,10 +208,6 @@ private:
 
     __simt_callee__ __forceinline__ static uint64_t build_notify_word(
         const peer_info& peer, const detail::post_send_args<true>& args, const uint32_t word, const uint32_t sq_idx);
-
-    __simt_callee__ __forceinline__ static void store_sqe_pair(
-        __gm__ uint64_t* sq, const uint32_t depth, const uint32_t head, const uint32_t first_word, const uint64_t first,
-        const uint64_t second);
 };
 
 } // namespace asc::simt

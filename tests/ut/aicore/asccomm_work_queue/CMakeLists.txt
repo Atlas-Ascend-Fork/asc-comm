@@ -25,4 +25,7 @@ add_asccomm_ut(
         asccomm_jetty_test_suite.SIMT_JETTY_INLINE_COMMIT_PRESERVES_HEADER
         asccomm_jetty_test_suite.SIMT_JETTY_NOTIFY_OPCODE_AND_COMMIT
         asccomm_jetty_test_suite.SIMT_JETTY_RESERVE_CROSSES_UINT32_MAX
+        asccomm_jetty_test_suite.SIMT_JETTY_ZERO_SGE_DWQE
+        asccomm_jetty_test_suite.SIMT_JETTY_SCALAR_DEFERRED_DOORBELL
+        asccomm_jetty_test_suite.SIMT_JETTY_EMPTY_DOORBELL
 )

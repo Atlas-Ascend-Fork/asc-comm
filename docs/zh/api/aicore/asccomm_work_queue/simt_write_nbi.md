@@ -95,6 +95,7 @@ write_nbi(const coop_group& group, const peer_info& peer, GM_ADDR dst_addr, cons
 **多SGE接口**
 
 - 多SGE接口要求warp级协同线程组，`sge_num`取值范围为[1, 12]；各源段需有效（`addr`非0且`len`大于0）。
+- 使用完整的32线程warp时，最多支持12个SGE。参与线程数不足时，可能导致WQE填充不完整。
 
 ## 调用示例
 
