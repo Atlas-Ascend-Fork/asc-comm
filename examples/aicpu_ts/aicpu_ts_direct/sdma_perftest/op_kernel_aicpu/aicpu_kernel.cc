@@ -161,6 +161,9 @@ asccomm_result ExecOp(const OpParam& param, const AlgResourceCtx& resCtx)
     }
 
     if (resCtx.threads.empty() || resCtx.cclMem.addr == nullptr) {
+        HCCL_ERROR(
+            "[SDMA_PERFTEST] invalid resource context, thread count[%zu], cclMem addr[%p]", resCtx.threads.size(),
+            resCtx.cclMem.addr);
         return ASCCOMM_E_PARA;
     }
     ThreadHandle thread = resCtx.threads[0];

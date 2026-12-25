@@ -72,6 +72,11 @@ HcclResult SdmaPerftestCustom(
     }
     if (minExponent < SDMA_PERFTEST_MIN_EXPONENT || maxExponent > SDMA_PERFTEST_MAX_EXPONENT ||
         minExponent > maxExponent || loopCount == 0U) {
+        HCCL_ERROR(
+            "[SdmaPerftestCustom] invalid exponent[%u-%u] (valid range [%u, %u] with min <= max), or "
+            "loopCount[%u] (must be > 0)",
+            minExponent, maxExponent, static_cast<uint32_t>(SDMA_PERFTEST_MIN_EXPONENT),
+            static_cast<uint32_t>(SDMA_PERFTEST_MAX_EXPONENT), loopCount);
         return HCCL_E_PARA;
     }
     if (param.memoryType == SDMA_PERFTEST_MEM_HOST && param.testType == 1U) {
@@ -89,6 +94,10 @@ HcclResult SdmaPerftestCustom(
     if (isHostPeerRead) {
         CHK_PTR_NULL(hostMemHandle);
     } else if (hostMemHandle != nullptr) {
+        HCCL_ERROR(
+            "[SdmaPerftestCustom] hostMemHandle must be nullptr unless host memory peer read is selected, "
+            "memoryType[%u] target[%u]",
+            memoryType, target);
         return HCCL_E_PARA;
     }
 
