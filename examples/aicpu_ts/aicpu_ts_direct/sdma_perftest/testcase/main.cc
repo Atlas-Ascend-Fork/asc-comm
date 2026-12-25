@@ -234,8 +234,6 @@ static const char* ApiName(uint32_t api)
             return "asccomm_local_reduce_on_thread";
         case 2U:
             return "asccomm_read_on_thread";
-        case 3U:
-            return "aicpu_direct_read";
         default:
             return "unknown";
     }
@@ -338,8 +336,7 @@ static int RunSample(ThreadContext* ctx, RankCompletion& completion)
 
     std::error_code dirError;
     std::filesystem::create_directories("output", dirError);
-    const char* targetName =
-        ctx->target == SDMA_PERFTEST_TARGET_PEER ? "peer" : (ctx->target == SDMA_PERFTEST_TARGET_MTE ? "mte" : "local");
+    const char* targetName = ctx->target == SDMA_PERFTEST_TARGET_PEER ? "peer" : "local";
     const std::string csvPath =
         "output/sdma_" + std::string(ctx->drain != 0U ? "bw" : "lat") + "_" +
         (ctx->memoryType == SDMA_PERFTEST_MEM_HOST ? "host_" + std::string(targetName) + "_" : "device_") + "pe" +
@@ -347,8 +344,7 @@ static int RunSample(ThreadContext* ctx, RankCompletion& completion)
     std::ofstream csv(csvPath);
     csv << "API,DataSize/B,Npus,Blocks,UBsize/KiB,Loop,Drain,Bandwidth/GB/s,SingleCoreTime/us\n";
     for (uint32_t i = 0; i < resultCount; ++i) {
-        const uint32_t hostApi =
-            ctx->target == SDMA_PERFTEST_TARGET_PEER ? 2U : (ctx->target == SDMA_PERFTEST_TARGET_MTE ? 3U : 0U);
+        const uint32_t hostApi = ctx->target == SDMA_PERFTEST_TARGET_PEER ? 2U : 0U;
         const uint32_t api = ctx->memoryType == SDMA_PERFTEST_MEM_HOST ? hostApi : firstApi + i / exponentCount;
         const uint32_t exponent = ctx->minExponent + i % exponentCount;
         if (results[i].result != device + 1U || results[i].api != api || results[i].exponent != exponent) {
@@ -415,10 +411,7 @@ static uint32_t ParseTarget(const std::string& value)
     if (value == "peer") {
         return SDMA_PERFTEST_TARGET_PEER;
     }
-    if (value == "mte") {
-        return SDMA_PERFTEST_TARGET_MTE;
-    }
-    HCCL_ERROR("Unsupported target: %s, valid values: local|peer|mte", value.c_str());
+    HCCL_ERROR("Unsupported target: %s, valid values: local|peer", value.c_str());
     exit(1);
 }
 
@@ -443,13 +436,13 @@ static void PrintUsage()
         "Usage: custom_sdma_perftest [options]\n"
         "  -t, --test-type <type>       copy|reduce|all (default: all); host memory only supports copy|all\n"
         "      --memory-type <type>    device|host (default: device)\n"
-        "      --target <type>        local|peer|mte, only for host memory (default: peer); mte requires --drain\n"
+        "      --target <type>        local|peer, only for host memory (default: peer)\n"
         "      --exponent-range <min> <max> Payload size range, 2^min to 2^max bytes (exponents " +
         std::to_string(SDMA_PERFTEST_MIN_EXPONENT) + ".." + std::to_string(SDMA_PERFTEST_MAX_EXPONENT) +
         ", default: 3 17)\n"
         "      --warmup <count>         Warmup iterations per data point (default: 100)\n"
         "      --loop-count <count>     Timed iterations per data point (default: 1000)\n"
-        "      --drain                 Include completion wait and report bandwidth (default: off); required for mte\n"
+        "      --drain                 Include completion wait and report bandwidth (default: off)\n"
         "  -h, --help                   Show this help\n";
     AICPU_EXAMPLE_INFO("%s", usage.c_str());
 }
@@ -505,10 +498,6 @@ int main(int argc, char** argv)
     }
     if (memoryType == SDMA_PERFTEST_MEM_HOST && testType == 1U) {
         HCCL_ERROR("--memory-type host does not support -t reduce; use copy or all");
-        return 1;
-    }
-    if (memoryType == SDMA_PERFTEST_MEM_HOST && target == SDMA_PERFTEST_TARGET_MTE && drain == 0U) {
-        HCCL_ERROR("--target mte requires --drain; it measures synchronous whole-batch time");
         return 1;
     }
     if (drain > 1U) {

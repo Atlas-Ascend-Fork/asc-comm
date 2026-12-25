@@ -28,7 +28,7 @@ usage() {
     echo "  --install-path=<PATH>  CANN installation path (required)"
     echo "  -t, --test-type <type> copy|reduce|all (default: all)"
     echo "  --memory-type <type>    device|host (default: device)"
-    echo "  --target <type>        local|peer|mte, only for host memory (default: peer)"
+    echo "  --target <type>        local|peer, only for host memory (default: peer)"
     echo "  --exponent-range <min> <max> Payload size range, 2^min to 2^max bytes (exponents 2..28, default: 3 17)"
     echo "  --warmup <count>       Warmup iterations per data point (default: 100)"
     echo "  --loop-count <count>   Timed iterations per data point (default: 1000)"
@@ -99,7 +99,7 @@ case "${MEMORY_TYPE}" in
     *) echo "Invalid memory type: ${MEMORY_TYPE}" >&2; exit 1 ;;
 esac
 case "${TARGET}" in
-    local|peer|mte) ;;
+    local|peer) ;;
     *) echo "Invalid target: ${TARGET}" >&2; exit 1 ;;
 esac
 

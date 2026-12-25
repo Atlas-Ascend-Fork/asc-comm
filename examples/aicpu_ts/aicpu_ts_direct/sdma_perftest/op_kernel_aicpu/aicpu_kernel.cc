@@ -21,7 +21,7 @@ using asccomm_perftest::WaitForLocalRtsq;
 
 constexpr uint32_t UB_SIZE_KIB = 16U;
 
-enum class SdmaApi : uint32_t { COPY = 0U, REDUCE = 1U, READ = 2U, MTE_READ = 3U };
+enum class SdmaApi : uint32_t { COPY = 0U, REDUCE = 1U, READ = 2U };
 
 const char* ApiName(SdmaApi api)
 {
@@ -31,7 +31,7 @@ const char* ApiName(SdmaApi api)
     if (api == SdmaApi::REDUCE) {
         return "asccomm_local_reduce_on_thread";
     }
-    return api == SdmaApi::READ ? "asccomm_read_on_thread" : "aicpu_direct_read";
+    return "asccomm_read_on_thread";
 }
 
 asccomm_result CheckResult(int32_t ret, const char* stage)
@@ -101,69 +101,10 @@ asccomm_result MeasureApi(
     return ASCCOMM_SUCCESS;
 }
 
-// 直接按指针访问host内存的device VA，用于和SDMA做对比：
-// 若直接访问能读到正确数据而SDMA读不到，说明问题在SDMA的地址寻址而非host内存映射。
-asccomm_result RunDirectRead(void* src, void* dst, uint64_t bytes, const OpParam& param, PerfResult* result)
-{
-    if (src == nullptr || dst == nullptr || result == nullptr) {
-        HCCL_ERROR("[SDMA_PERFTEST] direct read requires valid src, dst and result");
-        return ASCCOMM_E_PTR;
-    }
-    const auto* srcWords = static_cast<const uint32_t*>(src);
-    auto* dstWords = static_cast<uint32_t*>(dst);
-    const uint64_t count = bytes / sizeof(uint32_t);
-    if (count == 0U) {
-        HCCL_ERROR(
-            "[SDMA_PERFTEST] direct read size[%llu] is smaller than %zu", static_cast<unsigned long long>(bytes),
-            sizeof(uint32_t));
-        return ASCCOMM_E_PARA;
-    }
-
-    for (uint32_t i = 0; i < param.warmup; ++i) {
-        for (uint64_t word = 0; word < count; ++word) {
-            dstWords[word] = srcWords[word];
-        }
-    }
-
-    uint64_t begin, end;
-    AsmCntvc(begin);
-    for (uint32_t i = 0; i < param.loopCount; ++i) {
-        for (uint64_t word = 0; word < count; ++word) {
-            dstWords[word] = srcWords[word];
-        }
-    }
-    AsmCntvc(end);
-
-    uint64_t freqHz;
-    AsmCntfrq(freqHz);
-    const uint64_t elapsed = static_cast<uint64_t>(static_cast<double>(end - begin) * 1e9 / freqHz);
-    const double avgTimeUs = static_cast<double>(elapsed) / static_cast<double>(param.loopCount) / 1000.0;
-    const double bandwidthGbs =
-        elapsed == 0U ? 0.0 : static_cast<double>(bytes * param.loopCount) / static_cast<double>(elapsed);
-    HCCL_INFO(
-        "[SDMA_PERFTEST] API[aicpu_direct_read] DataSize/B[%llu] Loop[%u] Bandwidth/GBps[%.6f] "
-        "SingleCoreTime/us[%.6f]",
-        static_cast<unsigned long long>(bytes), param.loopCount, bandwidthGbs, avgTimeUs);
-
-    result->api = static_cast<uint32_t>(SdmaApi::MTE_READ);
-    result->exponent = static_cast<uint32_t>(__builtin_ctzll(bytes));
-    result->elapsedNsHigh = static_cast<uint32_t>(elapsed >> 32);
-    result->elapsedNsLow = static_cast<uint32_t>(elapsed & 0xFFFFFFFFULL);
-    return ASCCOMM_SUCCESS;
-}
-
 asccomm_result RunOperation(
     SdmaApi api, ThreadHandle thread, ChannelHandle channel, void* src, void* dst, uint64_t bytes, const OpParam& param,
     PerfResult* result)
 {
-    if (api == SdmaApi::MTE_READ) {
-        if (param.drain == 0U) {
-            // Plain pointer reads/writes are synchronous as a whole batch; they have no API issue latency semantics.
-            HCCL_ERROR("[SDMA_PERFTEST] direct read requires --drain because it measures whole-batch synchronous time");
-            return ASCCOMM_E_PARA;
-        }
-        return RunDirectRead(src, dst, bytes, param, result);
-    }
     const auto& entity = *reinterpret_cast<const HcommThreadEntity*>(static_cast<uintptr_t>(thread));
     const bool needDrain = api == SdmaApi::READ;
     uint64_t elapsedTicks = 0;
@@ -250,14 +191,13 @@ asccomm_result ExecOp(const OpParam& param, const AlgResourceCtx& resCtx)
     // host模式支持两种目标：local为本端device访问本端host，peer为本端device访问对端host。
     const bool isHostMode = param.memoryType == SDMA_PERFTEST_MEM_HOST;
     const bool isHostPeerRead = isHostMode && param.target == SDMA_PERFTEST_TARGET_PEER;
-    const bool isHostMteRead = isHostMode && param.target == SDMA_PERFTEST_TARGET_MTE;
     if (isHostMode && param.hostReadableSize < maxBytes) {
         HCCL_ERROR(
             "[SDMA_PERFTEST] host mapped buffer readable size[%llu] is smaller than max read bytes[%llu]",
             static_cast<unsigned long long>(param.hostReadableSize), static_cast<unsigned long long>(maxBytes));
         return ASCCOMM_E_PARA;
     }
-    const SdmaApi hostApi = isHostPeerRead ? SdmaApi::READ : (isHostMteRead ? SdmaApi::MTE_READ : SdmaApi::COPY);
+    const SdmaApi hostApi = isHostPeerRead ? SdmaApi::READ : SdmaApi::COPY;
     const uint32_t firstApi = isHostMode ? static_cast<uint32_t>(hostApi) : beginApi;
     const uint32_t lastApi = isHostMode ? static_cast<uint32_t>(hostApi) : endApi;
     ChannelHandle channel = 0;
@@ -274,7 +214,7 @@ asccomm_result ExecOp(const OpParam& param, const AlgResourceCtx& resCtx)
             return ASCCOMM_E_PARA;
         }
     } else if (isHostMode) {
-        // local/mte模式：源是本端host内存的device VA，目的是本端device buffer。
+        // local模式：源是本端host内存的device VA，目的是本端device buffer。
         srcBase = static_cast<uint8_t*>(param.inputPtr);
     }
     auto* results = static_cast<PerfResult*>(param.outputPtr);

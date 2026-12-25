@@ -26,9 +26,8 @@ enum { SDMA_PERFTEST_ALL = 2 };
 
 enum { SDMA_PERFTEST_MEM_DEVICE = 0, SDMA_PERFTEST_MEM_HOST = 1 };
 
-// host内存的访问方式：local为本端SDMA访问本端host，peer为本端SDMA访问对端host，
-// mte为本端device按指针直接访问本端host（用于和SDMA对比）。
-enum { SDMA_PERFTEST_TARGET_LOCAL = 0, SDMA_PERFTEST_TARGET_PEER = 1, SDMA_PERFTEST_TARGET_MTE = 2 };
+// host内存的访问方式：local为本端SDMA访问本端host，peer为本端SDMA访问对端host。
+enum { SDMA_PERFTEST_TARGET_LOCAL = 0, SDMA_PERFTEST_TARGET_PEER = 1 };
 
 #define SDMA_PERFTEST_HOST_MEM_TAG "asccomm_custom_sdma_perftest_host_mem"
 

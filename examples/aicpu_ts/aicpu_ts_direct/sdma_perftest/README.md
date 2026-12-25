@@ -8,9 +8,9 @@
 
 样例通过`dlopen`动态加载`HcommMemHostMap2Dev`/`HcommMemHostUnmapFromDev`。**测试host内存时，必须使用CANN 9.3.0或以上的配套版本**；更早的CANN未导出这两个符号，运行时会报符号缺失并退出。仅测试device内存时不依赖该接口。
 
-`--target`选择host内存的访问方式：`local`为本端SDMA访问本端host（用`asccomm_local_copy_on_thread`，本地数据通路，不申请peer通道），`peer`为本端SDMA访问对端host（用`asccomm_read_on_thread`，需要至少2张卡），`mte`为本端device按指针直接访问本端host（本地数据通路，不申请peer通道）。`mte`是保留的命令行名称，实际执行AICPU普通指针读写，并非AIV MTE指令；日志/CSV统一标为`aicpu_direct_read`。所有模式仍复用多rank通信控制面，要求至少2张可见NPU。该样例校验计时记录，不校验拷贝数据，不能仅凭运行通过判定数据正确性。
+`--target`选择host内存的访问方式：`local`为本端SDMA访问本端host（用`asccomm_local_copy_on_thread`，本地数据通路，不申请peer通道），`peer`为本端SDMA访问对端host（用`asccomm_read_on_thread`，需要至少2张卡）。所有模式均通过SDMA执行，仍复用多rank通信控制面，要求至少2张可见NPU。该样例校验计时记录，不校验拷贝数据，不能仅凭运行通过判定数据正确性。
 
-`--memory-type host`不支持`-t reduce`：该组合在命令行和算子入口都会被拒绝；`all`在host下表示按`--target`执行对应的host访问。`mte`计时的是同步整批读写耗时，只能配合`--drain`测带宽，不能与SDMA API下发时延直接比较。
+`--memory-type host`不支持`-t reduce`：该组合在命令行和算子入口都会被拒绝；`all`在host下表示按`--target`执行对应的SDMA访问。
 
 | 测试类型 | AICPU接口 |
 | --- | --- |
@@ -119,13 +119,6 @@ bash examples/aicpu_ts/aicpu_ts_direct/sdma_perftest/run.sh --install-path=/usr/
   -t copy --memory-type host --target local --exponent-range 3 17 --warmup 100 --loop-count 1000 --drain
 ```
 
-用指针直接访问做对比：
-
-```bash
-bash examples/aicpu_ts/aicpu_ts_direct/sdma_perftest/run.sh --install-path=/usr/local/Ascend \
-  -t copy --memory-type host --target mte --exponent-range 3 17 --warmup 100 --loop-count 1000 --drain
-```
-
 ### 手动配置AICPU白名单
 
 在`${ASCEND_HOME_PATH}/conf/ascend_package_load.ini`中加入以下条目，使运行时能加载SDMA kernel包。同名条目已有时无需重复添加。
@@ -157,11 +150,11 @@ export LD_LIBRARY_PATH="${ASCEND_HOME_PATH}/opp/vendors/cust/lib64:${ASCEND_HOME
 | --- | --- | --- | --- | --- |
 | `--test-type <type>` | `-t` | `copy` / `reduce` / `all` | `all` | 选择AICPU本地SDMA接口。host模式不支持`reduce` |
 | `--memory-type <type>` | - | `device` / `host` | `device` | 选择源内存。`host`使用`HcommMemHostMap2Dev`返回的device VA；目的始终为本端device CCL buffer |
-| `--target <type>` | - | `local` / `peer` / `mte` | `peer` | 仅host模式生效。`local`为本端SDMA访问本端host，`peer`为本端SDMA访问对端host，`mte`为本端device按指针直接访问本端host |
+| `--target <type>` | - | `local` / `peer` | `peer` | 仅host模式生效。`local`为本端SDMA访问本端host，`peer`为本端SDMA访问对端host |
 | `--exponent-range <min> <max>` | - | `2 <= min <= max <= 28` | `3 17` | 每笔传输`2^exp`字节。指数28时，每个rank的本地CCL buffer至少需要512MiB，源和目的区域各占256MiB。CCL buffer容量为`HCCL_BUFFSIZE`配置值的两倍，运行前执行`export HCCL_BUFFSIZE=256`可获得512MiB。 |
 | `--warmup <count>` | - | 0～1000000 | `100` | 每个数据点预热次数，不计入性能窗口 |
 | `--loop-count <count>` | - | 1～1000000 | `1000` | 每个数据点计时次数 |
-| `--drain` | - | 开关，无参数 | 关闭 | 测量包含本地队列完成等待的整批带宽。`mte`必须开启 |
+| `--drain` | - | 开关，无参数 | 关闭 | 测量包含本地队列完成等待的整批带宽 |
 
 ## 统计口径
 
@@ -172,7 +165,7 @@ export LD_LIBRARY_PATH="${ASCEND_HOME_PATH}/opp/vendors/cust/lib64:${ASCEND_HOME
 
 ## 样例结果
 
-每个rank的结果写入`testcase/output/sdma_<lat|bw>_device_pe<rank>.csv`，host模式写入`testcase/output/sdma_<lat|bw>_host_<local|peer|mte>_pe<rank>.csv`。文件名包含target，依次运行peer、local、mte不会互相覆盖。
+每个rank的结果写入`testcase/output/sdma_<lat|bw>_device_pe<rank>.csv`，host模式写入`testcase/output/sdma_<lat|bw>_host_<local|peer>_pe<rank>.csv`。文件名包含target，依次运行peer、local不会互相覆盖。
 
 输出使用ERROR级别，便于从device日志中过滤：
 
@@ -200,6 +193,6 @@ Host在stream同步后逐条核对所选接口、数据量指数和完成标记`
 
 ### Host资源生命周期
 
-host内存映射和peer通信域注册均由testcase管理。peer模式以`SDMA_PERFTEST_HOST_MEM_TAG`注册`HcommMemHostMap2Dev`返回的device VA（类型为`COMM_MEM_TYPE_DEVICE`），将句柄传给算子；原始host hVA仅用于后续解除映射。每条通道保存并序列化自己的远端地址及长度。仅host peer模式申请通道；device、host local/mte均跳过peer链路申请。
+host内存映射和peer通信域注册均由testcase管理。peer模式以`SDMA_PERFTEST_HOST_MEM_TAG`注册`HcommMemHostMap2Dev`返回的device VA（类型为`COMM_MEM_TYPE_DEVICE`），将句柄传给算子；原始host hVA仅用于后续解除映射。每条通道保存并序列化自己的远端地址及长度。仅host peer模式申请通道；device、host local均跳过peer链路申请。
 
 同一通信域的缓存通道必须复用原注册句柄，切换缓冲区应重建通信域。所有rank完成后先销毁通信域（释放注册和通道），再解除host映射、释放内存；失败返回也执行清理。若同步、通信域销毁或解除映射失败，则保留可能仍被引用的资源至进程退出，避免提前释放。

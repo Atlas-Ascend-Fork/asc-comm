@@ -10,9 +10,9 @@ The host memory is mapped with `HcommMemHostMap2Dev`. On Ascend 950 with a PCIe 
 
 `--target` selects where the host memory lives: `local` reads the local host memory into the local device through `asccomm_local_copy_on_thread` without peer channels, while `peer` reads the peer host memory through `asccomm_read_on_thread` and requires at least two NPUs.
 
-`mte` is a retained CLI name for AICPU plain pointer reads/writes, not AIV MTE instructions. Logs and CSV use `aicpu_direct_read`. All modes still use the multi-rank control plane and require at least two visible NPUs. The sample validates timing records, not copied data; a successful run alone does not prove data correctness.
+All modes use SDMA and the multi-rank control plane, and require at least two visible NPUs. The sample validates timing records, not copied data; a successful run alone does not prove data correctness.
 
-`--memory-type host` does not support `-t reduce`; the combination is rejected by the CLI and by the operator entry. With host memory, `all` runs the host access selected by `--target`. `mte` times a synchronous whole-batch read/write and therefore requires `--drain`; its time must not be compared directly with SDMA API issue latency.
+`--memory-type host` does not support `-t reduce`; the combination is rejected by the CLI and by the operator entry. With host memory, `all` runs the SDMA access selected by `--target`.
 
 | Test type | AICPU interface |
 | --- | --- |
@@ -133,11 +133,11 @@ export LD_LIBRARY_PATH="${ASCEND_HOME_PATH}/opp/vendors/cust/lib64:${ASCEND_HOME
 | --- | --- | --- | --- | --- |
 | `--test-type <type>` | `-t` | `copy` / `reduce` / `all` | `all` | Select the local SDMA interface |
 | `--memory-type <type>` | - | `device` / `host` | `device` | Select the source memory. `host` uses the device VA returned by `HcommMemHostMap2Dev`; the destination is local device CCL memory |
-| `--target <type>` | - | `local` / `peer` / `mte` | `peer` | Host memory only. `local` reads local host memory into the local device through SDMA, `peer` reads peer host memory into the local device through SDMA, `mte` reads local host memory through plain pointer access |
+| `--target <type>` | - | `local` / `peer` | `peer` | Host memory only. `local` reads local host memory into the local device through SDMA, `peer` reads peer host memory into the local device through SDMA |
 | `--exponent-range <min> <max>` | - | `2 <= min <= max <= 28` | `3 17` | Each operation transfers `2^exp` bytes. Exponent 28 requires at least 512MiB of local CCL buffer per rank for the 256MiB source and destination regions. The CCL buffer is twice the configured `HCCL_BUFFSIZE`. Run `export HCCL_BUFFSIZE=256` before starting the test to allocate 512MiB. |
 | `--warmup <count>` | - | 0–1000000 | `100` | Warmup calls per data point, excluded from timing |
 | `--loop-count <count>` | - | 1–1000000 | `1000` | Timed calls per data point |
-| `--drain` | - | Flag | Off | Measure batch bandwidth including completion. Required for `mte` |
+| `--drain` | - | Flag | Off | Measure batch bandwidth including completion |
 
 ## Measurement
 
@@ -148,7 +148,7 @@ Each rank measures each API and payload size independently.
 
 ## Sample Output
 
-Each rank writes its results to `testcase/output/sdma_<lat|bw>_device_pe<rank>.csv`; host mode writes `testcase/output/sdma_<lat|bw>_host_<local|peer|mte>_pe<rank>.csv`. The file name includes the target so that peer, local and mte runs do not overwrite each other.
+Each rank writes its results to `testcase/output/sdma_<lat|bw>_device_pe<rank>.csv`; host mode writes `testcase/output/sdma_<lat|bw>_host_<local|peer>_pe<rank>.csv`. The file name includes the target so that peer and local runs do not overwrite each other.
 
 The device logs timing results at ERROR level.
 
@@ -176,6 +176,6 @@ After stream synchronization, the host checks the API, payload exponent and comp
 
 ### Host resource lifetime
 
-The testcase owns host mapping and peer registration. It registers the device VA returned by `HcommMemHostMap2Dev` as `COMM_MEM_TYPE_DEVICE` using `SDMA_PERFTEST_HOST_MEM_TAG` and passes the handle to the operator. The original host VA is retained only for unmapping. Each channel serializes its own remote address and length. Only host peer mode acquires peer channels; device and host local/mte modes skip them.
+The testcase owns host mapping and peer registration. It registers the device VA returned by `HcommMemHostMap2Dev` as `COMM_MEM_TYPE_DEVICE` using `SDMA_PERFTEST_HOST_MEM_TAG` and passes the handle to the operator. The original host VA is retained only for unmapping. Each channel serializes its own remote address and length. Only host peer mode acquires peer channels; device and host local mode skips them.
 
 Cached channels must reuse the original registration handle; recreate the communicator to switch buffers. After all ranks finish, destroy the communicator to release channels and registrations, then unmap and free host memory. Error returns also perform cleanup. If synchronization, communicator destruction or unmapping fails, retain potentially referenced resources until process exit to avoid freeing live buffers.

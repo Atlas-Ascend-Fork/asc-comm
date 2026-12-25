@@ -64,10 +64,10 @@ HcclResult SdmaPerftestCustom(
             static_cast<uint32_t>(SDMA_PERFTEST_MEM_DEVICE), static_cast<uint32_t>(SDMA_PERFTEST_MEM_HOST));
         return HCCL_E_PARA;
     }
-    if (param.target > SDMA_PERFTEST_TARGET_MTE) {
+    if (param.target > SDMA_PERFTEST_TARGET_PEER) {
         HCCL_ERROR(
             "[SdmaPerftestCustom] invalid target [%u], valid range [%u, %u]", param.target,
-            static_cast<uint32_t>(SDMA_PERFTEST_TARGET_LOCAL), static_cast<uint32_t>(SDMA_PERFTEST_TARGET_MTE));
+            static_cast<uint32_t>(SDMA_PERFTEST_TARGET_LOCAL), static_cast<uint32_t>(SDMA_PERFTEST_TARGET_PEER));
         return HCCL_E_PARA;
     }
     if (minExponent < SDMA_PERFTEST_MIN_EXPONENT || maxExponent > SDMA_PERFTEST_MAX_EXPONENT ||
@@ -76,10 +76,6 @@ HcclResult SdmaPerftestCustom(
     }
     if (param.memoryType == SDMA_PERFTEST_MEM_HOST && param.testType == 1U) {
         HCCL_ERROR("[SdmaPerftestCustom] reduce is not supported for host memory; use copy or all");
-        return HCCL_E_PARA;
-    }
-    if (param.memoryType == SDMA_PERFTEST_MEM_HOST && param.target == SDMA_PERFTEST_TARGET_MTE && param.drain == 0U) {
-        HCCL_ERROR("[SdmaPerftestCustom] --target mte requires --drain; it measures synchronous whole-batch time");
         return HCCL_E_PARA;
     }
     const bool isHostPeerRead = memoryType == SDMA_PERFTEST_MEM_HOST && target == SDMA_PERFTEST_TARGET_PEER;
