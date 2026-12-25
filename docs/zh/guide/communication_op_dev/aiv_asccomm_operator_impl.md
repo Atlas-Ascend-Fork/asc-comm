@@ -13,14 +13,13 @@ CommRW是覆盖AI Core与AI CPU侧的点对点通信接口，其中AI Core侧通
 | 通信协议 | 支持`COMM_PROTOCOL_UB_CTP`与`COMM_PROTOCOL_ROCE`，各协议支持的具体接口参见[AI Core CommRW API](../../api/aicore/asccomm/README.md) |
 | 通信引擎 | `COMM_ENGINE_AIV` |
 
-<!-- npu="960" id1 -->
 > [!NOTE]说明
+> <!-- npu="960" id1 -->
 > Ascend 960DT系列产品支持实现CommRW算子。运行样例需要至少2张NPU。
-<!-- end id1 -->
-<!-- npu="950" id2 -->
-> [!NOTE]说明
+> <!-- end id1 -->
+> <!-- npu="950" id2 -->
 > Ascend 950PR&950DT系列产品支持实现CommRW算子。单卡环境仅支持编译验证，实际运行需要至少2张NPU。
-<!-- end id2 -->
+> <!-- end id2 -->
 
 ## 总体流程
 

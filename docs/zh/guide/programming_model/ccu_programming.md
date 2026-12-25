@@ -1,12 +1,12 @@
 # CCU编程
 
-CCU是Ascend 950PR&950DT系列产品上用于集合通信的专用硬件引擎，下文介绍CCU的架构和编程模型。
+CCU是用于集合通信的专用硬件引擎，从Ascend 950PR&950DT系列产品开始引入。下文介绍CCU的架构和编程模型。
 
 ## CCU架构
 
 ### CCU系统架构
 
-CCU是昇腾NPU中的专用集合通信协处理器。如[图1](#fig-ccu-system-architecture)所示，CCU位于Ascend 950PR&950DT系列产品的IO Die中。
+CCU是昇腾NPU中的专用集合通信协处理器。如[图1](#fig-ccu-system-architecture)所示，CCU位于芯片的IO Die中。
 
 **图1** CCU系统架构<a id="fig-ccu-system-architecture"></a>
 
@@ -20,7 +20,8 @@ CCU内部包含多个关键组件，共同完成集合通信任务，如[图2](#
 
 ![CCU架构](./figures/ccu_architecture.svg)
 
-CCU内部组件的参数规格及职责如[表1](#tab-ccu-components)所示，其中寄存器分为通用寄存器、同步寄存器和地址寄存器三类。
+<!-- npu="950" id1 -->
+针对Ascend 950PR&950DT系列产品，CCU内部组件的参数规格及职责如[表1](#tab-ccu-components)所示，其中寄存器分为通用寄存器、同步寄存器和地址寄存器三类。
 
 **表1** CCU组件及职责<a id="tab-ccu-components"></a>
 
@@ -33,6 +34,7 @@ CCU内部组件的参数规格及职责如[表1](#tab-ccu-components)所示，�
 | 并发执行引擎 | 200个 | LoopEngine，提供CCU并发与循环执行指令的能力。 |
 | 指令空间 | 32K条指令，单条32字节，共1MB | 存储CCU执行的指令序列。 |
 | Channel表 | 128个表项 | 存放Channel表项，每个表项包含用于UB通信的上下文信息。 |
+<!-- end id1 -->
 
 ## CCU编程模型
 
