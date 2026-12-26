@@ -78,7 +78,7 @@ bool validAbortAction(ccu_abort_action_t action) { return action >= CCU_ABORT_NO
 ccu_status_t invalidObject(const char* reason)
 {
     const char* diagnostics = std::getenv("CCU_RUNTIME_DIAGNOSTICS");
-    if (diagnostics && *diagnostics && std::strcmp(diagnostics, "0") != 0)
+    if (diagnostics && std::strcmp(diagnostics, "1") == 0)
         CCU_AOT_LOGE("CCUC-RUNTIME: invalid object: %s\n", reason);
     return CCU_STATUS_INVALID_OBJECT;
 }

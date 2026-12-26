@@ -8,10 +8,13 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include "ccu/experimental/ccu_aot_log.h"
 #include "ccu/experimental/detail/ccu_aot_env.h"
 #include <gtest/gtest.h>
+#include <atomic>
 #include <cstdlib>
 #include <string>
+#include <thread>
 
 namespace {
 using namespace ccu::experimental::aot;
@@ -38,6 +41,51 @@ private:
 };
 
 constexpr const char* kInvalidValues[] = {"", "false", "true", "invalid", "1abc", "+1", " 1", "1 ", "01", "2", "-1"};
+
+void checkConcurrentThreshold(int expected)
+{
+    constexpr int kReaders = 8;
+    std::atomic<int> ready{0};
+    std::thread readers[kReaders];
+    for (auto& reader : readers) {
+        reader = std::thread([&] {
+            ++ready;
+            while (ready.load() < kReaders)
+                std::this_thread::yield();
+            EXPECT_EQ(ccuAotLogThreshold(), expected);
+        });
+    }
+    for (auto& reader : readers)
+        reader.join();
+
+    ASSERT_EQ(setenv("CCU_AOT_LOG_LEVEL", expected == CCU_AOT_LL_DEBUG ? "error" : "debug", 1), 0);
+    EXPECT_EQ(ccuAotLogThreshold(), expected);
+}
+
+TEST(CcuAotEnv, ConcurrentFirstReadCachesLogThreshold)
+{
+    // 重新执行测试进程，避免继承其他用例打印告警时已初始化的日志阈值。
+    ::testing::GTEST_FLAG(death_test_style) = "threadsafe";
+    const struct {
+        const char* value;
+        int expected;
+    } cases[] = {
+        {nullptr, CCU_AOT_LL_WARN},   {"", CCU_AOT_LL_WARN},       {"invalid", CCU_AOT_LL_WARN},
+        {"debug", CCU_AOT_LL_DEBUG},  {"info", CCU_AOT_LL_INFO},   {"warn", CCU_AOT_LL_WARN},
+        {"warning", CCU_AOT_LL_WARN}, {"error", CCU_AOT_LL_ERROR},
+    };
+    ScopedEnv env("CCU_AOT_LOG_LEVEL");
+    for (const auto& item : cases) {
+        SCOPED_TRACE(item.value ? item.value : "<unset>");
+        ASSERT_EQ(env.set(item.value), 0);
+        ASSERT_EXIT(
+            {
+                checkConcurrentThreshold(item.expected);
+                std::_Exit(::testing::Test::HasFailure() ? 1 : 0);
+            },
+            ::testing::ExitedWithCode(0), "");
+    }
+}
 
 TEST(CcuAotEnv, TraceRequiresExactOne)
 {

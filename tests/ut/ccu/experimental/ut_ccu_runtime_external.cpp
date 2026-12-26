@@ -253,6 +253,24 @@ bool runExternalResourceApiChecks(FakeBackend& backend)
 
 } // namespace
 
+TEST(CcuRuntimeExternal, DiagnosticsRequireExactOne)
+{
+    auto check = [](const char* value, const char* expected) {
+        SCOPED_TRACE(value ? value : "<unset>");
+        EXPECT_EXIT(
+            {
+                constexpr const char* kName = "CCU_RUNTIME_DIAGNOSTICS";
+                const int rc = value ? setenv(kName, value, 1) : unsetenv(kName);
+                std::_Exit(rc == 0 && invalidObject("probe") == CCU_STATUS_INVALID_OBJECT ? 0 : 1);
+            },
+            ::testing::ExitedWithCode(0), expected);
+    };
+    check("1", "invalid object: probe");
+    const char* disabled[] = {nullptr, "", "0", "false", "off", "true", "on", "2", "01", "1abc", "+1", " 1", "1 "};
+    for (const char* value : disabled)
+        check(value, "^$");
+}
+
 TEST(CcuRuntimeExternal, ReserveQueryAndRollback)
 {
     FakeBackend backend;

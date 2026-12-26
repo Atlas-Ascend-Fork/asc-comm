@@ -50,25 +50,23 @@ static inline const char* ccuAotLogLevelStr(int lvl)
     }
 }
 
-/* 当前阈值（低于它的级别不输出）。读一次 CCU_AOT_LOG_LEVEL 并缓存；默认 info。 */
+/* 首次调用时读取并缓存 CCU_AOT_LOG_LEVEL，默认 warning。低于阈值的日志不输出。 */
 static inline int ccuAotLogThreshold(void)
 {
-    static int t = -1;
-    if (t < 0) {
-        const char* e = getenv("CCU_AOT_LOG_LEVEL");
-        t = CCU_AOT_LL_WARN; /* 默认 warning（减噪） */
-        if (e) {
-            if (!strcmp(e, "debug"))
-                t = CCU_AOT_LL_DEBUG;
-            else if (!strcmp(e, "info"))
-                t = CCU_AOT_LL_INFO;
-            else if (!strcmp(e, "warning") || !strcmp(e, "warn"))
-                t = CCU_AOT_LL_WARN;
-            else if (!strcmp(e, "error"))
-                t = CCU_AOT_LL_ERROR;
-        }
-    }
-    return t;
+    static const int threshold = [] {
+        const char* level = std::getenv("CCU_AOT_LOG_LEVEL");
+        if (!level)
+            return CCU_AOT_LL_WARN;
+        if (std::strcmp(level, "debug") == 0)
+            return CCU_AOT_LL_DEBUG;
+        if (std::strcmp(level, "info") == 0)
+            return CCU_AOT_LL_INFO;
+        if (std::strcmp(level, "error") == 0)
+            return CCU_AOT_LL_ERROR;
+        // warning、warn 以及未识别的值均使用默认级别。
+        return CCU_AOT_LL_WARN;
+    }();
+    return threshold;
 }
 
 /* 核心：带组件前缀。`fmt` 是日志自身信息（前缀 + 级别由宏补）。 */
