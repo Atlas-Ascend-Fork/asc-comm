@@ -8,7 +8,7 @@ Measure issue latency and bandwidth for local copy and reduce through the ASCCOM
 
 The host memory is mapped with `HcommMemHostMap2Dev`. On Ascend 950 with a PCIe H2D connection this interface registers through `rtHostRegisterByPciAtu` (PCIe ATU), while plain `aclrtHostRegister` bypasses the ATU and returns an address that SDMA cannot decode. The sample loads `HcommMemHostMap2Dev`/`HcommMemHostUnmapFromDev` with `dlopen`. **Testing host memory requires CANN 9.3.0 or a later matching release**; earlier CANN builds do not export these symbols and the sample exits with a missing-symbol error. Device-memory tests do not depend on them.
 
-`--target` selects where the host memory lives: `local` reads the local host memory into the local device through `asccomm_local_copy_on_thread` without peer channels, while `peer` reads the peer host memory through `asccomm_read_on_thread` and requires at least two NPUs.
+`--target` selects where the host memory lives: `local` reads the local host memory into the local device through `asccomm_local_copy_on_thread` without peer channels, while `peer` reads the peer host memory through `asccomm_read_on_thread` and requires at least two NPUs. The peer is selected by ring order, `(rankId + 1) % rankSize`; only that rank gets a channel and the device log prints the actual peer rank.
 
 All modes use SDMA and the multi-rank control plane, and require at least two visible NPUs. The sample validates timing records, not copied data; a successful run alone does not prove data correctness.
 
@@ -133,8 +133,8 @@ export LD_LIBRARY_PATH="${ASCEND_HOME_PATH}/opp/vendors/cust/lib64:${ASCEND_HOME
 | --- | --- | --- | --- | --- |
 | `--test-type <type>` | `-t` | `copy` / `reduce` / `all` | `all` | Select the local SDMA interface |
 | `--memory-type <type>` | - | `device` / `host` | `device` | Select the source memory. `host` uses the device VA returned by `HcommMemHostMap2Dev`; the destination is local device CCL memory |
-| `--target <type>` | - | `local` / `peer` | `peer` | Host memory only. `local` reads local host memory into the local device through SDMA, `peer` reads peer host memory into the local device through SDMA |
-| `--exponent-range <min> <max>` | - | `2 <= min <= max <= 28` | `3 17` | Each operation transfers `2^exp` bytes. Exponent 28 requires at least 512MiB of local CCL buffer per rank for the 256MiB source and destination regions. The CCL buffer is twice the configured `HCCL_BUFFSIZE`. Run `export HCCL_BUFFSIZE=256` before starting the test to allocate 512MiB. |
+| `--target <type>` | - | `local` / `peer` | `peer` | Host memory only. `local` reads local host memory into the local device through SDMA; `peer` reads host memory from rank `(rankId + 1) % rankSize` |
+| `--exponent-range <min> <max>` | - | `2 <= min <= max <= 28` | `3 17` | Each operation transfers `2^exp` bytes. In device mode both regions live in the CCL buffer, so exponent 28 requires 512MiB per rank (256MiB each). In host mode the source is on the host and the CCL buffer only holds the destination, so exponent 28 requires 256MiB. The CCL buffer is twice the configured `HCCL_BUFFSIZE`. |
 | `--warmup <count>` | - | 0–1000000 | `100` | Warmup calls per data point, excluded from timing |
 | `--loop-count <count>` | - | 1–1000000 | `1000` | Timed calls per data point |
 | `--drain` | - | Flag | Off | Measure batch bandwidth including completion |
@@ -178,4 +178,4 @@ After stream synchronization, the host checks the API, payload exponent and comp
 
 The testcase owns host mapping and peer registration. It registers the device VA returned by `HcommMemHostMap2Dev` as `COMM_MEM_TYPE_DEVICE` using `SDMA_PERFTEST_HOST_MEM_TAG` and passes the handle to the operator. The original host VA is retained only for unmapping. Each channel serializes its own remote address and length. Only host peer mode acquires peer channels; device and host local mode skips them.
 
-Cached channels must reuse the original registration handle; recreate the communicator to switch buffers. After all ranks finish, destroy the communicator to release channels and registrations, then unmap and free host memory. Error returns also perform cleanup. If synchronization, communicator destruction or unmapping fails, retain potentially referenced resources until process exit to avoid freeing live buffers.
+Cached channels must reuse the original registration handle; recreate the communicator to switch buffers. After all ranks finish, destroy the communicator to release channels and registrations, then unmap and free host memory. Error returns also perform cleanup. If synchronization, communicator destruction or unmapping fails, retain potentially referenced resources until process exit to avoid freeing live buffers. Exit code `1` means timing-record validation failed or the run failed; exit code `2` means resource cleanup failed and mappings may be retained until process exit.

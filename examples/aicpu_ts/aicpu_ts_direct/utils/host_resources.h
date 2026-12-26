@@ -97,22 +97,33 @@ static HcclResult HcclGetThreadAICPU(
 
 static HcclResult HcclGetChannelAICPU(
     HcclComm comm, const OpParam& param, AlgResourceCtx& resCtxHost, std::vector<ChannelHandle>& channelHandles,
-    HcclMemHandle* memHandles = nullptr, uint32_t memHandleNum = 0)
+    HcclMemHandle* memHandles = nullptr, uint32_t memHandleNum = 0, uint32_t targetPeerRank = INVALID_VALUE_RANKID)
 {
     if constexpr (!NEEDS_PEER_CHANNELS) {
         return HCCL_SUCCESS;
     }
-    uint32_t channelNum = param.rankSize - 1;
-    std::vector<HcclChannelDesc> descs(channelNum);
-    std::vector<uint32_t> remoteRanks(channelNum);
-
-    uint32_t idx = 0;
+    std::vector<uint32_t> targetRanks;
     for (uint32_t remoteRank = 0; remoteRank < param.rankSize; remoteRank++) {
         if (remoteRank == param.myRank) {
             continue;
         }
+        if (targetPeerRank != INVALID_VALUE_RANKID && remoteRank != targetPeerRank) {
+            continue;
+        }
+        targetRanks.push_back(remoteRank);
+    }
+    uint32_t channelNum = targetRanks.size();
+    if (channelNum == 0) {
+        HCCL_ERROR(
+            "[HcclGetChannelAICPU] no target rank to acquire, myRank %u, rankSize %u, targetPeerRank %u", param.myRank,
+            param.rankSize, targetPeerRank);
+        return HCCL_E_PARA;
+    }
+    std::vector<HcclChannelDesc> descs(channelNum);
+
+    uint32_t idx = 0;
+    for (const uint32_t remoteRank : targetRanks) {
         CHK_RET(FillChannelDesc(comm, param.myRank, remoteRank, descs[idx], memHandles, memHandleNum));
-        remoteRanks[idx] = remoteRank;
         idx++;
     }
 
@@ -121,7 +132,7 @@ static HcclResult HcclGetChannelAICPU(
 
     for (uint32_t i = 0; i < channelNum; i++) {
         ChannelInfo channel;
-        channel.remoteRank = remoteRanks[i];
+        channel.remoteRank = targetRanks[i];
         channel.notifyNum = CHANNEL_NOTIFY_NUM;
         void* cclBuf;
         uint64_t cclBufSize;
@@ -137,7 +148,8 @@ static HcclResult HcclGetChannelAICPU(
 
 static HcclResult HcclAllocAlgResourceAICPU(
     HcclComm comm, const OpParam& param, AlgResourceCtx& resCtxHost, const CommBuffer* hostCclMem = nullptr,
-    HcclMemHandle hostMemHandle = nullptr, bool skipPeerChannels = false)
+    HcclMemHandle hostMemHandle = nullptr, bool skipPeerChannels = false,
+    uint32_t targetPeerRank = INVALID_VALUE_RANKID)
 {
     CommBuffer cclMem{};
     if (hostCclMem == nullptr) {
@@ -162,8 +174,8 @@ static HcclResult HcclAllocAlgResourceAICPU(
     CHK_RET(HcclGetThreadAICPU(comm, param, threadHandles, &originalMainThread));
     if (!skipPeerChannels) {
         HcclMemHandle* memHandles = hostMemHandle != nullptr ? &hostMemHandle : nullptr;
-        CHK_RET(
-            HcclGetChannelAICPU(comm, param, resCtxHost, channelHandles, memHandles, memHandles != nullptr ? 1U : 0U));
+        CHK_RET(HcclGetChannelAICPU(
+            comm, param, resCtxHost, channelHandles, memHandles, memHandles != nullptr ? 1U : 0U, targetPeerRank));
     }
 
     // helper返回的线程/通道句柄已经是POD地址句柄；仅保留原始主线程句柄供控制面导出。
@@ -181,7 +193,8 @@ struct AicpuMainThreadCache {
 
 static HcclResult InitAicpuResource(
     HcclComm comm, OpParam& param, const CommBuffer* hostCclMem = nullptr, HcclMemHandle hostMemHandle = nullptr,
-    HcclResult (*prepareChannels)(HcclComm, const OpParam&, AlgResourceCtx&) = nullptr, bool skipPeerChannels = false)
+    HcclResult (*prepareChannels)(HcclComm, const OpParam&, AlgResourceCtx&) = nullptr, bool skipPeerChannels = false,
+    uint32_t targetPeerRank = INVALID_VALUE_RANKID)
 {
     CommEngine engine = CommEngine::COMM_ENGINE_AICPU_TS;
 
@@ -211,7 +224,8 @@ static HcclResult InitAicpuResource(
         AlgResourceCtx resCtxHost;
 
         // 申请资源Thread和Channel (comm级资源，可随context复用)
-        CHK_RET(HcclAllocAlgResourceAICPU(comm, param, resCtxHost, hostCclMem, hostMemHandle, skipPeerChannels));
+        CHK_RET(HcclAllocAlgResourceAICPU(
+            comm, param, resCtxHost, hostCclMem, hostMemHandle, skipPeerChannels, targetPeerRank));
         if (prepareChannels != nullptr) {
             CHK_RET(prepareChannels(comm, param, resCtxHost));
         }

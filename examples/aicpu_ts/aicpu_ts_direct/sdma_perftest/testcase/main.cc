@@ -372,8 +372,17 @@ static int RunSample(ThreadContext* ctx, RankCompletion& completion)
     }
     AICPU_EXAMPLE_INFO("rankId: %u, sdma perftest records: %s", device, passed ? "(passed)" : "(failed)");
 
-    passed = resources.Close() && passed;
-    return passed ? 0 : 1;
+    const bool cleanupOk = resources.Close();
+    if (!passed) {
+        HCCL_ERROR("rank %u failed because timing record validation failed", device);
+        return 1;
+    }
+    if (!cleanupOk) {
+        HCCL_ERROR(
+            "rank %u failed because resource cleanup failed; resources may be retained until process exit", device);
+        return 2;
+    }
+    return 0;
 }
 
 static uint32_t ParseTestType(const std::string& value)

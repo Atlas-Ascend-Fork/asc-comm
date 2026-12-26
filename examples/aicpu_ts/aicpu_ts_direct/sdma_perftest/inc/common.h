@@ -102,6 +102,8 @@ struct OpParam {
     uint32_t memoryType = 0;
     // 取值同asccomm_custom_sdma_perftest.h中的SDMA_PERFTEST_TARGET_LOCAL/SDMA_PERFTEST_TARGET_PEER。
     uint32_t target = 1;
+    // host peer模式实际读取的对端rank，默认沿ring取下一个rank；device侧按remoteRank匹配通道。
+    uint32_t peerRank = INVALID_VALUE_RANKID;
     uint32_t minExponent = 3;
     uint32_t maxExponent = 17;
     uint32_t warmup = 100;

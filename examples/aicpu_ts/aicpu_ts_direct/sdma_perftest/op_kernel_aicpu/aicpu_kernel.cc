@@ -9,6 +9,7 @@
  */
 
 #include <cstdint>
+#include <functional>
 #include <vector>
 #include <asccomm/asccomm_primitives.h>
 #include "aicpu_timing.h"
@@ -45,15 +46,9 @@ asccomm_result CheckResult(int32_t ret, const char* stage)
 
 template <typename Submit>
 asccomm_result MeasureApi(
-    const OpParam& param, const HcommThreadEntity& entity, ThreadHandle thread, ChannelHandle channel, bool needDrain,
-    Submit submit, uint64_t& elapsedTicks)
+    const OpParam& param, const HcommThreadEntity& entity, Submit submit, uint64_t& elapsedTicks,
+    const std::function<asccomm_result()>& drainChannel)
 {
-    auto drainChannel = [&]() -> asccomm_result {
-        if (!needDrain) {
-            return ASCCOMM_SUCCESS;
-        }
-        return CheckResult(asccomm_channel_drain_on_thread(thread, channel), "channel drain");
-    };
     if (param.drain == 0U) {
         for (uint32_t i = 0; i < param.warmup; ++i) {
             CHK_RET(WaitForLocalRtsq(entity));
@@ -106,21 +101,21 @@ asccomm_result RunOperation(
     PerfResult* result)
 {
     const auto& entity = *reinterpret_cast<const HcommThreadEntity*>(static_cast<uintptr_t>(thread));
-    const bool needDrain = api == SdmaApi::READ;
     uint64_t elapsedTicks = 0;
     if (api == SdmaApi::READ) {
         // 从对端host内存读到本端device buffer，走PCIE SDMA通路。
         auto read = [&] { return asccomm_read_on_thread(thread, channel, dst, src, bytes); };
-        CHK_RET(MeasureApi(param, entity, thread, channel, needDrain, read, elapsedTicks));
+        auto drain = [&] { return CheckResult(asccomm_channel_drain_on_thread(thread, channel), "channel drain"); };
+        CHK_RET(MeasureApi(param, entity, read, elapsedTicks, drain));
     } else if (api == SdmaApi::COPY) {
         auto copy = [&] { return asccomm_local_copy_on_thread(thread, dst, src, bytes); };
-        CHK_RET(MeasureApi(param, entity, thread, channel, needDrain, copy, elapsedTicks));
+        CHK_RET(MeasureApi(param, entity, copy, elapsedTicks, [] { return ASCCOMM_SUCCESS; }));
     } else {
         const uint64_t count = bytes / sizeof(int32_t);
         auto reduce = [&] {
             return asccomm_local_reduce_on_thread(thread, dst, src, count, ASCCOMM_DATA_TYPE_INT32, ASCCOMM_REDUCE_SUM);
         };
-        CHK_RET(MeasureApi(param, entity, thread, channel, needDrain, reduce, elapsedTicks));
+        CHK_RET(MeasureApi(param, entity, reduce, elapsedTicks, [] { return ASCCOMM_SUCCESS; }));
     }
 
     uint64_t freqHz;
@@ -166,24 +161,32 @@ asccomm_result ExecOp(const OpParam& param, const AlgResourceCtx& resCtx)
             resCtx.cclMem.addr);
         return ASCCOMM_E_PARA;
     }
-    ThreadHandle thread = resCtx.threads[0];
-    uint8_t* localBase = static_cast<uint8_t*>(resCtx.cclMem.addr);
+    // host模式的源在远端或本端host映射区，本地CCL buffer只承载目的区；device模式源、目的都在CCL。
+    const bool isHostMode = param.memoryType == SDMA_PERFTEST_MEM_HOST;
+    const bool isHostPeerRead = isHostMode && param.target == SDMA_PERFTEST_TARGET_PEER;
     const uint64_t maxBytes = 1ULL << param.maxExponent;
-    if (resCtx.cclMem.size < maxBytes * 2U) {
+    const uint64_t requiredCclBytes = isHostMode ? maxBytes : maxBytes * 2U;
+    if (resCtx.cclMem.size < requiredCclBytes) {
         HCCL_ERROR(
-            "[SDMA_PERFTEST] ccl buffer is too small for source and destination, size[%llu], required[%llu]",
-            static_cast<unsigned long long>(resCtx.cclMem.size), static_cast<unsigned long long>(maxBytes * 2U));
+            "[SDMA_PERFTEST] ccl buffer is too small for %s, size[%llu], required[%llu]",
+            isHostMode ? "the host-mode destination" : "source and destination",
+            static_cast<unsigned long long>(resCtx.cclMem.size), static_cast<unsigned long long>(requiredCclBytes));
         return ASCCOMM_E_PARA;
     }
-    uint8_t* reduceBase = localBase + maxBytes;
-    auto* words = reinterpret_cast<uint32_t*>(localBase);
-    for (uint64_t i = 0U; i < maxBytes / sizeof(uint32_t); ++i) {
-        words[i] = param.myRank + 1U;
+    ThreadHandle thread = resCtx.threads[0];
+    uint8_t* localBase = static_cast<uint8_t*>(resCtx.cclMem.addr);
+    // 仅device模式在CCL内准备源数据；host模式的源区由映射缓冲区或对端提供。
+    if (!isHostMode) {
+        auto* words = reinterpret_cast<uint32_t*>(localBase);
+        for (uint64_t i = 0U; i < maxBytes / sizeof(uint32_t); ++i) {
+            words[i] = param.myRank + 1U;
+        }
+        auto* reduceWords = reinterpret_cast<uint32_t*>(localBase + maxBytes);
+        for (uint64_t i = 0U; i < maxBytes / sizeof(uint32_t); ++i) {
+            reduceWords[i] = param.myRank + 1U;
+        }
     }
-    auto* reduceWords = reinterpret_cast<uint32_t*>(reduceBase);
-    for (uint64_t i = 0U; i < maxBytes / sizeof(uint32_t); ++i) {
-        reduceWords[i] = param.myRank + 1U;
-    }
+    uint8_t* reduceBase = isHostMode ? localBase : localBase + maxBytes;
 
     const uint32_t beginApi = param.testType == SDMA_PERFTEST_ALL ? 0U : param.testType;
     const uint32_t endApi = param.testType == SDMA_PERFTEST_ALL ? 1U : param.testType;
@@ -192,8 +195,6 @@ asccomm_result ExecOp(const OpParam& param, const AlgResourceCtx& resCtx)
         return ASCCOMM_E_PARA;
     }
     // host模式支持两种目标：local为本端device访问本端host，peer为本端device访问对端host。
-    const bool isHostMode = param.memoryType == SDMA_PERFTEST_MEM_HOST;
-    const bool isHostPeerRead = isHostMode && param.target == SDMA_PERFTEST_TARGET_PEER;
     if (isHostMode && param.hostReadableSize < maxBytes) {
         HCCL_ERROR(
             "[SDMA_PERFTEST] host mapped buffer readable size[%llu] is smaller than max read bytes[%llu]",
@@ -206,16 +207,30 @@ asccomm_result ExecOp(const OpParam& param, const AlgResourceCtx& resCtx)
     ChannelHandle channel = 0;
     uint8_t* srcBase = localBase;
     if (isHostPeerRead) {
-        if (resCtx.channels.empty()) {
-            HCCL_ERROR("[SDMA_PERFTEST] host read requires a peer channel");
+        const ChannelInfo* peerChannel = nullptr;
+        for (const auto& candidate : resCtx.channels) {
+            if (candidate.remoteRank == param.peerRank) {
+                peerChannel = &candidate;
+                break;
+            }
+        }
+        if (peerChannel == nullptr) {
+            HCCL_ERROR(
+                "[SDMA_PERFTEST] no channel for peer rank %u, acquired channel count[%zu]", param.peerRank,
+                resCtx.channels.size());
             return ASCCOMM_E_PARA;
         }
-        channel = resCtx.channels[0].handle;
-        srcBase = static_cast<uint8_t*>(resCtx.channels[0].remoteHostMem.addr);
-        if (srcBase == nullptr || resCtx.channels[0].remoteHostMem.size < maxBytes) {
-            HCCL_ERROR("[SDMA_PERFTEST] remote host memory is not registered on the peer channel");
+        channel = peerChannel->handle;
+        srcBase = static_cast<uint8_t*>(peerChannel->remoteHostMem.addr);
+        if (srcBase == nullptr || peerChannel->remoteHostMem.size < maxBytes) {
+            HCCL_ERROR(
+                "[SDMA_PERFTEST] remote host memory is not registered for peer rank %u, addr[%p], size[%llu], "
+                "required[%llu]",
+                param.peerRank, srcBase, static_cast<unsigned long long>(peerChannel->remoteHostMem.size),
+                static_cast<unsigned long long>(maxBytes));
             return ASCCOMM_E_PARA;
         }
+        HCCL_INFO("[SDMA_PERFTEST] host peer read target rank[%u]", param.peerRank);
     } else if (isHostMode) {
         // local模式：源是本端host内存的device VA，目的是本端device buffer。
         srcBase = static_cast<uint8_t*>(param.inputPtr);

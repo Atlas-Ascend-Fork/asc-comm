@@ -106,6 +106,7 @@ HcclResult SdmaPerftestCustom(
     // ==============================================
     CHK_RET(HcclGetRankId(comm, &param.myRank));
     CHK_RET(HcclGetRankSize(comm, &param.rankSize));
+    param.peerRank = (param.myRank + 1U) % param.rankSize;
 
     // ==============================================
     // STEP 2: 申请host同步thread (从stream转换)
@@ -120,7 +121,7 @@ HcclResult SdmaPerftestCustom(
     // ==============================================
     CHK_RET(asccomm_perftest::InitAicpuResource(
         comm, param, nullptr, hostMemHandle, isHostPeerRead ? sdma_perftest::PrepareHostPeerChannels : nullptr,
-        !isHostPeerRead));
+        !isHostPeerRead, isHostPeerRead ? param.peerRank : INVALID_VALUE_RANKID));
     // STEP 4: 下发 AICPU Kernel
     // ==============================================
     CHK_RET(asccomm_perftest::LaunchKernel(
