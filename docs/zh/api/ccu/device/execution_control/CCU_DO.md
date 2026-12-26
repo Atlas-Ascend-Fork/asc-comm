@@ -61,7 +61,7 @@ CCU_DO {
 - `CCU_DO { body }`与配套的`CCU_WHILE(expr);`之间不允许插入其他CCU API调用，否则do-while无法正确配对。
 - `CCU_DO ... CCU_WHILE`不可在`ccu::loop`的body lambda内部使用，硬件loop body内不支持软件循环。
 <!-- npu="950" id8 -->
-- 对于Ascend 950PR&950DT系列产品：`expr`仅支持`==`与`!=`两种比较运算，且比较的一方须为`uint64_t`立即数，不支持`variable`与`variable`之间的比较；使用`<`、`>`、`<=`、`>=`会在翻译期报错，kernel生成失败。
+- 对于Ascend 950PR&950DT系列产品：`expr`仅支持`==`与`!=`两种比较运算，且比较的一方须为`uint64_t`立即数，不支持`variable`与`variable`之间的比较；使用`<`、`>`、`<=`、`>=`或`variable`间比较时，`<<<>>>`翻译期执行到该语句即抛出携带`ccu_result::CCU_E_NOT_SUPPORT`的异常，kernel生成失败。
 <!-- end id8 -->
 <!-- npu="960" id9 -->
 - 对于Ascend 960DT系列产品：`expr`支持`==`、`!=`、`<`、`<=`、`>`、`>=`全部六种比较运算，比较的另一方可以是`uint64_t`立即数或`variable`。

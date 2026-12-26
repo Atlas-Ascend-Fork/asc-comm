@@ -21,6 +21,19 @@ namespace asc {
 namespace ccu_rep {
 namespace {
 
+// ccu_exception 的 what_ 为 192 字节定长缓冲，snprintf 超长会静默截断且长度恒不超过 191——
+// 长度上限断言无法检出截断。截断必从尾部切起：校验 what() 以完整 "(ccu_result=N)" 后缀结尾，
+// 即证明文案未被截断（否则后缀或其尾部会丢失）。
+::testing::AssertionResult WhatEndsWithResultSuffix(const std::string& what, ccu_result code)
+{
+    const std::string suffix = " (ccu_result=" + std::to_string(static_cast<int>(code)) + ")";
+    if (what.size() < suffix.size() || what.compare(what.size() - suffix.size(), suffix.size(), suffix) != 0) {
+        return ::testing::AssertionFailure()
+               << "exception what() is truncated (must end with \"" << suffix << "\"): " << what;
+    }
+    return ::testing::AssertionSuccess();
+}
+
 class CcuAssistTest : public ::testing::Test {};
 
 TEST_F(CcuAssistTest, get_loop_param)
@@ -358,6 +371,74 @@ TEST_F(CcuAssistTest, CheckBufReduceTypes_IllegalComboOrCount_Throws)
         FAIL() << "should throw for count>8";
     } catch (const CcuUtException& e) {
         EXPECT_EQ(e.code(), ccu_result::CCU_E_PARA);
+    }
+}
+
+TEST_F(CcuAssistTest, CheckCondExprSupport_V1ImmOrdered_Rejected)
+{
+    // V1 + 立即数右值：仅 ==/!= 支持，<、<=、>、>= 在翻译期执行到该语句时即抛 CCU_E_NOT_SUPPORT。
+    // 回归背景：此前拖到翻译期才报，且报错文案为取反后的条件（用户写'>'日志显示'<='）。
+    struct Case {
+        ccu_condition_type type;
+        const char* op;
+    };
+    const Case cases[] = {
+        {ccu_condition_lt, "<"}, {ccu_condition_le, "<="}, {ccu_condition_gt, ">"}, {ccu_condition_ge, ">="}};
+    // 用最长的对外接口名（CCU_WHILE）覆盖最坏长度，确保文案不超 ccu_exception 缓冲
+    for (const auto& item : cases) {
+        try {
+            check_cond_expr_support("CCU_WHILE", /*is_ccu_v1=*/true, /*is_var_compare=*/false, item.type);
+            FAIL() << "should throw for " << item.op;
+        } catch (const CcuUtException& e) {
+            EXPECT_EQ(e.code(), ccu_result::CCU_E_NOT_SUPPORT);
+            // 报错文案须含对外接口名与用户可感知的产品/架构名（不得用内部函数名与内部 V1/V2 词汇）
+            EXPECT_NE(std::string(e.what()).find(item.op), std::string::npos) << "expect original op " << item.op;
+            EXPECT_NE(std::string(e.what()).find("CCU_WHILE"), std::string::npos);
+            EXPECT_EQ(std::string(e.what()).find("if_begin"), std::string::npos);
+            EXPECT_EQ(std::string(e.what()).find("while_begin"), std::string::npos);
+            EXPECT_EQ(std::string(e.what()).find("do_while_end"), std::string::npos);
+            EXPECT_NE(std::string(e.what()).find("950PR&950DT"), std::string::npos);
+            EXPECT_NE(std::string(e.what()).find("dav-3510"), std::string::npos);
+            // 截断必切尾部：后缀完整即证明 192 字节缓冲内未截断（长度上限断言恒真、检出不了）
+            EXPECT_TRUE(WhatEndsWithResultSuffix(std::string(e.what()), ccu_result::CCU_E_NOT_SUPPORT));
+        }
+    }
+}
+
+TEST_F(CcuAssistTest, CheckCondExprSupport_V1ImmEqNe_Passes)
+{
+    EXPECT_NO_THROW(check_cond_expr_support("ut_if_begin", true, false, ccu_condition_eq));
+    EXPECT_NO_THROW(check_cond_expr_support("ut_while_begin", true, false, ccu_condition_ne));
+    EXPECT_NO_THROW(check_cond_expr_support("ut_do_while_end", true, false, ccu_condition_eq));
+}
+
+TEST_F(CcuAssistTest, CheckCondExprSupport_V1VarCompare_Rejected)
+{
+    // V1 不支持 variable 间比较（含 ==/!=），全部在翻译期执行到该语句时拦截
+    for (int type = ccu_condition_eq; type <= ccu_condition_ge; type++) {
+        try {
+            // 用最长的对外接口名（CCU_WHILE）覆盖该文案的最坏长度
+            check_cond_expr_support("CCU_WHILE", true, true, static_cast<ccu_condition_type>(type));
+            FAIL() << "should throw for var-compare cond_type " << type;
+        } catch (const CcuUtException& e) {
+            EXPECT_EQ(e.code(), ccu_result::CCU_E_NOT_SUPPORT);
+            EXPECT_NE(std::string(e.what()).find("variable-to-variable"), std::string::npos);
+            EXPECT_NE(std::string(e.what()).find("CCU_WHILE"), std::string::npos);
+            EXPECT_EQ(std::string(e.what()).find("if_begin_var"), std::string::npos);
+            EXPECT_NE(std::string(e.what()).find("950PR&950DT"), std::string::npos);
+            EXPECT_NE(std::string(e.what()).find("dav-3510"), std::string::npos);
+            // 截断必切尾部：后缀完整即证明 192 字节缓冲内未截断（长度上限断言恒真、检出不了）
+            EXPECT_TRUE(WhatEndsWithResultSuffix(std::string(e.what()), ccu_result::CCU_E_NOT_SUPPORT));
+        }
+    }
+}
+
+TEST_F(CcuAssistTest, CheckCondExprSupport_V2AllPass)
+{
+    // V2 支持全部六种比较与 var 间比较：一律放行
+    for (int type = ccu_condition_eq; type <= ccu_condition_ge; type++) {
+        EXPECT_NO_THROW(check_cond_expr_support("ut", false, false, static_cast<ccu_condition_type>(type)));
+        EXPECT_NO_THROW(check_cond_expr_support("ut", false, true, static_cast<ccu_condition_type>(type)));
     }
 }
 

@@ -13,6 +13,7 @@
 
 #include <string>
 
+#include "ccu_api/ccu_types_detail.h"
 #include "ccu_api/common/ccu_exception.h"
 #include "ccu_api/resource/microcode/ccu_assist_pub.h"
 // 微码辅助层用到的公共类型统一来自 HCCL 公共类型定义（ABI 边界约束）
@@ -186,6 +187,58 @@ inline void check_buf_reduce_types(
             api_name, static_cast<int>(data_type), static_cast<int>(output_data_type), static_cast<int>(op_type));
     }
     *ms_slot = slot;
+}
+
+// ==================== 控制流条件支持性校验 ====================
+// V1 硬件 JUMP 仅支持"变量与立即数"的 ==/!= 比较；<、<=、>、>= 与 variable 间比较均为 V2 能力。
+// 翻译期（Kernel 函数体执行）到该语句时即拦截，比翻译期后段 rep 翻译的
+// validate_ins_generator_for_jump/Unsupported Jump type 兜底提前到出错语句本身；
+// 抛出携带 CCU_E_NOT_SUPPORT 的异常，中止整个 kernel 翻译
+//（<<<>>> 入口统一接住；不可改为返回错误码——控制流宏对 rc!=SUCCESS 会静默跳过分支体并继续）。
+// iface 须传对外接口名（CCU_IF/CCU_WHILE，do-while 的条件表达式也写在 CCU_WHILE 中），
+// 不得传 kernel 层内部函数名。
+inline void check_cond_expr_support(
+    const char* iface, bool is_ccu_v1, bool is_var_compare, ccu_condition_type cond_type)
+{
+    if (!is_ccu_v1) {
+        return;
+    }
+    const char* op = "invalid";
+    switch (cond_type) {
+        case ccu_condition_eq:
+            op = "==";
+            break;
+        case ccu_condition_ne:
+            op = "!=";
+            break;
+        case ccu_condition_lt:
+            op = "<";
+            break;
+        case ccu_condition_le:
+            op = "<=";
+            break;
+        case ccu_condition_gt:
+            op = ">";
+            break;
+        case ccu_condition_ge:
+            op = ">=";
+            break;
+        default:
+            break;
+    }
+    if (is_var_compare) {
+        // 注意：ccu_exception 的 what 缓冲为 192 字节，文案须保持在此长度内（含"[ccu]"/"(ccu_result=N)"前后缀）
+        asc::throw_ccu_not_support(
+            "[check_cond_expr_support] %s: variable-to-variable comparison is not supported on Ascend "
+            "950PR&950DT (dav-3510); use '=='/'!=' with a uint64_t immediate",
+            iface, op);
+    }
+    if (cond_type != ccu_condition_eq && cond_type != ccu_condition_ne) {
+        asc::throw_ccu_not_support(
+            "[check_cond_expr_support] %s: condition '%s' is not supported on Ascend 950PR&950DT (dav-3510); only "
+            "'=='/'!=' with a uint64_t immediate is supported",
+            iface, op);
+    }
 }
 
 uint64_t get_loop_param(uint64_t loop_ctx_id, uint64_t gsa_offset, uint64_t loop_iter_num);

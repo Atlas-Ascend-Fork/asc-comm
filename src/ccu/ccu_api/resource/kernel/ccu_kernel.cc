@@ -1408,6 +1408,10 @@ ccu_result ccu_kernel::if_begin(
             label != nullptr ? label : "(null)");
         return latch_body_error(ccu_result::CCU_E_INTERNAL);
     }
+    // 翻译期（函数体执行）到该语句即校验条件类型支持性（V1 仅 ==/!= 且右值为立即数），
+    // 避免拖到后段 rep 翻译才失败且报错文案与用户写法相反
+    ccu_rep::check_cond_expr_support(
+        "CCU_IF", ccu_version_ == HCOMM_CCU_VERSION_V1, /*is_var_compare=*/false, cond_type);
     ccu_rep::variable* variable{nullptr};
     CCU_CHK_RET(get_variable_by_handle(var_handle, &variable));
 
@@ -1453,6 +1457,10 @@ ccu_result ccu_kernel::if_begin_var(
             label != nullptr ? label : "(null)");
         return latch_body_error(ccu_result::CCU_E_INTERNAL);
     }
+    // 翻译期（函数体执行）到该语句即校验条件类型支持性（V1 不支持 variable 间比较），
+    // 避免拖到后段 rep 翻译才失败且报错文案与用户写法相反
+    ccu_rep::check_cond_expr_support(
+        "CCU_IF", ccu_version_ == HCOMM_CCU_VERSION_V1, /*is_var_compare=*/true, cond_type);
     ccu_rep::variable* lhs_var{nullptr};
     ccu_rep::variable* rhs_var{nullptr};
     CCU_CHK_RET(get_variable_by_handle(lhs_handle, &lhs_var));
@@ -1562,6 +1570,10 @@ ccu_result ccu_kernel::while_begin(
         return latch_body_error(ccu_result::CCU_E_INTERNAL);
     }
 
+    // 翻译期（函数体执行）到该语句即校验条件类型支持性（V1 仅 ==/!= 且右值为立即数），
+    // 避免拖到后段 rep 翻译才失败且报错文案与用户写法相反
+    ccu_rep::check_cond_expr_support(
+        "CCU_WHILE", ccu_version_ == HCOMM_CCU_VERSION_V1, /*is_var_compare=*/false, cond_type);
     ccu_rep::variable* variable{nullptr};
     CCU_CHK_RET(get_variable_by_handle(var_handle, &variable));
 
@@ -1609,6 +1621,10 @@ ccu_result ccu_kernel::while_begin_var(
         return latch_body_error(ccu_result::CCU_E_INTERNAL);
     }
 
+    // 翻译期（函数体执行）到该语句即校验条件类型支持性（V1 不支持 variable 间比较），
+    // 避免拖到后段 rep 翻译才失败且报错文案与用户写法相反
+    ccu_rep::check_cond_expr_support(
+        "CCU_WHILE", ccu_version_ == HCOMM_CCU_VERSION_V1, /*is_var_compare=*/true, cond_type);
     ccu_rep::variable* lhs_var{nullptr};
     ccu_rep::variable* rhs_var{nullptr};
     CCU_CHK_RET(get_variable_by_handle(lhs_handle, &lhs_var));
@@ -1703,6 +1719,10 @@ ccu_result ccu_kernel::do_while_end(
     HCCL_INFO(
         "[do_while_end] var_handle=%llu, immediate=%llu, cond_type=%d, label=%s", var_handle, immediate, cond_type,
         (label ? label : "null"));
+    // 翻译期（函数体执行）到该语句即校验条件类型支持性（V1 仅 ==/!= 且右值为立即数），
+    // 避免拖到后段 rep 翻译才失败且报错文案与用户写法相反
+    ccu_rep::check_cond_expr_support(
+        "CCU_WHILE", ccu_version_ == HCOMM_CCU_VERSION_V1, /*is_var_compare=*/false, cond_type);
     ccu_rep::variable* variable{nullptr};
     CCU_CHK_RET(get_variable_by_handle(var_handle, &variable));
 
@@ -1743,6 +1763,10 @@ ccu_result ccu_kernel::do_while_end(
 ccu_result ccu_kernel::do_while_end_var(
     ccu_variable_handle lhs_handle, ccu_variable_handle rhs_handle, ccu_condition_type cond_type, const char* label)
 {
+    // 翻译期（函数体执行）到该语句即校验条件类型支持性（V1 不支持 variable 间比较），
+    // 避免拖到后段 rep 翻译才失败且报错文案与用户写法相反
+    ccu_rep::check_cond_expr_support(
+        "CCU_WHILE", ccu_version_ == HCOMM_CCU_VERSION_V1, /*is_var_compare=*/true, cond_type);
     ccu_rep::variable* lhs_var{nullptr};
     ccu_rep::variable* rhs_var{nullptr};
     CCU_CHK_RET(get_variable_by_handle(lhs_handle, &lhs_var));
