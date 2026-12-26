@@ -50,7 +50,7 @@ public:
         context_->result = KERNEL_SUCCESS;
         context_->hcommResult = asc::ASCCOMM_SUCCESS;
 
-        auto batchHandle = asccomm_.make_batch_handle(
+        asc::roce_batch_handle batchHandle = asccomm_.make_batch_handle(
             static_cast<AscendC::ChannelHandle>(context_->channelHandle),
             reinterpret_cast<__ubuf__ uint8_t*>(batchTensor_.GetPhyAddr()), BATCH_BUFFER_BYTES,
             remoteBuffer_ + SEND_DATA_OFFSET, localBuffer_ + SEND_DATA_OFFSET);

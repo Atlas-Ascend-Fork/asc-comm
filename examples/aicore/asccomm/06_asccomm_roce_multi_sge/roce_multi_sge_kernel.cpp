@@ -179,7 +179,7 @@ private:
         }
     }
 
-    __aicore__ inline void RunWrite(asc::ubc_batch_handle& batchHandle)
+    __aicore__ inline void RunWrite(asc::roce_batch_handle& batchHandle)
     {
         asc::buf_desc srcDescs[MAX_SGE_COUNT];
         const uint32_t sgeCount = context_->sgeCount;
@@ -202,7 +202,7 @@ private:
         }
     }
 
-    __aicore__ inline void RunRead(asc::ubc_batch_handle& batchHandle)
+    __aicore__ inline void RunRead(asc::roce_batch_handle& batchHandle)
     {
         asc::buf_desc dstDescs[MAX_SGE_COUNT];
         const uint32_t sgeCount = context_->sgeCount;

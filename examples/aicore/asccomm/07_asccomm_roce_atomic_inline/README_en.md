@@ -49,11 +49,15 @@ Each rank registers a 4096-byte communication buffer with the following regions:
 | `[128, 192)` | Local fetch buffer of `atomic_faa_nbi`, not validated |
 | `[192, 208)` | `atomic_cas_nbi` results, 8 bytes each for `uint64_t` and `int64_t` |
 | `[320, 384)` | Local fetch buffer of `atomic_cas_nbi`, not validated |
-| `[384, 432)` | Results of the 12 `write_value_nbi` types, 48 bytes in total |
+| `[384, 576)` | 12 independent `write_value_nbi` slots, 16 bytes per slot, with an 8-byte value area, `0xA5` padding for unwritten value bytes, and a guard at slot `+8` |
+| `[576, 592)` | End guard for the inline-write area, initialized to `0xDEADBEEFCAFEBABE` and never written |
 
-Within the inline result area, offsets `+10` and `+11` (bytes 394-395) are reserved holes: each type is written at its natural alignment, so these two bytes are not written with data, and the host validates that they keep the initial value 0.
+Narrow and 64-bit types are written to separate slots. The value area starts with `0xA5A5A5A5A5A5A5A5`, and the host checks that bytes from `sizeof(T)` through the end of the 8-byte value area remain unchanged, together with every slot guard at `+8`.
+Starting at offset `384`, the slots contain `int8_t`, `uint8_t`, `int16_t`, `uint16_t`, `half`, `bfloat16_t`, `int32_t`, `uint32_t`, `float`, `int64_t`, `uint64_t`, and `double`, with 16 bytes between adjacent slots.
 
-After the kernel, the host validates the four FAA and CAS atomic results, the three 64-bit slots in the inline-write area (`int64_t`, `uint64_t`, and `double`), and the byte order of every narrow inline type.
+After the kernel, the host validates the four FAA and CAS atomic results, all 12 inline values, and every slot guard.
+
+The end guard `[576, 592)` catches writes that run past the complete inline area. `write_value_nbi` must write exactly `sizeof(T)` bytes. If the actual write exceeds the type size, the extra data overwrites the current slot guard, and the host reports the affected slot offset.
 
 ## Build
 

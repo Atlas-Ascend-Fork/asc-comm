@@ -192,6 +192,13 @@ __aicore__ inline uint32_t asccomm_impl<COMM_PROTOCOL_ROCE>::make_wqe(
     const uint32_t next_wqebb_index = (sq_head + wqebb_num) & ROCE_SQ_INDEX_MASK;
     fill_ctrl_seg<config>(wqe_ptr, sq_head, sq_depth, sge_num);
     if constexpr (config.inline_en == 1U) {
+        // Inline WQE: bdsl is the number of 8-byte sections occupied by the inline payload,
+        // written directly without the *2 scaling used by the SGE path (one SGE = 16 bytes).
+        const uint32_t inline_section_num =
+            static_cast<uint32_t>((len + ROCE_1825_WQE_SECTION_ALIGN - 1U) / ROCE_1825_WQE_SECTION_ALIGN);
+        constexpr uint16_t bdsl_be_mask = hto_ns(static_cast<uint16_t>(0xffU));
+        wqe_ptr->ctrl.wf_bdsl &= static_cast<uint16_t>(~bdsl_be_mask);
+        wqe_ptr->ctrl.wf_bdsl |= hto_ns(static_cast<uint16_t>(inline_section_num));
         wqe_ptr->ctrl.df_tsl |= ROCE_1825_WQE_SQ_INLINE_VALUE;
     }
     fill_task_seg<config, op_type>(wqe_ptr, dst, len, r_key, l_key, atomic_operand, compare_data);
@@ -409,6 +416,13 @@ __aicore__ inline int32_t asccomm_impl<COMM_PROTOCOL_ROCE>::write_value_nbi(Chan
     static_assert(config.inline_en == 1U, "Asccomm HNS1825 asccomm_write_value_nbi requires inline_en = 1");
     (void)commit_pipe;
     (void)req_pipe;
+    ASCCOMM_DEBUG_TRAP_IF(
+        dst == 0, "Asccomm HNS1825 asccomm_write_value_nbi failed: dst = %llu len = %u\n",
+        reinterpret_cast<uint64_t>(dst), static_cast<uint32_t>(sizeof(T)));
+    ASCCOMM_DEBUG_TRAP_IF(
+        (reinterpret_cast<uint64_t>(dst) & (sizeof(T) - 1U)) != 0U,
+        "Asccomm HNS1825 asccomm_write_value_nbi failed: dst is not naturally aligned. dst = %llu len = %u\n",
+        reinterpret_cast<uint64_t>(dst), static_cast<uint32_t>(sizeof(T)));
     return post_send<commit, config, asccomm_roce_op_type::WRITE, roce_sge_mode::SINGLE>(
         channel, dst, nullptr, sizeof(T), nullptr, 1U, 0, 0, make_inline_value(value));
 }

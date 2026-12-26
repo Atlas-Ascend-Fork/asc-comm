@@ -200,6 +200,11 @@ TEST_F(asccomm_roce_test_suite, WRITE_VALUE_NBI_BUILDS_INLINE_WQE)
     EXPECT_EQ(wqe->data.r_len, 0U);
     EXPECT_EQ(wqe->data.le_key, 0U);
     EXPECT_EQ(wqe->ctrl.df_tsl & ROCE_1825_WQE_SQ_INLINE_VALUE, ROCE_1825_WQE_SQ_INLINE_VALUE);
+    // Inline WQE bdsl is the 8-byte section count of the inline payload (8B -> 1 section),
+    // matching CreateWqeForUBNIC_Inline in nda_for_ubic.h; no *2 scaling as on the SGE path.
+    constexpr uint16_t bdsl_be = hto_ns(static_cast<uint16_t>(1U));
+    EXPECT_EQ(wqe->ctrl.wf_bdsl & hto_ns(static_cast<uint16_t>(0xffU)), bdsl_be);
+    EXPECT_EQ(wqe->ctrl.wf_bdsl & hto_ns(static_cast<uint16_t>(0x0f00U)), 0U);
 
     ret = asccomm.commit(channel_handle);
     EXPECT_EQ(ret, ASCCOMM_SUCCESS);
@@ -226,6 +231,9 @@ TEST_F(asccomm_roce_test_suite, WRITE_VALUE_NBI_PRESERVES_FLOAT_BITS)
     EXPECT_EQ(static_cast<uint32_t>(wqe->data.va_local), expected_bits);
     EXPECT_EQ(wqe->data.va_local >> 32U, 0U);
     EXPECT_EQ(hto_nl(wqe->task.data_len), sizeof(value));
+    // A 4-byte value still occupies one 8-byte inline section.
+    constexpr uint16_t bdsl_be = hto_ns(static_cast<uint16_t>(1U));
+    EXPECT_EQ(wqe->ctrl.wf_bdsl & hto_ns(static_cast<uint16_t>(0xffU)), bdsl_be);
 }
 
 TEST_F(asccomm_roce_test_suite, ATOMIC_FAA_COMMITS_AND_BUILDS_ATOMIC_WQE)

@@ -83,7 +83,7 @@ private:
     }
 
     template <uint32_t api>
-    __aicore__ inline bool MakeBatchHandle(asc::ubc_batch_handle& batchHandle)
+    __aicore__ inline bool MakeBatchHandle(asc::roce_batch_handle& batchHandle)
     {
         batchHandle = asccomm_.make_batch_handle(
             static_cast<AscendC::ChannelHandle>(context_->channelHandle),
@@ -100,7 +100,7 @@ private:
     template <uint32_t api>
     __aicore__ inline bool RunBatchLatency()
     {
-        asc::ubc_batch_handle batchHandle{};
+        asc::roce_batch_handle batchHandle{};
         if (!MakeBatchHandle<api>(batchHandle)) {
             return false;
         }
@@ -135,7 +135,7 @@ private:
     template <uint32_t api>
     __aicore__ inline bool RunBatchBandwidth()
     {
-        asc::ubc_batch_handle batchHandle{};
+        asc::roce_batch_handle batchHandle{};
         if (!MakeBatchHandle<api>(batchHandle)) {
             return false;
         }
@@ -250,7 +250,7 @@ private:
     }
 
     template <uint32_t api>
-    __aicore__ inline int32_t SubmitBatch(asc::ubc_batch_handle& batchHandle)
+    __aicore__ inline int32_t SubmitBatch(asc::roce_batch_handle& batchHandle)
     {
         const uint64_t slotStride = GET_ROCE_SLOT_STRIDE(context_->dataSize);
         for (uint32_t i = 0U; i + 1U < context_->batchSize; ++i) {

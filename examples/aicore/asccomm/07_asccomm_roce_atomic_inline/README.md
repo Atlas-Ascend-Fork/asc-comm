@@ -49,11 +49,15 @@ asccomm.drain<PIPE_MTE3>(channel);                // 等待CQE完成
 | `[128, 192)` | `atomic_faa_nbi` 的本地 fetch buffer，不校验 |
 | `[192, 208)` | `atomic_cas_nbi` 结果，`uint64_t` 和 `int64_t` 各占 8 字节 |
 | `[320, 384)` | `atomic_cas_nbi` 的本地 fetch buffer，不校验 |
-| `[384, 432)` | `write_value_nbi` 写入的 12 种类型结果，共 48 字节 |
+| `[384, 576)` | `write_value_nbi` 的 12 个独立槽位，每个槽位16字节，前8字节为值区，值区未写入部分填充 `0xA5`，槽位 `+8` 为哨兵 |
+| `[576, 592)` | inline 写入区域末尾的越界哨兵，初值 `0xDEADBEEFCAFEBABE`，不参与写入 |
 
-其中 inline 结果区内的偏移 `+10`、`+11`（即 394-395 字节）为保留空洞：各类型按自然对齐依次写入，这两个字节不写入数据，Host 侧按初始值 0 校验。
+窄类型和64位类型分别写入独立槽位。值区初始填充 `0xA5A5A5A5A5A5A5A5`，Host 侧检查 `sizeof(T)` 到8字节之间的填充是否保持不变，并检查每个槽位的 `+8` 哨兵。
+槽位顺序从偏移 `384` 开始，依次为 `int8_t`、`uint8_t`、`int16_t`、`uint16_t`、`half`、`bfloat16_t`、`int32_t`、`uint32_t`、`float`、`int64_t`、`uint64_t` 和 `double`，相邻槽位间隔 16 字节。
 
-Kernel结束后，Host侧校验FAA与CAS的4个原子操作结果，以及inline写结果区中的3个64位槽位（`int64_t`、`uint64_t`、`double`）和全部窄类型字节序。
+Kernel结束后，Host侧校验FAA与CAS的4个原子操作结果、12个inline值以及每个槽位的哨兵。
+
+末尾哨兵区 `[576, 592)` 用于发现整个 inline 区域的越界写。`write_value_nbi` 只应写入 `sizeof(T)` 字节；如果实际写入长度超出类型大小，额外数据会覆盖当前槽位的哨兵，Host 侧会报告对应槽位的偏移。
 
 ## 编译
 

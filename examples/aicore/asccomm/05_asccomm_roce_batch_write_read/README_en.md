@@ -6,8 +6,8 @@ This sample uses MPI to manage multiple processes. Each MPI rank selects one NPU
 batch interfaces provided by `asccomm.h` over a `COMM_PROTOCOL_ROCE` channel:
 
 - `make_batch_handle`
-- `write_nbi` with an `asc::ubc_batch_handle` argument
-- `read_nbi` with an `asc::ubc_batch_handle` argument
+- `write_nbi` with an `asc::roce_batch_handle` argument
+- `read_nbi` with an `asc::roce_batch_handle` argument
 - `batch_commit`
 - `drain`
 

@@ -6,8 +6,8 @@
 `COMM_PROTOCOL_ROCE` 通道验证 `asccomm.h` 提供的批量接口：
 
 - `make_batch_handle`
-- 入参为 `asc::ubc_batch_handle` 的 `write_nbi`
-- 入参为 `asc::ubc_batch_handle` 的 `read_nbi`
+- 入参为 `asc::roce_batch_handle` 的 `write_nbi`
+- 入参为 `asc::roce_batch_handle` 的 `read_nbi`
 - `batch_commit`
 - `drain`
 

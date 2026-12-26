@@ -80,27 +80,31 @@ public:
             return;
         }
 
-        GM_ADDR inlineValue = remoteBuffer_ + INLINE_VALUE_OFFSET;
-        if (asccomm_.write_value_nbi<int8_t, false>(channel_, inlineValue, int8_t(-1)) != asc::ASCCOMM_SUCCESS ||
-            asccomm_.write_value_nbi<uint8_t, false>(channel_, inlineValue + 1U, uint8_t(0x81U)) !=
+        if (asccomm_.write_value_nbi<int8_t, false>(channel_, remoteBuffer_ + INLINE_INT8_OFFSET, int8_t(-1)) !=
                 asc::ASCCOMM_SUCCESS ||
-            asccomm_.write_value_nbi<int16_t, false>(channel_, inlineValue + 2U, int16_t(-300)) !=
+            asccomm_.write_value_nbi<uint8_t, false>(channel_, remoteBuffer_ + INLINE_UINT8_OFFSET, uint8_t(0x81U)) !=
                 asc::ASCCOMM_SUCCESS ||
-            asccomm_.write_value_nbi<uint16_t, false>(channel_, inlineValue + 4U, uint16_t(0xBEEFU)) !=
+            asccomm_.write_value_nbi<int16_t, false>(channel_, remoteBuffer_ + INLINE_INT16_OFFSET, int16_t(-300)) !=
                 asc::ASCCOMM_SUCCESS ||
-            asccomm_.write_value_nbi<half, false>(channel_, inlineValue + 6U, half(-1.5f)) != asc::ASCCOMM_SUCCESS ||
-            asccomm_.write_value_nbi<bfloat16_t, false>(channel_, inlineValue + 8U, bfloat16_t(-2.0f)) !=
+            asccomm_.write_value_nbi<uint16_t, false>(
+                channel_, remoteBuffer_ + INLINE_UINT16_OFFSET, uint16_t(0xBEEFU)) != asc::ASCCOMM_SUCCESS ||
+            asccomm_.write_value_nbi<half, false>(channel_, remoteBuffer_ + INLINE_HALF_OFFSET, half(-1.5f)) !=
                 asc::ASCCOMM_SUCCESS ||
-            asccomm_.write_value_nbi<int32_t, false>(channel_, inlineValue + 12U, int32_t(-400)) !=
+            asccomm_.write_value_nbi<bfloat16_t, false>(
+                channel_, remoteBuffer_ + INLINE_BFLOAT16_OFFSET, bfloat16_t(-2.0f)) != asc::ASCCOMM_SUCCESS ||
+            asccomm_.write_value_nbi<int32_t, false>(channel_, remoteBuffer_ + INLINE_INT32_OFFSET, int32_t(-400)) !=
                 asc::ASCCOMM_SUCCESS ||
-            asccomm_.write_value_nbi<uint32_t, false>(channel_, inlineValue + 16U, uint32_t(0x89ABCDEFU)) !=
+            asccomm_.write_value_nbi<uint32_t, false>(
+                channel_, remoteBuffer_ + INLINE_UINT32_OFFSET, uint32_t(0x89ABCDEFU)) != asc::ASCCOMM_SUCCESS ||
+            asccomm_.write_value_nbi<float, false>(channel_, remoteBuffer_ + INLINE_FLOAT_OFFSET, -1.5f) !=
                 asc::ASCCOMM_SUCCESS ||
-            asccomm_.write_value_nbi<float, false>(channel_, inlineValue + 20U, -1.5f) != asc::ASCCOMM_SUCCESS ||
-            asccomm_.write_value_nbi<int64_t, false>(channel_, inlineValue + 24U, int64_t(-500)) !=
+            asccomm_.write_value_nbi<int64_t, false>(channel_, remoteBuffer_ + INLINE_INT64_OFFSET, int64_t(-500)) !=
                 asc::ASCCOMM_SUCCESS ||
-            asccomm_.write_value_nbi<uint64_t, false>(channel_, inlineValue + 32U, uint64_t(0x1122334455667788ULL)) !=
+            asccomm_.write_value_nbi<uint64_t, false>(
+                channel_, remoteBuffer_ + INLINE_UINT64_OFFSET, uint64_t(0x1122334455667788ULL)) !=
                 asc::ASCCOMM_SUCCESS ||
-            asccomm_.write_value_nbi<double, false>(channel_, inlineValue + 40U, -1.25) != asc::ASCCOMM_SUCCESS) {
+            asccomm_.write_value_nbi<double, false>(channel_, remoteBuffer_ + INLINE_DOUBLE_OFFSET, -1.25) !=
+                asc::ASCCOMM_SUCCESS) {
             context_->testResult = TEST_HCOMM_WRITE_VALUE_FAILED;
             return;
         }

@@ -50,6 +50,7 @@ constexpr uint32_t ROCE_1825_WQE_FAST_DMA_SHIFT = 10U;
 constexpr uint32_t ROCE_1825_WQE_SSN_MASK = 0x3;  // low 2 bits of SQ WQE sequence number
 constexpr uint32_t ROCE_1825_WQE_SSN_SHIFT = 12U; // wf_bdsl wqe_ssn field
 constexpr uint32_t ROCE_1825_WQE_DATA_SEG_SHIFT = 4U;
+constexpr uint32_t ROCE_1825_WQE_SECTION_ALIGN = 8U; // inline data section aligned size
 constexpr uint32_t ROCE_1825_WQE_SECTION_ALIGN_SHIFT = 3U;
 constexpr uint32_t ROCE_1825_WQE_RDMA_READ_LAST_EXT_LEN = 4U;
 constexpr uint32_t ROCE_1825_WQE_NEXT_SGE_INVALID = 1U << 31U; // data seg le_key L bit
