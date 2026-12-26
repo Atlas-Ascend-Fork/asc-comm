@@ -31,16 +31,25 @@ struct scheduler_stats {
     std::vector<uint16_t> stripped_nop_indices{}; // cke_only 不剥离, 恒为空.
 };
 
+// Xn 写后读归约用的连续寄存器组；空指针表示不归约。
+struct pinned_group {
+    uint16_t base_id = 0;
+    uint16_t count = 0;
+};
+
 // 指令调度算法档位. 极简后端优化只提供 cke_only 一档:
-//  * cke_only: 默认档 (唯一档). 完全不重排 / 不剥离, 只识别 cke 寄存器的写后读 (setcke ->
-//             waitcke/clearcke) 并按固定 cke latency 补 nop; xn / ms 写后读交由硬件
-//             interlock 处理, 不补任何 nop. 配合指令空间预留可保证优化后指令数不越界.
+//  * cke_only: 默认档 (唯一档). 完全不重排 / 不剥离, 按 latency 补 nop，覆盖:
+//             (1) cke 写后读；
+//             (2) LoadX/StoreX/ClearX 写 Xn/数组 -> 后续任意指令读；
+//             (3) 任意前序指令写 Xn/数组 -> LoadX/StoreX/ClearX 读。
+//             普通 Xn/MS 写后读仍由硬件互锁处理。
 enum class sched_level : uint8_t {
     cke_only = 0,
 };
 
 struct instruction_scheduler_options {
     sched_level level = sched_level::cke_only;
+    const std::vector<pinned_group>* pinned_groups = nullptr;
 };
 
 class instruction_scheduler {
@@ -55,8 +64,7 @@ private:
     instruction_scheduler_options opts_;
     scheduler_stats stats_{};
 
-    // cke_only (默认档) 实现: 仅顺序扫描 + 只对 cke 写后读按固定 cke latency 补 nop,
-    // xn / ms 写后读不补 (硬件 interlock).
+    // cke_only (默认档) 实现: 顺序扫描，按 CKE 与 Xn 写后读 latency 补 nop，不重排。
     ccu_rep::ccu_instr_info schedule_cke_only(const ccu_rep::ccu_instr_info& input);
 };
 

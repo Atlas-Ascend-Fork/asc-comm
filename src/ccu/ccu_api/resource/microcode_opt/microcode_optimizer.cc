@@ -126,15 +126,17 @@ void microcode_optimizer::dump_opt_log(
 }
 
 ccu_rep::ccu_instr_info microcode_optimizer::run(
-    const ccu_rep::ccu_instr_info& input, uint16_t reserve_xn_id, uint16_t reserve_cke_id)
+    const ccu_rep::ccu_instr_info& input, uint16_t reserve_xn_id, uint16_t reserve_cke_id,
+    const std::vector<pinned_group>& pinned_groups)
 {
     optimizer_options opts = default_options(); // 恒 cke_only.
     HCCL_INFO(
-        "[ccu_microcode_opt] active options: sched=cke_only, reserve_xn=%u, reserve_cke=%u",
-        static_cast<unsigned>(reserve_xn_id), static_cast<unsigned>(reserve_cke_id));
+        "[ccu_microcode_opt] active options: sched=cke_only, reserve_xn=%u, reserve_cke=%u, pinned_groups=%zu",
+        static_cast<unsigned>(reserve_xn_id), static_cast<unsigned>(reserve_cke_id), pinned_groups.size());
 
     microcode_optimizer opt;
     opt.set_options(opts);
+    opt.set_pinned_groups(&pinned_groups);
     return opt.optimize(input);
 }
 

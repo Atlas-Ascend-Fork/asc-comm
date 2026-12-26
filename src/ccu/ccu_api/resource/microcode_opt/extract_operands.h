@@ -29,10 +29,20 @@ struct reg_operand {
     reg_type type{};
     uint16_t reg_id = 0;
     bool is_def = false; // true = write, false = read
+    // 仅对 CKE 有意义：该 operand 关心的位掩码（set_cke_mask / wait_cke_mask / clear_mask）。
+    // CKE 是位级事件资源——同一寄存器的不同位相互独立，依赖必须按 (reg_id, mask 交集) 判定；
+    // Xn/MS 无位语义，恒为 0 且不参与相等性比较（xn/ms 的 key 仍按寄存器级）。
+    uint16_t mask = 0;
 
     bool operator==(const reg_operand& other) const
     {
-        return type == other.type && reg_id == other.reg_id && is_def == other.is_def;
+        if (type != other.type || reg_id != other.reg_id || is_def != other.is_def) {
+            return false;
+        }
+        if (type == reg_type::cke) {
+            return mask == other.mask;
+        }
+        return true;
     }
 };
 

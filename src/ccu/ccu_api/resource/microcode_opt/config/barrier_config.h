@@ -26,9 +26,11 @@ constexpr uint16_t reduce_type = 0x3;
 // load_type
 constexpr uint16_t loadsqeargstox_code = 0x1;
 constexpr uint16_t loadimdtox_code = 0x2;
-constexpr uint16_t loadstorex_code = 0x6; // (预留, 当前 v2 未生成)
-constexpr uint16_t storex_code = 0x7;     // (预留)
-constexpr uint16_t clearx_code = 0x8;
+constexpr uint16_t loadstorex_code = 0x6; // half-rtt LoadAddImm 翻译目标 (v2.load_store_x)，
+                                          // 仅 ccu_load_add_imm 内部接口产生，公开 API 不可达
+constexpr uint16_t storex_code = 0x7;     // half-rtt AddImmStore 翻译目标 (v2.load_store_x)，
+                                          // 仅 ccu_store_add_imm 内部接口产生，公开 API 不可达
+constexpr uint16_t clearx_code = 0x8;     // half-rtt CascCntClear 翻译目标 (v2.clear_x)
 constexpr uint16_t nop_code = 0x9;
 constexpr uint16_t load_code = 0xA;
 constexpr uint16_t store_code = 0xB;

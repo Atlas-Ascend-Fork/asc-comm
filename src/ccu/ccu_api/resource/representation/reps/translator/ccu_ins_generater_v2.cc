@@ -142,8 +142,8 @@ HcclResult ccu_ins_generater_v2::ccu_rep_write_translate(
     ccu_v2::trans_mem_reduce_info reduce = {};
     ccu_v2::trans_mem_config config = {};
     config.dma_op_code = URMA_DMA_OP_WRITE; // UB URMA WQEBB opcode: write
-    config.src_mode = 0;
-    config.dst_mode = 1;
+    config.src_mode = 1;                    // 偏移模式：loop 迭代地址步进（0 为绝对地址，不步进）
+    config.dst_mode = 1;                    // 偏移模式：loop 迭代地址步进（0 为绝对地址，不步进）
 
     if (rep_write->get_reduce_flag() == 1) {
         config.udf_enable = 1;
@@ -190,6 +190,8 @@ HcclResult ccu_ins_generater_v2::ccu_rep_read_translate(
     ccu_v2::trans_mem_reduce_info reduce = {};
     ccu_v2::trans_mem_config config = {};
     config.dma_op_code = URMA_DMA_OP_READ; // UB URMA WQEBB opcode: read
+    config.src_mode = 1;                   // 偏移模式：loop 迭代地址步进（0 为绝对地址，不步进）
+    config.dst_mode = 1;                   // 偏移模式：loop 迭代地址步进（0 为绝对地址，不步进）
 
     if (rep_rem_mem->get_reduce_flag() == 1) {
         config.udf_enable = 1;
@@ -252,6 +254,8 @@ HcclResult ccu_ins_generater_v2::ccu_rep_loc_cpy_translate(
         ccu_v2::trans_mem_reduce_info reduce = {};
         ccu_v2::trans_mem_config config = {};
         config.dma_op_code = URMA_DMA_OP_WRITE; // UB URMA WQEBB opcode: write
+        config.src_mode = 1; // 偏移模式：loop 迭代地址步进（0 为绝对地址，不步进）
+        config.dst_mode = 1; // 偏移模式：loop 迭代地址步进（0 为绝对地址，不步进）
         if (ccu_rep_loc_cpy->get_reduce_flag() == 1) {
             config.udf_enable = 1;
             reduce.udf_type = 0;

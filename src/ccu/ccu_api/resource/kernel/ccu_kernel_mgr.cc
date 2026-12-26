@@ -319,7 +319,11 @@ static size_t compute_kernel_instr_region_size(ccu_kernel& kernel)
 {
     return static_cast<size_t>(kernel.get_instr_count()) + ccu_rep::ccu_rep_translator::get_instr_num() +
            kernel.get_const_value2_var_map().size() +
-           static_cast<size_t>(kernel.get_rep_need_to_add_latency()) * ccu_rep::ccu_cke_raw_latency;
+           static_cast<size_t>(kernel.get_rep_need_to_add_latency()) * ccu_rep::ccu_cke_raw_latency +
+           static_cast<size_t>(kernel.get_lsx_rep_reserve_count()) * 2U * ccu_rep::ccu_xn_raw_latency +
+           // ClearX 区间展开登记后，"ClearX 写 -> 任意单 Xn 读者" 的 NOP 由读者条数决定：
+           // 每个读者最坏补 (latency-1) 条。与上面 lsx 按写者预留的口径互补，缺一会越界。
+           static_cast<size_t>(kernel.get_cleared_xn_reader_reserve_count()) * ccu_rep::ccu_xn_raw_latency;
 }
 
 // 指令空间经控制操作槽位向 hcomm 按需申请（不再从本地 range 池切分）

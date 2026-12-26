@@ -25,6 +25,7 @@ ccu_instr make_set_cke(uint16_t wait_cke_id)
     ccu_instr instr{};
     instr.header = ccu_rep::instr_header(code::ctrl_type, code::setckbit_code);
     instr.v2.set_cke.wait_cke_id = wait_cke_id;
+    instr.v2.set_cke.wait_cke_mask = 1;
     instr.v2.set_cke.clear_type = 1; // auto-clear: 同时是 cke 写者
     return instr;
 }
@@ -34,6 +35,7 @@ ccu_instr make_clear_cke(uint16_t wait_cke_id)
     ccu_instr instr{};
     instr.header = ccu_rep::instr_header(code::ctrl_type, code::clearckbit_code);
     instr.v2.clear_cke.wait_cke_id = wait_cke_id;
+    instr.v2.clear_cke.wait_cke_mask = 1;
     return instr;
 }
 

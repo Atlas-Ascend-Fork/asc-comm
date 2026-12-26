@@ -22,9 +22,80 @@ namespace ccu_opt {
 
 namespace {
 
-inline uint32_t reg_key(const reg_operand& operand)
+inline uint64_t reg_key(const reg_operand& operand)
 {
-    return (static_cast<uint32_t>(operand.type) << 16) | static_cast<uint32_t>(operand.reg_id);
+    if (operand.type == reg_type::cke) {
+        // CKE 是位级事件资源: 依赖按 (reg_id, mask) 判定。mask 进 key 使同一寄存器的
+        // 不同位相互独立；写者按 mask 逐位展开登记（见 schedule_one_cke_instr），读者按
+        // 其 mask 的每个位分别探测（见 earliest_cke_issue_cycle），位级交集退化为 key 相等。
+        // CKE mask 是完整 16bit。用 48bit 组合键保留 type/reg_id/mask 各自的 16bit 域，
+        // 避免高位 bit 被截断或字段互相重叠。
+        return (static_cast<uint64_t>(operand.type) << 32) | (static_cast<uint64_t>(operand.reg_id) << 16) |
+               operand.mask;
+    }
+    return (static_cast<uint64_t>(operand.type) << 32) | static_cast<uint64_t>(operand.reg_id);
+}
+
+// Xn 写后读使用独立 key 域，避免单寄存器、数组和 ClearX 区间相互碰撞。
+constexpr uint32_t clearx_range_flag = 1u << 30;
+constexpr uint32_t xn_id_shift = 15;
+
+// 单 xn key 的最大值域上界（Xn regId 为 15 位），用于区间 key 合法性判定。
+constexpr uint32_t xn_id_mask = 0x7FFF;
+
+inline uint16_t reduce_xn_to_group_key(uint16_t reg_id, const std::vector<pinned_group>* groups)
+{
+    if (groups == nullptr) {
+        return reg_id;
+    }
+    for (const auto& group : *groups) {
+        if (group.count == 0) {
+            continue;
+        }
+        if (reg_id >= group.base_id && reg_id < static_cast<uint32_t>(group.base_id) + group.count) {
+            return group.base_id;
+        }
+    }
+    return reg_id;
+}
+
+inline uint32_t xn_group_key(uint16_t reg_id, const std::vector<pinned_group>* groups)
+{
+    return static_cast<uint32_t>(reduce_xn_to_group_key(reg_id, groups));
+}
+
+inline uint32_t clearx_range_key(uint16_t a, uint16_t b)
+{
+    const uint16_t lo = a <= b ? a : b;
+    const uint16_t hi = a <= b ? b : a;
+    return clearx_range_flag | (static_cast<uint32_t>(lo) << xn_id_shift) | hi;
+}
+
+inline bool is_loadx(const ccu_rep::ccu_instr& instr)
+{
+    return instr.header.type == instr_code_v2::load_type && instr.header.code == instr_code_v2::loadstorex_code;
+}
+
+inline bool is_storex(const ccu_rep::ccu_instr& instr)
+{
+    return instr.header.type == instr_code_v2::load_type && instr.header.code == instr_code_v2::storex_code;
+}
+
+inline bool is_clearx(const ccu_rep::ccu_instr& instr)
+{
+    return instr.header.type == instr_code_v2::load_type && instr.header.code == instr_code_v2::clearx_code;
+}
+
+void collect_xn_writer_keys(
+    const ccu_rep::ccu_instr& instr, const std::vector<pinned_group>* groups, std::vector<uint32_t>& keys)
+{
+    if (is_loadx(instr)) {
+        keys.push_back(xn_group_key(instr.v2.load_store_x.xd_id, groups));
+    } else if (is_storex(instr)) {
+        keys.push_back(xn_group_key(instr.v2.load_store_x.xdo_id, groups));
+    } else if (is_clearx(instr)) {
+        keys.push_back(clearx_range_key(instr.v2.clear_x.xn_id, instr.v2.clear_x.xm_id));
+    }
 }
 
 inline ccu_rep::ccu_instr make_nop()
@@ -298,7 +369,15 @@ struct cke_only_state {
     std::vector<int32_t>& orig_to_out;
     scheduler_stats& stats;
     const std::vector<bool>& rel_jmp_protected; // 逐指令保护掩码: true 表示属于 rel_jmp 原子块, 块内禁止插 NOP.
-    std::unordered_map<uint32_t, int64_t> last_cke_writer_cycle{};
+    const std::vector<pinned_group>* pinned_groups = nullptr;
+    std::unordered_map<uint64_t, int64_t> last_cke_writer_cycle{};
+    std::unordered_map<uint32_t, int64_t> last_xn_writer_cycle{};
+    std::unordered_map<uint32_t, int64_t> last_any_xn_writer_cycle{};
+    // ClearX 清零区间 [xn, xm] 内每个 Xn 最近一次被清的 cycle, 归约到单 xn key 后记录.
+    // 方向一写者表只登记规范化区间 key, 单 xn 读者查不到区间 key (key 域互不碰撞),
+    // 必须用本表覆盖 "ClearX 写 -> 普通指令读区间内任意 Xn" (FS 1.5.5.1 要求 ClearX 与
+    // 后续任意 Xn 消费者间隔 >= latency).
+    std::unordered_map<uint32_t, int64_t> last_cleared_xn_cycle{};
     int64_t cycle = 0;
 };
 
@@ -311,37 +390,134 @@ inline void emit_nop(cke_only_state& state)
 }
 
 // 计算当前指令为满足 CKE 写后读 latency 所需的最早发射 cycle.
+// CKE 依赖按位判定: 读者 mask 与已登记写者 mask 有公共位才构成写后读。
+// 写者登记按逐 mask 位展开为独立 key（见 schedule_one_cke_instr），使位级交集退化为
+// key 相等比较；读者按其 mask 的每个位分别探测。
 inline int64_t earliest_cke_issue_cycle(const cke_only_state& state, const std::vector<reg_operand>& operands)
 {
     const int64_t cke_latency = static_cast<int64_t>(ccu_rep::ccu_cke_raw_latency);
     int64_t earliest = state.cycle;
+    auto probe_bit = [&state, cke_latency, &earliest](uint16_t reg_id, uint16_t bit_mask) {
+        auto it =
+            state.last_cke_writer_cycle.find(reg_key(reg_operand{reg_type::cke, reg_id, /*is_def=*/false, bit_mask}));
+        if (it == state.last_cke_writer_cycle.end()) {
+            return;
+        }
+        const int64_t needed = it->second + cke_latency;
+        if (needed > earliest) {
+            earliest = needed;
+        }
+    };
     for (const auto& operand : operands) {
         if (operand.is_def || operand.type != reg_type::cke) {
             continue;
         }
-        auto it = state.last_cke_writer_cycle.find(reg_key(operand));
-        if (it == state.last_cke_writer_cycle.end()) {
-            continue;
-        }
-        int64_t needed = it->second + cke_latency;
-        if (needed > earliest) {
-            earliest = needed;
+        // 读者按其 mask 的每个位分别探测; 提取层已过滤 mask==0 的空操作（无位可探）。
+        for (uint32_t bit = 0; bit < 16; ++bit) {
+            if ((operand.mask & (1u << bit)) != 0) {
+                probe_bit(operand.reg_id, static_cast<uint16_t>(1u << bit));
+            }
         }
     }
     return earliest;
 }
 
-// 处理单条指令: 先补齐 latency NOP, 再原序发射, 最后记录 CKE 写者的发射 cycle.
+// 计算当前指令为满足 Xn 写后读 latency 所需的最早发射 cycle。
+// 方向一: LoadX/StoreX/ClearX 写 Xn/数组或 ClearX 区间，后续任意指令读同一 key。
+// ClearX 的区间 key 只会被同区间 ClearX 命中 (自依赖); 区间内单个 Xn 被普通读者消费时,
+// 经 last_cleared_xn_cycle 按 (归约后的) 单 xn key 查询——该表在 ClearX 发射时按区间逐 Xn 展开登记
+inline int64_t earliest_xn_issue_cycle(
+    const cke_only_state& state, const ccu_rep::ccu_instr& instr, const std::vector<reg_operand>& operands)
+{
+    const int64_t latency = static_cast<int64_t>(ccu_rep::ccu_xn_raw_latency);
+    int64_t earliest = state.cycle;
+    auto probe = [&state, latency, &earliest](uint32_t key) {
+        auto it = state.last_xn_writer_cycle.find(key);
+        if (it == state.last_xn_writer_cycle.end()) {
+            return;
+        }
+        const int64_t needed = it->second + latency;
+        if (needed > earliest) {
+            earliest = needed;
+        }
+    };
+    auto probe_cleared = [&state, latency, &earliest](uint32_t key) {
+        auto it = state.last_cleared_xn_cycle.find(key);
+        if (it == state.last_cleared_xn_cycle.end()) {
+            return;
+        }
+        const int64_t needed = it->second + latency;
+        if (needed > earliest) {
+            earliest = needed;
+        }
+    };
+
+    for (const auto& operand : operands) {
+        if (operand.is_def || operand.type != reg_type::xn) {
+            continue;
+        }
+        const uint32_t key = xn_group_key(operand.reg_id, state.pinned_groups);
+        probe(key);
+        probe_cleared(key);
+    }
+    if (is_clearx(instr)) {
+        probe(clearx_range_key(instr.v2.clear_x.xn_id, instr.v2.clear_x.xm_id));
+        probe_cleared(clearx_range_key(instr.v2.clear_x.xn_id, instr.v2.clear_x.xm_id));
+    }
+    return earliest;
+}
+
+// 计算当前指令为满足 Xn 写后读 latency 所需的最早发射 cycle。
+// 方向二: 任意前序指令写 Xn/数组，当前 LoadX/StoreX/ClearX 读该值。
+// 硬件对这三类指令的读操作数互锁失效，因此必须单独检查。
+inline int64_t earliest_xn_read_by_lsx_cycle(
+    const cke_only_state& state, const ccu_rep::ccu_instr& instr, const std::vector<reg_operand>& operands)
+{
+    if (!is_loadx(instr) && !is_storex(instr) && !is_clearx(instr)) {
+        return state.cycle;
+    }
+    const int64_t latency = static_cast<int64_t>(ccu_rep::ccu_xn_raw_latency);
+    int64_t earliest = state.cycle;
+    auto probe = [&state, latency, &earliest](uint32_t key) {
+        auto it = state.last_any_xn_writer_cycle.find(key);
+        if (it == state.last_any_xn_writer_cycle.end()) {
+            return;
+        }
+        const int64_t needed = it->second + latency;
+        if (needed > earliest) {
+            earliest = needed;
+        }
+    };
+
+    for (const auto& operand : operands) {
+        if (operand.is_def || operand.type != reg_type::xn) {
+            continue;
+        }
+        probe(xn_group_key(operand.reg_id, state.pinned_groups));
+    }
+    if (is_clearx(instr)) {
+        probe(clearx_range_key(instr.v2.clear_x.xn_id, instr.v2.clear_x.xm_id));
+    }
+    return earliest;
+}
+
+// 处理单条指令: 先补齐 CKE/Xn latency NOP，再原序发射，最后登记写者。
 void schedule_one_cke_instr(cke_only_state& state, const ccu_rep::ccu_instr& instr, size_t origin_idx)
 {
     auto operands = extract_operands_v2(instr);
 
-    // rel_jmp 原子块内禁止插 NOP: 块内指令(load/jump/add/sub/nop)不产生 CKE 写者, 也不含 CKE 读者,
-    // earliest_issue_cycle 恒等于当前 cycle, 正常路径本就不会补 NOP; 这里显式跳过补 NOP 是防御, 确保
-    // 即使块紧邻的 CKE 写者仍有残余 latency 需求, 也不会把 NOP 插进/插到块中间破坏运行期地址链.
+    // rel_jmp 原子块内禁止插 NOP，避免撕裂运行期地址链。
     const bool is_protected = origin_idx < state.rel_jmp_protected.size() && state.rel_jmp_protected[origin_idx];
     if (!is_protected) {
         int64_t earliest_issue_cycle = earliest_cke_issue_cycle(state, operands);
+        const int64_t xn_issue_cycle = earliest_xn_issue_cycle(state, instr, operands);
+        if (xn_issue_cycle > earliest_issue_cycle) {
+            earliest_issue_cycle = xn_issue_cycle;
+        }
+        const int64_t xn_read_cycle = earliest_xn_read_by_lsx_cycle(state, instr, operands);
+        if (xn_read_cycle > earliest_issue_cycle) {
+            earliest_issue_cycle = xn_read_cycle;
+        }
         while (state.cycle < earliest_issue_cycle) {
             emit_nop(state);
         }
@@ -357,7 +533,42 @@ void schedule_one_cke_instr(cke_only_state& state, const ccu_rep::ccu_instr& ins
         if (!operand.is_def || operand.type != reg_type::cke) {
             continue;
         }
-        state.last_cke_writer_cycle[reg_key(operand)] = issue_cycle;
+        // 写者按 mask 逐位展开登记: 每个位独立 key, 读者按其 mask 的位探测即可命中;
+        // 提取层已过滤 mask==0 的空操作（无位可登记）。
+        for (uint32_t bit = 0; bit < 16; ++bit) {
+            if ((operand.mask & (1u << bit)) == 0) {
+                continue;
+            }
+            state.last_cke_writer_cycle[reg_key(reg_operand{
+                reg_type::cke, operand.reg_id, /*is_def=*/true, static_cast<uint16_t>(1u << bit)})] = issue_cycle;
+        }
+    }
+
+    std::vector<uint32_t> xn_writer_keys;
+    collect_xn_writer_keys(instr, state.pinned_groups, xn_writer_keys);
+    for (uint32_t key : xn_writer_keys) {
+        state.last_xn_writer_cycle[key] = issue_cycle;
+    }
+    for (const auto& operand : operands) {
+        if (!operand.is_def || operand.type != reg_type::xn) {
+            continue;
+        }
+        state.last_any_xn_writer_cycle[xn_group_key(operand.reg_id, state.pinned_groups)] = issue_cycle;
+    }
+    if (is_clearx(instr)) {
+        state.last_any_xn_writer_cycle[clearx_range_key(instr.v2.clear_x.xn_id, instr.v2.clear_x.xm_id)] = issue_cycle;
+        // ClearX 区间逐 Xn 展开登记进 last_cleared_xn_cycle, 服务方向一对 "ClearX -> 后续任意
+        // 单 xn 读者" 的间隔检查。区间由端点闭包 [xn_id, xm_id] 构成, 端点已含在循环内。
+        uint32_t lo = instr.v2.clear_x.xn_id;
+        uint32_t hi = instr.v2.clear_x.xm_id;
+        if (lo > hi) {
+            std::swap(lo, hi);
+        }
+        if (hi < xn_id_mask) { // 端点均在合法 Xn 编号域内才展开, 防御 mode 位混入
+            for (uint32_t xn = lo; xn <= hi; ++xn) {
+                state.last_cleared_xn_cycle[xn_group_key(static_cast<uint16_t>(xn), state.pinned_groups)] = issue_cycle;
+            }
+        }
     }
 }
 
@@ -679,9 +890,8 @@ ccu_rep::ccu_instr_info instruction_scheduler::schedule(const ccu_rep::ccu_instr
     return schedule_cke_only(input);
 }
 
-// cke_only 默认档: 保持原序, 只对 CKE 寄存器的写后读 (某条 setcke 写 CKE, 之后 waitcke/
-// clearcke 读同一 CKE) 按固定 cke latency 补 NOP; XN / MS 写后读交由硬件 interlock, 不补
-// 任何 NOP. 每个 CKE 读者最多补 (L-1) 条 NOP, 与"每个 wait 类 rep 预留 L 条"精确对齐.
+// cke_only 默认档: 保持原序, 按 CKE 与 Xn 写后读 latency 补 NOP。每个 CKE/Xn 读者最多
+// 补 (latency-1) 条 NOP; LoadX/StoreX/ClearX 具有读者与写者两个方向，指令空间按 2 倍预留。
 ccu_rep::ccu_instr_info instruction_scheduler::schedule_cke_only(const ccu_rep::ccu_instr_info& input)
 {
     stats_ = {};
@@ -702,7 +912,7 @@ ccu_rep::ccu_instr_info instruction_scheduler::schedule_cke_only(const ccu_rep::
     // 只跟踪 CKE 写者的发射 cycle; 不做启发式放大, 保证补 NOP 有界.
     // 索引用 size_t 与 vector::size() 对齐, 避免 instr_count 逼近 65535 时 uint16_t 回绕死循环;
     // 输出条数是否越界预留区由上游 trans_rep_sequence_to_microcode 按 instr_vec.size() 快速失败兜底.
-    cke_only_state state{out_vec, orig_to_out, stats_, rel_jmp_protected};
+    cke_only_state state{out_vec, orig_to_out, stats_, rel_jmp_protected, opts_.pinned_groups};
     for (size_t i = 0; i < instr_count; ++i) {
         schedule_one_cke_instr(state, orig_vec[i], i);
     }

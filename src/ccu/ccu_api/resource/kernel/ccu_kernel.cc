@@ -2835,6 +2835,146 @@ uint32_t count_cke_wait_rep_in_block(const std::shared_ptr<ccu_rep::ccu_rep_base
 }
 } // namespace
 
+bool is_ldstx_rep(const std::shared_ptr<ccu_rep::ccu_rep_base>& rep)
+{
+    if (rep == nullptr) {
+        return false;
+    }
+    switch (rep->type()) {
+        case ccu_rep::ccu_rep_type::load_add_imm:
+        case ccu_rep::ccu_rep_type::store_add_imm:
+        case ccu_rep::ccu_rep_type::casc_cnt_clear:
+            return true;
+        default:
+            return false;
+    }
+}
+
+uint32_t count_ldstx_rep_in_block(const std::shared_ptr<ccu_rep::ccu_rep_base>& rep)
+{
+    const auto type = rep->type();
+    if (type != ccu_rep::ccu_rep_type::block && type != ccu_rep::ccu_rep_type::func_block &&
+        type != ccu_rep::ccu_rep_type::loop_block) {
+        return 0;
+    }
+    const auto* block = static_cast<const ccu_rep::ccu_rep_block*>(rep.get());
+    uint32_t count = 0;
+    for (const auto& child : const_cast<ccu_rep::ccu_rep_block*>(block)->get_reps()) {
+        count += is_ldstx_rep(child) ? 1U : 0U;
+    }
+    return count;
+}
+
+uint32_t ccu_kernel::get_lsx_rep_reserve_count() const
+{
+    if (ccu_version_ != HCOMM_CCU_VERSION_V2) {
+        return 0;
+    }
+    uint32_t count = 0;
+    for (const auto& rep : const_cast<ccu_kernel*>(this)->get_rep_sequence()) {
+        if (rep == nullptr) {
+            continue;
+        }
+        count += is_ldstx_rep(rep) ? 1U : 0U;
+        count += count_ldstx_rep_in_block(rep);
+    }
+    return count;
+}
+
+// ClearX 区间逐 Xn 展开后（instruction_scheduler 的 last_cleared_xn_cycle），
+// "ClearX 写 -> 后续任意单 Xn 读者" 每个读者都可能被补 (latency-1) 条 NOP，
+// 插入量由读者条数决定而非 ClearX 条数，必须按读者计数预留（与 CKE 侧按读者计的口径一致）。
+// 收敛条件：仅当 rep 序列中存在 casc_cnt_clear（ClearX 唯一来源）时才统计，
+// 无 ClearX 的 kernel 的 last_cleared_xn_cycle 恒为空、NOP 为 0，不消耗该预留。
+bool is_potential_cleared_xn_reader_rep(const std::shared_ptr<ccu_rep::ccu_rep_base>& rep)
+{
+    if (rep == nullptr) {
+        return false;
+    }
+    switch (rep->type()) {
+        // 翻译产物含 Xn 读操作数的 rep 集合，与 extract_operands 的 read 集对应：
+        // load/store 系、搬运系（read/write/local_cpy/buf_*）、远端同步系（rem_post_*）、
+        // 算术与移位（add/mul/sub/and/or/xor/not/shr/shl 的 Xn 操作数）、jump/wait 系。
+        case ccu_rep::ccu_rep_type::load:
+        case ccu_rep::ccu_rep_type::load_var:
+        case ccu_rep::ccu_rep_type::store:
+        case ccu_rep::ccu_rep_type::store_var:
+        case ccu_rep::ccu_rep_type::read:
+        case ccu_rep::ccu_rep_type::write:
+        case ccu_rep::ccu_rep_type::local_cpy:
+        case ccu_rep::ccu_rep_type::local_reduce:
+        case ccu_rep::ccu_rep_type::rem_mem:
+        case ccu_rep::ccu_rep_type::buf_read:
+        case ccu_rep::ccu_rep_type::buf_write:
+        case ccu_rep::ccu_rep_type::buf_loc_read:
+        case ccu_rep::ccu_rep_type::buf_loc_write:
+        case ccu_rep::ccu_rep_type::buf_reduce:
+        case ccu_rep::ccu_rep_type::rem_post_var:
+        case ccu_rep::ccu_rep_type::rem_wait_group:
+        case ccu_rep::ccu_rep_type::write_var_atomic:
+        case ccu_rep::ccu_rep_type::write_with_cnt_inc:
+        case ccu_rep::ccu_rep_type::add:
+        case ccu_rep::ccu_rep_type::mul:
+        case ccu_rep::ccu_rep_type::sub:
+        case ccu_rep::ccu_rep_type::and_op:
+        case ccu_rep::ccu_rep_type::or_op:
+        case ccu_rep::ccu_rep_type::xor_op:
+        case ccu_rep::ccu_rep_type::not_op:
+        case ccu_rep::ccu_rep_type::shr:
+        case ccu_rep::ccu_rep_type::shl:
+        case ccu_rep::ccu_rep_type::jump:
+        case ccu_rep::ccu_rep_type::jump_ne:
+        case ccu_rep::ccu_rep_type::jump_eq:
+        case ccu_rep::ccu_rep_type::jump_lt:
+        case ccu_rep::ccu_rep_type::jump_le:
+        case ccu_rep::ccu_rep_type::jump_gt:
+        case ccu_rep::ccu_rep_type::jump_ge:
+        case ccu_rep::ccu_rep_type::casc_cnt_wait:
+            return true;
+        default:
+            return false;
+    }
+}
+
+uint32_t count_cleared_xn_reader_rep_in_block(const std::shared_ptr<ccu_rep::ccu_rep_base>& rep)
+{
+    const auto type = rep->type();
+    if (type != ccu_rep::ccu_rep_type::block && type != ccu_rep::ccu_rep_type::func_block &&
+        type != ccu_rep::ccu_rep_type::loop_block) {
+        return 0;
+    }
+    const auto* block = static_cast<const ccu_rep::ccu_rep_block*>(rep.get());
+    uint32_t count = 0;
+    for (const auto& child : const_cast<ccu_rep::ccu_rep_block*>(block)->get_reps()) {
+        count += is_potential_cleared_xn_reader_rep(child) ? 1U : 0U;
+    }
+    return count;
+}
+
+uint32_t ccu_kernel::get_cleared_xn_reader_reserve_count() const
+{
+    if (ccu_version_ != HCOMM_CCU_VERSION_V2) {
+        return 0;
+    }
+    bool has_clearx = false;
+    uint32_t reader_count = 0;
+    for (const auto& rep : const_cast<ccu_kernel*>(this)->get_rep_sequence()) {
+        if (rep == nullptr) {
+            continue;
+        }
+        if (is_ldstx_rep(rep)) {
+            // is_ldstx_rep 含 casc_cnt_clear；load/store_add_imm 不是 ClearX 来源，
+            // 但同 rep 集合统计不影响正确性（此处仅判定存在性，粗判更安全）。
+            if (rep->type() == ccu_rep::ccu_rep_type::casc_cnt_clear) {
+                has_clearx = true;
+            }
+        }
+        reader_count += is_potential_cleared_xn_reader_rep(rep) ? 1U : 0U;
+        reader_count += count_cleared_xn_reader_rep_in_block(rep);
+    }
+    return has_clearx ? reader_count : 0U;
+}
+
 uint32_t ccu_kernel::get_rep_need_to_add_latency() const
 {
     if (ccu_version_ != HCOMM_CCU_VERSION_V2) {

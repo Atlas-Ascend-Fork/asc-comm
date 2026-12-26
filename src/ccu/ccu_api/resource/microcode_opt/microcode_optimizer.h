@@ -41,6 +41,8 @@ public:
         opts_ = opts;
         sched_opts_.level = opts.level;
     }
+
+    void set_pinned_groups(const std::vector<pinned_group>* groups) { sched_opts_.pinned_groups = groups; }
     const optimizer_options& options() const { return opts_; }
 
     ccu_rep::ccu_instr_info optimize(const ccu_rep::ccu_instr_info& input);
@@ -52,9 +54,10 @@ public:
 
     // 后端优化统一入口: V2 场景无条件启用 (V1 由调用方保证不进来).
     // reserve_xn_id / reserve_cke_id 为 translator 保留寄存器, cke_only 不重命名寄存器,
-    // 故这两个参数当前仅用于日志观测.
+    // 故这两个参数当前仅用于日志观测. pinned_groups 用于把同一数组内的 Xn 归约成同一 key。
     static ccu_rep::ccu_instr_info run(
-        const ccu_rep::ccu_instr_info& input, uint16_t reserve_xn_id, uint16_t reserve_cke_id);
+        const ccu_rep::ccu_instr_info& input, uint16_t reserve_xn_id, uint16_t reserve_cke_id,
+        const std::vector<pinned_group>& pinned_groups = {});
 
 private:
     // dfx / opt_log: 把"优化前指令序列 + 优化后指令序列 + 后→前指令下标映射"一次性写入

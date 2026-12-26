@@ -19,10 +19,12 @@
 #include "ccu_api/resource/representation/reps/loop/ccu_rep_loopcall_v1.h"
 #include "ccu_api/resource/representation/reps/common/ccu_rep_nop_v1.h"
 #include "ccu_api/resource/representation/reps/common/ccu_rep_loadarg_v1.h"
+#include "ccu_api/resource/representation/reps/common/ccu_rep_load_var_v1.h"
 #include "ccu_api/resource/representation/reps/data/ccu_rep_loccpy_v1.h"
 #include "ccu_api/resource/representation/reps/arithmetic/ccu_rep_assign_v1.h"
 #include "ccu_api/resource/representation/interface/ccu_datatype_v1.h"
 #include "ccu_api/resource/microcode/ccu_microcode_v1.h"
+#include "ccu_api/resource/microcode_opt/config/barrier_config.h"
 #include "ccu_api/resource/kernel/ccu_kernel.h"
 #include <gtest/gtest.h>
 
@@ -382,6 +384,56 @@ TEST_F(CcuRepTranslatorTest, Translate_FuncBlock_IsFuncBlockFlag)
 
     auto info = translator.translate(&kernel, rep_vec, /*start_instr_id=*/0, /*is_func_block=*/true);
     EXPECT_GT(info.instr_count, 0u);
+}
+
+TEST_F(CcuRepTranslatorTest, Translate_V2_PinnedGroupsFollowReboundVariableIds)
+{
+    ccu_ins_generater_v2 v2Gen{};
+    ccu_kernel local_kernel{};
+    trans_dep local_dep{};
+
+    constexpr uint64_t mem_token_value = 0x1234;
+    constexpr uint64_t byte_len_value = HCOMM_CCU_RESOURCE_XN_PER_SIZE * 3;
+    ASSERT_EQ(
+        local_kernel.add2_const_value2_var_map({mem_token_value, byte_len_value}, {mem_token_value}), HCCL_SUCCESS);
+    local_dep.mem_token_info = mem_token_value;
+    local_dep.die_id = dep.die_id;
+    local_dep.reserve_xn_id = dep.reserve_xn_id;
+    local_dep.reserve_cke_id = dep.reserve_cke_id;
+
+    ccu_rep_translator::set_ccu_version(HCOMM_CCU_VERSION_V2);
+    ccu_rep_translator translator(refMgr, local_dep);
+
+    variable base = local_kernel.create_variable();
+    base.reset(2);
+    auto load_rep = std::make_shared<ccu_rep_load_var>(&v2Gen, base, base, /*num=*/3);
+    std::vector<std::shared_ptr<ccu_rep_base>> rep_vec{load_rep};
+
+    (void)translator.translate(&local_kernel, rep_vec, 0);
+
+    // 模拟 manager 在翻译前执行的资源重绑定：数组从虚拟 id 2~4 重绑到物理 id 32~34。
+    base.reset(32);
+    // 翻译状态属于 rep 自身。复位后二次 translate 才会按重绑定后的 id 重新生成指令。
+    load_rep->translated_ = false;
+    ASSERT_EQ(load_rep->get_var().id(), 32u);
+    auto info = translator.translate(&local_kernel, rep_vec, 0);
+    ASSERT_EQ(info.instr_count, info.instr_vec.size());
+    EXPECT_TRUE(load_rep->translated());
+
+    bool load_immediate_id_32 = false;
+    bool load_data_src_32 = false;
+    for (const auto& instr : info.instr_vec) {
+        // V2 的 rep_load_var 先把目标数组首地址写入 comm Xn，因此 id 32 是 immediate；
+        // 后续 LoadFromMem 的 xs_id 再读取这个数组首地址。
+        if (instr.header.type == 0x0 && instr.header.code == 0x2 && instr.v2.load_imd_to_x.immediate == 32) {
+            load_immediate_id_32 = true;
+        }
+        if (instr.header.type == 0x0 && instr.header.code == 0xA && instr.v2.load.xs_id == 32) {
+            load_data_src_32 = true;
+        }
+    }
+    EXPECT_TRUE(load_immediate_id_32);
+    EXPECT_TRUE(load_data_src_32);
 }
 
 TEST_F(CcuRepTranslatorTest, Translate_FuncBlockAndCall_VariableListArgs_V1)

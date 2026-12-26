@@ -15,9 +15,14 @@
 #include "ccu_api/common/ccu_exception.h"
 #include "ccu_api/resource/representation/reps/loop/ccu_rep_loopcall_v1.h"
 #include "ccu_api/resource/representation/reps/control/ccu_rep_funccall_v1.h"
+#include "ccu_api/resource/representation/reps/common/ccu_rep_block_v1.h"
+#include "ccu_api/resource/representation/reps/common/ccu_rep_load_v1.h"
 #include "ccu_api/resource/representation/reps/common/ccu_rep_type_v1.h"
+#include "ccu_api/resource/representation/reps/common/ccu_rep_store_v1.h"
 #include "ccu_api/resource/representation/reps/loop/ccu_rep_loop_v1.h"
 #include "ccu_api/resource/representation/reps/common/ccu_rep_loadarg_v1.h"
+#include "ccu_api/resource/representation/reps/common/ccu_rep_load_var_v1.h"
+#include "ccu_api/resource/representation/reps/common/ccu_rep_store_var_v1.h"
 #include "ccu_api/resource/microcode/ccu_assist_v1.h"
 #include "ccu_api/resource/microcode_opt/microcode_optimizer.h"
 
@@ -58,6 +63,68 @@ bool check_type<ccu_rep_loop_block>(const std::shared_ptr<ccu_rep_block>& refer)
         return false;
     }
     return refer->type() == ccu_rep_type::loop_block ? true : false;
+}
+
+static void add_pinned_group(const variable& base_var, uint32_t count, std::vector<ccu_opt::pinned_group>& groups)
+{
+    constexpr uint32_t min_pinned_group_count = 2;
+    if (count < min_pinned_group_count) {
+        return;
+    }
+    const uint16_t base_id = base_var.id();
+    const auto iter = std::find_if(groups.begin(), groups.end(), [&](const ccu_opt::pinned_group& group) {
+        return group.base_id == base_id && group.count == count;
+    });
+    if (iter == groups.end()) {
+        groups.push_back(ccu_opt::pinned_group{base_id, static_cast<uint16_t>(count)});
+    }
+}
+
+static void add_pinned_groups(
+    const std::vector<std::shared_ptr<ccu_rep_base>>& reps, std::vector<ccu_opt::pinned_group>& groups)
+{
+    for (const auto& rep : reps) {
+        if (rep == nullptr) {
+            continue;
+        }
+        switch (rep->type()) {
+            case ccu_rep_type::load: {
+                auto& load = static_cast<ccu_rep_load&>(*rep);
+                add_pinned_group(load.get_var(), load.get_num(), groups);
+                break;
+            }
+            case ccu_rep_type::load_var: {
+                auto& load_var = static_cast<ccu_rep_load_var&>(*rep);
+                add_pinned_group(load_var.get_var(), load_var.get_num(), groups);
+                break;
+            }
+            case ccu_rep_type::store: {
+                auto& store = static_cast<ccu_rep_store&>(*rep);
+                add_pinned_group(store.get_var(), store.get_num(), groups);
+                break;
+            }
+            case ccu_rep_type::store_var: {
+                auto& store_var = static_cast<ccu_rep_store_var&>(*rep);
+                add_pinned_group(store_var.get_var(), store_var.get_num(), groups);
+                break;
+            }
+            default:
+                break;
+        }
+
+        // FuncBlock / LoopBlock 会把数组访问放在嵌套 rep 里。数组组按资源访问登记，
+        // 与控制结构无关，继续递归扫描。
+        switch (rep->type()) {
+            case ccu_rep_type::block:
+            case ccu_rep_type::func_block:
+            case ccu_rep_type::jump_label:
+            case ccu_rep_type::loop_block:
+                add_pinned_groups(static_cast<ccu_rep_block&>(*rep).get_reps(), groups);
+                break;
+            default:
+                break;
+        }
+    }
 }
 
 template <typename t1, typename t2>
@@ -241,8 +308,15 @@ ccu_instr_info ccu_rep_translator::translate(
     dump_instruction(instr_info);
 
     if (ccu_version == HCOMM_CCU_VERSION_V2) {
-        auto optimized =
-            ccu_opt::microcode_optimizer::run(instr_info, trans_dep_.reserve_xn_id, trans_dep_.reserve_cke_id);
+        // LoadX/StoreX 写数组时，同一数组内的成员必须归约成同一依赖 key。
+        // 资源重绑定发生在 translate 之前，必须从 rep 中的 variable 读取当前 id；
+        // 旧实现保存建 rep 时的整数 id，重绑定后会漏掉数组内部 RAW 依赖。
+        // pinned groups 基于 ccu_kernel 只是历史签名；当前 kernel 的 rep 序列
+        // 与 rep_vec 相同。以 rep_vec 为准，可覆盖手工构造序列的调用方。
+        std::vector<ccu_opt::pinned_group> pinned_groups;
+        add_pinned_groups(rep_vec, pinned_groups);
+        auto optimized = ccu_opt::microcode_optimizer::run(
+            instr_info, trans_dep_.reserve_xn_id, trans_dep_.reserve_cke_id, pinned_groups);
         dump_instruction(optimized);
         return optimized;
     }

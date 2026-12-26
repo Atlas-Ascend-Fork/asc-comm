@@ -33,6 +33,10 @@ constexpr uint16_t ccu_load_to_xn_sec_info = 1;
 // V2 CKE 写后读需要的最坏延迟，调度补 NOP 与指令空间预留必须共用该值。
 constexpr uint32_t ccu_cke_raw_latency = 14;
 
+// V2 Xn 写后读需要的最坏延迟：LoadX/StoreX/ClearX 类指令不依赖硬件互锁，
+// 调度补 NOP 与指令空间预留必须共用该值。
+constexpr uint32_t ccu_xn_raw_latency = 14;
+
 // WriteWithCntInc 单次搬运上限，超限硬件会挂死；翻译端与 DFX 端必须同源引用。
 constexpr uint64_t CCU_WRITE_CNT_INC_LEN_LIMIT = 0x10000;
 

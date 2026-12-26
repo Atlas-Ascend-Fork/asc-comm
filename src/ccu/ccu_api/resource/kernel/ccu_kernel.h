@@ -90,6 +90,10 @@ public:
     uint32_t get_instr_id() const;
     uint32_t get_instr_count();
     uint32_t get_rep_need_to_add_latency() const;
+    uint32_t get_lsx_rep_reserve_count() const;
+    // ClearX 区间展开后按"读 Xn 的 rep 条数"预留 NOP 上界；仅含 casc_cnt_clear 的 kernel 非零。
+    uint32_t get_cleared_xn_reader_reserve_count() const;
+
     void set_ccu_instr_info(const ccu_rep::ccu_instr_info& instr_info);
     void set_instruction_resource(const asc_ccu_res_range& range);
     bool get_instruction_resource(asc_ccu_res_range& range) const;
@@ -504,6 +508,7 @@ protected:
 private:
     template <typename t>
     t create_res_assist(std::array<std::vector<t>, CCU_MAX_IODIE_NUM>& res_record);
+
     template <typename t>
     std::vector<t> create_block_res_assist(
         const uint32_t count, std::array<std::vector<t>, CCU_MAX_IODIE_NUM>& res_record);

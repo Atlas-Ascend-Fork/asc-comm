@@ -20,20 +20,22 @@ namespace {
 using ccu_rep::ccu_instr;
 namespace code = instr_code_v2;
 
-ccu_instr make_set_cke(uint16_t wait_cke_id, uint16_t clear_type = 1)
+ccu_instr make_set_cke(uint16_t wait_cke_id, uint16_t clear_type = 1, uint16_t wait_mask = 1)
 {
     ccu_instr instr{};
     instr.header = ccu_rep::instr_header(code::ctrl_type, code::setckbit_code);
     instr.v2.set_cke.wait_cke_id = wait_cke_id;
+    instr.v2.set_cke.wait_cke_mask = wait_mask;
     instr.v2.set_cke.clear_type = clear_type;
     return instr;
 }
 
-ccu_instr make_clear_cke(uint16_t wait_cke_id, uint16_t clear_type = 0)
+ccu_instr make_clear_cke(uint16_t wait_cke_id, uint16_t clear_type = 0, uint16_t wait_mask = 1)
 {
     ccu_instr instr{};
     instr.header = ccu_rep::instr_header(code::ctrl_type, code::clearckbit_code);
     instr.v2.clear_cke.wait_cke_id = wait_cke_id;
+    instr.v2.clear_cke.wait_cke_mask = wait_mask;
     instr.v2.clear_cke.clear_type = clear_type;
     return instr;
 }
@@ -79,6 +81,47 @@ ccu_instr make_load_imd(uint16_t xn_id)
 bool is_nop(const ccu_instr& instr)
 {
     return instr.header.type == code::load_type && instr.header.code == code::nop_code;
+}
+
+ccu_instr make_loadx_reader(uint16_t xn_id)
+{
+    ccu_instr instr{};
+    instr.header = ccu_rep::instr_header(code::load_type, code::loadstorex_code);
+    instr.v2.load_store_x.xso_id = xn_id;
+    return instr;
+}
+
+ccu_instr make_loadx(uint16_t xn_id)
+{
+    ccu_instr instr{};
+    instr.header = ccu_rep::instr_header(code::load_type, code::loadstorex_code);
+    instr.v2.load_store_x.xd_id = xn_id;
+    return instr;
+}
+
+ccu_instr make_storex(uint16_t array_id)
+{
+    ccu_instr instr{};
+    instr.header = ccu_rep::instr_header(code::load_type, code::storex_code);
+    instr.v2.load_store_x.xdo_id = array_id;
+    return instr;
+}
+
+ccu_instr make_trans_mem_reader(uint16_t xn_id)
+{
+    ccu_instr instr{};
+    instr.header = ccu_rep::instr_header(code::trans_type, code::transmem_code);
+    instr.v2.trans_mem.xs_id = xn_id;
+    return instr;
+}
+
+ccu_instr make_clearx(uint16_t xn_id, uint16_t xm_id)
+{
+    ccu_instr instr{};
+    instr.header = ccu_rep::instr_header(code::load_type, code::clearx_code);
+    instr.v2.clear_x.xn_id = xn_id;
+    instr.v2.clear_x.xm_id = xm_id;
+    return instr;
 }
 
 class InstructionSchedulerTest : public ::testing::Test {
@@ -214,11 +257,101 @@ TEST_F(InstructionSchedulerTest, ClearCkeAutoClear_ChainDependency)
     EXPECT_EQ(out.instr_vec.back().header.code, code::clearckbit_code);
 }
 
-TEST_F(InstructionSchedulerTest, CkeIdZero_TrackedAsNoDependency)
+TEST_F(InstructionSchedulerTest, CkeIdZeroMaskNonZero_TrackedAndNopInserted)
 {
-    // cke id 0 被提取阶段跳过, 不构成写后读
+    // CKE id 0 是合法寄存器（translator 首个 event 恒映射 CKE0，样例全部 wait 都在它上面）：
+    // id=0+mask=1 的写后读必须插 NOP——修复前被 id==0 过滤，零 NOP（docs/report.md 缺陷）
     ccu_rep::ccu_instr_info input;
     input.instr_vec = {make_set_cke(0), make_clear_cke(0)};
+    input.instr_count = 2;
+
+    auto out = sched_.schedule(input);
+    constexpr int64_t latency = ccu_rep::ccu_cke_raw_latency;
+    ASSERT_EQ(out.instr_vec.size(), static_cast<size_t>(latency + 1));
+    EXPECT_EQ(sched_.stats().nop_inserted, static_cast<uint32_t>(latency - 1));
+}
+
+TEST_F(InstructionSchedulerTest, CkeIdZero_DifferentMasks_NoDependency)
+{
+    // CKE0 的 bit0 与 bit1 相互独立（位级 key）：写 bit0 后读 bit1 无须补 nop
+    ccu_rep::ccu_instr_info input;
+    input.instr_vec = {make_set_cke(0, 1, 0x0001), make_clear_cke(0, 0, 0x0002)};
+    input.instr_count = 2;
+
+    auto out = sched_.schedule(input);
+    EXPECT_EQ(out.instr_vec.size(), 2u);
+    EXPECT_EQ(sched_.stats().nop_inserted, 0u);
+}
+
+TEST_F(InstructionSchedulerTest, CkeIdZero_HighMaskBits_DifferentBits_NoNop)
+{
+    // CKE mask 是完整 16bit：bit12 与 bit13 相互独立，不能因 key 截断而误判依赖。
+    ccu_rep::ccu_instr_info input;
+    input.instr_vec = {make_set_cke(0, 1, 0x1000), make_clear_cke(0, 0, 0x2000)};
+    input.instr_count = 2;
+
+    auto out = sched_.schedule(input);
+    EXPECT_EQ(out.instr_vec.size(), 2u);
+    EXPECT_EQ(sched_.stats().nop_inserted, 0u);
+}
+
+TEST_F(InstructionSchedulerTest, CkeIdZero_HighMaskBits_SameBit_NopInserted)
+{
+    // CKE0 的 bit15 仍然要按完整 16bit mask 建模：同 bit 写读必须补 NOP。
+    ccu_rep::ccu_instr_info input;
+    input.instr_vec = {make_set_cke(0, 1, 0x8000), make_clear_cke(0, 0, 0x8000)};
+    input.instr_count = 2;
+
+    auto out = sched_.schedule(input);
+    constexpr int64_t latency = ccu_rep::ccu_cke_raw_latency;
+    ASSERT_EQ(out.instr_vec.size(), static_cast<size_t>(latency + 1));
+    EXPECT_EQ(sched_.stats().nop_inserted, static_cast<uint32_t>(latency - 1));
+}
+
+TEST_F(InstructionSchedulerTest, CkeIdZero_SameMaskOverlap_NopInserted)
+{
+    // CKE0 上 mask 有公共位（0x0005 & 0x0007 = 0x0005）→ 构成写后读，补 nop
+    ccu_rep::ccu_instr_info input;
+    input.instr_vec = {make_set_cke(0, 1, 0x0005), make_clear_cke(0, 0, 0x0007)};
+    input.instr_count = 2;
+
+    auto out = sched_.schedule(input);
+    EXPECT_GT(sched_.stats().nop_inserted, 0u);
+}
+
+TEST_F(InstructionSchedulerTest, TransSetCkeZero_WaitCkeZeroBit0_NopInserted)
+{
+    // 样例 10/04 的真实形态：搬运完成置位 CKE0:bit0（id=0!），相邻 event_wait
+    // （clear_cke wait CKE0:bit0）读同位 → 必须补 nop。
+    // 修复前：搬运的 set_cke_id 不提取 + CKE0 被过滤 → 零 NOP（docs/report.md 缺陷）
+    ccu_instr trans{};
+    trans.header = ccu_rep::instr_header(code::trans_type, code::transmem_code);
+    trans.v2.trans_mem.xd_id = 1;
+    trans.v2.trans_mem.xs_id = 2;
+    trans.v2.trans_mem.set_cke_id = 0; // 样例 event 映射 CKE0
+    trans.v2.trans_mem.set_cke_mask = 0x0001;
+
+    ccu_rep::ccu_instr_info input;
+    input.instr_vec = {trans, make_clear_cke(0, 0, 0x0001)};
+    input.instr_count = 2;
+
+    auto out = sched_.schedule(input);
+    EXPECT_GT(sched_.stats().nop_inserted, 0u);
+    EXPECT_EQ(out.instr_vec.back().header.code, code::clearckbit_code);
+}
+
+TEST_F(InstructionSchedulerTest, TransSetCkeZero_WaitDifferentBit_NoNop)
+{
+    // 搬运置位 CKE0:bit0，wait 等 CKE0:bit4 → 位级独立，无须 nop
+    ccu_instr trans{};
+    trans.header = ccu_rep::instr_header(code::trans_type, code::transmem_code);
+    trans.v2.trans_mem.xd_id = 1;
+    trans.v2.trans_mem.xs_id = 2;
+    trans.v2.trans_mem.set_cke_id = 0;
+    trans.v2.trans_mem.set_cke_mask = 0x0001;
+
+    ccu_rep::ccu_instr_info input;
+    input.instr_vec = {trans, make_clear_cke(0, 0, 0x0010)};
     input.instr_count = 2;
 
     auto out = sched_.schedule(input);
@@ -631,6 +764,182 @@ TEST_F(InstructionSchedulerTest, RelJmpTemplate_NotTornByCkeNopInsertion)
     for (int64_t k = 0; k < 9; ++k) {
         EXPECT_EQ(origin[static_cast<size_t>(blockStart + k)], static_cast<int32_t>(2 + k));
     }
+}
+
+TEST_F(InstructionSchedulerTest, LoadXWriterToReader_InsertsXnNops)
+{
+    constexpr int64_t latency = ccu_rep::ccu_xn_raw_latency;
+    ccu_rep::ccu_instr_info input;
+    input.instr_vec = {make_loadx(7), make_trans_mem_reader(7)};
+    input.instr_count = 2;
+
+    auto out = sched_.schedule(input);
+    ASSERT_EQ(out.instr_vec.size(), static_cast<size_t>(latency + 1));
+    EXPECT_EQ(out.instr_vec.front().header.code, code::loadstorex_code);
+    EXPECT_EQ(out.instr_vec.back().header.code, code::transmem_code);
+    for (size_t i = 1; i + 1 < out.instr_vec.size(); ++i) {
+        EXPECT_TRUE(is_nop(out.instr_vec[i])) << "i=" << i;
+    }
+    EXPECT_EQ(sched_.stats().nop_inserted, static_cast<uint32_t>(latency - 1));
+}
+
+TEST_F(InstructionSchedulerTest, XnWriterToLoadXReader_InsertsXnNops)
+{
+    constexpr int64_t latency = ccu_rep::ccu_xn_raw_latency;
+    ccu_rep::ccu_instr_info input;
+    input.instr_vec = {make_load_imd(7), make_loadx_reader(7)};
+    input.instr_count = 2;
+
+    auto out = sched_.schedule(input);
+    ASSERT_EQ(out.instr_vec.size(), static_cast<size_t>(latency + 1));
+    EXPECT_EQ(out.instr_vec.front().header.code, code::loadimdtox_code);
+    EXPECT_EQ(out.instr_vec.back().header.code, code::loadstorex_code);
+    EXPECT_EQ(sched_.stats().nop_inserted, static_cast<uint32_t>(latency - 1));
+}
+
+TEST_F(InstructionSchedulerTest, PinnedGroupMembersShareDependency)
+{
+    constexpr int64_t latency = ccu_rep::ccu_xn_raw_latency;
+    std::vector<pinned_group> groups{{10, 4}};
+    instruction_scheduler_options opts;
+    opts.pinned_groups = &groups;
+    instruction_scheduler sched(opts);
+    ccu_rep::ccu_instr_info input;
+    input.instr_vec = {make_storex(10), make_trans_mem_reader(12)};
+    input.instr_count = 2;
+
+    auto out = sched.schedule(input);
+    ASSERT_EQ(out.instr_vec.size(), static_cast<size_t>(latency + 1));
+    EXPECT_EQ(sched.stats().nop_inserted, static_cast<uint32_t>(latency - 1));
+}
+
+TEST_F(InstructionSchedulerTest, ClearXSameRange_InsertsXnNops)
+{
+    constexpr int64_t latency = ccu_rep::ccu_xn_raw_latency;
+    ccu_rep::ccu_instr_info input;
+    input.instr_vec = {make_clearx(300, 310), make_clearx(300, 310)};
+    input.instr_count = 2;
+
+    auto out = sched_.schedule(input);
+    ASSERT_EQ(out.instr_vec.size(), static_cast<size_t>(latency + 1));
+    EXPECT_EQ(sched_.stats().nop_inserted, static_cast<uint32_t>(latency - 1));
+}
+
+TEST_F(InstructionSchedulerTest, ClearXDifferentRange_NoNop)
+{
+    ccu_rep::ccu_instr_info input;
+    input.instr_vec = {make_clearx(300, 310), make_clearx(320, 330)};
+    input.instr_count = 2;
+
+    auto out = sched_.schedule(input);
+    ASSERT_EQ(out.instr_vec.size(), 2u);
+    EXPECT_EQ(sched_.stats().nop_inserted, 0u);
+}
+
+// ==================== ClearX -> 普通读者（区间展开登记）====================
+// 缺口修复：ClearX 写者原先只登记规范化区间 key，普通读者（trans_mem 等）按单 Xn key
+// 查表永远命中不了（key 域互不碰撞的另一面）。FS 1.5.5.1 要求 ClearX 与后续任意 Xn
+// 消费者间隔 >= latency。修复后区间逐 Xn 展开进 last_cleared_xn_cycle，普通读者查单
+// Xn key 命中。
+TEST_F(InstructionSchedulerTest, ClearXWriterToTransMemReaderInsideRange_InsertsXnNops)
+{
+    constexpr int64_t latency = ccu_rep::ccu_xn_raw_latency;
+    ccu_rep::ccu_instr_info input;
+    input.instr_vec = {make_clearx(300, 310), make_trans_mem_reader(305)};
+    input.instr_count = 2;
+
+    auto out = sched_.schedule(input);
+    ASSERT_EQ(out.instr_vec.size(), static_cast<size_t>(latency + 1));
+    EXPECT_EQ(out.instr_vec.front().header.code, code::clearx_code);
+    EXPECT_EQ(out.instr_vec.back().header.code, code::transmem_code);
+    EXPECT_EQ(sched_.stats().nop_inserted, static_cast<uint32_t>(latency - 1));
+}
+
+// ClearX 端点 Xn 被普通读者读：端点在区间闭包内，同样补 NOP。
+TEST_F(InstructionSchedulerTest, ClearXWriterToTransMemReaderAtEndpoint_InsertsXnNops)
+{
+    constexpr int64_t latency = ccu_rep::ccu_xn_raw_latency;
+    ccu_rep::ccu_instr_info input;
+    input.instr_vec = {make_clearx(300, 310), make_trans_mem_reader(300)};
+    input.instr_count = 2;
+
+    auto out = sched_.schedule(input);
+    ASSERT_EQ(out.instr_vec.size(), static_cast<size_t>(latency + 1));
+    EXPECT_EQ(sched_.stats().nop_inserted, static_cast<uint32_t>(latency - 1));
+}
+
+// 区间外 Xn 不受 ClearX 影响，不补 NOP。
+TEST_F(InstructionSchedulerTest, ClearXWriterToTransMemReaderOutsideRange_NoNop)
+{
+    ccu_rep::ccu_instr_info input;
+    input.instr_vec = {make_clearx(300, 310), make_trans_mem_reader(299)};
+    input.instr_count = 2;
+
+    auto out = sched_.schedule(input);
+    ASSERT_EQ(out.instr_vec.size(), 2u);
+    EXPECT_EQ(sched_.stats().nop_inserted, 0u);
+}
+
+// 多个读者各自独立补 NOP：读者条数决定插入量，预留公式按读者计数。
+TEST_F(InstructionSchedulerTest, ClearXWriterMultipleReaders_EachGetsLatency)
+{
+    constexpr int64_t latency = ccu_rep::ccu_xn_raw_latency;
+    ccu_rep::ccu_instr_info input;
+    // 两个读者分别读区间内 305/306：第一读者被垫 (latency-1)，第二读者在其后
+    // 距 ClearX 已 >= latency，不再补。
+    input.instr_vec = {make_clearx(300, 310), make_trans_mem_reader(305), make_trans_mem_reader(306)};
+    input.instr_count = 3;
+
+    auto out = sched_.schedule(input);
+    // 第一读者前补 (latency-1) 条；第二读者距 ClearX = latency + 1 > latency，无需再补。
+    ASSERT_EQ(out.instr_vec.size(), static_cast<size_t>(latency + 2));
+    EXPECT_EQ(sched_.stats().nop_inserted, static_cast<uint32_t>(latency - 1));
+}
+
+// 以下三条钉住当前语义的边界（非 lsx 装载者 -> 非普通消费者方向不插 NOP）。
+// 若后续确认 LoadSqeArgs/LoadImd 写 Xn 后 trans_mem/sync_wt_x 同样无硬件互锁，
+// 需要扩展调度器；届时这三条断言应反转为期待插入 (latency-1) 条 NOP。
+// 注意：与 ClearX 不同，LoadImd/LoadSqeArgs 的"硬件保序"已经硬件团队确认（2026-12-23），
+// 三条断言语义已核实正确，维持不反转。
+TEST_F(InstructionSchedulerTest, LoadImdWriterToTransMemReader_NoNop_CurrentSemantics)
+{
+    ccu_rep::ccu_instr_info input;
+    input.instr_vec = {make_load_imd(7), make_trans_mem_reader(7)};
+    input.instr_count = 2;
+
+    auto out = sched_.schedule(input);
+    ASSERT_EQ(out.instr_vec.size(), 2u);
+    EXPECT_EQ(out.instr_vec[0].header.code, code::loadimdtox_code);
+    EXPECT_EQ(out.instr_vec[1].header.code, code::transmem_code);
+    EXPECT_EQ(sched_.stats().nop_inserted, 0u) << "当前语义: 非 lsx 装载者交硬件 interlock";
+}
+
+TEST_F(InstructionSchedulerTest, LoadSqeArgsWriterToTransMemReader_NoNop_CurrentSemantics)
+{
+    ccu_instr writer{};
+    writer.header = ccu_rep::instr_header(code::load_type, code::loadsqeargstox_code);
+    writer.v2.load_sqe_args_to_x.xn_id = 7;
+    ccu_rep::ccu_instr_info input;
+    input.instr_vec = {writer, make_trans_mem_reader(7)};
+    input.instr_count = 2;
+
+    auto out = sched_.schedule(input);
+    ASSERT_EQ(out.instr_vec.size(), 2u);
+    EXPECT_EQ(sched_.stats().nop_inserted, 0u) << "当前语义: LoadSqeArgs 同样不在 Xn 写者表";
+}
+
+TEST_F(InstructionSchedulerTest, LoadImdWriterToSyncWtXReader_NoNop_CurrentSemantics)
+{
+    ccu_instr reader{};
+    reader.header = ccu_rep::instr_header(code::trans_type, code::syncwtx_code);
+    reader.v2.sync_wt_x.xc_id = 7; // channel 常量 Xn 被 sync_wt_x 消费
+    ccu_rep::ccu_instr_info input;
+    input.instr_vec = {make_load_imd(7), reader};
+    input.instr_count = 2;
+
+    auto out = sched_.schedule(input);
+    ASSERT_EQ(out.instr_vec.size(), 2u);
+    EXPECT_EQ(sched_.stats().nop_inserted, 0u) << "当前语义: sync_wt_x 读交硬件 interlock";
 }
 
 // func-call 调用点完整序列: [load(func_call, 入口id)] + [load(func_ret, 返回PC)] +

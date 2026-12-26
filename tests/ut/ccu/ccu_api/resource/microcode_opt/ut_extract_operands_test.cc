@@ -20,9 +20,9 @@ namespace {
 using ccu_rep::ccu_instr;
 namespace code = instr_code_v2;
 
-reg_operand make_read(reg_type t, uint16_t id) { return reg_operand{t, id, false}; }
+reg_operand make_read(reg_type t, uint16_t id, uint16_t mask = 0) { return reg_operand{t, id, false, mask}; }
 
-reg_operand make_write(reg_type t, uint16_t id) { return reg_operand{t, id, true}; }
+reg_operand make_write(reg_type t, uint16_t id, uint16_t mask = 0) { return reg_operand{t, id, true, mask}; }
 
 ccu_instr make_instr(uint16_t type, uint16_t opcode)
 {
@@ -61,7 +61,7 @@ TEST(ExtractOperandsV2Test, LoadImdToX_WritesXn)
     EXPECT_TRUE(contains(ops, make_write(reg_type::xn, 7)));
 }
 
-TEST(ExtractOperandsV2Test, LoadStoreX_ReadWriteXn)
+TEST(ExtractOperandsV2Test, LoadX_OnlyDstIsDef)
 {
     ccu_instr instr = make_instr(code::load_type, code::loadstorex_code);
     instr.v2.load_store_x.xd_id = 1;
@@ -70,21 +70,39 @@ TEST(ExtractOperandsV2Test, LoadStoreX_ReadWriteXn)
     instr.v2.load_store_x.xdo_id = 4;
 
     auto ops = extract_operands_v2(instr);
-    EXPECT_EQ(ops.size(), 4u);
+    EXPECT_EQ(ops.size(), 3u);
     EXPECT_TRUE(contains(ops, make_write(reg_type::xn, 1)));
     EXPECT_TRUE(contains(ops, make_read(reg_type::xn, 2)));
     EXPECT_TRUE(contains(ops, make_read(reg_type::xn, 3)));
-    EXPECT_TRUE(contains(ops, make_read(reg_type::xn, 4)));
+    EXPECT_FALSE(contains(ops, make_read(reg_type::xn, 4)));
 }
 
-TEST(ExtractOperandsV2Test, ClearX_WritesBoth)
+TEST(ExtractOperandsV2Test, StoreX_OnlyArrayBaseIsDef)
+{
+    ccu_instr instr = make_instr(code::load_type, code::storex_code);
+    instr.v2.load_store_x.xd_id = 1;
+    instr.v2.load_store_x.xs_id = 2;
+    instr.v2.load_store_x.xso_id = 3;
+    instr.v2.load_store_x.xdo_id = 4;
+
+    auto ops = extract_operands_v2(instr);
+    EXPECT_EQ(ops.size(), 3u);
+    EXPECT_TRUE(contains(ops, make_write(reg_type::xn, 4)));
+    EXPECT_TRUE(contains(ops, make_read(reg_type::xn, 2)));
+    EXPECT_TRUE(contains(ops, make_read(reg_type::xn, 1)));
+    EXPECT_FALSE(contains(ops, make_read(reg_type::xn, 3)));
+}
+
+TEST(ExtractOperandsV2Test, ClearX_ReadsAndWritesBoth)
 {
     ccu_instr instr = make_instr(code::load_type, code::clearx_code);
     instr.v2.clear_x.xn_id = 3;
     instr.v2.clear_x.xm_id = 6;
 
     auto ops = extract_operands_v2(instr);
-    EXPECT_EQ(ops.size(), 2u);
+    EXPECT_EQ(ops.size(), 4u);
+    EXPECT_TRUE(contains(ops, make_read(reg_type::xn, 3)));
+    EXPECT_TRUE(contains(ops, make_read(reg_type::xn, 6)));
     EXPECT_TRUE(contains(ops, make_write(reg_type::xn, 3)));
     EXPECT_TRUE(contains(ops, make_write(reg_type::xn, 6)));
 }
@@ -229,56 +247,148 @@ TEST(ExtractOperandsV2Test, SetCke_AutoClear_ReadsAndWritesCke)
 {
     ccu_instr instr = make_instr(code::ctrl_type, code::setckbit_code);
     instr.v2.set_cke.wait_cke_id = 9;
+    instr.v2.set_cke.wait_cke_mask = 1;
     instr.v2.set_cke.clear_type = 1;
 
     auto ops = extract_operands_v2(instr);
     EXPECT_EQ(ops.size(), 2u);
-    EXPECT_TRUE(contains(ops, make_read(reg_type::cke, 9)));
-    EXPECT_TRUE(contains(ops, make_write(reg_type::cke, 9)));
+    EXPECT_TRUE(contains(ops, make_read(reg_type::cke, 9, 1)));
+    EXPECT_TRUE(contains(ops, make_write(reg_type::cke, 9, 1)));
 }
 
 TEST(ExtractOperandsV2Test, SetCke_NoAutoClear_OnlyReads)
 {
     ccu_instr instr = make_instr(code::ctrl_type, code::setckbit_code);
     instr.v2.set_cke.wait_cke_id = 9;
+    instr.v2.set_cke.wait_cke_mask = 1;
     instr.v2.set_cke.clear_type = 0;
 
     auto ops = extract_operands_v2(instr);
     EXPECT_EQ(ops.size(), 1u);
-    EXPECT_TRUE(contains(ops, make_read(reg_type::cke, 9)));
+    EXPECT_TRUE(contains(ops, make_read(reg_type::cke, 9, 1)));
 }
 
-TEST(ExtractOperandsV2Test, SetCke_IdZero_Skipped)
+TEST(ExtractOperandsV2Test, SetCke_IdZero_MaskZero_Skipped)
 {
+    // mask==0 即不触碰任何位（空操作）——跳过；占位形态 id/mask 同 0
     ccu_instr instr = make_instr(code::ctrl_type, code::setckbit_code);
     instr.v2.set_cke.wait_cke_id = 0;
+    instr.v2.set_cke.wait_cke_mask = 0;
     instr.v2.set_cke.clear_type = 1;
 
     auto ops = extract_operands_v2(instr);
     EXPECT_TRUE(ops.empty());
 }
 
+TEST(ExtractOperandsV2Test, SetCke_IdNonZero_MaskZero_SkippedAsNoOp)
+{
+    // 新契约（mask-only 判别）：mask==0 即空操作，与 id 无关——id!=0 也跳过。
+    // mask==0 ⟺ 不触碰任何位是位掩码自身的语义，不按 16 位全集保守展开。
+    ccu_instr instr = make_instr(code::ctrl_type, code::setckbit_code);
+    instr.v2.set_cke.wait_cke_id = 5;
+    instr.v2.set_cke.wait_cke_mask = 0;
+    instr.v2.set_cke.clear_type = 1;
+
+    auto ops = extract_operands_v2(instr);
+    EXPECT_TRUE(ops.empty());
+}
+
+TEST(ExtractOperandsV2Test, SetCke_IdZeroMaskNonZero_Tracked)
+{
+    // CKE id 0 是合法寄存器（translator 首个 event 恒映射 CKE0）：
+    // id=0 + mask!=0 必须提取，不能按 id==0 过滤（docs/report.md 缺陷）
+    ccu_instr instr = make_instr(code::ctrl_type, code::setckbit_code);
+    instr.v2.set_cke.wait_cke_id = 0;
+    instr.v2.set_cke.wait_cke_mask = 1;
+    instr.v2.set_cke.clear_type = 1;
+
+    auto ops = extract_operands_v2(instr);
+    EXPECT_EQ(ops.size(), 2u);
+    EXPECT_TRUE(contains(ops, make_read(reg_type::cke, 0, 1)));
+    EXPECT_TRUE(contains(ops, make_write(reg_type::cke, 0, 1)));
+}
+
+TEST(ExtractOperandsV2Test, SetCke_SetSide_ExtractedAsWriter)
+{
+    // record_event 翻译形态: set_cke_id!=0 set 位, wait 恒 0/0
+    ccu_instr instr = make_instr(code::ctrl_type, code::setckbit_code);
+    instr.v2.set_cke.set_cke_id = 3;
+    instr.v2.set_cke.set_cke_mask = 0x0008;
+    instr.v2.set_cke.clear_type = 1;
+
+    auto ops = extract_operands_v2(instr);
+    EXPECT_EQ(ops.size(), 1u);
+    EXPECT_TRUE(contains(ops, make_write(reg_type::cke, 3, 0x0008)));
+    EXPECT_FALSE(contains(ops, make_read(reg_type::cke, 3)));
+}
+
+TEST(ExtractOperandsV2Test, TransMem_SetCkeZero_Zero_Skipped)
+{
+    // 每笔搬运的 set_cke_id/set_cke_mask 同 0 = 无完成置位——不产生 cke 依赖
+    ccu_instr instr = make_instr(code::trans_type, code::transmem_code);
+    instr.v2.trans_mem.xd_id = 1;
+    instr.v2.trans_mem.xs_id = 2;
+    instr.v2.trans_mem.set_cke_id = 0;
+    instr.v2.trans_mem.set_cke_mask = 0;
+
+    auto ops = extract_operands_v2(instr);
+    for (const auto& op : ops) {
+        EXPECT_NE(op.type, reg_type::cke);
+    }
+    EXPECT_EQ(ops.size(), 8u);
+}
+
+TEST(ExtractOperandsV2Test, TransMem_SetCkeNonZero_ExtractedAsWriter)
+{
+    // 搬运完成置位写 set_cke_id:set_cke_mask——wait 所等的写者必须进依赖图
+    ccu_instr instr = make_instr(code::trans_type, code::transmem_code);
+    instr.v2.trans_mem.xd_id = 1;
+    instr.v2.trans_mem.xs_id = 2;
+    instr.v2.trans_mem.set_cke_id = 0; // 样例 event 落在 CKE0
+    instr.v2.trans_mem.set_cke_mask = 0x0001;
+
+    auto ops = extract_operands_v2(instr);
+    EXPECT_TRUE(contains(ops, make_write(reg_type::cke, 0, 0x0001)));
+    EXPECT_EQ(ops.size(), 9u);
+}
+
 TEST(ExtractOperandsV2Test, ClearCke_AutoClear_ReadsAndWrites)
 {
     ccu_instr instr = make_instr(code::ctrl_type, code::clearckbit_code);
     instr.v2.clear_cke.wait_cke_id = 12;
+    instr.v2.clear_cke.wait_cke_mask = 1;
     instr.v2.clear_cke.clear_type = 1;
 
     auto ops = extract_operands_v2(instr);
     EXPECT_EQ(ops.size(), 2u);
-    EXPECT_TRUE(contains(ops, make_read(reg_type::cke, 12)));
-    EXPECT_TRUE(contains(ops, make_write(reg_type::cke, 12)));
+    EXPECT_TRUE(contains(ops, make_read(reg_type::cke, 12, 1)));
+    EXPECT_TRUE(contains(ops, make_write(reg_type::cke, 12, 1)));
 }
 
 TEST(ExtractOperandsV2Test, ClearCke_NoAutoClear_OnlyReads)
 {
     ccu_instr instr = make_instr(code::ctrl_type, code::clearckbit_code);
     instr.v2.clear_cke.wait_cke_id = 12;
+    instr.v2.clear_cke.wait_cke_mask = 1;
     instr.v2.clear_cke.clear_type = 0;
 
     auto ops = extract_operands_v2(instr);
     EXPECT_EQ(ops.size(), 1u);
-    EXPECT_TRUE(contains(ops, make_read(reg_type::cke, 12)));
+    EXPECT_TRUE(contains(ops, make_read(reg_type::cke, 12, 1)));
+}
+
+TEST(ExtractOperandsV2Test, ClearCke_ClearSide_ExtractedAsWriter)
+{
+    // clear_cke 主动清位也是写: 后续 wait 不应依赖清零前的旧值
+    ccu_instr instr = make_instr(code::ctrl_type, code::clearckbit_code);
+    instr.v2.clear_cke.clear_cke_id = 2;
+    instr.v2.clear_cke.clear_mask = 0x0004;
+    instr.v2.clear_cke.wait_cke_id = 0;
+    instr.v2.clear_cke.wait_cke_mask = 0;
+
+    auto ops = extract_operands_v2(instr);
+    EXPECT_EQ(ops.size(), 1u);
+    EXPECT_TRUE(contains(ops, make_write(reg_type::cke, 2, 0x0004)));
 }
 
 TEST(ExtractOperandsV2Test, Jmp_ReadsThreeXn)
