@@ -1,0 +1,13 @@
+/build*/
+/out/
+/install/
+*.log
+*.tmp
+*.pyc
+__pycache__/
+.DS_Store
+*.profraw
+/.venv/
+/.cache/
+/oat_reports/
+/.ruff_cache/

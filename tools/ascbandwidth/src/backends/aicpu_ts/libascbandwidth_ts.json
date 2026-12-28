@@ -1,0 +1,9 @@
+{
+  "AscbandwidthTs": {
+    "opInfo": {
+      "opKernelLib": "CUSTAICPUKernel",
+      "kernelSo": "libascbandwidth_ts.so",
+      "functionName": "AscbandwidthTs"
+    }
+  }
+}
