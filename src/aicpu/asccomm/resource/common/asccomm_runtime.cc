@@ -1732,7 +1732,7 @@ int32_t asccomm_diag_dump_sq(uint64_t threadHandle)
         // host env，常态读不到=禁用=安全默认。
         static const bool notifyFlagReadEnabled = []() {
             const char* env = getenv("ASCCOMM_DIAG_NOTIFY_FLAG");
-            return env != nullptr && env[0] == '1';
+            return env != nullptr && std::strcmp(env, "1") == 0;
         }();
         if (notifyFlagReadEnabled) {
             // 只读 nid±1 三个 4B 字看邻域污染；边界 nid 夹到合法区间防回绕野地址。
