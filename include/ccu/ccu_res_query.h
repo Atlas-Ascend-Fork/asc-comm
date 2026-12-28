@@ -9,12 +9,12 @@
  */
 
 /**
- * @file ccu_res.h
+ * @file ccu_res_query.h
  * @brief CCU Kernel 资源诉求查询对外接口。
  */
 
-#ifndef CCU_RES_H
-#define CCU_RES_H
+#ifndef CCU_RES_QUERY_H
+#define CCU_RES_QUERY_H
 
 #include <stdint.h>
 
@@ -72,4 +72,4 @@ extern ccu_result asccomm_ccu_kernel_query_res_req(
 }
 #endif
 
-#endif // CCU_RES_H
+#endif // CCU_RES_QUERY_H

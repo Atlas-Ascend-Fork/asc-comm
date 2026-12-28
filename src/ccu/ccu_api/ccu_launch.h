@@ -16,7 +16,7 @@
 #include "ccu/ccu_api/ccu_types.h"
 #include "ccu_api/common/ccu_common.h"
 #include "hcomm/ccu/hcomm_res_ccu_entity_defs.h"
-#include "ccu/ccu_res.h"
+#include "ccu/ccu_res_query.h"
 
 #ifdef __cplusplus
 extern "C" {

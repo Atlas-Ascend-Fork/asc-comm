@@ -2,13 +2,13 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/ccu_res.h>`（也可通过聚合入口 `#include <ccu/ccu_api/asc_ccu.h>` 引入）。
+头文件为：`#include <ccu/ccu_res_query.h>`（也可通过聚合入口 `#include <ccu/ccu_api/asc_ccu.h>` 引入）。
 
 `asccomm_ccu_res_desc` 是 [asccomm_ccu_kernel_query_res_req](../host/asccomm_ccu_kernel_query_res_req.md) 的输出结构体，承载一个 CCU Kernel 在指定 ioDie 上的各类资源诉求数量。
 
 ## 类型定义
 
-`asccomm_ccu_res_desc` 在 `ccu/ccu_res.h` 中定义：
+`asccomm_ccu_res_desc` 在 `ccu/ccu_res_query.h` 中定义：
 
 ```c
 #define ASCCOMM_CCU_RES_DESC_TYPE_COUNT 7
@@ -47,7 +47,7 @@ typedef struct asccomm_ccu_res_desc {
 ## 调用示例
 
 ```c
-#include <ccu/ccu_res.h>
+#include <ccu/ccu_res_query.h>
 
 asccomm_ccu_res_desc desc = {0};
 ccu_result ret = asccomm_ccu_kernel_query_res_req(ins_handle, 0, kernel_func, kernel_args, arg_num, &desc);

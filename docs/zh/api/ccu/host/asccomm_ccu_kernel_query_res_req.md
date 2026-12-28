@@ -26,7 +26,7 @@
 
 ## 功能说明
 
-头文件为：`#include <ccu/ccu_res.h>`（也可通过聚合入口 `#include <ccu/ccu_api/asc_ccu.h>` 引入）。
+头文件为：`#include <ccu/ccu_res_query.h>`（也可通过聚合入口 `#include <ccu/ccu_api/asc_ccu.h>` 引入）。
 
 在 Kernel 注册/翻译之前，对目标 `kernel_func` 执行一次资源诉求统计（回放 Kernel 函数体并记录资源使用），将按 `die_id` 汇总的 Loop、CCU Buffer、Variable、Address、Event、Mission、Instruction 七类资源数量写入 `res_desc`。
 
@@ -74,7 +74,7 @@ ccu_result asccomm_ccu_kernel_query_res_req(
 ## 调用示例
 
 ```c
-#include <ccu/ccu_res.h>
+#include <ccu/ccu_res_query.h>
 
 /* 查询某个 Kernel 在 die 0 上的资源诉求 */
 asccomm_ccu_res_desc desc = {0};
