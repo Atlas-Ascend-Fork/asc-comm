@@ -388,12 +388,12 @@ kernel_name<<<schd, insHandle, stream>>>(argument list);
 
 - **schd**：类型为`asccomm_ccu_schd`，CCU任务调度配置，包含以下字段：
 
-    | 字段 | 说明 |
-    | --- | --- |
-    | num_blocks | 规定了一次调用启动的mission个数，类比于Ascend C中的block_num，当前仅支持1，参见[mission](#mission) |
-    | reserved | 保留字段，置0 |
-    | phy_die_mask | 按位表示CCU所在的IO Die，`0x01`表示die0，`0x02`表示die1；一个CCU不能跨Die使用另一个IO Die的网络设备，因此当前仅支持配置单个Die |
-    | binary_cache_tag | Kernel句柄缓存标签；非0时，相同标签的重复调用会复用已注册的Kernel句柄，避免重复注册；置0则每次调用都重新注册，启用方式参见[Kernel句柄缓存](#kernel句柄缓存) |
+    | 字段 | 类型 | 说明 |
+    | --- | --- | --- |
+    | `num_blocks` | `uint32_t` | 规定了一次调用启动的mission个数，类比于Ascend C中的block_num，当前仅支持1，参见[mission](#mission)。 |
+    | `reserved` | `uint32_t` | 保留字段，置0。 |
+    | `phy_die_mask` | `uint64_t` | 按位表示CCU所在的IO Die，`0x01`表示die0，`0x02`表示die1；一个CCU不能跨Die使用另一个IO Die的网络设备，因此当前仅支持配置单个Die。 |
+    | `binary_cache_tag` | `uint64_t` | Kernel句柄缓存标签；非0时，相同标签的重复调用会复用已注册的Kernel句柄，避免重复注册；置0则每次调用都重新注册，启用方式参见[Kernel句柄缓存](#kernel句柄缓存)。 |
 
     调用示例：
 
