@@ -51,6 +51,7 @@
 - [Host侧接口](./host/_dump_node.md)
   - [简介](./host/README.md)
   - [asccomm_ccu_get_launch_hash_tag](./host/asccomm_ccu_get_launch_hash_tag.md)
+  - [asccomm_ccu_kernel_query_res_req](./host/asccomm_ccu_kernel_query_res_req.md)
 - [数据类型定义](./datatype_definition/_dump_node.md)
   - [简介](./datatype_definition/README.md)
   - [ccu_result](./datatype_definition/ccu_result.md)
@@ -61,3 +62,4 @@
   - [ccu_local_addr_handle](./datatype_definition/ccu_local_addr_handle.md)
   - [ccu_remote_addr_handle](./datatype_definition/ccu_remote_addr_handle.md)
   - [ccu_kernel_arg](./datatype_definition/ccu_kernel_arg.md)
+  - [asccomm_ccu_res_desc](./datatype_definition/asccomm_ccu_res_desc.md)

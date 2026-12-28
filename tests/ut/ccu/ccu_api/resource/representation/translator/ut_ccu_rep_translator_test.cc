@@ -60,12 +60,14 @@ TEST_F(CcuRepTranslatorTest, Constructor_InvalidVersion_Throws)
     EXPECT_THROW(ccu_rep_translator translator(refMgr, local_dep), CcuUtException);
 }
 
-TEST_F(CcuRepTranslatorTest, GetInstrNum_V1_Is4) { EXPECT_EQ(ccu_rep_translator::get_instr_num(), 4u); }
+TEST_F(CcuRepTranslatorTest, GetInstrNum_V1_Is4)
+{
+    EXPECT_EQ(ccu_rep_translator::get_instr_num(HCOMM_CCU_VERSION_V1), 4u);
+}
 
 TEST_F(CcuRepTranslatorTest, GetInstrNum_V2_Is13)
 {
-    ccu_rep_translator::set_ccu_version(HCOMM_CCU_VERSION_V2);
-    EXPECT_EQ(ccu_rep_translator::get_instr_num(), 13u);
+    EXPECT_EQ(ccu_rep_translator::get_instr_num(HCOMM_CCU_VERSION_V2), 13u);
 }
 
 TEST_F(CcuRepTranslatorTest, GetRes_PopulatesAllResourceTypes)

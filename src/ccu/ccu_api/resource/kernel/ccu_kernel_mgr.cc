@@ -48,6 +48,36 @@ ccu_result clear_kernel_instruction_resource(ccu_kernel& kernel)
 
 static size_t compute_kernel_instr_region_size(ccu_kernel& kernel); // 定义位于本文件下方
 
+// 依据实例 die 元数据构造 trans_dep（含环回 channel、资源空间 token、内存 token 与 XN 基址），
+// 供翻译器常量统计使用。与 instantiation_translator 中的构造逻辑保持一致，便于查询路径在未
+// configure（尚未实例化 translator）时独立复用。
+static HcclResult build_trans_dep(
+    const int32_t dev_logic_id, const uint16_t die_id, asc_ccu_res_snapshot& res_pack, ccu_rep::trans_dep& trans_dep)
+{
+    const HcommCcuDieMetadata* metadata = res_pack.get_die_metadata(die_id);
+    CHK_PTR_NULL(metadata);
+    // 临时申请device hbm内存用于查询token信息，由本地 RAII 对象管理生命周期
+    ccu_dev_mem tmp_dev_mem{1};
+    if (!tmp_dev_mem.valid()) {
+        HCCL_ERROR("[build_trans_dep] alloc temp device memory for token query failed.");
+        return HcclResult::HCCL_E_MEMORY;
+    }
+    auto hbm_token_info = asc::ccu_rep::get_token_info(tmp_dev_mem.get_addr(), tmp_dev_mem.get_size());
+    trans_dep.logical_id = dev_logic_id; // 仅用于日志
+    trans_dep.die_id = die_id;
+    // 环回 channel 每 die 唯一（die 内/间访问共用），两个槽位填同一条
+    trans_dep.reserve_channal_id[0] = static_cast<uint16_t>(metadata->loopChannelId);
+    trans_dep.reserve_channal_id[1] = static_cast<uint16_t>(metadata->loopChannelId);
+    // 禁用 die 的 metadata 为占位值，地址为 0；只收集已启用 die 的 XN 基址。
+    CHK_RET(static_cast<HcclResult>(res_pack.get_xn_base_addrs(trans_dep.xn_base_addr)));
+    trans_dep.ccu_res_space_token_info = ccu_rep::get_token(
+        metadata->ccuResBuffer.bufferInfo.rma.protectionInfo.memInfo.ub.tokenId,
+        metadata->ccuResBuffer.bufferInfo.rma.protectionInfo.memInfo.ub.tokenValue, 1);
+    trans_dep.mem_token_info = hbm_token_info;
+
+    return HcclResult::HCCL_SUCCESS;
+}
+
 ccu_kernel_mgr::~ccu_kernel_mgr()
 {
     if (!initialized_flag_) {
@@ -179,7 +209,11 @@ ccu_result ccu_kernel_mgr::register_kernel(
 
     curr_kernel_->flush_closable_pending_ifs(); // 处理未闭合的if
     CCU_CHK_RET(curr_kernel_->validate_and_apply_die(die_id, res_pack.get_valid_die_mask()));
-    CCU_CHK_RET(prepare_const_value_resources()); // 记录翻译过程所需常量并申请对应资源
+
+    // 记录翻译过程所需常量并申请对应资源；此时已 configure，translator 必已实例化。
+    const auto& translator = translators_[curr_kernel_->get_die_id()][0];
+    CCU_CHK_PTR_NULL(translator);
+    CCU_CHK_RET(prepare_const_value_resources(translator->get_trans_dep()));
 
     ccu_result ret = alloc_res(res_pack);
     if (ret != ccu_result::CCU_SUCCESS) {
@@ -212,9 +246,13 @@ ccu_result ccu_kernel_mgr::query_kernel_res_req(
     curr_kernel_ = std::make_unique<ccu_kernel>();
     curr_kernel_->set_die_id(0);
 
-    // 初始化 ins 生成器
+    // 初始化 ins 生成器：与 configure 保持一致按版本选择；未 configure 时由查询路径按实例版本兜底创建。
     if (!ins_gene_ptr_) {
-        ins_gene_ptr_ = std::make_shared<ccu_rep::ccu_ins_generater_v1>();
+        if (res_pack.get_ccu_version() == HCOMM_CCU_VERSION_V2) {
+            ins_gene_ptr_ = std::make_shared<ccu_rep::ccu_ins_generater_v2>();
+        } else {
+            ins_gene_ptr_ = std::make_shared<ccu_rep::ccu_ins_generater_v1>();
+        }
     }
     curr_kernel_->set_ins_generater(ins_gene_ptr_.get());
     curr_kernel_->set_ccu_version(res_pack.get_ccu_version());
@@ -234,12 +272,18 @@ ccu_result ccu_kernel_mgr::query_kernel_res_req(
     curr_kernel_->flush_closable_pending_ifs(); // 处理未闭合的if
     CCU_CHK_RET(curr_kernel_->validate_and_apply_die(die_id, res_pack.get_valid_die_mask()));
 
-    // 常量计入指令空间需求
-    if (translators_.find(static_cast<uint16_t>(curr_kernel_->get_die_id())) != translators_.end()) {
-        CCU_CHK_RET(prepare_const_value_resources());
-    } else {
-        HCCL_INFO(
-            "[%s] translators not ready on die[%u], skip const value stat.", __func__, curr_kernel_->get_die_id());
+    // 常量计入指令空间需求：仅 V2 有常量处理需求（V1 常量表恒为空，无需构造 trans_dep）。
+    // 优先复用已实例化 translator 的 trans_dep；未 configure 时按 die 元数据现构一份，避免漏统计常量。
+    if (res_pack.get_ccu_version() == HCOMM_CCU_VERSION_V2) {
+        ccu_rep::trans_dep trans_dep{};
+        const uint16_t kernel_die = static_cast<uint16_t>(curr_kernel_->get_die_id());
+        auto translator_iter = translators_.find(kernel_die);
+        if (translator_iter != translators_.end() && translator_iter->second[0] != nullptr) {
+            trans_dep = translator_iter->second[0]->get_trans_dep();
+        } else {
+            CCU_CHK_RET(build_trans_dep(asc::get_current_ccu_device_logic_id(), kernel_die, res_pack, trans_dep));
+        }
+        CCU_CHK_RET(prepare_const_value_resources(trans_dep));
     }
 
     const uint32_t kernel_die_id = curr_kernel_->get_die_id();
@@ -317,7 +361,8 @@ static void dump_res_pool_info(const char* tag, const asc_ccu_res_repository& re
 
 static size_t compute_kernel_instr_region_size(ccu_kernel& kernel)
 {
-    return static_cast<size_t>(kernel.get_instr_count()) + ccu_rep::ccu_rep_translator::get_instr_num() +
+    return static_cast<size_t>(kernel.get_instr_count()) +
+           ccu_rep::ccu_rep_translator::get_instr_num(kernel.get_ccu_version()) +
            kernel.get_const_value2_var_map().size() +
            static_cast<size_t>(kernel.get_rep_need_to_add_latency()) * ccu_rep::ccu_cke_raw_latency +
            static_cast<size_t>(kernel.get_lsx_rep_reserve_count()) * 2U * ccu_rep::ccu_xn_raw_latency +
@@ -370,15 +415,12 @@ static ccu_result set_kernel_instruction_resource(
     return ccu_result::CCU_SUCCESS;
 }
 
-ccu_result ccu_kernel_mgr::prepare_const_value_resources()
+ccu_result ccu_kernel_mgr::prepare_const_value_resources(const ccu_rep::trans_dep& trans_dep)
 {
     // insGenerator统计rep中常量，并填写当前kernel的常量表，当前只有V2有对应处理，V1没有常量处理需求
     CCU_CHK_PTR_NULL(curr_kernel_);
     const auto& rep_vec = curr_kernel_->get_rep_sequence();
 
-    const auto& translator = translators_[curr_kernel_->get_die_id()][0];
-    CCU_CHK_PTR_NULL(translator);
-    const auto& trans_dep = translator->get_trans_dep(); // 此时未分配missionid，取0对应的transDep读取常量
     CCU_CHK_PTR_NULL(ins_gene_ptr_);
     for (uint32_t index = 0; index < rep_vec.size(); index++) {
         const auto& cur_rep_type = rep_vec[index]->type();
@@ -660,27 +702,8 @@ ccu_result ccu_kernel_mgr::un_register(const ccu_kernel_handle kernel_handle)
 
 HcclResult ccu_kernel_mgr::instantiation_translator(const uint16_t die_id, asc_ccu_res_snapshot& res_pack)
 {
-    const HcommCcuDieMetadata* metadata = res_pack.get_die_metadata(die_id);
-    CHK_PTR_NULL(metadata);
-    // 临时申请device hbm内存用于查询token信息，由本地 RAII 对象管理生命周期
-    ccu_dev_mem tmp_dev_mem{1};
-    if (!tmp_dev_mem.valid()) {
-        HCCL_ERROR("[instantiation_translator] alloc temp device memory for token query failed.");
-        return HcclResult::HCCL_E_MEMORY;
-    }
-    auto hbm_token_info = asc::ccu_rep::get_token_info(tmp_dev_mem.get_addr(), tmp_dev_mem.get_size());
     ccu_rep::trans_dep trans_dep{};
-    trans_dep.logical_id = dev_logic_id_; // 仅用于日志
-    trans_dep.die_id = die_id;
-    // 环回 channel 每 die 唯一（die 内/间访问共用），两个槽位填同一条
-    trans_dep.reserve_channal_id[0] = static_cast<uint16_t>(metadata->loopChannelId);
-    trans_dep.reserve_channal_id[1] = static_cast<uint16_t>(metadata->loopChannelId);
-    // 禁用 die 的 metadata 为占位值，地址为 0；只收集已启用 die 的 XN 基址。
-    CHK_RET(static_cast<HcclResult>(res_pack.get_xn_base_addrs(trans_dep.xn_base_addr)));
-    trans_dep.ccu_res_space_token_info = ccu_rep::get_token(
-        metadata->ccuResBuffer.bufferInfo.rma.protectionInfo.memInfo.ub.tokenId,
-        metadata->ccuResBuffer.bufferInfo.rma.protectionInfo.memInfo.ub.tokenValue, 1);
-    trans_dep.mem_token_info = hbm_token_info;
+    CHK_RET(build_trans_dep(dev_logic_id_, die_id, res_pack, trans_dep));
 
     // 实例化CcuRepReferenceManager和CcuRepTranslator，并为CcuRepReferenceManager绑定物理资源
     for (uint32_t i = 0; i < ccu_rep::ccu_translator_mission_slot_num; i++) {

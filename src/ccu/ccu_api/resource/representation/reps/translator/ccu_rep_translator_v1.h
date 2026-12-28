@@ -35,7 +35,7 @@ class ccu_rep_translator {
 public:
     ccu_rep_translator(std::shared_ptr<ccu_rep_reference_manager> ref_manager, const trans_dep& trans_dep);
     static void set_ccu_version(uint32_t version);
-    static uint32_t get_instr_num();
+    static uint32_t get_instr_num(uint32_t version);
     void get_res(ccu_rep_resource& res);
     ccu_instr_info translate(
         ccu_kernel* ccu_kernel, const std::vector<std::shared_ptr<ccu_rep_base>>& rep_vec, uint16_t start_instr_id,

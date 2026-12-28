@@ -103,6 +103,7 @@ public:
 
     void set_ins_generater(ccu_rep::ccu_ins_generater_base* ins_generater_base);
     void set_ccu_version(uint32_t version) { ccu_version_ = version; }
+    uint32_t get_ccu_version() const { return ccu_version_; }
     // 该友元函数用于在context类外创建Variable并被context内的资源管理器管理
     friend ccu_rep::variable ccu_rep::create_variable(ccu_rep::ccu_rep_context* context);
 

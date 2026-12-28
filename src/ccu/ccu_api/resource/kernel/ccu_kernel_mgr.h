@@ -60,7 +60,7 @@ private:
     ccu_kernel_mgr& operator=(const ccu_kernel_mgr& that) = delete;
 
 private:
-    ccu_result prepare_const_value_resources();
+    ccu_result prepare_const_value_resources(const ccu_rep::trans_dep& trans_dep);
     ccu_result alloc_res(asc_ccu_res_snapshot& res_pack);
 
     HcclResult instantiation_translator(uint16_t die_id, asc_ccu_res_snapshot& res_pack);

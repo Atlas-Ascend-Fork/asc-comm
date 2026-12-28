@@ -155,9 +155,9 @@ ccu_rep_translator::ccu_rep_translator(
 
 void ccu_rep_translator::set_ccu_version(uint32_t version) { ccu_version = version; }
 
-uint32_t ccu_rep_translator::get_instr_num()
+uint32_t ccu_rep_translator::get_instr_num(uint32_t version)
 {
-    return ccu_version == HCOMM_CCU_VERSION_V1 ?
+    return version == HCOMM_CCU_VERSION_V1 ?
                4 // 4:翻译器翻译过程中额外需要的指令空间大小(插入3条通用操作指令+1条终止指令)
                :
                13; // 13:翻译器翻译过程中额外需要的指令空间大小(插入3条通用操作指令+1条终止指令+9条repJump)

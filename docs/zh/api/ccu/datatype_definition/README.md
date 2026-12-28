@@ -27,3 +27,4 @@
 - [ccu_local_addr_handle](ccu_local_addr_handle.md)
 - [ccu_remote_addr_handle](ccu_remote_addr_handle.md)
 - [ccu_kernel_arg](ccu_kernel_arg.md)
+- [asccomm_ccu_res_desc](asccomm_ccu_res_desc.md)
