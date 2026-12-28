@@ -140,13 +140,69 @@ class Cli(unittest.TestCase):
             (p["key"], selected[0]["plan_id"], p["devices"]),
             ("d2d_read_channel_simd", 2, [1, 3]),
         )
-        self.assertEqual((p["bytes"], p["rounds"], p["samples"]), (1 << 20, 16, 3))
+        self.assertEqual((p["bytes"], p["rounds"], p["samples"]), (1 << 20, 1000, 3))
         self.assertEqual(p["aggregation"], "median")
         defaults = json.loads(call(*args))["results"]
         self.assertEqual([r["plan"] for r in defaults], plans("all", "3,1"))
         self.assertEqual(
             plans("aicpu_ts", "2,1", "--plan-index", "5"), plans("aicpu_ts", "2,1")[4:5]
         )
+
+    def test_bandwidth_recommendations(self):
+        for path in ("channel_simd", "wq_simd", "direct_mte", "wq_simt"):
+            for op in ("read", "write"):
+                for direction in ("d2d_", "d2d_bidir_"):
+                    name = f"{direction}{op}_{path}"
+                    for p in self.by_case[name]:
+                        rounds, warmup = (10, 10) if path == "wq_simt" else (1000, 100)
+                        self.assertEqual((p["rounds"], p["warmup"]), (rounds, warmup))
+                        if path == "direct_mte":
+                            self.assertEqual(p["blocks"], 4)
+                        else:
+                            self.assertEqual(p["depth"], rounds)
+        for p in plans("d2d_write_channel_simd", "0,1", "--mode", "batch"):
+            self.assertEqual((p["depth"], p["rounds"], p["warmup"]), (1024, 1024, 100))
+        for p in self.by_case["aicpu_ts"]:
+            batch = p["mode"] == "batch"
+            self.assertEqual((p["rounds"], p["warmup"]), (1000 if batch else 16, 100))
+            self.assertEqual(p["depth"], 1000 if batch else 1)
+            self.assertEqual(p["warmup_in_kernel"], batch)
+        for p in plans(
+            "aicpu_ts", "0,1", "--mode", "batch", "--warmup", "0", "--depth", "1000"
+        ):
+            self.assertFalse(p["warmup_in_kernel"])
+            self.assertEqual(p["depth"], 1000)
+        for case in (
+            "engine_comparison",
+            "wq_cooperation",
+            "queue_pressure",
+            "notify_ack",
+        ):
+            self.assertEqual({p["warmup"] for p in self.by_case[case]}, {4})
+        for p in self.by_case["wq_cooperation"]:
+            self.assertEqual(p["depth"], 4 if p["cooperation"] == "group" else 1)
+
+    def test_explicit_bandwidth_settings(self):
+        args = ("--warmup", "0", "--loopCount", "3")
+        for case in (
+            "d2d_read_channel_simd",
+            "d2d_read_wq_simd",
+            "d2d_write_wq_simt",
+            "aicpu_ts",
+        ):
+            for p in plans(case, "0,1", *args, "--depth", "8"):
+                self.assertEqual((p["warmup"], p["rounds"], p["depth"]), (0, 3, 8))
+        case = "d2d_read_channel_simd"
+        self.assertEqual(plans(case, "0,1", *args)[0]["depth"], 3)
+        self.assertEqual(plans(case, "0,1", *args, "--chunk", "256KiB")[0]["depth"], 12)
+        for p in plans(case, "0,1", "--size", "4MiB,128MiB"):
+            expected = 256 if p["bytes"] == 4 << 20 else 16
+            self.assertEqual((p["rounds"], p["depth"]), (expected, expected))
+        case = "d2d_read_direct_mte"
+        for p in plans(case, "0,1", "--size", "64B,128B"):
+            self.assertEqual(p["blocks"], 1 if p["bytes"] == 64 else 4)
+        for p in plans(case, "0,1", *args, "--blocks", "2"):
+            self.assertEqual((p["warmup"], p["rounds"], p["blocks"]), (0, 3, 2))
 
     def test_insufficient_devices(self):
         rows = json.loads(
@@ -402,7 +458,7 @@ class Cli(unittest.TestCase):
             {p["cooperation"] for p in self.by_case["wq_cooperation"]},
             {"thread", "warp", "group"},
         )
-        for coop, depth in (("thread", 1), ("warp", 1), ("group", 4)):
+        for coop, depth in (("thread", 10), ("warp", 10), ("group", 4)):
             for p in plans(
                 "d2d_write_wq_simt", "0,1", "--mode", "deferred", "--coop", coop
             ):
@@ -419,7 +475,10 @@ class Cli(unittest.TestCase):
             ("d2d_read_wq_simt", ("--channels", "2")),
             ("d2d_read_direct_mte", ("--tile", "33")),
             ("notify_ack", ("--depth", "2")),
-            ("aicpu_ts", ("--depth", "65")),
+            ("d2d_read_wq_simt", ("--depth", "1025")),
+            ("d2d_write_wq_simt", ("--coop", "group", "--depth", "10")),
+            ("d2d_read_direct_mte", ("--size", "64B", "--blocks", "4")),
+            ("aicpu_ts", ("--depth", "1001")),
             ("batch_vs_normal", ("--depth", "1025")),
             ("d2d_read_channel_simd", ("--protocol", "ub_mem")),
         ):

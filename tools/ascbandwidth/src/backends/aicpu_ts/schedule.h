@@ -16,7 +16,7 @@
 
 namespace abw::ts {
 template <typename Engine>
-int32_t transfer(const Args& a, Report& r, Engine& engine)
+int32_t runPhase(const Args& a, Report& r, Engine& engine)
 {
     if (!r.frequency || !a.bytes || !a.chunk || a.chunk > a.bytes || !a.rounds || !a.depth || a.depth > MaxDepth ||
         (!a.batch && a.depth != 1) || !a.source || !a.destination || !a.timeout || a.bytes > UINT64_MAX / a.rounds) {
@@ -24,9 +24,7 @@ int32_t transfer(const Args& a, Report& r, Engine& engine)
     }
     const uint64_t perRound = divideUp(a.bytes, a.chunk);
     const uint64_t count = perRound * a.rounds;
-    int32_t rc = engine.wait();
-    if (rc != 0)
-        return rc;
+    int32_t rc = 0;
     const uint64_t start = engine.now();
     while (r.operations < count) {
         if (a.batch) {
@@ -62,5 +60,43 @@ int32_t transfer(const Args& a, Report& r, Engine& engine)
     }
     r.transferTicks = engine.now() - start;
     return 0;
+}
+
+template <typename Engine>
+int32_t transfer(const Args& a, Report& r, Engine& engine)
+{
+    if (!a.depth || a.depth > MaxDepth || !a.rounds || !a.chunk || !a.bytes || !r.frequency ||
+        (!a.batch && (a.depth != 1 || a.warmup)) ||
+        (a.warmup && (!a.warmDestination || a.warmDestination == a.destination)) ||
+        (a.peerSync && (!a.warmup || a.op == Operation::Copy)))
+        return -7;
+    int32_t rc = engine.wait();
+    if (rc != 0)
+        return rc;
+    if (a.warmup) {
+        Args warm = a;
+        warm.rounds = a.warmup;
+        warm.destination = a.warmDestination;
+        Report phase{};
+        phase.frequency = r.frequency;
+        rc = runPhase(warm, phase, engine);
+        r.warmOperations = phase.operations;
+        r.warmCompletions = phase.completions;
+        if (rc != 0)
+            return rc;
+        if (a.peerSync) {
+            rc = engine.sync(a, WarmupDone);
+            if (rc != 0)
+                return rc;
+            ++r.syncs;
+        }
+    }
+    rc = runPhase(a, r, engine);
+    if (rc == 0 && a.peerSync) {
+        rc = engine.sync(a, BatchDone);
+        if (rc == 0)
+            ++r.syncs;
+    }
+    return rc;
 }
 } // namespace abw::ts

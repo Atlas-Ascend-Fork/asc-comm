@@ -12,6 +12,15 @@
 #include <map>
 
 namespace abw {
+// Cross-engine comparisons keep the same stream event boundary on all routes.
+inline bool useKernelClock(const Plan& p) { return p.route == Route::Ts && p.key == "aicpu_ts"; }
+inline const char* rateClock(const Plan& p)
+{
+    if (p.window == "ack" || p.window == "chain" || p.op == "event" || p.op == "barrier")
+        return "";
+    return useKernelClock(p) ? "kernel" : "event";
+}
+
 struct Sample {
     uint32_t index;
     int rank;

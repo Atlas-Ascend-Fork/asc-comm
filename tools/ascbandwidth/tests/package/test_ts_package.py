@@ -35,6 +35,9 @@ class PackageTest(unittest.TestCase):
             for data in [b"first", b"second\x00"]:
                 kernel.write_bytes(data)
                 subprocess.run(command, cwd=work, check=True)
+                first = package.read_bytes()
+                subprocess.run(command, cwd=work, check=True)
+                self.assertEqual(package.read_bytes(), first)
                 with tarfile.open(package, "r:gz") as archive:
                     path = f"{folder}/{kernel.name}"
                     manifest = f"{folder}/bin_hash.cfg"
@@ -46,7 +49,15 @@ class PackageTest(unittest.TestCase):
                     )
                     for member in archive:
                         self.assertEqual(member.mode, 0o750)
-            kernel.unlink()
+                        self.assertEqual(member.mtime, 0)
+            wrong_name = work / "unexpected.so"
+            kernel.rename(wrong_name)
+            self.assertNotEqual(
+                subprocess.run(
+                    [sys.argv[1], f"-DKERNEL={wrong_name}", "-P", str(script)], cwd=work
+                ).returncode,
+                0,
+            )
             self.assertNotEqual(subprocess.run(command, cwd=work).returncode, 0)
 
 

@@ -36,7 +36,7 @@ void validate(const Context& ctx)
         ctx.rank < 0 || static_cast<size_t>(ctx.rank) >= p.devices.size() || p.channels != 1 || p.blocks != 1 ||
         (p.mode != "batch" && p.mode != "immediate") || (p.mode == "immediate" && p.depth != 1) || !p.depth ||
         p.depth > MaxDepth) {
-        throw Unsupported("AICPU_TS requires a communicator, two ranks for UDMA, and immediate (1) or batch (1..64)");
+        throw Unsupported("AICPU_TS requires a communicator, two ranks for UDMA, and immediate (1) or batch (1..1000)");
     }
     if (!p.bytes || !p.chunk || p.chunk > p.bytes || !p.timeout || !p.rounds ||
         p.bytes > UINT64_MAX / std::max(p.rounds, p.warmup)) {
@@ -59,7 +59,7 @@ void validate(const Context& ctx)
 ChannelHandle channelFor(const Context& ctx)
 {
     auto desc = channelRoute(ctx, 1 - ctx.rank, COMM_PROTOCOL_UB_CTP);
-    desc.notifyNum = 1;
+    desc.notifyNum = ctx.plan.warmupInKernel() && ctx.plan.edges.size() == 2 ? BatchDone + 1 : 1;
     ChannelHandle result{};
     check(HcclChannelAcquire(ctx.comm, COMM_ENGINE_AICPU_TS, &desc, 1, &result), "TS HcclChannelAcquire");
     return result;
@@ -203,10 +203,16 @@ void checkReport(const Report& report, bool standard)
             stage = "RTSQ depth or indices inconsistent with HCOMM";
             break;
     }
+    if (report.status == -12)
+        throw Unsupported(
+            "TS batch exceeds available queue resources or missing JFS context, RTSQ depth=" +
+            std::to_string(report.probe.depth) + " JFS depth=" + std::to_string(report.jfsDepth) +
+            ". Reduce --depth or --chunk");
     std::ostringstream message;
     message << "TS " << (standard ? "standard" : "custom") << " " << stage << " failed, rc=" << report.status
             << " HAL=" << report.driverStatus << " submitted=" << report.operations
-            << " completed_groups=" << report.completions;
+            << " completed_groups=" << report.completions << " warmup_ops=" << report.warmOperations
+            << " syncs=" << report.syncs;
     const auto& q = report.probe;
     if (q.headRc || q.tailRc || q.depthRc || q.baseRc || report.status == -9 || report.status == -11) {
         message << " phy=" << q.physical << " local=" << q.local << " stream=" << q.stream << " sq=" << q.queue
@@ -238,6 +244,8 @@ public:
         args_.timeout = p.timeout;
         args_.batch = p.mode == "batch";
         args_.depth = p.depth;
+        args_.warmup = p.warmupInKernel() ? p.warmup : 0;
+        args_.peerSync = args_.warmup && p.edges.size() == 2 && p.op != "copy";
         args_.op = p.op == "read" ? Operation::Read : p.op == "write" ? Operation::Write : Operation::Copy;
         for (const auto& e : p.edges) {
             if (e.initiator == ctx.rank)
@@ -263,6 +271,8 @@ public:
             fillDevice(source_, args_.bytes, sourceSeed(ctx_.rank, epoch));
         if (destination_)
             fillDevice(destination_, args_.bytes, epoch * 4 + 3);
+        if (warmDestination_)
+            fillDevice(warmDestination_, args_.bytes, epoch * 4 + 3);
         if (!active_)
             return;
         check(aclrtMemset(report_, sizeof(Report), 0, sizeof(Report)), "TS reset report");
@@ -296,7 +306,14 @@ public:
             details.note += kernel_.standard() ? " standard" : " custom";
             details.submitNs = static_cast<double>(report.submitTicks) * 1e9 / report.frequency / report.operations;
             details.note += args_.op == Operation::Copy ? " SDMA RTSQ" : " UDMA UB_CTP drain+RTSQ";
+            details.note += " warmup_ops=" + std::to_string(report.warmOperations) +
+                            " warmup_groups=" + std::to_string(report.warmCompletions) +
+                            " groups=" + std::to_string(report.completions) + " syncs=" + std::to_string(report.syncs) +
+                            " rtsq_depth=" + std::to_string(report.probe.depth) +
+                            " jfs_depth=" + std::to_string(report.jfsDepth);
         }
+        if (!ctx_.plan.skipVerification && warmDestination_)
+            checkDevice(warmDestination_, args_.bytes, sourceSeed(sender_, args_.epoch));
         if (!ctx_.plan.skipVerification && source_)
             checkDevice(source_, args_.bytes, sourceSeed(ctx_.rank, args_.epoch));
         if (!ctx_.plan.skipVerification && destination_)
@@ -321,8 +338,19 @@ private:
         if (args_.op == Operation::Copy) {
             if (!active_)
                 return;
-            source_ = static_cast<uint8_t*>(allocate(args_.bytes));
-            destination_ = static_cast<uint8_t*>(allocate(args_.bytes));
+            // Small HUGE_FIRST allocations can use normal pages on Ascend 950. Increase only the
+            // allocation capacity, keeping transfer, verification and bandwidth based on args_.bytes.
+            constexpr uint64_t minCapacity = 2ULL * 1024 * 1024;
+            const uint64_t capacity = std::max(args_.bytes, minCapacity);
+            source_ = static_cast<uint8_t*>(allocate(capacity));
+            if (args_.warmup && args_.bytes > UINT64_MAX / 2)
+                throw Unsupported("TS warmup buffer size overflow");
+            const uint64_t dstCapacity = args_.warmup ? std::max(capacity, 2 * args_.bytes) : capacity;
+            destination_ = static_cast<uint8_t*>(allocate(dstCapacity));
+            if (args_.warmup) {
+                warmDestination_ = destination_ + args_.bytes;
+                args_.warmDestination = reinterpret_cast<uint64_t>(warmDestination_);
+            }
             args_.source = reinterpret_cast<uint64_t>(source_);
             args_.destination = reinterpret_cast<uint64_t>(destination_);
             return;
@@ -332,14 +360,17 @@ private:
         check(HcclGetHcclBuffer(ctx_.comm, &local, &localSize), "TS HcclGetHcclBuffer");
         // One-way: each rank owns either a source or a destination. Two-way:
         // source and destination must not overlap on either rank, including reads.
-        const auto regions = ctx_.plan.edges.size();
+        const auto flows = ctx_.plan.edges.size();
+        const auto regions = flows + (args_.warmup ? 1 : 0);
         if (!local || args_.bytes > localSize / regions)
             throw Unsupported("TS payloads exceed local CCL buffer capacity");
-        const uint64_t offset = regions == 2 ? args_.bytes : 0;
-        if (regions == 2 || sender_ < 0)
+        const uint64_t offset = flows == 2 ? args_.bytes : 0;
+        if (flows == 2 || sender_ < 0)
             source_ = static_cast<uint8_t*>(local);
         if (sender_ >= 0)
             destination_ = static_cast<uint8_t*>(local) + offset;
+        if (args_.warmup && destination_)
+            warmDestination_ = static_cast<uint8_t*>(local) + flows * args_.bytes;
         args_.channel = channelFor(ctx_); // Both ranks acquire, including a passive receiver or source.
         void* remote = nullptr;
         uint64_t remoteSize = 0;
@@ -350,6 +381,8 @@ private:
         const bool read = args_.op == Operation::Read;
         args_.source = read ? peer : reinterpret_cast<uint64_t>(source_);
         args_.destination = read ? reinterpret_cast<uint64_t>(destination_) : peer + offset;
+        if (args_.warmup && active_)
+            args_.warmDestination = read ? reinterpret_cast<uint64_t>(warmDestination_) : peer + flows * args_.bytes;
     }
 
     Context& ctx_;
@@ -359,6 +392,7 @@ private:
     int sender_{-1};
     uint8_t* source_{};
     uint8_t* destination_{};
+    uint8_t* warmDestination_{};
     void* report_{};
 };
 } // namespace

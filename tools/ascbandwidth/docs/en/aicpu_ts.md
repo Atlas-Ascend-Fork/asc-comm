@@ -2,7 +2,9 @@
 
 `aicpu_ts` measures local SDMA copies on each device and UDMA reads and writes between two devices. For bidirectional transfers, each initiator moves one payload. `engine_comparison` uses the same one-way UDMA path in immediate mode, with the same data direction, byte count and timing scope as the other engines.
 
-The backend uses a separate device library, fixed-size arguments, depth-limited batches, host-side stream timing and content verification for each sample.
+The backend uses a separate device library, fixed-size arguments, depth-limited batches, kernel and stream event timing, and per-sample verification. Local SDMA allocates at least 2 MiB per buffer with huge pages preferred. Only the requested payload contributes to transfers, verification and rates.
+
+Both loaders use the `AscbandwidthTs` entry point. The host and device kernel must agree on the argument and report layouts. For upgrades and rollbacks, deploy the executable and device package from the same build and start a new process.
 
 ## Build and deployment
 
@@ -15,7 +17,7 @@ cmake -S . -B build-ts -DABW_ENABLE_CANN=ON \
   -DABW_ENABLE_DIRECT=OFF -DABW_ENABLE_NBI=OFF -DABW_ENABLE_CCU=OFF
 cmake --build build-ts -j
 ./build-ts/ascbandwidth --plan -t aicpu_ts --devices 0 --op copy --size 64KiB
-./build-ts/ascbandwidth --plan -t aicpu_ts --devices 0,1 --op read --mode batch --depth 16 --size 1MiB
+./build-ts/ascbandwidth --plan -t aicpu_ts --devices 0,1 --op read --mode batch --depth 1000 --size 1MiB
 ```
 
 `--plan` expands the test plan without using the selected logical devices. Remove it to run the plan. Keep `aicpu_ts/libascbandwidth_ts.{so,json}` relative to the executable, whether running from the build directory or installing with `cmake --install build-ts --prefix <directory>`. Source the matching CANN environment before running and keep `ASCEND_HOME_PATH` set.
@@ -61,13 +63,17 @@ Set `ABW_TS_LOADER=custom` explicitly for diagnostics only. This experimental mo
 ## Runtime requirements
 
 - **SDMA** obtains a TS thread from a single-rank HCCL communicator, which must support single-rank AICPU_TS thread allocation. Separate `aclrtMalloc` calls allocate the source and destination. No remote channel is required.
-- **UDMA** selects UB_CTP paths in the same order at both endpoints. Both endpoints allocate channels. Only the initiator runs the kernel for a one-way operation. Each endpoint needs at least `S` bytes of CCL buffer for one-way traffic and `2S` bytes for bidirectional traffic to keep send and receive regions separate. Insufficient capacity causes plan rejection.
+- **UDMA** selects UB_CTP paths in the same order at both endpoints. Both endpoints allocate channels. Only the initiator runs the kernel for a one-way operation. Each endpoint needs at least `S` bytes of CCL buffer for one-way traffic and `2S` bytes for bidirectional traffic to keep send and receive regions separate. With in-kernel warmup reserve 2S per endpoint for one-way and 3S for bidirectional transfers. Reduce the payload or use `--warmup 0` if space is insufficient.
 - **AICPU_TS_PRIVATE_ABI** indicates that `compat.h` depends on CANN's `pkg_inc/hcomm/hcomm_res_entity_defs.h` and the HAL. The device checks the entity version, magic number, length, engine, queue type and the type and size of the reserved UDMA slot. Rebuild and run a short test after upgrading HCOMM, Runtime, asc-comm or the driver. A future public asc-comm interface for explicit completion or failure reporting could replace direct entity access and HAL polling.
 
 ## Synchronization, timing and verification
 
+Standalone batch tests warm up inside each measured kernel launch for 100 rounds by default. At 1 MiB the timed phase uses one batch of 1000 rounds at depth 1000. Warmup and measurement share a read-only source but have separate destination and completion checks. Bidirectional UDMA uses channel notifications 2 and 3 followed by local RTSQ waits after warmup and after timing. One-way transfers do not wait for passive peers. Immediate and cross-engine tests retain separate warmup.
+
+When `warmup_in_kernel=true`, only `kernel_ns` covers the measured payload. Raw `elapsed_ns` and `coordinated_ns` include warmup and synchronization, so the event and common-window rates below are omitted. The backend checks RTSQ and UDMA JFS capacity using the maximum group size, chunk splitting and drain overhead. A missing JFS context or insufficient capacity returns -12. Reduce `--depth` or `--chunk` if needed.
+
 1. Before timing, the host fills the source with a pattern specific to the rank and sample, initializes the destination with a different pattern and clears the result record. All ranks must be ready before the test starts.
-2. The host enqueues the start event, AICPU kernel and end event on the same stream. Before submission, the kernel performs read-only queries of the current thread's RTSQ head, tail, depth and base in HCOMM order. It checks the process mapping against the queue information published by HCOMM. Any failed query or mapping mismatch prevents submission. Immediate mode submits one request at a time. Batch mode submits up to `depth` requests per group (1 to 64) and waits for the final partial group too.
+2. The host enqueues the start event, AICPU kernel and end event on the same stream. Before submission, the kernel performs read-only queries of the current thread's RTSQ head, tail, depth and base in HCOMM order. It checks the process mapping against the queue information published by HCOMM. Any failed query or mapping mismatch prevents submission. Immediate mode submits one request at a time. Batch mode submits up to `depth` requests per group (1 to 1000) and waits for the final partial group too.
 3. UDMA appends `asccomm_channel_drain_on_thread` to the local RTSQ. Batch mode publishes at `asccomm_batch_mode_end`. SDMA requires no remote drain. Both paths wait for the local RTSQ head to reach the group's tail and fail on timeout.
 4. After stream synchronization and a cross-rank barrier, the host verifies the result version, sample ID, primitive count, completed group count and timing validity. Both endpoints compare their entire source and destination regions, including the passive receiver in a one-way transfer. Verification checks final contents per sample and cannot distinguish repeated writes of the same value within that sample.
 
@@ -77,9 +83,9 @@ For a payload of `S` bytes per direction, chunk limit `C` and `R` rounds, each i
 | --- | --- |
 | `submit_ns_per_op` | Sum the differences in `CNTVCT_EL0` before and after each primitive on the device and multiply by `10⁹ / CNTFRQ_EL0 / N`. Excludes batch start, batch end and drain waits. |
 | `kernel_interval_us` | Device interval from the start of the first group through completion of the last wait, converted using the counter frequency and aggregated as the median across samples. Excludes kernel dispatch, queue initialization and host verification. |
-| `payload_GBps` | Median of `S × R / T_event_ns` across one-way samples. Stream events include kernel dispatch and the wait for device completion. |
+| `payload_GBps` | Standalone `aicpu_ts` measures `S × R / T_kernel_ns`. The additional `event_payload_GBps` includes dispatch and completion waits. All routes in `engine_comparison` use stream events. |
 | `read_write_estimate_GBps` | Estimated local SDMA copy traffic, twice the payload bandwidth. |
-| `sum_of_rates_GBps` | Sum of the two median directional rates measured by stream events. |
+| `sum_of_rates_GBps` | Sum of the two aggregated kernel rates. Stream event results are available as `event_device_N_GBps` and `event_sum_of_rates_GBps`. |
 | `coordinated_GBps` | Median of `2 × S × R / T_host_ns` across bidirectional samples using the shared host barrier window. |
 
 `test_schedule.cpp` tests chunking, partial batches, failure paths and timing boundaries on a host without CANN. It does not exercise device library loading, actual DMA or link performance.

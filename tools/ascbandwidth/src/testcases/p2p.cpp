@@ -9,6 +9,30 @@
  */
 #include "testcase.h"
 namespace abw {
+// Tune only ordinary pair matrices. Comparisons and queue sweeps share the
+// same routes but require their own fixed concurrency and sampling parameters.
+static void recommendBandwidth(Testcase& t)
+{
+    for (auto& v : t.variants) {
+        if (v.route == Route::Mte) {
+            t.warmup = 100;
+            v.blocks = 4;
+            v.bandwidthRounds = 1000;
+        } else if (v.route == Route::ChannelSimd || v.route == Route::WqSimd) {
+            t.warmup = 100;
+            v.depth = v.mode == "batch" ? 1024 : 1000;
+            v.bandwidthRounds = v.depth;
+        } else if (v.route == Route::WqSimt) {
+            t.warmup = 10;
+            t.rounds = 10;
+            if (v.coop != "group") {
+                v.depth = t.rounds;
+                v.bandwidthRounds = t.rounds;
+            }
+        }
+    }
+}
+
 void addP2p(Cases& c)
 {
     for (auto route :
@@ -23,6 +47,7 @@ void addP2p(Cases& c)
                     true,
                     {}};
                 addModes(t, pair(route, op, both, true));
+                recommendBandwidth(t);
                 c.push_back(t);
             }
     Testcase same{"same_direction", "p2p", "Push vs pull in one data direction", 2, false, {}};

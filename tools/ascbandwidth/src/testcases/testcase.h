@@ -22,6 +22,7 @@ struct Variant {
     std::string mode = "immediate", cqe = "auto", coop = {};
     uint32_t depth = 1, channels = 1, blocks = 1;
     bool profileSubmit = false, optionalMode = false, optionalCoop = false;
+    uint32_t bandwidthRounds = 0; // Optional recommendation for the default payload.
 };
 struct Testcase {
     std::string key, group, description;
@@ -31,6 +32,7 @@ struct Testcase {
     uint64_t bytes = 1 << 20;
     uint32_t rounds = 16;
     bool explicitSelection = false, fixedSize = false;
+    uint32_t warmup = 4;
 };
 using Cases = std::vector<Testcase>;
 using Plans = std::vector<Plan>;

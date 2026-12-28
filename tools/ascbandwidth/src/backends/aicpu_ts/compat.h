@@ -112,6 +112,20 @@ public:
         }
         if (!p.depth || (p.publishedDepth && p.depth != p.publishedDepth) || p.head >= p.depth || p.tail >= p.depth)
             return -11;
+        if (args.op == Operation::Copy) {
+            if (!fitsBatch(args, p.depth))
+                return -12;
+        } else {
+            const auto& channel = *reinterpret_cast<const ChannelEntity*>(args.channel);
+            if (!channel.sqNum || !channel.sqContextAddr || channel.sqContextAddr[0].type != SQ_CONTEXT_TYPE_UB_JFS)
+                return -12;
+            const auto& q = channel.sqContextAddr[0].contextInfo.ubJfs;
+            report.jfsDepth = q.sqDepth;
+            const auto limit = args.op == Operation::Read ? q.maxReadSize : q.maxWriteSize;
+            if (!fitsBatch(
+                    args, p.depth, q.sqDepth, limit, q.maxReadSize, channel.remoteBufferAddr[0].bufferInfo.rma.size))
+                return -12;
+        }
         start_ = counter();
         budget_ = report.frequency * args.timeout;
         return 0;

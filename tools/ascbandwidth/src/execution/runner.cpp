@@ -252,7 +252,8 @@ void worker(const Plan& p, int rank, Shared* s, Measurement* m)
         s->phase[rank].store(Phase::Resources);
         transfer = select(ctx);
         auto sync = [&]() { check(aclrtSynchronizeStream(ctx.stream), "stream completion"); };
-        for (uint32_t i = p.warmup ? 0 : 1; i <= p.samples; ++i) {
+        const bool separateWarmup = p.warmup && !p.warmupInKernel();
+        for (uint32_t i = separateWarmup ? 0 : 1; i <= p.samples; ++i) {
             s->phase[rank].store(Phase::Prepare);
             transfer->prepare(i);
             sync();

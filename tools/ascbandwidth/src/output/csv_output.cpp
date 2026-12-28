@@ -28,7 +28,7 @@ void writeCsv(std::ostream& out, const std::vector<Result>& results)
            "blocks,tile,rounds,warmup,edges,"
            "status,message,warning,sample,rank,device,target_bytes,elapsed_ns,coordinated_ns,submit_ns,"
            "latency_ns,operations,verified,note,protocol,completion,kernel_ns,cqe,host_enqueue_ns,aggregation,skip_"
-           "verification,disable_affinity,submit_ticks\n";
+           "verification,disable_affinity,submit_ticks,rate_clock,warmup_in_kernel\n";
     size_t index = 0;
     out << std::setprecision(17);
     for (const auto& r : results) {
@@ -36,7 +36,8 @@ void writeCsv(std::ostream& out, const std::vector<Result>& results)
         ++index;
         const auto finishRow = [&](uint64_t ticks = 0) {
             out << ',' << (p.useMean ? "mean" : "median") << ',' << (p.skipVerification ? "true" : "false") << ','
-                << (p.disableAffinity ? "true" : "false") << ',' << (ticks ? std::to_string(ticks) : "") << '\n';
+                << (p.disableAffinity ? "true" : "false") << ',' << (ticks ? std::to_string(ticks) : "") << ','
+                << rateClock(p) << ',' << (p.warmupInKernel() ? "true" : "false") << '\n';
         };
         std::string edges;
         for (const auto& e : p.edges)

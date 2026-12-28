@@ -77,8 +77,8 @@ The rows below describe registered variants. Individual tests may restrict the c
 | Channel SIMD | Allocate at least 1 B per channel. ACK requires one channel, depth 1 and an unfragmented request. |
 | Channel SIMD, WQ SIMD | Maximum queue depth is 1024. The backend checks actual capacity at runtime. |
 | Channel SIMT | Depth is 32. Each chunk, including the last, needs at least 64 B (2 B per lane). |
-| WQ SIMT | Depth equals requests per chunk. Each chunk, including the last, needs at least 1 B per request. |
-| AICPU_TS | Immediate depth is 1. Batch depth is at most 64. |
+| WQ SIMT | Thread and warp support depths of 1–1024 subject to SQ/CQ capacity. Group depth is fixed at 4. Each chunk, including the last, needs at least 1 B per request. |
+| AICPU_TS | Immediate depth is 1. Batch depth is at most 1000, subject to RTSQ and JFS capacity. |
 | CCU | Each chunk must be smaller than 256 MiB. |
 
 Only Direct supports multiple blocks. Only Channel SIMD supports multiple channels. Static checks reject invalid configurations. At execution time the device must still provide enough independent resources for each peer.

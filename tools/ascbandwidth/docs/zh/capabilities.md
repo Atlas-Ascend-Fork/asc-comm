@@ -77,8 +77,8 @@
 | Channel SIMD | 多通道时每通道至少分到 1 B。ACK 要求单通道、深度 1，且请求不分片 |
 | Channel SIMD、WQ SIMD | 队列深度上限为 1024，实际可用容量还需运行时检查 |
 | Channel SIMT | 深度固定为 32。每片（含末片）至少 64 B，每条 lane 至少 2 B |
-| WQ SIMT | 深度等于每片请求数。每片（含末片）每个请求至少 1 B |
-| AICPU_TS | 立即提交深度为 1，批处理深度不超过 64 |
+| WQ SIMT | thread 和 warp 深度为 1～1024，实际可用值受 SQ/CQ 容量限制。group 深度固定为 4。每片（含末片）每个请求至少 1 B |
+| AICPU_TS | 立即提交深度为 1，批处理深度不超过 1000，受实际 RTSQ 和 JFS 容量约束 |
 | CCU | 单片小于 256 MiB |
 
 多 block 仅适用于 Direct，多通道仅适用于 Channel SIMD。静态检查只排除明确不合法的配置。通过检查之后，设备仍需为每个对端提供足够的独立资源。

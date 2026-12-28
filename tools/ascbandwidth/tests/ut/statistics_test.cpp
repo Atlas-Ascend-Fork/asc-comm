@@ -56,6 +56,50 @@ Result single()
     return r;
 }
 
+void checkTsRates()
+{
+    auto r = bidirectional();
+    r.plan.key = "aicpu_ts";
+    r.plan.route = Route::Ts;
+    summarize(r);
+    require(std::abs(r.metrics.at("sum_of_rates_GBps") - (2000. / 150 + 10)) < 1e-10, "TS kernel rates");
+    require(
+        r.metrics.at("event_sum_of_rates_GBps") == 15 && r.metrics.at("event_device_7_GBps") == 10 &&
+            r.metrics.at("coordinated_GBps") == 5,
+        "TS independent clocks");
+    r.plan.mode = "batch";
+    summarize(r);
+    require(
+        !r.metrics.count("event_sum_of_rates_GBps") && !r.metrics.count("coordinated_GBps") &&
+            r.metrics.count("sum_of_rates_GBps") && r.metrics.count("host_window_us"),
+        "no mixed-window rates");
+    r = single();
+    r.plan.key = "aicpu_ts";
+    r.plan.route = Route::Ts;
+    r.plan.op = "copy";
+    r.samples[0].detail.kernelNs = 50;
+    r.samples[1].detail.kernelNs = 100;
+    summarize(r);
+    require(
+        r.metrics.at("event_payload_GBps") == 10 && r.metrics.at("payload_GBps") == 20 &&
+            r.metrics.at("read_write_estimate_GBps") == 40 && r.metrics.at("million_ops_per_sec") == 40,
+        "SDMA rates and operation counts");
+    std::ostringstream json, csv;
+    writeJson(json, {r}, false);
+    writeCsv(csv, {r});
+    require(
+        json.str().find(R"("rate_clock":"kernel")") != std::string::npos &&
+            csv.str().find(",kernel,false\n") != std::string::npos,
+        "TS clock labels");
+    r.plan.key = "engine_comparison";
+    summarize(r);
+    require(r.metrics.at("payload_GBps") == 10 && !r.metrics.count("event_payload_GBps"), "like-for-like events");
+    r.plan.key = "aicpu_ts";
+    r.samples[0].detail.kernelNs = 0;
+    summarize(r);
+    require(r.status == "INVALID" && r.metrics.empty(), "never mix clocks on a missing TS sample");
+}
+
 void metrics()
 {
     require(median({5, 2, 4, 1}) == 3, "even median");
@@ -278,6 +322,7 @@ int main(int argc, char** argv)
                 writeJson(std::cout, {r, s}, false);
             return 0;
         }
+        checkTsRates();
         metrics();
         matrices();
         negative();

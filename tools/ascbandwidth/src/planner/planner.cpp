@@ -55,7 +55,22 @@ bool configure(Plan& p, const Options& o, const Testcase& c, const Variant& v, u
     p.profileSubmit = v.profileSubmit;
     p.matrix = c.matrix;
     p.rounds = o.rounds ? o.rounds : c.rounds;
-    p.warmup = o.warmup;
+    p.warmup = o.warmup.value_or(c.warmup);
+    if (v.bandwidthRounds) {
+        // Bound large transfers to about 1 GiB per flow, without going below
+        // the original sample length or changing explicit user requests.
+        constexpr uint64_t sampleBytes = 1ULL << 30;
+        if (!o.rounds) {
+            const uint32_t budget = sampleBytes / p.bytes;
+            p.rounds = std::clamp(budget, c.rounds, v.bandwidthRounds);
+        }
+        if (!o.blocks && p.route == Route::Mte && p.bytes % (32 * p.blocks))
+            p.blocks = 1; // Keep small 32 B aligned sizes usable.
+        if (!o.depth && (queue || p.route == Route::Ts)) {
+            const uint64_t requests = (1 + (p.bytes - 1) / p.chunk) * p.rounds;
+            p.depth = std::min<uint64_t>(p.depth, requests);
+        }
+    }
     p.samples = o.samples;
     p.timeout = o.timeout;
     if (p.op == "event") {

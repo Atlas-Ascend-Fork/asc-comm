@@ -100,16 +100,30 @@ UB_MEM dereferences only mapped peer windows. UB_CTP passes registered addresses
 ## Execution, synchronization and timing
 
 1. **Setup.** The parent creates an anonymous shared memory region for the plan. Each rank runs in a separate child process. Device selection, communicator creation, memory allocation and registration occur outside the timing window. The watchdog covers initialization, execution and cleanup. The process-only barrier baseline creates no ACL or HCCL context.
-2. **Warmup.** The runner executes and verifies warmup separately and excludes it from statistics. Each measured sample uses a new data epoch. After preparation, ranks synchronize their streams and enter the ready barrier.
+2. **Warmup.** Standalone `aicpu_ts` batches warm up inside each kernel before timing. Their event and host windows include warmup, so only kernel rates are reported. Other tests execute and verify warmup separately. Each measured sample uses a new data epoch. After preparation, ranks synchronize their streams and enter the ready barrier.
 3. **Release.** Just before release, rank 0 records the common start time using the host `steady_clock`. Each initiator records an `ACL_EVENT_TIME_LINE` start event on its local target stream, executes R rounds and records an end event. Each device uses its own event interval. Timestamps from different devices are never subtracted.
 4. **Join.** Each participant waits for its local target stream and then its background streams. Rank 0 records the common end time after all ranks pass the completion barrier. Device events can include in-stream waits and gaps between host submissions. The common window also includes release, scheduling, synchronization and the time until the slowest participant finishes. Simultaneous host release does not guarantee simultaneous hardware execution.
 5. **Verification and cleanup.** Verification occurs outside the common window. A final barrier prevents buffer reuse until all reads finish. On failure, the runner notifies other ranks and the parent reaps only its own children. Timeouts, insufficient timer resolution, missing samples or failed completion checks prevent publication of valid bandwidth.
 
 `-s` skips payload comparison. Enabled checks for status, completion counts, dependent chains and ACKs still apply. A sample's `verified` flag covers only the checks performed. Inspect `skip_verification` alongside it in JSON. `control_overhead` provides baselines for empty events, barriers and small requests. These values are never subtracted automatically.
 
+## Bandwidth defaults
+
+At 1 MiB, ordinary two-device matrices use these settings. Explicit arguments take precedence. Inspect the resolved settings with `--plan`. Comparison, queue pressure and latency tests keep their own settings.
+
+| Path | Warmup rounds | Measured rounds | Concurrency |
+|---|---:|---:|---|
+| Direct MTE | 100 | 1000 | 4 blocks, or 1 if the size is not a multiple of 128 B |
+| Channel SIMD and WQ SIMD | 100 | 1000 | Depth 1000 |
+| Channel SIMD batch | 100 | 1024 | Depth 1024 |
+| WQ SIMT | 10 | 10 | Depth 10 for thread and warp, fixed at 4 for group |
+| Standalone `aicpu_ts` | 100 | 16 immediate, 1000 batch | Depth 1 for immediate and 1000 for batch |
+
+MTE and the listed SIMD queues reduce default rounds for large transfers using a 1 GiB budget per flow per sample, with a minimum of 16 rounds. Variable default queue depths are capped at the sample request count. WQ SIMT publishes each immediate request and publishes deferred requests once per batch. Both wait after each batch, including a partial final batch.
+
 ## Metrics
 
-For each sample, S is the payload in bytes per target edge per round and R is the measured round count. Vᵢ is the sum of bytes per round across initiator i's target edges multiplied by R. Tᵢ is its total local event duration and W is the common window duration, both in nanoseconds. A denotes the median across samples or the arithmetic mean with `-m`. The tool computes rates per sample before aggregation. In decimal units, `1 B/ns = 1 GB/s`.
+For each sample, S is the payload in bytes per target edge per round and R is the measured round count. Vᵢ is the sum of bytes per round across initiator i's target edges multiplied by R. Tᵢ follows `rate_clock`. Standalone `aicpu_ts` uses `kernel_ns`. Other bandwidth tests, including `engine_comparison`, use local stream event time (`elapsed_ns`). W is the common window duration in nanoseconds. A denotes the median across samples or the arithmetic mean with `-m`. The tool computes rates per sample before aggregation. In decimal units, `1 B/ns = 1 GB/s`.
 
 | Metric | Calculation and interpretation |
 |---|---|
@@ -119,7 +133,7 @@ For each sample, S is the payload in bytes per target edge per round and R is th
 | `device_N_GBps` | A(Vᵢ / Tᵢ) for logical device N among multiple initiators |
 | `sum_of_rates_GBps` | Σᵢ A(Vᵢ / Tᵢ), the sum of independently timed initiator rates |
 | `coordinated_GBps` | A((Σᵢ Vᵢ) / W), the total payload rate over the common window. For equal bidirectional payloads, the numerator is 2 × S × R. |
-| `event_us_per_round` | A(Tᵢ / R) / 1000 for one initiator |
+| `event_us_per_round` | A(elapsed_ns / R) / 1000 for one initiator |
 | `host_window_us` | A(W) / 1000. This overlaps device time, so the two durations cannot be added. |
 | `million_ops_per_sec` | A(actual operations × 1000 / Tᵢ) for one initiator. Direct kernels count one operation per edge per round. Queue paths count actual requests. |
 | `submit_ns_per_op` | Convert submission counter deltas to ns, divide by actual requests and aggregate valid observations |

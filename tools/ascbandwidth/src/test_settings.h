@@ -9,6 +9,7 @@
  */
 #pragma once
 #include "plan.h"
+#include <optional>
 
 namespace abw {
 struct Options {
@@ -19,7 +20,8 @@ struct Options {
     std::vector<std::string> engines, protocols, models, apis, transports, modes, ops, coops, cqes;
     std::string json, csv;
     uint32_t index = 0; // one-based index after filtering, zero means all
-    uint32_t rounds = 0, warmup = 4, samples = 3, timeout = 90;
+    uint32_t rounds = 0, samples = 3, timeout = 90;
+    std::optional<uint32_t> warmup; // Zero explicitly disables the testcase's warmup.
     uint32_t depth = 0, channels = 0, blocks = 0, tile = 0;
     uint64_t chunk = 0;
     bool keepGoing = false;

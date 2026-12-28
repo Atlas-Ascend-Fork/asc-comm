@@ -58,6 +58,7 @@ struct Plan {
     uint32_t index = 0;
     bool verbose = false, skipVerification = false, disableAffinity = false, useMean = false;
     std::string waiver;
+    bool warmupInKernel() const { return route == Route::Ts && key == "aicpu_ts" && mode == "batch" && warmup != 0; }
     std::string completion() const;
     bool active(int rank) const;
     uint64_t volume(int rank) const;

@@ -36,7 +36,7 @@ std::string help()
   -p, --testcasePrefixes PREFIX...   Match test names by prefix (exclusive with -t)
   -b, --bufferSize MiB      Per flow (1 MiB for bandwidth tests to fit shared HCCL windows)
   -i, --testSamples N       Samples per measurement (3)
-      --loopCount N         Rounds per sample (16 for most bandwidth tests)
+      --loopCount N         Rounds per sample (case and size dependent)
   -s, --skipVerification    Skip data verification
   -d, --disableAffinity     Disable CPU affinity
   -m, --useMean             Use mean instead of median
@@ -52,7 +52,7 @@ Ascend extensions:
       --size                Bytes per target flow, e.g. 4KiB,1MiB,64MiB
       --keep-going  Continue after errors (default)
       --fail-fast           Stop on first error
-      --warmup    Warmup rounds (4; zero disables)
+      --warmup    Warmup rounds (case dependent, zero disables)
       --engine    runtime | aicore | aicpu_ts | ccu
       --prog-mode Programming model: simd | simt
       --api       direct | channel | wq
@@ -64,7 +64,7 @@ Ascend extensions:
       --chunk     Maximum bytes per request (default 128MiB)
       --blocks    AIV direct block count
       --tile      MTE tile size (bytes)
-      --depth     NBI/WQ (1..1024) or TS batch (1..64) requests per drain
+      --depth     NBI/WQ (1..1024) or TS batch (1..1000) requests per drain
       --plan-index N   Select one 1-based plan from the filtered invocation
       --channels  NBI channels per peer
       --timeout   Watchdog seconds per plan (90)

@@ -77,10 +77,15 @@ void printResult(std::ostream& out, const Result& r)
     out << "[" << r.status << "] #" << r.plan.index << " " << describe(r.plan) << "\n";
 
     out << "  " << (p.useMean ? "mean" : "median") << (p.skipVerification ? " DATA_VERIFICATION_SKIPPED" : "") << "\n";
+    if (p.warmupInKernel())
+        out << "  warmup_in_kernel = true (event and host windows include warmup)\n";
+    if (*rateClock(p))
+        out << "  rate_clock = " << rateClock(p) << "\n";
     if (p.verbose) {
         for (const auto& s : r.samples)
             out << "  sample=" << s.index << " device=" << p.devices.at(s.rank) << " bytes=" << s.bytes
-                << " elapsed_ns=" << s.elapsedNs << " coordinated_ns=" << s.coordinatedNs << "\n";
+                << " elapsed_ns=" << s.elapsedNs << " kernel_ns=" << s.detail.kernelNs
+                << " coordinated_ns=" << s.coordinatedNs << "\n";
     }
     if (!r.message.empty())
         out << "  " << r.message << "\n";
@@ -137,7 +142,11 @@ void matrix(
     std::ostringstream table;
     table << "\n"
           << base.key << " / " << base.path().name << " / " << base.mode << " " << base.coop << " / " << base.bytes
-          << " B / " << metric << (symmetric ? " (unordered pairs)" : "") << '\n';
+          << " B / " << metric << (symmetric ? " (unordered pairs)" : "")
+          << (latency                      ? "" :
+              metric == "coordinated_GBps" ? " [host]" :
+                                             " [event]")
+          << '\n';
 
     table << (latency ? "Latency (ns)" : "Bandwidth (GB/s)") << " (" << (base.useMean ? "mean" : "median") << ")"
           << (base.skipVerification ? " DATA_VERIFICATION_SKIPPED" : "") << '\n';

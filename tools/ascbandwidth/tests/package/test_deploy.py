@@ -9,6 +9,7 @@
 
 import hashlib
 import io
+import json
 from pathlib import Path
 import sys
 import tarfile
@@ -67,6 +68,15 @@ class DeployTest(unittest.TestCase):
         self.package.write_bytes(b"old")
         with self.assertRaises(ValueError):
             ts.deploy(self.home, self.build, False)
+
+    def test_reject_wrong_function(self):
+        path = self.folder / "standard" / ts.DESCRIPTOR
+        descriptor = json.loads(path.read_text())
+        descriptor["AscbandwidthTs"]["opInfo"]["functionName"] = "WrongEntry"
+        path.write_text(json.dumps(descriptor))
+        with self.assertRaisesRegex(ValueError, "Invalid standard"):
+            ts.deploy(self.home, self.build, True)
+        self.assertFalse(self.package.exists())
 
     def test_conflict(self):
         self.ini.write_text(ts.ENTRY[0] + "\ninstall_path:1\n")

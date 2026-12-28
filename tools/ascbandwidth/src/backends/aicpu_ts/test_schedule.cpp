@@ -36,6 +36,7 @@ struct Probe {
         return kind == fail ? 17 : 0;
     }
     int32_t wait() { return step('W'); }
+    int32_t sync(const Args&, uint32_t index) { return step(index == WarmupDone ? 'P' : 'F'); }
     int32_t begin() { return step('B'); }
     int32_t end() { return step('E'); }
     int32_t drain(const Args&) { return step('D'); }
@@ -78,11 +79,63 @@ void exercise(Operation op, uint32_t depth, const std::string& expected, char fa
     expect(source == destination && probe.bytes == 20, "payload or tail missing");
     expect(completed(a, r) && r.operations == 6, "missing completion");
     expect(r.submitTicks == 18 && r.transferTicks == probe.clock - 1, "incorrect timing boundary");
+    Report invalid = r;
+    invalid.frequency = 0;
+    expect(!completed(a, invalid), "missing timer frequency accepted");
+    invalid = r;
+    invalid.transferTicks = invalid.submitTicks - 1;
+    expect(!completed(a, invalid), "kernel interval shorter than submissions accepted");
+    invalid.transferTicks = invalid.submitTicks = 0;
+    expect(!completed(a, invalid), "empty kernel interval accepted");
     ++r.epoch;
     expect(!completed(a, r), "stale completion accepted");
     --r.epoch;
     --r.completions;
     expect(!completed(a, r), "partial completion accepted");
+}
+
+void peak(Operation op, bool peerSync, char fail = 0)
+{
+    uint8_t src = 7, warm = 0, dst = 0;
+    Args a{};
+    a.op = op;
+    a.bytes = a.chunk = a.timeout = a.batch = 1;
+    a.rounds = a.depth = 1000;
+    a.warmup = 100;
+    a.peerSync = peerSync;
+    a.source = reinterpret_cast<uint64_t>(&src);
+    a.destination = reinterpret_cast<uint64_t>(&dst);
+    a.warmDestination = reinterpret_cast<uint64_t>(&warm);
+    Report r{};
+    r.version = KernelVersion;
+    r.frequency = 1000000000;
+    Probe probe;
+    probe.fail = fail;
+    r.status = transfer(a, r, probe);
+    if (fail) {
+        expect(!completed(a, r) && r.status == 17, "failed phase accepted");
+        expect(fail == 'F' || (!dst && !r.operations), "measured phase after warmup failure");
+        return;
+    }
+    const std::string tail = op == Operation::Copy ? "EW" : "DEW";
+    expect(
+        probe.trace == "WB" + std::string(100, 'S') + tail + (peerSync ? "P" : "") + "B" + std::string(1000, 'S') +
+                           tail + (peerSync ? "F" : ""),
+        "batch order");
+    expect(warm == src && dst == src && completed(a, r), "peak data or completion");
+    expect(r.submitTicks == 3000 && r.transferTicks == 3001 + tail.size(), "warmup or sync included in kernel time");
+    --r.warmOperations;
+    expect(!completed(a, r), "missing warmup accepted");
+    if (op == Operation::Copy) {
+        expect(fitsBatch(a, 1001) && !fitsBatch(a, 1000), "SDMA ring reserve");
+    } else {
+        expect(
+            fitsBatch(a, 1003, 1001, 1, 1, 1) && !fitsBatch(a, 1002, 1001, 1, 1, 1) &&
+                !fitsBatch(a, 1003, 1000, 1, 1, 1) && !fitsBatch(a, 1003, 1001, 0, 1, 1),
+            "UDMA resource budget");
+        a.chunk = a.bytes = 2;
+        expect(!fitsBatch(a, 2049, 1024, 1, 1, 1), "split requests exceed JFS");
+    }
 }
 } // namespace
 
@@ -97,6 +150,12 @@ int main()
         } catch (const std::invalid_argument&) {
         }
     }
+    peak(Operation::Copy, false);
+    peak(Operation::Read, false);
+    peak(Operation::Read, true);
+    peak(Operation::Write, true);
+    for (char fail : {'S', 'P', 'F'})
+        peak(Operation::Write, true, fail);
     exercise(Operation::Copy, 1, "WSWSWSWSWSWSW");
     exercise(Operation::Copy, 4, "WBSSSSEWBSSEW");
     exercise(Operation::Read, 1, "WSDWSDWSDWSDWSDWSDW");

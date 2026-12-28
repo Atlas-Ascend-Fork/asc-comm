@@ -35,7 +35,7 @@ void summarize(Result& r)
     };
     if (!p.rounds)
         return invalid("Zero iterations");
-    std::map<int, std::vector<double>> rates;
+    std::map<int, std::vector<double>> rates, eventRates;
     std::vector<double> joint(p.samples), wall(p.samples), timings, submit, control, inner, enqueue, roundTimes,
         operationRates;
     std::map<int, std::vector<bool>> seen;
@@ -72,14 +72,18 @@ void summarize(Result& r)
         if (!std::isfinite(s.detail.submitNs) || s.detail.submitNs < 0 || !std::isfinite(s.detail.kernelNs) ||
             s.detail.kernelNs < 0)
             return invalid("Invalid inner clock");
+        if (useKernelClock(p) && s.detail.kernelNs <= 0)
+            return invalid("Missing AICPU_TS kernel interval");
+        const double rateNs = useKernelClock(p) ? s.detail.kernelNs : s.elapsedNs;
         if (s.detail.submitNs > 0)
             submit.push_back(s.detail.submitNs);
         if (s.detail.kernelNs > 0)
             inner.push_back(s.detail.kernelNs);
         if (p.op != "event" && p.window != "ack" && p.window != "chain") {
-            roundTimes.push_back(s.elapsedNs / p.rounds / 1000);
+            if (!p.warmupInKernel())
+                roundTimes.push_back(s.elapsedNs / p.rounds / 1000);
             if (s.detail.operations)
-                operationRates.push_back(s.detail.operations * 1e3 / s.elapsedNs);
+                operationRates.push_back(s.detail.operations * 1e3 / rateNs);
         }
         if (p.op == "event") {
             control.push_back(s.elapsedNs);
@@ -89,7 +93,11 @@ void summarize(Result& r)
                 return invalid("Invalid device latency");
             timings.push_back(s.detail.latencyNs > 0 ? s.detail.latencyNs : s.elapsedNs / p.rounds);
         } else {
-            rates[s.rank].push_back(s.bytes / s.elapsedNs);
+            rates[s.rank].push_back(s.bytes / rateNs);
+            // Event and host windows include the warmup when it shares the launch.
+            // Keep raw durations, but never divide measured-only bytes by a mixed window.
+            if (useKernelClock(p) && !p.warmupInKernel())
+                eventRates[s.rank].push_back(s.bytes / s.elapsedNs);
             joint[s.index] += s.bytes / s.coordinatedNs;
         }
     }
@@ -135,9 +143,20 @@ void summarize(Result& r)
             r.metrics["device_" + std::to_string(p.devices.at(rank)) + "_GBps"] = v;
         sum += v;
     }
+    if (!eventRates.empty()) {
+        double eventSum = 0;
+        for (const auto& [rank, values] : eventRates) {
+            const double rate = aggregate(values);
+            if (eventRates.size() > 1)
+                r.metrics["event_device_" + std::to_string(p.devices.at(rank)) + "_GBps"] = rate;
+            eventSum += rate;
+        }
+        r.metrics[eventRates.size() > 1 ? "event_sum_of_rates_GBps" : "event_payload_GBps"] = eventSum;
+    }
     if (p.window == "coordinated" || p.window == "pair") {
         r.metrics["sum_of_rates_GBps"] = sum;
-        r.metrics["coordinated_GBps"] = aggregate(joint);
+        if (!p.warmupInKernel())
+            r.metrics["coordinated_GBps"] = aggregate(joint);
     } else {
         r.metrics[p.window == "device" ? "device_total_GBps" : "payload_GBps"] = sum;
         if (p.op == "copy")

@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 #include "plan.h"
+#include "aicpu_ts/kernel_args.h"
 namespace abw {
 std::string name(Engine value)
 {
@@ -150,17 +151,17 @@ std::string invalidConfiguration(const Plan& p)
         return "MTE tiles and slices must be 32 B aligned";
     if (r == Route::Ccu && p.chunk >= (256u << 20))
         return "CCU chunk must be below 256 MiB";
-    if (r == Route::Ts && (p.depth > 64 || (p.mode == "immediate" && p.depth != 1)))
+    if (r == Route::Ts && (p.depth > ts::MaxDepth || (p.mode == "immediate" && p.depth != 1)))
         return "Invalid TS depth";
-    if ((r == Route::ChannelSimd || r == Route::WqSimd) && p.depth > 1024)
+    if ((r == Route::ChannelSimd || r == Route::WqSimd || r == Route::WqSimt) && p.depth > 1024)
         return "Queue depth exceeds 1024";
     if (r == Route::ChannelSimd && p.bytes < p.channels)
         return "Each channel needs at least one byte";
     if (r == Route::ChannelSimt || r == Route::WqSimt) {
         const auto count = p.requestsPerChunk();
         const auto minimum = count * (r == Route::ChannelSimt ? 2U : 1U);
-        if (p.depth != count)
-            return "SIMT depth must equal requests per chunk";
+        if (count > 1 && p.depth != count)
+            return "SIMT group depth must equal requests per chunk";
         if (p.chunk < minimum || (p.bytes % p.chunk && p.bytes % p.chunk < minimum))
             return "Each SIMT chunk, including the last, requires at least " + std::to_string(minimum) + " bytes";
     }

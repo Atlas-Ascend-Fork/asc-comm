@@ -41,7 +41,8 @@ static void writePlan(std::ostream& out, const Plan& p)
         << ",\"window\":" << quote(p.window) << ",\"mode\":" << quote(p.mode) << ",\"bytes\":" << p.bytes
         << ",\"chunk\":" << p.chunk << ",\"blocks\":" << p.blocks << ",\"tile\":" << p.tile << ",\"depth\":" << p.depth
         << ",\"channels\":" << p.channels << ",\"rounds\":" << p.rounds << ",\"warmup\":" << p.warmup
-        << ",\"samples\":" << p.samples << ",\"timeout\":" << p.timeout
+        << ",\"samples\":" << p.samples << ",\"timeout\":" << p.timeout << ",\"rate_clock\":" << option(rateClock(p))
+        << ",\"warmup_in_kernel\":" << (p.warmupInKernel() ? "true" : "false")
         << ",\"aggregation\":" << quote(p.useMean ? "mean" : "median")
         << ",\"skip_verification\":" << (p.skipVerification ? "true" : "false")
         << ",\"disable_affinity\":" << (p.disableAffinity ? "true" : "false") << ",\"devices\":[";

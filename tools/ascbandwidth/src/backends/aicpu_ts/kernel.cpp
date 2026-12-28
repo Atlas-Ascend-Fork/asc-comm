@@ -22,6 +22,13 @@ struct Engine {
     Completion completion;
     uint64_t now() const { return counter(); }
     int32_t wait() { return completion.wait(); }
+    int32_t sync(const Args& a, uint32_t index)
+    {
+        int32_t rc = asccomm_channel_notify_record_on_thread(a.thread, a.channel, index);
+        if (rc == 0)
+            rc = asccomm_channel_notify_wait_on_thread(a.thread, a.channel, index, a.timeout);
+        return rc == 0 ? wait() : rc;
+    }
     int32_t begin() const { return asccomm_batch_mode_start(BatchTag); }
     int32_t end() const { return asccomm_batch_mode_end(BatchTag); }
     int32_t drain(const Args& a) const { return asccomm_channel_drain_on_thread(a.thread, a.channel); }

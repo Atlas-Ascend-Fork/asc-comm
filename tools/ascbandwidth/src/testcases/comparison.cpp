@@ -12,16 +12,19 @@ namespace abw {
 void addComparisons(Cases& c)
 {
     Testcase ts{"aicpu_ts", "comparison", "Local SDMA and remote UDMA", 1, false, {}};
+    ts.warmup = 100;
     for (std::string mode : {"immediate", "batch"}) {
         Variant copy{Route::Ts, "copy", Topology::Single, Pattern::Local};
         copy.mode = mode;
-        copy.depth = mode == "batch" ? 16 : 1;
+        if (mode == "batch")
+            copy.depth = copy.bandwidthRounds = 1000;
         ts.variants.push_back(copy);
         for (auto op : {"read", "write"})
             for (bool both : {false, true}) {
                 auto v = pair(Route::Ts, op, both);
                 v.mode = mode;
                 v.depth = copy.depth;
+                v.bandwidthRounds = copy.bandwidthRounds;
                 ts.variants.push_back(v);
             }
     }
