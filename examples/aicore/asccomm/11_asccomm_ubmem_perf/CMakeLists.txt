@@ -47,4 +47,6 @@ target_link_libraries(ubmem_perf PRIVATE
 target_compile_options(ubmem_perf PRIVATE
     $<$<COMPILE_LANGUAGE:ASC>:--npu-arch=${CMAKE_ASC_ARCHITECTURES}>
     $<$<COMPILE_LANGUAGE:ASC>:--cce-auto-infer-kernel-type=false>
+    $<$<COMPILE_LANGUAGE:ASC>:--cce-disable-vf-stack-reserved-ubuf>
+    $<$<COMPILE_LANGUAGE:ASC>:--cce-disable-asc-reserved-ubuf>
 )

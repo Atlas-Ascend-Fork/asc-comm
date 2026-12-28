@@ -26,17 +26,15 @@ constexpr uint64_t MIB = 1ULL << 20;
 constexpr uint32_t API_READ = 1U << 0;  // 对端 HCCL Buffer -> 本地内存
 constexpr uint32_t API_WRITE = 1U << 1; // 本地内存 -> 对端 HCCL Buffer
 
-// ---------------- 性能口径（metric_mask 位） ----------------
-constexpr uint32_t METRIC_LAT = 1U << 0; // 时延：每次搬运后同步，取单次均值
-constexpr uint32_t METRIC_BW = 1U << 1; // 带宽：rounds 次搬运依次执行，每次等写回完成，不额外同步
-constexpr uint32_t METRIC_ALL = METRIC_LAT | METRIC_BW;
-
 // ---------------- 运行期维度默认值（命令行可覆盖） ----------------
 constexpr uint32_t DEFAULT_ROUNDS = 1000U;
 constexpr uint32_t WARMUPS = 100U;      // warmup 固定 min(100, rounds) 次
 constexpr uint64_t DEFAULT_MIN_EXP = 3; // 数据量 = 2^exp，默认 3 17 即 8B~128KB
 constexpr uint64_t DEFAULT_MAX_EXP = 17;
 constexpr uint64_t MAX_EXP = 28;
+constexpr uint32_t DEFAULT_UB_BYTES = 32U * 1024U;
+constexpr uint32_t MAX_UB_BYTES = 256U * 1024U; // 关闭8KB预留空间（6KB VF栈+2KB Ascend C）
+constexpr uint32_t UB_ALIGN_BYTES = 32U;
 
 // ---------------- 数据搬运与校验 ----------------
 // 每个 block 搬运 DataSize 字节，block 之间按 max(DataSize, BLOCK_STRIDE_BYTES) 排列。
@@ -56,7 +54,7 @@ struct kernel_context {
     uint32_t rounds;    // 计时搬运次数
     uint32_t warmups;   // 计时前的预热搬运次数
     uint32_t block_dim; // block 数，block b 搬运 [b * stride, b * stride + bytes)
-    uint32_t sync_each; // 1 = 每次搬运后再做一次全流水同步（时延口径），0 = 不额外同步（带宽口径）
+    uint32_t ub_bytes;  // 单个UB缓冲区大小（tile大小），32B对齐
 };
 
 } // namespace ubmem_perf_example

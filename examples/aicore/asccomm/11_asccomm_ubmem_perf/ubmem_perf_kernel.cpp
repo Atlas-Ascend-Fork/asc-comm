@@ -23,9 +23,6 @@
 
 namespace ubmem_perf_example {
 
-constexpr uint32_t TILE_BYTES = 32U * 1024U;
-constexpr uint32_t TILE_COUNT = 2U;
-
 class kernel_ubmem_perf {
 public:
     __aicore__ inline void init(GM_ADDR context, __ubuf__ uint8_t* workspace)
@@ -38,12 +35,11 @@ public:
         base = static_cast<uint64_t>(block) * stride; // 本 block 独占的区间：[block * stride, block * stride + bytes)
         rounds = ctx->rounds;
         warmups = ctx->warmups;
-        sync_each = ctx->sync_each;
         src = reinterpret_cast<__gm__ uint8_t*>(ctx->src);
         dst = reinterpret_cast<__gm__ uint8_t*>(ctx->dst);
-        tiles = (bytes + TILE_BYTES - 1U) / TILE_BYTES;
-        buf[0] = workspace;
-        buf[1] = workspace + TILE_BYTES;
+        tile_size = ctx->ub_bytes;
+        tiles = (bytes + tile_size - 1U) / tile_size;
+        buf = workspace;
     }
 
     __aicore__ inline void process()
@@ -57,9 +53,6 @@ public:
         const uint64_t start_cycle = AscendC::GetSystemCycle();
         for (uint32_t i = 0U; i < rounds; ++i) {
             copy_once();
-            if (sync_each != 0U) {
-                asc_sync_pipe(PIPE_ALL);
-            }
         }
         asc_sync_pipe(PIPE_ALL);
         // cycles 在本核内相减，不依赖各核计数器对齐
@@ -67,56 +60,48 @@ public:
     }
 
 private:
-    // 两个 UB buffer 交替使用：当前 tile 在 cur，下一个 tile 预装到 next。
-    // 预装 next 前先等 next 上一次写回完成，避免覆盖尚未写出的数据。
+    // 单 UB buffer 串行搬运：每个 tile 先等 GM->UB 完成，再写回 GM，最后等写回完成。
     __aicore__ inline void copy_once()
     {
-        load(0U, buf[0]);
         for (uint64_t cur_tile = 0U; cur_tile < tiles; ++cur_tile) {
-            __ubuf__ uint8_t* cur = buf[cur_tile & 1U];
-            const uint64_t next = cur_tile + 1U;
+            load(cur_tile, buf);
             AscendC::SetFlag<AscendC::HardEvent::MTE2_S>(EVENT_ID0);
-            if (next < tiles) {
-                AscendC::SetFlag<AscendC::HardEvent::MTE3_S>(EVENT_ID0);
-                AscendC::WaitFlag<AscendC::HardEvent::MTE3_S>(EVENT_ID0);
-                load(next, buf[next & 1U]);
-            }
             AscendC::WaitFlag<AscendC::HardEvent::MTE2_S>(EVENT_ID0);
-            store(cur_tile, cur);
+            store(cur_tile, buf);
+            AscendC::SetFlag<AscendC::HardEvent::MTE3_S>(EVENT_ID0);
+            AscendC::WaitFlag<AscendC::HardEvent::MTE3_S>(EVENT_ID0);
         }
-        AscendC::SetFlag<AscendC::HardEvent::MTE3_S>(EVENT_ID0);
-        AscendC::WaitFlag<AscendC::HardEvent::MTE3_S>(EVENT_ID0);
     }
 
     __aicore__ inline uint32_t tile_bytes(uint64_t tile) const
     {
-        const uint64_t offset = tile * TILE_BYTES;
-        return (offset + TILE_BYTES <= bytes) ? TILE_BYTES : static_cast<uint32_t>(bytes - offset);
+        const uint64_t offset = tile * tile_size;
+        return (offset + tile_size <= bytes) ? tile_size : static_cast<uint32_t>(bytes - offset);
     }
 
     __aicore__ inline void load(uint64_t tile, __ubuf__ uint8_t* buffer)
     {
-        asc_copy_gm2ub_align(buffer, src + base + tile * TILE_BYTES, tile_bytes(tile));
+        asc_copy_gm2ub_align(buffer, src + base + tile * tile_size, tile_bytes(tile));
     }
 
     __aicore__ inline void store(uint64_t tile, __ubuf__ uint8_t* buffer)
     {
-        asc_copy_ub2gm_align(dst + base + tile * TILE_BYTES, buffer, tile_bytes(tile));
+        asc_copy_ub2gm_align(dst + base + tile * tile_size, buffer, tile_bytes(tile));
     }
 
     __gm__ kernel_context* ctx{nullptr};
     __gm__ uint64_t* cycles{nullptr};
     __gm__ uint8_t* src{nullptr};
     __gm__ uint8_t* dst{nullptr};
-    __ubuf__ uint8_t* buf[TILE_COUNT]{nullptr, nullptr};
+    __ubuf__ uint8_t* buf{nullptr};
     uint64_t tiles{0};
     uint64_t bytes{0};
     uint64_t stride{0};
     uint64_t base{0};
+    uint32_t tile_size{0};
     uint32_t block{0};
     uint32_t rounds{0};
     uint32_t warmups{0};
-    uint32_t sync_each{0};
 };
 
 } // namespace ubmem_perf_example
@@ -127,9 +112,9 @@ __global__ __mix__(0, 1) void ubmem_perf_kernel(GM_ADDR context)
 {
     AscendC::InitSocState();
 
-    __ubuf__ uint8_t workspace[ubmem_perf_example::TILE_COUNT][ubmem_perf_example::TILE_BYTES];
+    alignas(ubmem_perf_example::UB_ALIGN_BYTES) __ubuf__ uint8_t workspace[ubmem_perf_example::MAX_UB_BYTES];
     ubmem_perf_example::kernel_ubmem_perf op;
-    op.init(context, workspace[0]);
+    op.init(context, workspace);
     op.process();
 }
 

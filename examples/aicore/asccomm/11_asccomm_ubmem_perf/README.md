@@ -38,7 +38,7 @@
 
 ### 数据搬运方式
 
-每个block每轮搬运`DataSize`字节，block内按32 KiB tile顺序推进，两个32 KiB的UB缓冲区交替执行GM → UB → GM搬运。读操作从对端HCCL Buffer的源区读取数据到本地缓冲区，写操作从本地缓冲区写入对端HCCL Buffer的目的区。
+每个block每轮搬运`DataSize`字节，block内按`--ub_size`指定的UB缓冲区大小切分tile，使用一个UB缓冲区执行GM → UB → GM搬运。`--ub_size`默认32 KiB，取值范围32B~256KiB。每个tile先等GM→UB完成，再写回GM，最后等写回完成。读操作从对端HCCL Buffer的源区读取数据到本地缓冲区，写操作从本地缓冲区写入对端HCCL Buffer的目的区。
 
 每张卡将HCCL Buffer等分为容量相同的源区和目的区，单区容量取两卡可见本地与对端HCCL Buffer较小值的一半，并经控制通道交换后取最小值。另申请一块本地缓冲区`local_buf`：读操作时作为落点缓冲区，写操作时作为源数据缓冲区。
 
@@ -50,12 +50,7 @@
 
 每次启动Kernel时，所有block先执行`min(100, rounds)`轮预热，再通过`SyncAll`完成核间同步。随后各block使用`GetSystemCycle`记录`rounds`轮搬运的总耗时`Cycles`，不含预热、Host下发与校验时间。
 
-| `--metric` | 测试方式 |
-| --- | --- |
-| `lat` | 每轮等待写回完成后执行全流水同步，统计平均单轮时延。 |
-| `bw` | 每轮等待写回完成后直接开始下一轮，统计有效传输带宽。 |
-
-Host取所有block中最大的`Cycles`，计算最慢block的平均单轮耗时和本方向带宽；Ascend 950系列产品的系统计数器频率为1 GHz。
+Host取所有block中最大的`Cycles`，计算最慢block的平均单轮耗时（时延）和本方向有效带宽；每轮等待写回完成后再开始下一轮，该带宽为单buffer串行搬运方式下的有效带宽。Ascend 950系列产品的系统计数器频率为1 GHz。
 
 ```text
 TotalSize (B) = DataSize × BlockDim
@@ -73,7 +68,8 @@ Bandwidth (GB/s) = TotalSize / SingleCoreTime / 1000
 | 通信模式 | `--test-type`选择单向（`read`/`write`，仅rank 0发起）或双向（`bi_read`/`bi_write`，两卡同时发起），`all`覆盖四者 |
 | 调用方式 | HCCL Resource API创建UB_MEM通道 + AIV侧AscendC DataCopy |
 | 测试类型 | `read`、`write`、`bi_read`、`bi_write` |
-| 性能口径 | `lat`（单次搬运时延）、`bw`（端到端带宽） |
+| 性能口径 | 单轮时延（`SingleCoreTime`）与有效带宽（`Bandwidth`），每轮等待写回完成后开始下一轮 |
+| UB缓冲区 | 单缓冲区，大小由`--ub_size`配置，取值范围32B~256KiB |
 | 支持rank数 | 2 |
 | 部署形态 | 单机两卡/跨机两卡 |
 | 数据规模 | `DataSize`为8B~256MB且`BlockDim × max(DataSize, 512 B)`不超过单区容量，默认8B~128KB |
@@ -141,8 +137,8 @@ Bandwidth (GB/s) = TotalSize / SingleCoreTime / 1000
   | `--exponent-range` | `3 17` | 单个block的数据量幂数范围（`DataSize` = 2^exp，含两端；支持3~28，默认3 17即8B~128KB） |
   | `--exponent` | 无 | 单个幂数（等价`--exponent-range exp exp`，只跑一档） |
   | `-t`/`--test-type` | `all` | 测哪些测试类型：`all`或`read`/`write`/`bi_read`/`bi_write`逗号分隔；`read`/`write`仅rank 0发起搬运，`bi_read`/`bi_write`两卡同时发起 |
-  | `--block_dim` | `1` | 每个发起端的AIV核数，取值为1～56，多个值用逗号分隔。 |
-  | `--metric` | `all` | 时延/带宽口径：`all`或`lat`/`bw`逗号分隔 |
+  | `--block_dim` | `1` | 每个发起端的AIV核数，取值为1～64，多个值用逗号分隔。 |
+  | `--ub_size` | `32768` | 单个UB缓冲区大小（字节），用于切分tile；取值范围32～262144 |
   | `--rounds` | `1000` | 每档计时轮数（warmup固定`min(100, rounds)`，不对外开放） |
 
 - 编译选项说明
@@ -154,15 +150,15 @@ Bandwidth (GB/s) = TotalSize / SingleCoreTime / 1000
 
 - 执行结果
 
-  日志顺序可能因多进程并发而不同，数值随环境变化。每个「测试类型 × block数 × 口径」组合打一行`PERF_DATA`，其中`DataSize/B`是单个block的数据量，`TotalSize/B`是一轮的总搬运量，`Direction`为`uni`或`bi`，例如：
+  日志顺序可能因多进程并发而不同，数值随环境变化。每个「测试类型 × 数据量 × block数」组合打一行`PERF_DATA`，其中`DataSize/B`是单个block的数据量，`UBBytes`是UB缓冲区字节数，`TotalSize/B`是一轮的总搬运量，`Direction`为`uni`或`bi`，例如：
 
   以下数值仅用于说明输出格式，不代表实测性能。
 
   ```text
-  PERF_DATA | Rank=0 | API=read | DataSize/B=4096 | BlockDim=1 | TotalSize/B=4096 | Direction=uni | Metric=lat | Rounds=1000 | Cycles=2100000 | AvgCycles=2100.0000 | SingleCoreTime/us=2.100000 | Bandwidth/GB/s=1.9505
-  [rank 0] case=4096B op=read direction=uni block_dim=1 metric=lat validation: PASS
-  PERF_DATA | Rank=0 | API=write | DataSize/B=131072 | BlockDim=8 | TotalSize/B=1048576 | Direction=bi | Metric=bw | Rounds=1000 | Cycles=31000000 | AvgCycles=31000.0000 | SingleCoreTime/us=31.000000 | Bandwidth/GB/s=33.8250
-  [rank 0] case=131072B op=write direction=bi block_dim=8 metric=bw validation: PASS
+  PERF_DATA | Rank=0 | API=read | DataSize/B=4096 | BlockDim=1 | UBBytes=32768 | TotalSize/B=4096 | Direction=uni | Rounds=1000 | Cycles=2100000 | AvgCycles=2100.0000 | SingleCoreTime/us=2.100000 | Bandwidth/GB/s=1.9505
+  [rank 0] case=4096B op=read direction=uni block_dim=1 validation: PASS
+  PERF_DATA | Rank=0 | API=write | DataSize/B=131072 | BlockDim=8 | UBBytes=32768 | TotalSize/B=1048576 | Direction=bi | Rounds=1000 | Cycles=31000000 | AvgCycles=31000.0000 | SingleCoreTime/us=31.000000 | Bandwidth/GB/s=33.8250
+  [rank 0] case=131072B op=write direction=bi block_dim=8 validation: PASS
   RESULT | Example=ubmem_perf | Status=PASS
   ```
 
@@ -174,5 +170,6 @@ Bandwidth (GB/s) = TotalSize / SingleCoreTime / 1000
 - 单机模式需要Device 0与Device 1可用；跨机模式需要在两台机器上分别指定可用的本机Device ID。rank 0与rank 1之间必须存在`COMM_PROTOCOL_UB_MEM`链路；出现`no UB_MEM link found`表示当前两个rank之间没有可用的`COMM_PROTOCOL_UB_MEM`链路。
 - 跨机运行时，两台机器必须使用相同的`<rank_size>`与`<tcp://ip:port>`（指向rank 0所在机器），`<rank>`必须覆盖0和1且不能重复，测量选项需要保持一致。
 - `<tcp://ip:port>`控制通道只用于分发`HcclRootInfo`与Host侧同步，不参与HCCL数据链路选择。
-- `--block_dim`最大为56，且不得超过发起端可用的AIV核数。
+- `--block_dim`最大为64，且不得超过发起端可用的AIV核数。
+- `--ub_size`取值范围为32B~256KiB。
 - 编译依赖CANN ASC CMake能力，并在链接阶段依赖CANN `hcomm`库。

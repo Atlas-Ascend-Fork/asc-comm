@@ -38,7 +38,7 @@ The sample supports single-machine and cross-machine two-device deployments. In 
 
 ### Data transfer
 
-Each block moves `DataSize` bytes per round. Within a block, data advances in 32 KiB tiles, and two 32 KiB UB buffers alternate GM → UB → GM transfers. Reads transfer data from the source region of the peer HCCL buffer to a local buffer. Writes transfer data from a local buffer to the destination region of the peer HCCL buffer.
+Each block moves `DataSize` bytes per round. Within a block, data is split into tiles by the UB buffer size specified by `--ub_size`, and one UB buffer is used for GM → UB → GM transfers. `--ub_size` defaults to 32 KiB and ranges from 32 B to 256 KiB. Each tile waits for GM → UB to complete, writes back to GM, and then waits for the writeback to complete. Reads transfer data from the source region of the peer HCCL buffer to a local buffer. Writes transfer data from a local buffer to the destination region of the peer HCCL buffer.
 
 Each rank divides its HCCL buffer equally into source and destination regions. The region capacity is half of the smaller value between the locally visible local and peer HCCL buffer sizes, exchanged over the control channel and agreed on by both ranks. Each rank also allocates a local buffer `local_buf`: it is the landing buffer for reads and the source buffer for writes.
 
@@ -50,12 +50,7 @@ The sample generates source data based on rank and address. The pattern encodes 
 
 Each kernel launch starts with `min(100, rounds)` warm-up rounds on every block, followed by `SyncAll` to synchronize blocks on the same device. Each block then uses `GetSystemCycle` to time all `rounds` iterations as `Cycles`, excluding warm-up, host dispatch, and validation.
 
-| `--metric` | Measurement |
-| --- | --- |
-| `lat` | Wait for writeback and synchronize all pipelines each round to measure average latency. |
-| `bw` | Start the next round as soon as writeback completes to measure effective bandwidth. |
-
-The host uses the largest `Cycles` among all blocks to calculate the slowest block's average time per round and the bandwidth for this direction. The Ascend 950 system counter runs at 1 GHz.
+The host uses the largest `Cycles` among all blocks to calculate the slowest block's average time per round (latency) and the effective bandwidth for this direction. Each round waits for writeback to complete before the next round starts, so the bandwidth is the effective bandwidth of single-buffer serialized transfers. The Ascend 950 system counter runs at 1 GHz.
 
 ```text
 TotalSize (B) = DataSize × BlockDim
@@ -73,7 +68,8 @@ Only rank 0 reports unidirectional results. For bidirectional tests, each rank r
 | Communication Mode | Selected by `--test-type`: `read`/`write` (unidirectional, only rank 0 issues) or `bi_read`/`bi_write` (bidirectional, both ranks concurrently); `all` covers all four |
 | Invocation Method | HCCL Resource API for UB_MEM channel creation + AIV-side AscendC DataCopy |
 | Test Types | `read`, `write`, `bi_read`, `bi_write` |
-| Metrics | `lat` (latency of one copy), `bw` (end-to-end bandwidth) |
+| Metrics | Per-round latency (`SingleCoreTime`) and effective bandwidth (`Bandwidth`); each round waits for writeback to complete before starting the next round |
+| UB Buffer | Single buffer configured by `--ub_size`, range 32 B to 256 KiB |
 | Supported Ranks | 2 |
 | Deployment | Single machine with two devices or two machines with one device each |
 | Data Scale | `DataSize` from 8B to 256MB with `BlockDim × max(DataSize, 512 B)` not exceeding the region capacity; 8B to 128KB by default |
@@ -141,8 +137,8 @@ Perform the following steps in the sample root directory to compile and run the 
   | `--exponent-range` | `3 17` | Data size exponent range of one block (`DataSize` = 2^exp, both ends included; supported range 3-28, default 3 17, i.e. 8B-128KB) |
   | `--exponent` | None | Single exponent (equivalent to `--exponent-range exp exp`, runs one case only) |
   | `-t`/`--test-type` | `all` | Test types to measure: `all` or `read`/`write`/`bi_read`/`bi_write` separated by commas; for `read`/`write` only rank 0 issues, for `bi_read`/`bi_write` both ranks issue |
-  | `--block_dim` | `1` | AIV core count per initiator, from 1 to 56. Separate multiple values with commas. |
-  | `--metric` | `all` | Latency/bandwidth metrics: `all` or `lat`/`bw` separated by commas |
+  | `--block_dim` | `1` | AIV core count per initiator, from 1 to 64. Separate multiple values with commas. |
+  | `--ub_size` | `32768` | UB buffer size in bytes used to split tiles; range 32 to 262144 |
   | `--rounds` | `1000` | Timed iterations per case (warm-up is fixed to `min(100, rounds)` and is not exposed) |
 
 - Build options description
@@ -154,15 +150,15 @@ Perform the following steps in the sample root directory to compile and run the 
 
 - Expected output
 
-  The log order may vary due to multi-process concurrency, and the values depend on the environment. One `PERF_DATA` line is printed for each combination of test type, block count, and metric. `DataSize/B` is the data size of one block, `TotalSize/B` is the total bytes moved in one round, and `Direction` is `uni` or `bi`, for example:
+  The log order may vary due to multi-process concurrency, and the values depend on the environment. One `PERF_DATA` line is printed for each combination of test type, data size, and block count. `DataSize/B` is the data size of one block, `UBBytes` is the UB buffer size in bytes, `TotalSize/B` is the total bytes moved in one round, and `Direction` is `uni` or `bi`, for example:
 
   The following values illustrate the output format and are not benchmark results.
 
   ```text
-  PERF_DATA | Rank=0 | API=read | DataSize/B=4096 | BlockDim=1 | TotalSize/B=4096 | Direction=uni | Metric=lat | Rounds=1000 | Cycles=2100000 | AvgCycles=2100.0000 | SingleCoreTime/us=2.100000 | Bandwidth/GB/s=1.9505
-  [rank 0] case=4096B op=read direction=uni block_dim=1 metric=lat validation: PASS
-  PERF_DATA | Rank=0 | API=write | DataSize/B=131072 | BlockDim=8 | TotalSize/B=1048576 | Direction=bi | Metric=bw | Rounds=1000 | Cycles=31000000 | AvgCycles=31000.0000 | SingleCoreTime/us=31.000000 | Bandwidth/GB/s=33.8250
-  [rank 0] case=131072B op=write direction=bi block_dim=8 metric=bw validation: PASS
+  PERF_DATA | Rank=0 | API=read | DataSize/B=4096 | BlockDim=1 | UBBytes=32768 | TotalSize/B=4096 | Direction=uni | Rounds=1000 | Cycles=2100000 | AvgCycles=2100.0000 | SingleCoreTime/us=2.100000 | Bandwidth/GB/s=1.9505
+  [rank 0] case=4096B op=read direction=uni block_dim=1 validation: PASS
+  PERF_DATA | Rank=0 | API=write | DataSize/B=131072 | BlockDim=8 | UBBytes=32768 | TotalSize/B=1048576 | Direction=bi | Rounds=1000 | Cycles=31000000 | AvgCycles=31000.0000 | SingleCoreTime/us=31.000000 | Bandwidth/GB/s=33.8250
+  [rank 0] case=131072B op=write direction=bi block_dim=8 validation: PASS
   RESULT | Example=ubmem_perf | Status=PASS
   ```
 
@@ -174,5 +170,6 @@ Perform the following steps in the sample root directory to compile and run the 
 - Single-machine mode requires Device 0 and Device 1 to be available; cross-machine mode requires a valid local device ID on each machine. A `COMM_PROTOCOL_UB_MEM` link must exist between rank 0 and rank 1. The message `no UB_MEM link found` means that no `COMM_PROTOCOL_UB_MEM` link is available between the two ranks.
 - In cross-machine mode, both machines must use the same `<rank_size>` and `<tcp://ip:port>` (pointing to the rank 0 machine), `<rank>` must cover 0 and 1 without duplicates, and the measurement options must match.
 - The `<tcp://ip:port>` control channel is used only for `HcclRootInfo` exchange and Host-side synchronization; it does not select the HCCL data link.
-- `--block_dim` must not exceed 56 or the available AIV core count on the initiating device.
+- `--block_dim` must not exceed 64 or the available AIV core count on the initiating device.
+- `--ub_size` must be in the range 32 B to 256 KiB.
 - Compilation depends on the CANN ASC CMake capability and links against the CANN `hcomm` library.
