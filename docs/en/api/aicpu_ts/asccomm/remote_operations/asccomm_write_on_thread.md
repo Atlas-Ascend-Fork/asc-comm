@@ -51,17 +51,18 @@ The return value is `int32_t`, with the following meanings.
 
 | Return Value | Description |
 | --- | --- |
-| `ASCCOMM_SUCCESS` (0) | The write request is processed successfully. For the [UB protocol](../../../../guide/programming_model/communication_pattern_selection.md#communication-protocol-classification-and-selection), it indicates that the write task has been submitted. For the [RoCE protocol](../../../../guide/programming_model/communication_pattern_selection.md#communication-protocol-classification-and-selection), the write completion result is checked before returning. |
+| `ASCCOMM_SUCCESS` (0) | The write request is processed successfully. For UB protocols, the write task has been generated (cached first in batch submission mode and submitted together by `asccomm_batch_mode_end`, or submitted immediately in non-batch mode), which does not mean that the task has completed; see [Confirming Communication Task Completion](../synchronization_and_barrier/asccomm_channel_drain_on_thread.md#confirming-communication-task-completion) for how to confirm completion. |
 | `ASCCOMM_E_PTR` | `dst` or `src` is null, the thread or channel handle is 0, or the required resource address is null. |
 | `ASCCOMM_E_PARA` | The thread or channel resource, communication context, or memory protection parameter is invalid. |
-| `ASCCOMM_E_NOT_SUPPORT` | The channel protocol is neither the currently supported UB protocol nor the RoCE protocol. |
-| `ASCCOMM_E_TIMEOUT` | The communication task submission queue or RoCE queue times out, or the RoCE completion event polling times out. |
-| `ASCCOMM_E_REMOTE` | The RoCE completion event reports a remote communication error. |
+| `ASCCOMM_E_NOT_SUPPORT` | The channel protocol is not a currently supported UB protocol; the PCIE protocol does not support one-sided write. |
+| `ASCCOMM_E_TIMEOUT` | The communication task submission queue times out. |
+| `ASCCOMM_E_AGAIN` | Under UB protocols, the channel submission queue is full; retry the operation. |
+| `ASCCOMM_E_UNAVAIL` | Under UB protocols, the channel context is unavailable or has become invalid. |
 | `ASCCOMM_E_INTERNAL` | Internal exception in tasks, queues, or other components. |
 
 ## Usage Constraints
 
-- This API supports both the UB protocol and the RoCE protocol.
+- This API supports UB protocols (`COMM_PROTOCOL_UB_CTP`, `COMM_PROTOCOL_UBC_TP`, `COMM_PROTOCOL_UB_MEM`, `COMM_PROTOCOL_UBOE`, `COMM_PROTOCOL_UB_RTP`); `COMM_PROTOCOL_PCIE` is not supported and returns `ASCCOMM_E_NOT_SUPPORT`. For protocol values, see [CommProtocol](../../../aicore/hcomm/CommProtocol.md).
 - `src` and `dst` should use the local and remote communication memory addresses corresponding to this channel.
 - The `dst` address range must fall within the registered communication memory range on the remote end.
 

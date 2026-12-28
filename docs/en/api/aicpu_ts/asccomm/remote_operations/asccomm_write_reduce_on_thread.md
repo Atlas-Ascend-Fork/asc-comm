@@ -51,25 +51,23 @@ int32_t asccomm_write_reduce_on_thread(ThreadHandle thread, ChannelHandle channe
 
 Only the Ascend 950PR&950DT products support this API. In the current implementation, the behavior of each `asccomm_data_type` value is as follows.
 
-| dataType | [UB Protocol](../../../../guide/programming_model/communication_pattern_selection.md#communication-protocol-classification-and-selection) | [RoCE Protocol](../../../../guide/programming_model/communication_pattern_selection.md#communication-protocol-classification-and-selection) |
-| --- | --- | --- |
-| `ASCCOMM_DATA_TYPE_INT8`, `ASCCOMM_DATA_TYPE_INT16`, `ASCCOMM_DATA_TYPE_INT32`, `ASCCOMM_DATA_TYPE_FP16`, `ASCCOMM_DATA_TYPE_FP32` | Reduction write is supported. | Reduction write is supported. |
-| `ASCCOMM_DATA_TYPE_UINT8`, `ASCCOMM_DATA_TYPE_UINT16`, `ASCCOMM_DATA_TYPE_UINT32`, `ASCCOMM_DATA_TYPE_BFP16` | Reduction write is supported. | Not supported. The current implementation returns `ASCCOMM_E_PARA`. |
-| `ASCCOMM_DATA_TYPE_INT64`, `ASCCOMM_DATA_TYPE_UINT64` | Not supported. The current implementation returns `ASCCOMM_E_INTERNAL`. | Not supported. Returns `ASCCOMM_E_NOT_SUPPORT`. |
-| `ASCCOMM_DATA_TYPE_FP64`, `ASCCOMM_DATA_TYPE_INT128` | Not supported. The current implementation returns `ASCCOMM_E_INTERNAL`. | Not supported. The current implementation returns `ASCCOMM_E_PARA`. |
-| `ASCCOMM_DATA_TYPE_HIF8`, `ASCCOMM_DATA_TYPE_FP8E4M3`, `ASCCOMM_DATA_TYPE_FP8E5M2`, `ASCCOMM_DATA_TYPE_FP8E8M0`, `ASCCOMM_DATA_TYPE_RESERVED` | Not accepted by the current implementation. Returns `ASCCOMM_E_PARA`. | Not accepted by the current implementation. Returns `ASCCOMM_E_PARA`. |
+| dataType | Support |
+| --- | --- |
+| `ASCCOMM_DATA_TYPE_INT8`, `ASCCOMM_DATA_TYPE_INT16`, `ASCCOMM_DATA_TYPE_INT32`, `ASCCOMM_DATA_TYPE_UINT8`, `ASCCOMM_DATA_TYPE_UINT16`, `ASCCOMM_DATA_TYPE_UINT32`, `ASCCOMM_DATA_TYPE_FP16`, `ASCCOMM_DATA_TYPE_FP32`, `ASCCOMM_DATA_TYPE_BFP16` | Reduction write is supported. |
+| `ASCCOMM_DATA_TYPE_INT64`, `ASCCOMM_DATA_TYPE_UINT64`, `ASCCOMM_DATA_TYPE_FP64`, `ASCCOMM_DATA_TYPE_INT128` | Not supported. Returns `ASCCOMM_E_NOT_SUPPORT`. |
+| `ASCCOMM_DATA_TYPE_HIF8`, `ASCCOMM_DATA_TYPE_FP8E4M3`, `ASCCOMM_DATA_TYPE_FP8E5M2`, `ASCCOMM_DATA_TYPE_FP8E8M0`, `ASCCOMM_DATA_TYPE_RESERVED` | Not accepted by the current implementation. Returns `ASCCOMM_E_PARA`. |
 
 ### reduceOp Description
 
 `asccomm_reduce_op` contains `ASCCOMM_REDUCE_SUM`, `ASCCOMM_REDUCE_PROD`, `ASCCOMM_REDUCE_MAX`, `ASCCOMM_REDUCE_MIN`, and `ASCCOMM_REDUCE_RESERVED`. The current implementation supports each channel protocol as follows.
 
-| reduceOp | UB Protocol | RoCE Protocol |
-| --- | --- | --- |
-| `ASCCOMM_REDUCE_SUM` | Reduction write is supported. | Reduction write is supported. |
-| `ASCCOMM_REDUCE_PROD` | Not supported. The current implementation returns `ASCCOMM_E_INTERNAL`. | Not supported. Returns `ASCCOMM_E_NOT_SUPPORT`. |
-| `ASCCOMM_REDUCE_MAX` | Reduction write is supported. | Reduction write is supported. |
-| `ASCCOMM_REDUCE_MIN` | Reduction write is supported. | Reduction write is supported. |
-| `ASCCOMM_REDUCE_RESERVED` | Invalid reserved value. Returns `ASCCOMM_E_PARA`. | Invalid reserved value. Returns `ASCCOMM_E_PARA`. |
+| reduceOp | Support |
+| --- | --- |
+| `ASCCOMM_REDUCE_SUM` | Reduction write is supported. |
+| `ASCCOMM_REDUCE_PROD` | Not supported. Returns `ASCCOMM_E_NOT_SUPPORT`. |
+| `ASCCOMM_REDUCE_MAX` | Reduction write is supported. |
+| `ASCCOMM_REDUCE_MIN` | Reduction write is supported. |
+| `ASCCOMM_REDUCE_RESERVED` | Invalid reserved value. Returns `ASCCOMM_E_PARA`. |
 
 ## Return Value
 
@@ -77,17 +75,18 @@ The return value is `int32_t`, with the following meanings.
 
 | Return Value | Description |
 | --- | --- |
-| `ASCCOMM_SUCCESS` (0) | The reduction write request is processed successfully. For the UB protocol, it indicates that the reduction write task has been submitted. For the RoCE protocol, the completion result of the reduction write operation is checked before returning. |
+| `ASCCOMM_SUCCESS` (0) | The reduction write request is processed successfully. For UB protocols, the reduction write task has been generated (cached first in batch submission mode and submitted together by `asccomm_batch_mode_end`, or submitted immediately in non-batch mode), which does not mean that the task has completed; see [Confirming Communication Task Completion](../synchronization_and_barrier/asccomm_channel_drain_on_thread.md#confirming-communication-task-completion) for how to confirm completion. |
 | `ASCCOMM_E_PTR` | `dst` or `src` is null, the thread or channel handle is 0, or the required resource address is null. |
 | `ASCCOMM_E_PARA` | `dataType` or `reduceOp` is invalid, `count * sizeof(dataType)` overflows, or the thread/channel resources or memory protection parameters are invalid. |
-| `ASCCOMM_E_NOT_SUPPORT` | The channel protocol is not supported, or RoCE inline reduction does not support the specified data type or reduction operation. |
-| `ASCCOMM_E_TIMEOUT` | The communication task submission queue or RoCE queue times out, or the RoCE completion event polling times out. |
-| `ASCCOMM_E_REMOTE` | The RoCE completion event reports a remote communication error. |
+| `ASCCOMM_E_NOT_SUPPORT` | The channel protocol is not a currently supported UB protocol (the PCIE protocol is not supported), or the specified data type or reduction operation is not supported. |
+| `ASCCOMM_E_TIMEOUT` | The communication task submission queue times out. |
+| `ASCCOMM_E_AGAIN` | Under UB protocols, the channel submission queue is full; retry the operation. |
+| `ASCCOMM_E_UNAVAIL` | Under UB protocols, the channel context is unavailable or has become invalid. |
 | `ASCCOMM_E_INTERNAL` | An exception occurs in UB reduction task encoding, task submission, or other internal operations. |
 
 ## Usage Constraints
 
-- This API supports both the UB protocol and the RoCE protocol.
+- This API supports UB protocols (`COMM_PROTOCOL_UB_CTP`, `COMM_PROTOCOL_UBC_TP`, `COMM_PROTOCOL_UB_MEM`, `COMM_PROTOCOL_UBOE`, `COMM_PROTOCOL_UB_RTP`); `COMM_PROTOCOL_PCIE` is not supported and returns `ASCCOMM_E_NOT_SUPPORT`. For protocol values, see [CommProtocol](../../../aicore/hcomm/CommProtocol.md). Under each protocol, the supported data types and reduction operations are described in [dataType Description](#datatype-description) and [reduceOp Description](#reduceop-description).
 - `src` and `dst` should use the local and remote communication memory addresses corresponding to the channel.
 - The `dst` address range must fall within the remote registered communication memory range.
 - `ASCCOMM_E_PARA` is returned when `count * sizeof(dataType)` overflows.

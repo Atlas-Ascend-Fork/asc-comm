@@ -81,8 +81,8 @@ The return values for unsupported types are as follows:
 
 | Scenario | Return Value |
 | --- | --- |
-| `ASCCOMM_REDUCE_PROD` | `ASCCOMM_E_INTERNAL` |
-| `ASCCOMM_DATA_TYPE_INT64`, `ASCCOMM_DATA_TYPE_UINT64`, `ASCCOMM_DATA_TYPE_FP64`, `ASCCOMM_DATA_TYPE_INT128` | `ASCCOMM_E_INTERNAL` |
+| `ASCCOMM_REDUCE_PROD` | `ASCCOMM_E_NOT_SUPPORT` |
+| `ASCCOMM_DATA_TYPE_INT64`, `ASCCOMM_DATA_TYPE_UINT64`, `ASCCOMM_DATA_TYPE_FP64`, `ASCCOMM_DATA_TYPE_INT128` | `ASCCOMM_E_NOT_SUPPORT` |
 | `ASCCOMM_DATA_TYPE_HIF8`, `ASCCOMM_DATA_TYPE_FP8E4M3`, `ASCCOMM_DATA_TYPE_FP8E5M2`, `ASCCOMM_DATA_TYPE_FP8E8M0`, `ASCCOMM_DATA_TYPE_RESERVED` | `ASCCOMM_E_PARA` |
 | `ASCCOMM_REDUCE_RESERVED` | `ASCCOMM_E_PARA` |
 | `count * sizeof(dataType)` overflow | `ASCCOMM_E_PARA` |
@@ -93,17 +93,19 @@ The return value is `int32_t`, with the following meanings.
 
 | Return Value | Description |
 | --- | --- |
-| `ASCCOMM_SUCCESS`(0) | The transfer task is processed and submitted successfully. |
+| `ASCCOMM_SUCCESS`(0) | The transfer tasks have been generated: cached first in batch submission mode and submitted together by `asccomm_batch_mode_end`, or submitted immediately in non-batch mode, which does not mean that the tasks have completed; see [Confirming Communication Task Completion](../synchronization_and_barrier/asccomm_channel_drain_on_thread.md#confirming-communication-task-completion) for how to confirm completion. |
 | `ASCCOMM_E_PARA` | The parameter or communication resource configuration is invalid. |
 | `ASCCOMM_E_PTR` | The handle, pointer, or task address is null or invalid. |
-| `ASCCOMM_E_NOT_SUPPORT` | The channel uses a protocol that is not supported by the current implementation. |
+| `ASCCOMM_E_NOT_SUPPORT` | The channel protocol is not a currently supported UB protocol, or the specified data type or reduction operation is not supported. |
 | `ASCCOMM_E_TIMEOUT` | The communication queue has insufficient space during immediate submission and the wait times out. |
+| `ASCCOMM_E_AGAIN` | Under UB protocols, the channel submission queue is full; retry the operation. |
+| `ASCCOMM_E_UNAVAIL` | Under UB protocols, the channel context is unavailable or has become invalid. |
 | `ASCCOMM_E_INTERNAL` | An internal execution exception occurs. |
 
 ## Usage Constraints
 
+- This API supports only UB protocols (`COMM_PROTOCOL_UB_CTP`, `COMM_PROTOCOL_UBC_TP`, `COMM_PROTOCOL_UB_MEM`, `COMM_PROTOCOL_UBOE`, `COMM_PROTOCOL_UB_RTP`); other protocols return `ASCCOMM_E_NOT_SUPPORT`. For protocol values, see [CommProtocol](../../../aicore/hcomm/CommProtocol.md).
 - `transferDescs` cannot be **NULL**, and `transferDescNum` must be greater than 0.
-- The current implementation supports only the [UB protocol](../../../../guide/programming_model/communication_pattern_selection.md#communication-protocol-classification-and-selection); the [RoCE protocol](../../../../guide/programming_model/communication_pattern_selection.md#communication-protocol-classification-and-selection) returns `ASCCOMM_E_NOT_SUPPORT`.
 - Except for `ASCCOMM_TRANSFER_TYPE_NOTIFY_RECORD`, the source address and destination address of each descriptor cannot be **NULL**, and the address range must fall within the communication memory range registered for the channel.
 - For transfer tasks with notification and notification record tasks, `notifyIdx` must correspond to a valid remote Notify resource of the channel.
 

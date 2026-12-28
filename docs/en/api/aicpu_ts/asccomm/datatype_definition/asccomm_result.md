@@ -69,8 +69,8 @@ typedef enum {
 | `ASCCOMM_E_AGAIN` | 20 | Retry required. |
 | `ASCCOMM_E_REMOTE` | 21 | Remote completion queue element error. |
 | `ASCCOMM_E_SUSPENDING` | 22 | Communicator suspending error. |
-| `ASCCOMM_E_OPRETRY_FAIL` | 23 | Retry constraint error. |
-| `ASCCOMM_E_OOM` | 24 | Out of memory. |
+| `ASCCOMM_E_OPRETRY_FAIL` | 23 | Reserved error code that is not returned by current Asccomm data-plane APIs. |
+| `ASCCOMM_E_OOM` | 24 | Reserved error code that is not returned by current Asccomm data-plane APIs. |
 | `ASCCOMM_E_IN_STATUS` | 1041 | Reserved error code that is not returned by current Asccomm data-plane APIs. |
 | `ASCCOMM_E_RESERVED` | 1042 | Reserved error code that does not indicate a currently defined error type. |
 

@@ -230,7 +230,7 @@ void UbConnLite::process_slices(
     }
 
     ASCCOMM_INFO(
-        "[UbConnLite::%s] end, locBufSize[%llu bytes], sliceNUm[%llu], sliceSize[%llu bytes], lastSliceSize[%llu "
+        "[UbConnLite::%s] end, locBufSize[%llu bytes], sliceNum[%llu], sliceSize[%llu bytes], lastSliceSize[%llu "
         "bytes]",
         __func__, locBufSize, sliceNum, sliceSize, lastSliceSize);
 }
@@ -289,7 +289,7 @@ void UbConnLite::process_slices_with_notify(
     }
 
     ASCCOMM_INFO(
-        "[UbConnLite::%s] end, locBufSize[%llu bytes], sliceNUm[%llu], sliceSize[%u bytes], lastSliceSize[%llu bytes]",
+        "[UbConnLite::%s] end, locBufSize[%llu bytes], sliceNum[%llu], sliceSize[%u bytes], lastSliceSize[%llu bytes]",
         __func__, locBufSize, sliceNum, sliceSize, lastSliceSize);
 }
 

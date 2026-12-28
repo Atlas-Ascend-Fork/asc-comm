@@ -58,6 +58,8 @@ The return value is `int32_t`, with the following meanings.
 - The [asccomm_channel_notify_wait_on_thread](../synchronization_and_barrier/asccomm_channel_notify_wait_on_thread.md) and [asccomm_thread_notify_wait_on_thread](../synchronization_and_barrier/asccomm_thread_notify_wait_on_thread.md) APIs, which pass the timeout duration manually, are not affected by this API.
 - If not set, the current implementation uses a default timeout duration of 1836 seconds.
 - A non-negative floating-point `timeOut` is allowed, but it is truncated toward zero to an integer number of seconds. `ASCCOMM_E_PARA` is returned for negative values, NaN, and values greater than `UINT32_MAX`.
+- A timeout duration of 0 means waiting indefinitely, which may cause a long wait. Use it with caution.
+- Concurrency note: this API configures a per-thread setting; threads do not affect each other.
 
 ## Call Example
 

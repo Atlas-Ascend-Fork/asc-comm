@@ -94,15 +94,18 @@ int32_t asccomm_batch_transfer_on_thread(ThreadHandle thread, ChannelHandle chan
 
 | 返回值 | 说明 |
 | --- | --- |
-| `ASCCOMM_SUCCESS`（0） | 传输任务已生成：批量提交模式下先缓存，由`asccomm_batch_mode_end`统一提交；非批量模式下立即提交。 |
+| `ASCCOMM_SUCCESS`（0） | 传输任务已生成：批量提交模式下先缓存，由`asccomm_batch_mode_end`统一提交；非批量模式下立即提交。不表示任务已完成，确认方法见[确认通信任务完成](../synchronization_and_barrier/asccomm_channel_drain_on_thread.md#确认通信任务完成)。 |
 | `ASCCOMM_E_PARA` | 参数或通信资源配置不合法。 |
 | `ASCCOMM_E_PTR` | 句柄、指针或任务地址为空或无效。 |
-| `ASCCOMM_E_NOT_SUPPORT` | Channel使用了当前实现不支持的协议，或不支持指定的数据类型或归约操作。 |
+| `ASCCOMM_E_NOT_SUPPORT` | Channel协议不是当前支持的UB类协议，或当前不支持指定的数据类型或归约操作。 |
 | `ASCCOMM_E_TIMEOUT` | 立即提交时通信队列空间不足且等待超时。 |
+| `ASCCOMM_E_AGAIN` | UB类协议下通道提交队列空间不足，需重试。 |
+| `ASCCOMM_E_UNAVAIL` | UB类协议下通道上下文不可用或已失效。 |
 | `ASCCOMM_E_INTERNAL` | 内部执行异常。 |
 
 ## 约束说明
 
+- 本接口仅支持UB类协议（`COMM_PROTOCOL_UB_CTP`、`COMM_PROTOCOL_UBC_TP`、`COMM_PROTOCOL_UB_MEM`、`COMM_PROTOCOL_UBOE`、`COMM_PROTOCOL_UB_RTP`），其他协议返回`ASCCOMM_E_NOT_SUPPORT`。协议取值见[CommProtocol](../../../aicore/asccomm/CommProtocol.md)。
 - `transferDescs`不能为NULL，`transferDescNum`必须大于0。
 - 除`ASCCOMM_TRANSFER_TYPE_NOTIFY_RECORD`外，每个描述符的源地址和目的地址均不能为NULL，且地址范围须落在通道已注册的通信内存范围内。
 - 带通知的传输任务和通知记录任务中的`notifyIdx`必须对应Channel的有效远端Notify资源。

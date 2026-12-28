@@ -48,11 +48,14 @@ The return value is `int32_t`, with the following meanings.
 | Return Value | Description |
 | --- | --- |
 | `ASCCOMM_SUCCESS`(0) | Batch submission mode enabled successfully. |
+| `ASCCOMM_E_PARA` | A non-NULL `batchTag` exceeds the upper limit. |
+| `ASCCOMM_E_INTERNAL` | An internal exception occurs when updating the thread-local state of the batch submission mode. |
 
 ## Usage Constraints
 
 - **Start** and **End** must be called in pairs, and **Start**, **End**, and the data-plane communication tasks submitted between them must be executed in the same AI CPU execution thread.
 - **Start** records the current batch tag. **End** must pass the same tag to submit and clear that batch.
+- A non-NULL `batchTag` must be NUL-terminated and at most 511 bytes; otherwise `ASCCOMM_E_PARA` is returned.
 - The batch state applies only to the current AI CPU execution thread; **End** submits only the tasks cached in batch mode by the current execution thread.
 - Data-plane communication tasks are automatically submitted by default. **Start** switches the execution thread to batch caching, and **End** submits the cached tasks and restores automatic submission.
 - In the current implementation, tasks are submitted early when the internal buffer is full; the current cache capacity is 128.

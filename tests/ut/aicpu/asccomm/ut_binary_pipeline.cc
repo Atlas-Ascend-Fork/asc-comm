@@ -16,14 +16,29 @@
 #include "ub_jetty_lite.h"
 #include "asccomm_launch.h"
 #include "ascend_hal.h"
+#include "sqe_v82.h"
 #include <array>
+#include <cstdarg>
+#include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 extern "C" int32_t asccomm_binary_replay_v1(uint32_t, void**, AsccommReplayInfoV1*, uint64_t*);
 extern "C" int32_t asccomm_binary_replay_v2(uint32_t, void**, AsccommReplayInfoV1*, uint64_t*, const uint64_t*);
 extern "C" uint64_t asccomm_ub_domain_exchange_v1(uint64_t);
-extern "C" int32_t CheckLogLevel(int32_t, int32_t) { return 0; }
+bool g_captureLog = false;
+extern "C" int32_t CheckLogLevel(int32_t, int32_t) { return g_captureLog ? 1 : 0; }
+std::string g_capturedLog;
+extern "C" void DlogRecord(int32_t, int32_t, const char* fmt, ...)
+{
+    char buffer[1024] = {};
+    va_list args;
+    va_start(args, fmt);
+    (void)vsnprintf(buffer, sizeof(buffer), fmt, args);
+    va_end(args);
+    g_capturedLog += buffer;
+}
 namespace {
 uint32_t tail = 0;
 uint32_t hardwareHead = 0;
@@ -145,6 +160,8 @@ protected:
         cq.fence = 0;
         asccomm_clear_registered_threads();
         asccomm_set_batch_launch_mode(false);
+        g_captureLog = false;
+        g_capturedLog.clear();
     }
     void TearDown() override
     {
@@ -155,6 +172,8 @@ protected:
         }
         asccomm_clear_registered_threads();
         asccomm_set_batch_launch_mode(false);
+        g_captureLog = false;
+        g_capturedLog.clear();
     }
     int Native()
     {
@@ -936,6 +955,61 @@ TEST_F(BinaryPipeline, UbBatchNotifyUsesCurrentIndexedProtection)
     EXPECT_EQ(wq, expectedWq);
 }
 } // namespace
+TEST_F(BinaryPipeline, UbBatchReduceRejectsUnsupportedTypeAndOpWithLog)
+{
+    asccomm_batch_transfer_desc descriptor{};
+    descriptor.transType = ASCCOMM_TRANSFER_TYPE_WRITE_REDUCE;
+    descriptor.transferInfo.reduce.src = reinterpret_cast<void*>(0x10000);
+    descriptor.transferInfo.reduce.dst = reinterpret_cast<void*>(0x14000);
+    descriptor.transferInfo.reduce.count = 1;
+    descriptor.transferInfo.reduce.reduceOp = ASCCOMM_REDUCE_SUM;
+    descriptor.transferInfo.reduce.dataType = static_cast<asccomm_data_type>(250);
+
+    g_capturedLog.clear();
+    g_captureLog = true;
+    EXPECT_EQ(asccomm_batch_transfer(thread, channel, &descriptor, 1), ASCCOMM_E_PARA);
+    EXPECT_NE(g_capturedLog.find("dataType[250]"), std::string::npos);
+
+    g_capturedLog.clear();
+    descriptor.transferInfo.reduce.dataType = ASCCOMM_DATA_TYPE_INT32;
+    descriptor.transferInfo.reduce.reduceOp = static_cast<asccomm_reduce_op>(200);
+    EXPECT_EQ(asccomm_batch_transfer(thread, channel, &descriptor, 1), ASCCOMM_E_PARA);
+    EXPECT_NE(g_capturedLog.find("reduceOp[200]"), std::string::npos);
+    g_captureLog = false;
+}
+TEST_F(BinaryPipeline, NotifyWaitUsesIndexPlusOneForRmaRtAndRejectsOutOfRange)
+{
+    HcommRegedNotifyEntity notifies[5]{};
+    for (auto& n : notifies) {
+        n.type = HCOMM_REGED_NOTIFY_RMA_RT;
+        n.notifyInfo.rmaRt.addr = 0x30000;
+        n.notifyInfo.rmaRt.size = 4;
+        n.notifyInfo.rmaRt.notifyId = 77;
+    }
+    channel.localNotifyAddr = notifies;
+    channel.localNotifyNum = 5;
+    const auto t = reinterpret_cast<ThreadHandle>(&thread), ch = reinterpret_cast<ChannelHandle>(&channel);
+
+    EXPECT_EQ(asccomm_channel_notify_wait_on_thread(t, ch, 3, 9), ASCCOMM_SUCCESS);
+    const auto* sqe = reinterpret_cast<const Asc::Rt91095StarsNotifySqe*>(queue.data());
+    EXPECT_EQ(sqe->header.type, static_cast<uint8_t>(Asc::Rt91095StarsSqeType::RT_91095_SQE_TYPE_NOTIFY_WAIT));
+    EXPECT_EQ(sqe->notifyId, 77U);
+    EXPECT_EQ(sqe->timeout, 9U);
+    EXPECT_EQ(tail, 1U);
+    EXPECT_EQ(rtsq.contextInfo.rtsqContext.pendingSqeCnt, 0U);
+
+    g_capturedLog.clear();
+    g_captureLog = true;
+    EXPECT_EQ(asccomm_channel_notify_wait_on_thread(t, ch, 4, 9), ASCCOMM_E_PARA);
+    EXPECT_NE(
+        g_capturedLog.find("local notify index[4] out of range, localNotifyNum[5], max index[4]."), std::string::npos)
+        << g_capturedLog;
+    g_capturedLog.clear();
+    notifies[4].type = HCOMM_REGED_NOTIFY_IPC_RT;
+    EXPECT_EQ(asccomm_channel_notify_wait_on_thread(t, ch, 3, 9), ASCCOMM_E_PARA);
+    EXPECT_NE(g_capturedLog.find("local notify is not RMA RT"), std::string::npos) << g_capturedLog;
+    g_captureLog = false;
+}
 TEST_F(BinaryPipeline, CompiledRtsqBindingRejectsChangedDepthBeforeBinaryWrite)
 {
     Capture();

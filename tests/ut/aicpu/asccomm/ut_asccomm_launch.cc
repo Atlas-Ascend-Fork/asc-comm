@@ -10,10 +10,31 @@
 
 #include "gtest/gtest.h"
 
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <string>
 #include <vector>
 
 #include "asccomm_launch.h"
 #include "asccomm_launch_stub.h"
+
+namespace {
+bool g_captureLog = false;
+std::string g_capturedLog;
+} // namespace
+
+extern "C" int32_t CheckLogLevel(int32_t, int32_t) { return g_captureLog ? 1 : 0; }
+
+extern "C" void DlogRecord(int32_t, int32_t, const char* fmt, ...)
+{
+    char buffer[1024] = {};
+    va_list args;
+    va_start(args, fmt);
+    (void)vsnprintf(buffer, sizeof(buffer), fmt, args);
+    va_end(args);
+    g_capturedLog += buffer;
+}
 
 namespace {
 class AsccommLaunchTest : public testing::Test {
@@ -30,6 +51,13 @@ protected:
         asccomm_clear_registered_threads("tag-a");
         asccomm_clear_registered_threads("tag-b");
         g_launchStubState = {};
+        g_captureLog = false;
+        g_capturedLog.clear();
+    }
+    void TearDown() override
+    {
+        g_captureLog = false;
+        g_capturedLog.clear();
     }
 };
 
@@ -131,6 +159,25 @@ TEST_F(AsccommLaunchTest, ActiveClearPreservesOtherTaggedBatch)
     ASSERT_EQ(asccomm_launch_registered_threads(), ASCCOMM_SUCCESS);
     EXPECT_EQ(g_launchStubState.lastThreads, (std::vector<ThreadHandle>{101U}));
     asccomm_clear_registered_threads("keep");
+}
+
+TEST_F(AsccommLaunchTest, RejectsUnterminatedBatchTagWithinLimit)
+{
+    const std::string unterminated(512U, 'a');
+    g_capturedLog.clear();
+    g_captureLog = true;
+    EXPECT_EQ(asccomm_set_batch_launch_mode_with_tag(unterminated.c_str(), true), ASCCOMM_E_PARA);
+    EXPECT_FALSE(asccomm_is_batch_launch_mode());
+    EXPECT_NE(g_capturedLog.find("no terminator within [512] bytes"), std::string::npos);
+    EXPECT_EQ(asccomm_clear_registered_threads(unterminated.c_str()), ASCCOMM_E_PARA);
+    g_captureLog = false;
+}
+
+TEST_F(AsccommLaunchTest, AcceptsMaxLengthBatchTag)
+{
+    const std::string longest(511U, 'b');
+    EXPECT_EQ(asccomm_set_batch_launch_mode_with_tag(longest.c_str(), true), ASCCOMM_SUCCESS);
+    EXPECT_EQ(asccomm_clear_registered_threads(longest.c_str()), ASCCOMM_SUCCESS);
 }
 
 } // namespace

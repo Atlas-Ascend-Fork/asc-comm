@@ -76,7 +76,7 @@ The return value is `int32_t`, with the following meanings.
 
 | Return Value | Description |
 | --- | --- |
-| `ASCCOMM_SUCCESS` (0) | The reduction task has been generated (no task is generated when `count` is **0**), which does not mean that the reduction operation has completed. |
+| `ASCCOMM_SUCCESS` (0) | The reduction task has been generated (no task is generated when `count` is **0**), which does not mean that the reduction operation has completed; see [Confirming Communication Task Completion](../synchronization_and_barrier/asccomm_channel_drain_on_thread.md#confirming-communication-task-completion) for how to confirm completion. |
 | `ASCCOMM_E_PTR` | The thread handle is 0, the source or destination address is null, or the thread internal task buffer address is null. |
 | `ASCCOMM_E_PARA` | The data type or reduction operation is illegal, the total data length calculation overflows, or the thread/communication task submission queue parameters are invalid. |
 | `ASCCOMM_E_NOT_SUPPORT` | The current local reduction does not support the specified reduction operation or data type. |

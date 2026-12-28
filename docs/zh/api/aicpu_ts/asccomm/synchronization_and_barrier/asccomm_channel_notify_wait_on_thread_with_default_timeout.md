@@ -42,7 +42,7 @@ int32_t asccomm_channel_notify_wait_on_thread_with_default_timeout(ThreadHandle 
 | --- | --- | --- |
 | thread | 输入 | 通信线程句柄。控制面创建Thread资源后，将该句柄作为AI CPU Kernel参数传入；调用时不能为0。类型为`ThreadHandle`，包含`"aicpu_ts/asccomm/asccomm_primitives.h"`后即可使用。 |
 | channel | 输入 | 通信通道句柄。控制面创建Channel资源后，将该句柄作为AI CPU Kernel参数传入；调用时不能为0。类型为`ChannelHandle`，包含`"aicpu_ts/asccomm/asccomm_primitives.h"`后即可使用。 |
-| localNotifyIdx | 输入 | 本地Notify索引。取值范围为`[0, notifyNum)`，其中`notifyNum`为Channel资源中的本地Notify数量。 |
+| localNotifyIdx | 输入 | 本地Notify索引。非PCIE协议下当前实现要求`localNotifyIdx < localNotifyNum - 1`，实际使用本地Notify数组中索引为`localNotifyIdx + 1`的Notify，索引0由drain占用、预留给内部使用；PCIE协议下要求`localNotifyIdx < localNotifyNum`，直接使用索引为`localNotifyIdx`的Notify。其中`localNotifyNum`为Channel资源中的本地Notify数量。 |
 
 ## 返回值说明
 
@@ -58,12 +58,12 @@ int32_t asccomm_channel_notify_wait_on_thread_with_default_timeout(ThreadHandle 
 
 ## 约束说明
 
-- `localNotifyIdx`必须小于`notifyNum`，其中`notifyNum`为Channel资源中的本地Notify数量。
+- 非PCIE协议下`localNotifyIdx`必须满足`localNotifyIdx < localNotifyNum - 1`，其中`localNotifyNum`为Channel资源中的本地Notify数量；索引0由drain占用、预留给内部使用，实际使用`localNotifyIdx + 1`对应的Notify。PCIE协议下`localNotifyIdx`必须小于`localNotifyNum`，直接使用索引为`localNotifyIdx`的Notify。
 - 该接口需与[asccomm_channel_notify_record_on_thread](asccomm_channel_notify_record_on_thread.md)配合使用。
-- 默认超时时间通过[asccomm_set_notify_wait_timeout](../other_operations/asccomm_set_notify_wait_timeout.md)在当前AI CPU执行线程中设置；未设置时当前实现为1836秒。
+- 默认超时时间通过[asccomm_set_notify_wait_timeout](../other_operations/asccomm_set_notify_wait_timeout.md)在当前AI CPU执行线程中设置，对该执行线程后续调用默认超时接口生效；未设置时当前实现为1836秒。
 - 默认超时时间为0表示永久等待，大于0表示具体等待秒数。
 - 通知等待任务提交时机与Thread资源的提交策略一致；普通模式可立即提交，批量模式或缓存满时按当前实现提交。
-- 默认超时时间仅作用于Notify等待任务本身。本接口提交等待任务后立即返回，Notify等待超时不通过返回值反馈。
+- 默认超时时间仅作用于Notify等待任务本身。本接口提交等待任务后立即返回，Notify等待超时不通过返回值反馈；任务是否已结束需通过本端任务队列确认，确认方法见[确认通信任务完成](asccomm_channel_drain_on_thread.md#确认通信任务完成)。本端任务队列清空仅说明等待任务已结束，不能证明同步信号已到达（等待任务超时也会结束）；需要严格确认时，应将默认超时时间设置为0（永久等待，同步信号未到达时将一直等待，需谨慎使用；可通过asccomm_set_notify_wait_timeout设置）或在应用层增加确认。
 - 同一个`ThreadHandle`不支持多线程并发访问。
 - 同一个`ChannelHandle`不支持多线程并发访问。
 

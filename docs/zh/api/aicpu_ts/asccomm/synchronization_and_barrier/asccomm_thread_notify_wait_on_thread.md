@@ -61,7 +61,7 @@ int32_t asccomm_thread_notify_wait_on_thread(ThreadHandle thread, uint32_t notif
 - `notifyIdx`必须小于本端Thread资源的Notify数量。
 - 该接口需与[asccomm_thread_notify_record_on_thread](asccomm_thread_notify_record_on_thread.md)配合使用。
 - 通知等待任务提交时机与Thread资源的提交策略一致；普通模式可立即提交，批量模式或缓存满时按当前实现提交。
-- `timeOut`仅作用于Notify等待任务本身。本接口提交等待任务后立即返回，Notify等待超时不通过返回值反馈。
+- `timeOut`仅作用于Notify等待任务本身。本接口提交等待任务后立即返回，Notify等待超时不通过返回值反馈；任务是否已结束需通过本端任务队列确认，确认方法见[确认通信任务完成](asccomm_channel_drain_on_thread.md#确认通信任务完成)。本端任务队列清空仅说明等待任务已结束，不能证明同步信号已到达（等待任务超时也会结束）；需要严格确认时，应使用`timeOut`为0（永久等待，同步信号未到达时将一直等待，需谨慎使用）或在应用层增加确认。
 - 同一个`ThreadHandle`不支持多线程并发访问。
 
 ## 调用示例

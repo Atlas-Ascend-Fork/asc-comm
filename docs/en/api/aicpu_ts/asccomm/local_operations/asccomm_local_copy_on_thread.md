@@ -50,7 +50,7 @@ The return value is `int32_t`, with the following meanings.
 
 | Return Value | Description |
 | --- | --- |
-| `ASCCOMM_SUCCESS` (0) | The task is generated (no task is generated when `len` is 0), which does not mean that the copy is complete. |
+| `ASCCOMM_SUCCESS` (0) | The task is generated (no task is generated when `len` is 0), which does not mean that the copy is complete; see [Confirming Communication Task Completion](../synchronization_and_barrier/asccomm_channel_drain_on_thread.md#confirming-communication-task-completion) for how to confirm completion. |
 | `ASCCOMM_E_PTR` | The thread handle is 0, the source or destination address is null, or the thread internal task buffer address is null. |
 | `ASCCOMM_E_PARA` | The thread resource description or the communication task submission queue parameter is invalid, or the dst/src address range overflows. |
 | `ASCCOMM_E_TIMEOUT` | The communication task submission queue has insufficient space, and the wait for available space timed out. |

@@ -59,10 +59,10 @@ The return value is `int32_t`, with the following meanings.
 ## Usage Constraints
 
 - `notifyIdx` must be less than the number of Notify resources in the local thread resource.
-- The default timeout is set in the current AI CPU execution thread through [asccomm_set_notify_wait_timeout](../other_operations/asccomm_set_notify_wait_timeout.md); if not set, the current implementation uses 1836 seconds.
+- The default timeout is set in the current AI CPU execution thread through [asccomm_set_notify_wait_timeout](../other_operations/asccomm_set_notify_wait_timeout.md) and applies to subsequent calls to default-timeout APIs on that thread; if not set, the current implementation uses 1836 seconds.
 - A default timeout of 0 means waiting forever, and a value greater than 0 means the specific number of seconds to wait.
 - The submission timing of the Notify wait task is consistent with the submission policy of the thread resource; in normal mode it can be submitted immediately, and in batch mode or when the cache is full it is submitted according to the current implementation.
-- The default timeout applies only to the Notify wait task itself. This API returns immediately after submitting the wait task, and a Notify wait timeout is not reported through the return value.
+- The default timeout applies only to the Notify wait task itself. This API returns immediately after submitting the wait task, and a Notify wait timeout is not reported through the return value; whether the task has ended must be confirmed through the local task queue; see [Confirming Communication Task Completion](asccomm_channel_drain_on_thread.md#confirming-communication-task-completion) for how to confirm completion. The local task queue becoming empty only means that the wait task has ended and does not prove that the synchronization signal has arrived (the wait task also ends on timeout). For strict confirmation, set the default timeout to 0 (wait forever; if the synchronization signal never arrives, the wait continues indefinitely, so use with caution; configurable via `asccomm_set_notify_wait_timeout`) or add confirmation at the application layer.
 
 ## Call Example
 

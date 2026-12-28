@@ -69,8 +69,8 @@ typedef enum {
 | `ASCCOMM_E_AGAIN` | 20 | 需要重试。 |
 | `ASCCOMM_E_REMOTE` | 21 | 远端完成队列元素错误。 |
 | `ASCCOMM_E_SUSPENDING` | 22 | 通信域挂起错误。 |
-| `ASCCOMM_E_OPRETRY_FAIL` | 23 | 重试约束错误。 |
-| `ASCCOMM_E_OOM` | 24 | 内存不足。 |
+| `ASCCOMM_E_OPRETRY_FAIL` | 23 | 预留错误码，当前Asccomm数据面接口不返回该值。 |
+| `ASCCOMM_E_OOM` | 24 | 预留错误码，当前Asccomm数据面接口不返回该值。 |
 | `ASCCOMM_E_IN_STATUS` | 1041 | 预留错误码，当前Asccomm数据面接口不返回该值。 |
 | `ASCCOMM_E_RESERVED` | 1042 | 保留错误码，不表示当前定义的具体错误类型。 |
 

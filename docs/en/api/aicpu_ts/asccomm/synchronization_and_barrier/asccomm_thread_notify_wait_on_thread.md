@@ -60,7 +60,7 @@ The return value is `int32_t`, with the following meanings.
 - `notifyIdx` must be less than the number of Notify resources in the local thread resource.
 - This API must be used together with [asccomm_thread_notify_record_on_thread](asccomm_thread_notify_record_on_thread.md).
 - The submission timing of the Notify waiting task is consistent with the submission policy of the thread resource. In normal mode, it can be submitted immediately; in batch mode or when the cache is full, it is submitted according to the current implementation.
-- `timeOut` applies only to the Notify waiting task itself. This API returns immediately after submitting the waiting task, and a Notify waiting timeout is not reported through the return value.
+- `timeOut` applies only to the Notify waiting task itself. This API returns immediately after submitting the wait task, and a Notify waiting timeout is not reported through the return value; whether the task has ended must be confirmed through the local task queue; see [Confirming Communication Task Completion](asccomm_channel_drain_on_thread.md#confirming-communication-task-completion) for how to confirm completion. The local task queue becoming empty only means that the wait task has ended and does not prove that the synchronization signal has arrived (the wait task also ends on timeout). For strict confirmation, use `timeOut` set to 0 (wait forever; if the synchronization signal never arrives, the wait continues indefinitely, so use with caution) or add confirmation at the application layer.
 
 ## Call Example
 

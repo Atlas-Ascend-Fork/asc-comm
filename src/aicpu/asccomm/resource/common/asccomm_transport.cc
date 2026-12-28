@@ -253,6 +253,9 @@ constexpr uint32_t UB_COMPLETION = 1U;
 constexpr uint32_t UB_NO_COMPLETION = 0U;
 constexpr uint32_t NOTIFY_VALUE = 1U;
 constexpr uint32_t NOTIFY_SIZE = sizeof(uint32_t);
+// Bound to devkit alg_param.h NOTIFY_IDX_DATA_SIGNAL (1): the data-signal slot needs completion
+// semantics, while NOTIFY_IDX_ACK (0) stays plain.
+constexpr uint32_t UB_REMOTE_NOTIFY_DATA_SIGNAL = 1U;
 constexpr uint32_t DEFAULT_TIMEOUT = 1836U;
 constexpr uint64_t RDMA_DMA_MAX_SIZE = 0x80000000ULL;
 constexpr uint32_t SDMA_MAX_SIZE = std::numeric_limits<uint32_t>::max();
@@ -1008,6 +1011,7 @@ asccomm_result convert_batch_reduce(
             typeSize = 16;
             break;
         default:
+            ASCCOMM_ERROR("[%s] dataType[%u] is not supported.", __func__, static_cast<uint32_t>(dataType));
             return ASCCOMM_E_PARA;
     }
     Asc::ReduceOp innerOp = Asc::ReduceOp::INVALID;
@@ -1025,6 +1029,7 @@ asccomm_result convert_batch_reduce(
             innerOp = Asc::ReduceOp::MIN;
             break;
         default:
+            ASCCOMM_ERROR("[%s] reduceOp[%u] is not supported.", __func__, static_cast<uint32_t>(reduceOp));
             return ASCCOMM_E_PARA;
     }
     CHK_PRT_RET(
@@ -1387,7 +1392,7 @@ asccomm_result asccomm_notify_record(ThreadEntity& thread, ChannelEntity& channe
     auto flow = GetUbFlow(channel);
     BindUbFlow(connection, flow, thread, channel);
     Asc::SqeConfigLite cfg;
-    if (remoteNotifyIdx == 1) {
+    if (remoteNotifyIdx == UB_REMOTE_NOTIFY_DATA_SIGNAL) {
         cfg.cqeEn = true;
         cfg.placeOdr = UB_STRONG_ORDER;
         cfg.compOrder = UB_COMPLETION;
@@ -1448,6 +1453,7 @@ asccomm_result asccomm_notify_wait(
 asccomm_result asccomm_fence(ChannelEntity& channel)
 {
     if (channel.protocol == COMM_PROTOCOL_PCIE) {
+        // PCIE SDMA carries no fence flag; keep SUCCESS so fence+drain call pairs stay valid.
         return ASCCOMM_SUCCESS;
     }
     CHK_PRT_RET(
@@ -1464,6 +1470,7 @@ asccomm_result asccomm_fence(ChannelEntity& channel)
 asccomm_result asccomm_drain(ThreadEntity& thread, ChannelEntity& channel)
 {
     if (channel.protocol == COMM_PROTOCOL_PCIE) {
+        // PCIE SDMA does not poll completion; callers rely on SUCCESS.
         return ASCCOMM_SUCCESS;
     }
     if (channel.protocol == COMM_PROTOCOL_ROCE) {
@@ -1572,7 +1579,7 @@ asccomm_result asccomm_batch_transfer(
         cfg.placeOdr = cfg.cqeEn ? UB_STRONG_ORDER : UB_RELAX_ORDER;
         cfg.compOrder = cfg.cqeEn ? UB_COMPLETION : UB_NO_COMPLETION;
         if (item.transType == ASCCOMM_TRANSFER_TYPE_NOTIFY_RECORD) {
-            if (item.notifyIdx == 1) {
+            if (item.notifyIdx == UB_REMOTE_NOTIFY_DATA_SIGNAL) {
                 cfg.cqeEn = true;
                 cfg.placeOdr = UB_STRONG_ORDER;
                 cfg.compOrder = UB_COMPLETION;

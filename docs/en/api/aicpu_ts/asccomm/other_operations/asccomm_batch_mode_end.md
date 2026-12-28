@@ -49,7 +49,7 @@ The return value is `int32_t`, with the following meanings.
 | --- | --- |
 | `ASCCOMM_SUCCESS`(0) | The batch submission mode is ended and the cached tasks are submitted successfully; this value is also returned when there are no tasks to submit. |
 | `ASCCOMM_E_PTR` | The thread resource or local task cache pointer is null, or the address required when submitting cached tasks is null. |
-| `ASCCOMM_E_PARA` | The thread resource, communication task submission queue, or context parameter is invalid. |
+| `ASCCOMM_E_PARA` | The thread resource, communication task submission queue, or context parameter is invalid, or a non-NULL `batchTag` exceeds the upper limit. |
 | `ASCCOMM_E_TIMEOUT` | When cached tasks are submitted, the communication queue space is insufficient and the wait times out. |
 | `ASCCOMM_E_INTERNAL` | An internal exception occurs when submitting cached tasks. |
 
@@ -57,11 +57,13 @@ The return value is `int32_t`, with the following meanings.
 
 - **Start** and **End** must be called in pairs, and **Start**, **End**, and the data-plane communication tasks submitted between them must be executed in the same AI CPU execution thread.
 - **End** submits the Thread resource set of the current batch tag and does not affect sets under other tags.
+- A non-NULL `batchTag` must be NUL-terminated and at most 511 bytes; otherwise `ASCCOMM_E_PARA` is returned.
 - **End** submits only the unsubmitted tasks cached by the current AI CPU execution thread in batch mode; the current cache capacity is 128, and tasks are submitted early when the cache is full.
 - **End** restores automatic task submission after the batch ends.
 - When there are no cached tasks to submit during the batch mode, **End** still returns `ASCCOMM_SUCCESS`.
 - End first closes batch mode and then submits the cached tasks of the thread resources registered under the current tag; after successful submission, it clears the resource set of the current tag. If submission fails, batch mode is already closed, but the current tag's resource set is retained, so you can call **End** again directly to retry submitting the same batch of resources. Before the retry succeeds, newly submitted data plane tasks will not enter batch caching again.
 - A successful return from **End** indicates that the cached task submission action succeeded, not that all hardware communication tasks have been completed.
+- After submission, see [Confirming Communication Task Completion](../synchronization_and_barrier/asccomm_channel_drain_on_thread.md#confirming-communication-task-completion) for how to confirm that tasks have completed.
 
 ## Call Example
 

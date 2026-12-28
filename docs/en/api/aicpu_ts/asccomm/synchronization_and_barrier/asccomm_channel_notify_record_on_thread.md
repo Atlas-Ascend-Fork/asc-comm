@@ -49,18 +49,19 @@ The return value is `int32_t`, with the following meanings.
 
 | Return Value | Description |
 | --- | --- |
-| `ASCCOMM_SUCCESS` (0) | The notification task is processed successfully. For the [UB protocol](../../../../guide/programming_model/communication_pattern_selection.md#communication-protocol-classification-and-selection), it indicates that the task has been generated. For the [RoCE protocol](../../../../guide/programming_model/communication_pattern_selection.md#communication-protocol-classification-and-selection), the completion result of the notification write operation is checked before returning. |
+| `ASCCOMM_SUCCESS` (0) | The notification task is processed successfully. For UB protocols, the task has been generated (cached first in batch submission mode and submitted together by `asccomm_batch_mode_end`, or submitted immediately in non-batch mode), which does not mean that the notification has been delivered. Under the PCIE protocol, a write-value task has been generated without waiting for completion; see [Confirming Communication Task Completion](asccomm_channel_drain_on_thread.md#confirming-communication-task-completion) for how to confirm completion. |
 | `ASCCOMM_E_PTR` | The thread or channel handle is 0, or the communication resource or memory protection pointer is null. |
 | `ASCCOMM_E_PARA` | The thread/channel resource, communication context, Notify, or memory protection parameter is invalid. |
-| `ASCCOMM_E_NOT_SUPPORT` | The channel protocol is neither the currently supported UB protocol nor the RoCE protocol. |
-| `ASCCOMM_E_TIMEOUT` | The communication task submission queue or RoCE queue times out while waiting, or the RoCE completion event polling times out. |
-| `ASCCOMM_E_REMOTE` | The RoCE completion event reports a remote communication error. |
+| `ASCCOMM_E_NOT_SUPPORT` | The channel protocol is neither a currently supported UB protocol nor `COMM_PROTOCOL_PCIE`. |
+| `ASCCOMM_E_TIMEOUT` | The communication task submission queue times out while waiting. |
+| `ASCCOMM_E_AGAIN` | Under UB protocols, the channel submission queue is full; retry the operation. |
+| `ASCCOMM_E_UNAVAIL` | Under UB protocols, the channel context is unavailable or has become invalid. |
 | `ASCCOMM_E_INTERNAL` | An internal exception occurs in task generation, queues, or the local task cache. |
 
 ## Usage Constraints
 
-- The current implementation supports the UB protocol and the RoCE protocol. `ASCCOMM_E_NOT_SUPPORT` is returned for other protocols.
-- `remoteNotifyIdx` must be less than the number of remote Notify entries in the channel, and the corresponding Notify resource type and memory protection parameters must be correct.
+- This API supports UB protocols (`COMM_PROTOCOL_UB_CTP`, `COMM_PROTOCOL_UBC_TP`, `COMM_PROTOCOL_UB_MEM`, `COMM_PROTOCOL_UBOE`, `COMM_PROTOCOL_UB_RTP`) and `COMM_PROTOCOL_PCIE`. For protocol values, see [CommProtocol](../../../aicore/hcomm/CommProtocol.md).
+- `remoteNotifyIdx` must be less than the number of remote Notify entries in the channel, and the corresponding Notify resource type and memory protection parameters must be correct. Under the PCIE protocol, the remote Notify must be a Notify resource registered when the PCIE channel is created; otherwise `ASCCOMM_E_PARA` is returned.
 - The timing of notification task submission is consistent with the submission policy of the thread resource. In normal mode, the task can be submitted immediately. In batch mode or when the cache is full, it is submitted according to the current implementation.
 - This API must be used together with [asccomm_channel_notify_wait_on_thread](asccomm_channel_notify_wait_on_thread.md).
 

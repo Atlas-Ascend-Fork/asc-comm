@@ -49,12 +49,14 @@ int32_t asccomm_batch_mode_start(const char *batchTag)
 | 返回值 | 说明 |
 | --- | --- |
 | `ASCCOMM_SUCCESS`（0） | 开启批量提交模式成功。 |
+| `ASCCOMM_E_PARA` | 非NULL的`batchTag`长度超过上限。 |
 | `ASCCOMM_E_INTERNAL` | 更新批量提交模式线程本地状态时发生内部异常。 |
 
 ## 约束说明
 
 - Start与End应成对调用，且Start、End以及两者之间提交的数据面通信任务必须在同一AI CPU执行线程中执行。
 - Start会记录当前批次标签；End需要传入相同标签才能提交并清理该批次。
+- 非NULL的`batchTag`须以`'\0'`结尾且不超过511字节，否则返回`ASCCOMM_E_PARA`。
 - 批量状态仅作用于当前AICPU执行线程；End只提交当前执行线程在批量模式下缓存的任务。
 - 数据面通信任务默认自动提交。Start会将执行线程切换为批量缓存，End会提交缓存任务并恢复自动提交。
 - 当前实现中，内部缓存满时会提前提交；当前缓存容量为128。

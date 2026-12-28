@@ -28,7 +28,7 @@
 
 头文件路径：`"aicpu_ts/asccomm/asccomm_primitives.h"`。
 
-在指定Channel上设置屏障标志，用于保证屏障前的通道读写操作先于屏障后的通道读写操作完成。
+在指定Channel上设置屏障标志，用于保证屏障前的通道读写操作先于屏障后的通道读写操作完成。不同协议下的行为见[约束说明](#约束说明)。
 
 ## 函数原型
 
@@ -49,15 +49,16 @@ int32_t asccomm_channel_fence_on_thread(ThreadHandle thread, ChannelHandle chann
 
 | 返回值 | 说明 |
 | --- | --- |
-| `ASCCOMM_SUCCESS`（0） | 屏障标志设置成功。 |
+| `ASCCOMM_SUCCESS`（0） | 屏障标志设置成功；PCIE协议下不设置fence标志，直接返回成功。 |
 | `ASCCOMM_E_PTR` | Thread或Channel句柄为0，或Thread资源指针为空。 |
-| `ASCCOMM_E_PARA` | Thread/Channel资源或通信上下文参数不合法。 |
+| `ASCCOMM_E_PARA` | Thread/Channel资源不合法；非PCIE协议下通信上下文参数不合法。 |
 
 ## 约束说明
 
-- 本接口只设置Channel的fence标志；该标志由下一次相关传输任务消费，消费后自动清零。
-- Channel资源必须已具备可用的通信上下文；缺少该上下文时返回`ASCCOMM_E_PARA`。
-- AICPU侧调用时，通信引擎为AICPU_TS，支持通信协议UB_CTP、UBoE、UB_RTP。
+- 本接口只设置Channel的fence标志；该标志由下一次相关传输任务或UB类协议下实际提交内部读任务的[asccomm_channel_drain_on_thread](asccomm_channel_drain_on_thread.md)消费并清零。UB类协议下，带该标志的任务按强序（Strong Order）与完成有序（Ordered）语义下发（参见[URMA的事务序](../../../../guide/programming_model/execution_model.md#urma的事务序)）；UB类协议下`asccomm_channel_drain_on_thread`提前返回（内部drain资源缺失、参数不合法）时不清除该标志。
+- 非PCIE协议下Channel资源必须已具备可用的通信上下文；缺少该上下文时返回`ASCCOMM_E_PARA`。
+- AICPU侧调用时，通信引擎为AICPU_TS，支持[UB类协议](../../../../guide/programming_model/communication_pattern_selection.md#通信协议分类与选择)（`COMM_PROTOCOL_UB_CTP`、`COMM_PROTOCOL_UBC_TP`、`COMM_PROTOCOL_UB_MEM`、`COMM_PROTOCOL_UBOE`、`COMM_PROTOCOL_UB_RTP`）和`COMM_PROTOCOL_PCIE`，协议取值见[CommProtocol](../../../aicore/asccomm/CommProtocol.md)。
+- PCIE协议下本接口不设置fence标志，直接返回`ASCCOMM_SUCCESS`，不提供屏障语义。
 - 同一个`ThreadHandle`不支持多线程并发访问。
 - 同一个`ChannelHandle`不支持多线程并发访问。
 

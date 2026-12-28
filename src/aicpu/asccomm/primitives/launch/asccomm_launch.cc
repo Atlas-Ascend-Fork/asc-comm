@@ -9,15 +9,18 @@
  */
 
 #include <algorithm>
+#include <cstring>
 #include <deque>
 #include <vector>
 #include "asccomm_launch.h"
 #include "asccomm_runtime.h"
+#include "asccomm_log.h"
 
 namespace {
 constexpr uint32_t DEFAULT_NOTIFY_WAIT_TIMEOUT = 1836U;
 constexpr uint32_t DEFAULT_SQ_FULL_TIMEOUT = 1856U;
 constexpr size_t MAX_RETAINED_BATCH_TAGS = 64U;
+constexpr size_t MAX_BATCH_TAG_LENGTH = 512U;
 
 struct LaunchState {
     std::string batchTag;
@@ -49,11 +52,6 @@ void asccomm_register_thread(ThreadHandle thread)
 
 bool is_default_batch_tag(const char* batchTag) { return batchTag == nullptr || *batchTag == '\0'; }
 
-std::string normalize_batch_tag(const char* batchTag)
-{
-    return is_default_batch_tag(batchTag) ? std::string{} : std::string(batchTag);
-}
-
 bool asccomm_is_batch_launch_mode() { return g_launchState.batchMode; }
 
 uint32_t asccomm_get_notify_wait_timeout() { return g_launchState.notifyWaitTimeout; }
@@ -84,6 +82,10 @@ void asccomm_set_batch_launch_mode(bool batchMode)
 
 asccomm_result asccomm_set_batch_launch_mode_with_tag(const char* batchTag, bool batchMode)
 {
+    CHK_PRT_RET(
+        batchTag != nullptr && strnlen(batchTag, MAX_BATCH_TAG_LENGTH) == MAX_BATCH_TAG_LENGTH,
+        ASCCOMM_ERROR("[%s] batch tag has no terminator within [%zu] bytes.", __func__, MAX_BATCH_TAG_LENGTH),
+        ASCCOMM_E_PARA);
     g_launchState.batchMode = batchMode;
     g_launchState.automaticLaunch = !batchMode;
     const char* tag = is_default_batch_tag(batchTag) ? "" : batchTag;
@@ -126,6 +128,10 @@ asccomm_result asccomm_try_launch_registered_threads() { return launch_snapshot(
 
 asccomm_result asccomm_clear_registered_threads(const char* batchTag)
 {
+    CHK_PRT_RET(
+        batchTag != nullptr && strnlen(batchTag, MAX_BATCH_TAG_LENGTH) == MAX_BATCH_TAG_LENGTH,
+        ASCCOMM_ERROR("[%s] batch tag has no terminator within [%zu] bytes.", __func__, MAX_BATCH_TAG_LENGTH),
+        ASCCOMM_E_PARA);
     const char* tag = is_default_batch_tag(batchTag) ? "" : batchTag;
     if (*tag == '\0') {
         g_launchState.threads.clear();
