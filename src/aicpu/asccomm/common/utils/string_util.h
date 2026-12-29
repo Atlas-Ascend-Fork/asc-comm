@@ -13,7 +13,7 @@
 
 #include <string>
 #include <vector>
-#include "securec.h"
+#include <cstdio>
 #include "asccomm_log.h"
 
 namespace Asc {
@@ -21,26 +21,21 @@ namespace Asc {
 template <typename... Args>
 inline std::string string_format(const char* format, Args... args)
 {
-    using namespace std;
-    constexpr size_t bufSize = BUFSIZ;
-    char buffer[bufSize];
-    int result = snprintf_s(&buffer[0], bufSize, bufSize, format, args...);
-    if (result < 0) {
-        ASCCOMM_ERROR("[string_format] data snprintf_s failed, ret[%d], format[%s].", result, format);
+    // 先计算格式化结果长度（不含 '\0'）。snprintf_s 截断时返回 -1，无法得到所需长度，
+    // 因此这里使用 std::snprintf，与 ccu_exception.h 中 format_ccu_message 的做法保持一致。
+    const int length = std::snprintf(nullptr, 0, format, args...);
+    if (length < 0) {
+        ASCCOMM_ERROR(
+            "[string_format] snprintf failed to calculate the formatted length, ret[%d], format[%s].", length, format);
         return "";
     }
-    size_t actualSize = static_cast<size_t>(result);
-    if (actualSize + 1 > bufSize) {
-        actualSize++;
-        std::vector<char> newbuffer(actualSize);
-        auto ret = snprintf_s(newbuffer.data(), actualSize, actualSize, format, args...);
-        if (ret != EOK) {
-            ASCCOMM_ERROR("[string_format] data snprintf_s failed.");
-            return "";
-        }
-        return newbuffer.data();
+    std::vector<char> buffer(static_cast<size_t>(length) + 1);
+    const int result = std::snprintf(buffer.data(), buffer.size(), format, args...);
+    if (result < 0 || result != length) {
+        ASCCOMM_ERROR("[string_format] snprintf failed to format data, ret[%d], format[%s].", result, format);
+        return "";
     }
-    return buffer;
+    return std::string(buffer.data(), static_cast<size_t>(length));
 }
 
 } // namespace Asc

@@ -72,6 +72,7 @@ add_executable(asccomm_utest_comms_aicpu_primitives
     experimental/ut_asccomm_experimental_primitives.cc
     ut_asccomm_ub_conn_lite.cc
     ut_asccomm_sqe.cc
+    ut_string_util.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/common/asccomm_device.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/resource/stream/sqe_build_a5.cc
     ${ASCCOMM_ROOT}/src/aicpu/asccomm/primitives/launch/asccomm_launch.cc
