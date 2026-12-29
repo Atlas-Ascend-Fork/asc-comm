@@ -230,3 +230,74 @@ extern "C" __vector__ __global__ __aicore__ void asccomm_batch_write_with_notify
     asccomm.drain(batch_handle);
 }
 ```
+
+普通多SGE接口：
+
+本例使用[buf_desc](./buf_desc.md)数组描述本端偏移为0和512字节的两个内存段，每段256字节。单次调用将本端两个离散段按数组顺序拼接，写入远端连续的512字节。写入完成后向独立的远端通知地址写入通知值。
+
+```cpp
+extern "C" __vector__ __global__ __aicore__ void write_with_notify_nbi_multi_sge_kernel(
+    uint64_t channel, GM_ADDR local_buffer, GM_ADDR remote_buffer, GM_ADDR notify_addr)
+{
+    constexpr uint32_t SGE_NUM = 2U;
+    constexpr uint32_t SEG_BYTES = 256U;
+    // 设置写入完成后的通知值。
+    constexpr uint64_t NOTIFY_VAL = 1U;
+    constexpr uint32_t ASCCOMM_BUF_SIZE = 512U;
+    // 分配并初始化AscComm工作区。
+    alignas(32) __ubuf__ uint8_t asccomm_local[ASCCOMM_BUF_SIZE];
+    asc::asccomm<asc::COMM_PROTOCOL_UB_CTP> asccomm;
+    asccomm.init(asccomm_local, ASCCOMM_BUF_SIZE);
+
+    // 构造本端离散内存段描述数组。
+    asc::buf_desc src_descs[SGE_NUM] = {
+        {local_buffer, SEG_BYTES},
+        {local_buffer + 512U, SEG_BYTES}
+    };
+    // 添加多SGE写通知任务，使用调用方提供的远端通知地址。
+    asccomm.write_with_notify_nbi(
+        channel, remote_buffer, src_descs, SGE_NUM, notify_addr, NOTIFY_VAL);
+    // 等待写入和通知任务完成。
+    asccomm.drain(channel);
+}
+```
+
+批量多SGE接口：
+
+本例一次提交两个任务，每个任务使用两个SGE。本端每个任务的起始地址相隔1024字节，远端两个任务的数据区间连续，共1024字节。两个任务分别使用不同的8字节通知区间，通知区间与数据区间互不重叠，且位于同一远端注册内存中。
+
+```cpp
+extern "C" __vector__ __global__ __aicore__ void batch_write_with_notify_nbi_multi_sge_kernel(
+    uint64_t channel, GM_ADDR local_buffer, GM_ADDR remote_buffer, GM_ADDR notify_addr)
+{
+    constexpr uint32_t SGE_NUM = 2U;
+    constexpr uint32_t SEG_BYTES = 256U;
+    // 设置每个任务的通知值。
+    constexpr uint64_t NOTIFY_VAL = 1U;
+    constexpr uint32_t TASK_NUM = 2U;
+    // UB_CTP下，每个包含两个SGE的任务占用两个64字节槽位
+    constexpr uint32_t BATCH_BUF_SIZE = TASK_NUM * 2U * 64U;
+    // 分配批量任务工作区并创建批量句柄。
+    alignas(32) __ubuf__ uint8_t asccomm_local[BATCH_BUF_SIZE];
+    asc::asccomm<asc::COMM_PROTOCOL_UB_CTP> asccomm;
+    auto batch_handle = asccomm.make_batch_handle(
+        channel, asccomm_local, BATCH_BUF_SIZE, remote_buffer);
+
+    for (uint32_t i = 0U; i < TASK_NUM; ++i) {
+        GM_ADDR local_base = local_buffer + i * 1024U;
+        GM_ADDR remote_base = remote_buffer + i * SGE_NUM * SEG_BYTES;
+        // 构造当前任务的本端离散内存段描述数组。
+        asc::buf_desc src_descs[SGE_NUM] = {
+            {local_base, SEG_BYTES},
+            {local_base + 512U, SEG_BYTES}
+        };
+        // 为当前任务选择独立的远端通知地址，并添加写通知任务。
+        asccomm.write_with_notify_nbi(
+            batch_handle, remote_base, src_descs, SGE_NUM, notify_addr + i * sizeof(uint64_t), NOTIFY_VAL);
+    }
+    // 提交批量任务。
+    asccomm.batch_commit(batch_handle);
+    // 等待写入和通知任务完成。
+    asccomm.drain(batch_handle);
+}
+```
