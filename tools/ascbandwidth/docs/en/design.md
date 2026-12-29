@@ -12,7 +12,8 @@ A test runs in three stages. A test case defines a scenario, the planner expands
 |---|---|---|
 | CLI and test catalog | Select tests by name, group and options | `Testcase` and candidate `Variant` objects |
 | Path registry and planner | Match engine, programming model, API and protocol, select devices and validate constraints | Execution path, transfer edges and sampling parameters for each `Plan` |
-| Runner | Create processes, synchronize participants, control warmup and sampling, handle timeouts | Per-rank execution context, sample ID and round count |
+| Scheduler | Group compatible plans within a testcase and payload size while preserving plan IDs | Execution order and resource retention flags |
+| Runner and Worker | Reuse processes by device, map ranks per plan, synchronize, warm up, measure and verify | Per-rank samples, status and diagnostics |
 | Resources and backends | Set up local contexts, memory and channels, execute operations and check completion | Bytes, event duration, operation count and verification results per initiator |
 | Statistics and output | Check sample completeness, compute metrics and preserve reasons for unavailable results | Terminal output, JSON and CSV |
 
@@ -30,7 +31,7 @@ ascbandwidth/
 │   ├── common/                    Paths, plans, samples and runtime environment
 │   ├── testcases/                 Test and variant registration by scenario
 │   ├── planner/                   Constraints, device groups and traffic direction
-│   ├── execution/                 Rank lifecycle, synchronization and timeouts
+│   ├── execution/                 Scheduling, device workers, session reuse and timeouts
 │   ├── resource/                  Channels and memory registration
 │   ├── backends/
 │   │   ├── registry.cpp           Path descriptions, availability and constraints
@@ -99,13 +100,36 @@ UB_MEM dereferences only mapped peer windows. UB_CTP passes registered addresses
 
 ## Execution, synchronization and timing
 
-1. **Setup.** The parent creates an anonymous shared memory region for the plan. Each rank runs in a separate child process. Device selection, communicator creation, memory allocation and registration occur outside the timing window. The watchdog covers initialization, execution and cleanup. The process-only barrier baseline creates no ACL or HCCL context.
+1. **Setup.** The parent collects device IDs from consecutive compatible plans in one testcase. If later plans add devices, workers initialize the devices in parallel. The parent waits for initialization to finish before running plans one at a time. Each worker initializes ACL, the device context and NUMA affinity once. Each plan maps ranks from its own device list. Inactive workers sleep. The parent resets shared storage only after all participants finish. Compatible plans can share a communicator and transfer resources. CCU plans run in isolation to avoid reusing launch caches associated with previous channels. The process-only barrier runs separately without ACL or HCCL.
 2. **Warmup.** Standalone `aicpu_ts` batches warm up inside each kernel before timing. Their event and host windows include warmup, so only kernel rates are reported. Other tests execute and verify warmup separately. Each measured sample uses a new data epoch. After preparation, ranks synchronize their streams and enter the ready barrier.
 3. **Release.** Just before release, rank 0 records the common start time using the host `steady_clock`. Each initiator records an `ACL_EVENT_TIME_LINE` start event on its local target stream, executes R rounds and records an end event. Each device uses its own event interval. Timestamps from different devices are never subtracted.
 4. **Join.** Each participant waits for its local target stream and then its background streams. Rank 0 records the common end time after all ranks pass the completion barrier. Device events can include in-stream waits and gaps between host submissions. The common window also includes release, scheduling, synchronization and the time until the slowest participant finishes. Simultaneous host release does not guarantee simultaneous hardware execution.
 5. **Verification and cleanup.** Verification occurs outside the common window. A final barrier prevents buffer reuse until all reads finish. On failure, the runner notifies other ranks and the parent reaps only its own children. Timeouts, insufficient timer resolution, missing samples or failed completion checks prevent publication of valid bandwidth.
 
+Parallel startup counts toward the first plan's timeout. A device ACL error is reported on first use. A startup timeout fails the first plan and lists the pending devices. If the first plan with parallel startup fails, subsequent plans initialize devices on demand. With `--fail-fast`, devices initialize on first use. With `-v`, `init_ms` reports each device's initialization time and `parallel_init_ms` reports wall time for the group startup. The first plan's total includes startup. Bandwidth measurements exclude it.
+
+Each plan has its own timeout budget covering setup, execution and cleanup. Workers reset their devices and finalize ACL at testcase exit. Failed, timed out or invalid plans invalidate the entire worker group. With `--keep-going`, the next plan starts fresh. Reaping a process in an uninterruptible driver wait can exceed the timeout budget.
+
+`-v` prints device setup and reuse, communicator setup, resource preparation, execution (including warmup and verification) and cleanup per rank on stderr. It also reports worker shutdown and total time per plan in milliseconds. Rank intervals overlap. These diagnostics do not enter bandwidth calculations.
+
 `-s` skips payload comparison. Enabled checks for status, completion counts, dependent chains and ACKs still apply. A sample's `verified` flag covers only the checks performed. Inspect `skip_verification` alongside it in JSON. `control_overhead` provides baselines for empty events, barriers and small requests. These values are never subtracted automatically.
+
+## Plan grouping and resource reuse
+
+Within one testcase and payload size, the scheduler runs groups in first-seen order and preserves order within each group. For example, on eight devices `batch_vs_normal` compares four depths and two submission methods per operation (read or write) for each unordered pair. Its 448 plans form 56 groups, each requiring one communicator.
+
+| Scope | Resources and constraints |
+|---|---|
+| Worker | Bound to a visible device. Rank may change between groups. |
+| ExecutionGroup | Same ordered devices, route, protocol, operation, ordered edges, payload, chunk size, channel count, measurement window and sampling configuration. |
+| CommSession | Each rank owns a communicator, stream, events and transfer. Release the transfer before destroying the communicator and freeing registered memory. |
+| Plan | Reapply submission mode, depth, completion policy and cooperation settings. Each plan has independent warmup, measurement, verification and timeout. |
+
+- Channel and Work Queue reads and writes share registered memory and channels. All ranks must complete queue operations and verification before switching. Keep hardware cursors, update request settings and data epochs, and upload fresh status fields. Split groups before cumulative usage can exceed 32-bit counters. SIMT budgets include additional queue blocks.
+- AICPU_TS shares the loaded kernel, communication thread and local buffers or peer channels and CCL buffers. Bidirectional UDMA reserves notifications for in-kernel warmup at group setup. Each sample initializes reports and payloads again. Each plan retains its warmup policy.
+- Runtime, Direct, CCU, ACK and barrier plans do not share communication or transfer resources. A failed plan is never replayed. Later plans start with fresh workers.
+
+`--plan`, `--plan-index`, matrices, JSON and CSV retain original plan IDs and order. `--fail-fast` preserves execution order and only groups consecutive compatible plans. Verbose stderr follows execution order. The flags `reused` and `comm_reused` report device session and communicator reuse respectively.
 
 ## Bandwidth defaults
 

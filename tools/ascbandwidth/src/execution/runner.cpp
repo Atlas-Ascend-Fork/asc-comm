@@ -7,12 +7,13 @@
  * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
  * See LICENSE in the root of the software repository for the full text of the License.
  */
-#include "result.h"
+#include "runner.h"
 #include <algorithm>
 #include <chrono>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <iostream>
 #include <thread>
 #ifdef ABW_ENABLE_CANN
@@ -21,6 +22,7 @@
 #include <atomic>
 #include <csignal>
 #include <sched.h>
+#include <semaphore.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <sys/prctl.h>
@@ -51,7 +53,18 @@ const char* phaseName(Phase phase)
     return names[static_cast<unsigned>(phase)];
 }
 static_assert(std::atomic<Phase>::is_always_lock_free);
+struct Timings {
+    bool reused = false, commReused = false;
+    double device = 0, comm = 0, resources = 0, execution = 0, cleanup = 0;
+};
+
+double elapsedMs(Clock::time_point begin)
+{
+    return std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
+}
+
 struct Shared {
+    Timings timings[MaxRanks]{};
     std::atomic<unsigned> arrived{0}, generation{0};
     std::atomic<int> failure{-1};
     std::atomic<Phase> phase[MaxRanks]{};
@@ -109,32 +122,89 @@ void bindLocalCpus(int device, bool verbose)
         std::cerr << "Device " << device << " CPU affinity unchanged\n";
 }
 
-struct Session {
-    Context& ctx;
+// Only process-local ACL state survives a plan. The device is fixed, the rank is not.
+struct DeviceSession {
+    int device = -1;
     bool initialized = false, set = false;
-    aclrtEvent start = nullptr, end = nullptr;
-    explicit Session(Context& context) : ctx(context) {}
-    void open(Shared& s)
+    std::exception_ptr initError;
+    void open(const Plan& plan, int id)
     {
-        if (ctx.plan.route == Route::Ccu) {
-            if (setenv("HCCL_OP_EXPANSION_MODE", "CCU_SCHED", 1) != 0)
-                throw std::runtime_error("setenv CCU_SCHED");
+        if (initError)
+            std::rethrow_exception(initError);
+        if (set) {
+            if (id != device)
+                throw std::logic_error("Worker device changed");
+            return;
         }
-        s.phase[ctx.rank].store(Phase::Init);
+        device = id;
+        if (plan.route == Route::Ccu && setenv("HCCL_OP_EXPANSION_MODE", "CCU_SCHED", 1) != 0)
+            throw std::runtime_error("setenv CCU_SCHED");
         check(aclInit(nullptr), "aclInit");
         initialized = true;
-        check(aclrtSetDevice(ctx.plan.devices.at(ctx.rank)), "aclrtSetDevice");
+        check(aclrtSetDevice(device), "aclrtSetDevice");
         set = true;
-        {
-            if (!ctx.plan.disableAffinity)
-                bindLocalCpus(ctx.plan.devices.at(ctx.rank), ctx.plan.verbose);
-            void* probe = nullptr;
-            check(aclrtMalloc(&probe, 1024, ACL_MEM_MALLOC_NORMAL_ONLY), "device allocation check");
-            check(aclrtFree(probe), "device free check");
-        }
-        if (const char* model = aclrtGetSocName())
-            std::snprintf(s.models[ctx.rank], sizeof(s.models[ctx.rank]), "%s", model);
+        if (!plan.disableAffinity)
+            bindLocalCpus(device, plan.verbose);
+        void* probe = nullptr;
+        check(aclrtMalloc(&probe, 1024, ACL_MEM_MALLOC_NORMAL_ONLY), "device allocation check");
+        check(aclrtFree(probe), "device free check");
+    }
+
+    int close() noexcept
+    {
+        int rc = set ? aclrtResetDevice(device) : 0;
+        int final = initialized ? aclFinalize() : 0;
+        initialized = set = false;
+        return rc ? rc : final;
+    }
+    ~DeviceSession() { close(); }
+};
+
+// A worker holds at most one live communication group. All captured state
+// outlives the group, including the shared arena (reset at each dispatch).
+struct CommSession {
+    Plan current;
+    Context ctx;
+    aclrtEvent start = nullptr, end = nullptr;
+    std::unique_ptr<Transfer> transfer;
+    uint32_t epochBase = 0;
+
+    CommSession(const Plan& p, int rank, Shared* s, bool reserveTsWarmup)
+        : current(p),
+          ctx{current,
+              rank,
+              nullptr,
+              nullptr,
+              [s, count = p.devices.size()] { barrier(s, count); },
+              [s, rank, count = p.devices.size()](const void* src, void* dst, size_t bytes) {
+                  if (!src || !dst || !bytes || bytes > Exchange)
+                      throw std::invalid_argument("Invalid control exchange");
+                  std::memcpy(s->exchange[rank], src, bytes);
+                  barrier(s, count);
+                  for (size_t r = 0; r < count; ++r)
+                      std::memcpy(static_cast<unsigned char*>(dst) + r * bytes, s->exchange[r], bytes);
+                  barrier(s, count);
+              },
+              {},
+              0,
+              reserveTsWarmup}
+    {}
+
+    void reconfigure(const Plan& p, int rank)
+    {
+        if (ctx.rank != rank || current.devices != p.devices || current.route != p.route || !ctx.comm)
+            throw std::logic_error("Incompatible communication group");
+        // The CLI limits the invocation to one million rank samples. Reserve
+        // one additional epoch for each plan's optional standalone warmup.
+        epochBase += current.samples + 1;
+        current = p;
+        transfer->reconfigure();
+    }
+
+    void open(Shared& s)
+    {
         check(aclrtCreateStream(&ctx.stream), "aclrtCreateStream");
+        auto begin = Clock::now();
         if (ctx.plan.path().requiresComm(ctx.plan.devices.size())) {
             s.phase[ctx.rank].store(Phase::Comm);
             if (ctx.rank == 0)
@@ -142,40 +212,34 @@ struct Session {
             ctx.barrier();
             check(HcclCommInitRootInfo(ctx.plan.devices.size(), &s.root, ctx.rank, &ctx.comm), "HcclCommInitRootInfo");
         }
+        s.timings[ctx.rank].comm = elapsedMs(begin);
         check(aclrtCreateEventExWithFlag(&start, ACL_EVENT_TIME_LINE), "create start event");
         check(aclrtCreateEventExWithFlag(&end, ACL_EVENT_TIME_LINE), "create end event");
     }
 
     int close() noexcept
     {
-        int err = 0;
-        auto record = [&](int rc) {
-            if (!err)
-                err = rc;
-        };
+        transfer.reset();
+        auto record = [&](int rc) { ctx.recordCleanup(rc); };
         if (start)
             record(aclrtDestroyEvent(start));
         if (end)
             record(aclrtDestroyEvent(end));
         start = end = nullptr;
-        if (ctx.comm)
-            record(HcclCommDestroy(ctx.comm));
+        const int destroy = ctx.comm ? HcclCommDestroy(ctx.comm) : 0;
+        record(destroy);
         ctx.comm = nullptr;
-        for (auto ptr : ctx.registeredAllocations)
-            record(aclrtFree(ptr));
+        // If unregistering failed, leave potentially registered memory to device teardown.
+        if (!destroy)
+            for (auto ptr : ctx.registeredAllocations)
+                record(aclrtFree(ptr));
         ctx.registeredAllocations.clear();
         if (ctx.stream)
             record(aclrtDestroyStream(ctx.stream));
         ctx.stream = nullptr;
-        if (set)
-            record(aclrtResetDevice(ctx.plan.devices[ctx.rank]));
-        set = false;
-        if (initialized)
-            record(aclFinalize());
-        initialized = false;
-        return err;
+        return ctx.cleanupError;
     }
-    ~Session() { close(); }
+    ~CommSession() { close(); }
 };
 
 std::unique_ptr<Transfer> select(Context& ctx)
@@ -210,19 +274,11 @@ void publishFailure(Shared* s, int rank, const char* error, int code)
     s->failure.compare_exchange_strong(empty, rank);
 }
 
-void worker(const Plan& p, int rank, Shared* s, Measurement* m)
+void worker(
+    const Plan& p, int rank, Shared* s, Measurement* m, DeviceSession& device, std::unique_ptr<CommSession>& comm,
+    const Step& step)
 {
-    const auto count = p.devices.size();
-    auto gate = [&]() { barrier(s, count); };
-    auto gather = [&](const void* src, void* dst, size_t bytes) {
-        if (!src || !dst || !bytes || bytes > Exchange)
-            throw std::invalid_argument("Invalid control exchange");
-        std::memcpy(s->exchange[rank], src, bytes);
-        gate();
-        for (size_t r = 0; r < count; ++r)
-            std::memcpy(static_cast<unsigned char*>(dst) + r * bytes, s->exchange[r], bytes);
-        gate();
-    };
+    auto gate = [&]() { barrier(s, p.devices.size()); };
     if (p.op == "barrier") {
         // The control baseline runs in the same forked ranks without starting ACL or HCCL.
         for (uint32_t i = p.warmup ? 0 : 1; i <= p.samples; ++i) {
@@ -242,20 +298,37 @@ void worker(const Plan& p, int rank, Shared* s, Measurement* m)
         }
         return;
     }
-    Context ctx{p, rank, nullptr, nullptr, gate, gather, {}};
-    Session session(ctx);
-    // Publish a failure before destroying a communicator. Otherwise a failed
-    // participant could block in cleanup while its peers wait at a barrier.
-    std::unique_ptr<Transfer> transfer;
+    // Publish failures before unwinding the communicator to unblock peers.
     try {
-        session.open(*s);
-        s->phase[rank].store(Phase::Resources);
-        transfer = select(ctx);
+        auto& times = s->timings[rank];
+        s->phase[rank].store(Phase::Init);
+        auto begin = Clock::now();
+        times.reused = device.set;
+        device.open(p, p.devices.at(rank));
+        if (const char* model = aclrtGetSocName())
+            std::snprintf(s->models[rank], sizeof(s->models[rank]), "%s", model);
+        times.device = elapsedMs(begin);
+        begin = Clock::now();
+        times.commReused = static_cast<bool>(comm);
+        if (!comm) {
+            comm = std::make_unique<CommSession>(p, rank, s, step.reserveTsWarmup);
+            comm->open(*s);
+            s->phase[rank].store(Phase::Resources);
+            comm->transfer = select(comm->ctx);
+        } else {
+            s->phase[rank].store(Phase::Resources);
+            comm->reconfigure(p, rank);
+        }
+        auto& session = *comm;
+        auto& ctx = session.ctx;
+        auto& transfer = session.transfer;
+        times.resources = elapsedMs(begin) - times.comm;
+        begin = Clock::now();
         auto sync = [&]() { check(aclrtSynchronizeStream(ctx.stream), "stream completion"); };
         const bool separateWarmup = p.warmup && !p.warmupInKernel();
         for (uint32_t i = separateWarmup ? 0 : 1; i <= p.samples; ++i) {
             s->phase[rank].store(Phase::Prepare);
-            transfer->prepare(i);
+            transfer->prepare(session.epochBase + i);
             sync();
             s->phase[rank].store(Phase::Gate);
             gate(); // all ready
@@ -293,9 +366,14 @@ void worker(const Plan& p, int rank, Shared* s, Measurement* m)
             }
             gate(); // no rank can reuse buffers before peer verification
         }
+        times.execution = elapsedMs(begin);
+        begin = Clock::now();
         s->phase[rank].store(Phase::Cleanup);
-        transfer.reset();
-        check(session.close(), "session cleanup");
+        if (!step.retainComm) {
+            check(session.close(), "session cleanup");
+            comm.reset();
+        }
+        times.cleanup = elapsedMs(begin);
     } catch (const Unsupported& e) {
         publishFailure(s, rank, e.what(), 3);
         throw;
@@ -308,19 +386,6 @@ void worker(const Plan& p, int rank, Shared* s, Measurement* m)
     }
 }
 
-void runChild(const Plan& p, int rank, Shared* s, Measurement* m)
-{
-    int code = 0;
-    try {
-        worker(p, rank, s, m);
-        s->phase[rank].store(Phase::Done);
-    } catch (...) {
-        code = s->codes[rank] ? s->codes[rank] : 1;
-    }
-    std::fflush(nullptr);
-    _exit(code);
-}
-
 struct Mapping {
     size_t size;
     void* ptr;
@@ -330,108 +395,15 @@ struct Mapping {
         if (ptr == MAP_FAILED)
             throw std::runtime_error("Cannot allocate worker coordination memory");
     }
+    Mapping(const Mapping&) = delete;
+    Mapping& operator=(const Mapping&) = delete;
     ~Mapping() { munmap(ptr, size); }
 };
 
-void runRanks(Result& r)
+void collect(Result& r, const Measurement* m)
 {
     const auto& p = r.plan;
-    const size_t count = p.devices.size();
-    if (!count || count > MaxRanks || !p.samples || p.samples > 10000)
-        throw std::invalid_argument("Invalid worker dimensions");
-    const auto total = count * p.samples;
-    Mapping control(sizeof(Shared)), sampleMem(total * sizeof(Measurement));
-    auto s = new (control.ptr) Shared{};
-    for (size_t r = 0; r < count; ++r)
-        s->phase[r].store(Phase::Start);
-    auto m = static_cast<Measurement*>(sampleMem.ptr);
-    for (size_t i = 0; i < total; ++i)
-        new (m + i) Measurement{};
-    const auto deadline = Clock::now() + std::chrono::seconds(p.timeout);
-    std::vector<pid_t> workers;
-    workers.reserve(count);
-    auto parent = getpid();
-    std::fflush(nullptr);
-    for (size_t i = 0; i < count; ++i) {
-        auto pid = fork();
-        if (!pid) {
-            if (prctl(PR_SET_PDEATHSIG, SIGTERM) != 0 || getppid() != parent)
-                _exit(1);
-            // CANN diagnostics must not corrupt machine-readable output.
-            if (dup2(STDERR_FILENO, STDOUT_FILENO) < 0)
-                _exit(1);
-            runChild(p, static_cast<int>(i), s, m);
-        }
-        if (pid < 0) {
-            r.status = "FAILED";
-            r.message = "fork failed";
-            break;
-        }
-        workers.push_back(pid);
-    }
-    size_t alive = workers.size();
-    auto cleanupLimit = deadline;
-    while (alive && r.status.empty()) {
-        const int failing = s->failure.load();
-        if (failing >= 0) {
-            cleanupLimit = std::min(cleanupLimit, Clock::now() + std::chrono::seconds(3));
-            if (Clock::now() >= cleanupLimit) {
-                r.message = "rank " + std::to_string(failing) + ": " + s->errors[failing];
-                r.status = s->codes[failing] == 3 ? "UNSUPPORTED" : "FAILED";
-                break;
-            }
-        }
-        for (size_t i = 0; i < workers.size(); ++i) {
-            if (!workers[i])
-                continue;
-            int status = 0;
-            auto done = waitpid(workers[i], &status, WNOHANG);
-            if (!done || (done < 0 && errno == EINTR))
-                continue;
-            workers[i] = 0;
-            --alive;
-            if (done < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-                const int first = s->failure.load();
-                if (first >= 0) {
-                    r.message = "rank " + std::to_string(first) + ": " + s->errors[first];
-                    r.status = s->codes[first] == 3 ? "UNSUPPORTED" : "FAILED";
-                } else {
-                    r.status = "FAILED";
-                    r.message =
-                        "rank " + std::to_string(i) + " exited unexpectedly, wait status " + std::to_string(status);
-                }
-                break;
-            }
-        }
-        if (!alive || !r.status.empty())
-            break;
-        if (failing < 0 && Clock::now() >= deadline) {
-            r.status = "TIMEOUT";
-            r.message = "Plan watchdog expired";
-            for (size_t rank = 0; rank < count; ++rank)
-                r.message += ", rank " + std::to_string(rank) + " in " + phaseName(s->phase[rank].load());
-            break;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    if (alive) {
-        // Only our still-unreaped children can be terminated here.
-        for (pid_t pid : workers)
-            if (pid > 0)
-                kill(pid, SIGTERM);
-        std::this_thread::sleep_for(std::chrono::milliseconds(300));
-        for (pid_t pid : workers)
-            if (pid > 0) {
-                if (waitpid(pid, nullptr, WNOHANG) == 0)
-                    kill(pid, SIGKILL);
-                while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {
-                }
-            }
-    }
-    for (size_t i = 0; i < count; ++i)
-        r.plan.socNames.emplace_back(s->models[i]);
-    if (!r.status.empty())
-        return;
+    const auto count = p.devices.size();
     r.status = "PASS";
     for (uint32_t j = 0; j < p.samples; ++j) {
         for (size_t rank = 0; rank < count; ++rank) {
@@ -456,8 +428,284 @@ void runRanks(Result& r)
     }
     summarize(r);
 }
+
+// Mailboxes persist across plans. The coordinator only rewrites the plan arena
+// after every participating child publishes done. Idle children block in sem_wait.
+struct Mailbox {
+    sem_t ready;
+    std::atomic<bool> done{true};
+    double initMs = 0;
+    Step step{};
+    int rank = -1; // negative requests device shutdown
+};
+static_assert(std::atomic<bool>::is_always_lock_free);
+
+int serve(Mailbox& box, const std::vector<Plan>& plans, Shared* s, Measurement* m, const Plan* startup, int id)
+{
+    DeviceSession device;
+    if (startup) {
+        // No rank or shared plan state exists yet. Attribute an ACL error to the
+        // first plan using this device, even if other devices run earlier.
+        const auto begin = Clock::now();
+        try {
+            device.open(*startup, id);
+        } catch (...) {
+            device.initError = std::current_exception();
+        }
+        box.initMs = elapsedMs(begin);
+        box.done.store(true);
+    }
+    std::unique_ptr<CommSession> comm;
+    for (;;) {
+        while (sem_wait(&box.ready) != 0)
+            if (errno != EINTR)
+                return 1;
+        const int rank = box.rank;
+        if (rank < 0) {
+            int rc = comm ? comm->close() : 0;
+            comm.reset();
+            return device.close() || rc ? 1 : 0;
+        }
+        try {
+            worker(plans.at(box.step.offset), rank, s, m, device, comm, box.step);
+            s->phase[rank].store(Phase::Done);
+        } catch (...) {
+            return s->codes[rank] ? s->codes[rank] : 1;
+        }
+        box.done.store(true);
+    }
+}
+
+bool compatible(const Plan& a, const Plan& b)
+{
+    // A CCU launch tag may refer to a channel from an earlier communicator.
+    // Keep those launches isolated until the cache has a cross-plan contract.
+    return a.key == b.key && a.samples == b.samples && a.disableAffinity == b.disableAffinity &&
+           a.route != Route::Ccu && b.route != Route::Ccu && a.op != "barrier" && b.op != "barrier" &&
+           b.waiver.empty() && unavailable(b).empty();
+}
 } // namespace
+
+struct Runner::Workers {
+    struct Child {
+        pid_t pid;
+        int device;
+        Mailbox* box;
+    };
+
+    Mapping arena{sizeof(Shared)}, mail{MaxRanks * sizeof(Mailbox)};
+    Mapping samples;
+    Shared* shared = new (arena.ptr) Shared{};
+    Measurement* data = static_cast<Measurement*>(samples.ptr);
+    std::vector<Child> children;
+
+    explicit Workers(size_t capacity) : samples(capacity * sizeof(Measurement)) { children.reserve(MaxRanks); }
+
+    ~Workers()
+    {
+        // Emergency path for a failed plan, fork failure or coordinator exception.
+        // Never signal a PID after reaping it, even if another child fails later.
+        bool live = false;
+        for (auto& child : children) {
+            if (child.pid > 0) {
+                kill(child.pid, SIGTERM);
+                live = true;
+            }
+        }
+        if (live)
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        for (auto& child : children) {
+            if (child.pid > 0) {
+                kill(child.pid, SIGKILL);
+                while (waitpid(child.pid, nullptr, 0) < 0 && errno == EINTR) {
+                }
+            }
+            sem_destroy(&child.box->ready);
+        }
+    }
+
+    Mailbox* acquire(int id, const std::vector<Plan>& plans, const Plan* startup = nullptr)
+    {
+        for (auto& child : children)
+            if (child.device == id)
+                return child.box;
+        if (children.size() == MaxRanks)
+            return nullptr;
+        auto box = new (static_cast<Mailbox*>(mail.ptr) + children.size()) Mailbox{};
+        if (sem_init(&box->ready, 1, 0) != 0)
+            return nullptr;
+        box->done.store(!startup);
+        auto parent = getpid();
+        std::fflush(nullptr);
+        auto pid = fork();
+        if (!pid) {
+            if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent || dup2(STDERR_FILENO, STDOUT_FILENO) < 0)
+                _exit(1);
+            int code = serve(*box, plans, shared, data, startup, id);
+            std::fflush(nullptr);
+            _exit(code);
+        }
+        if (pid < 0) {
+            sem_destroy(&box->ready);
+            return nullptr;
+        }
+        children.push_back({pid, id, box});
+        return box;
+    }
+
+    bool failed(Result& r) const
+    {
+        const int first = shared->failure.load();
+        if (first < 0)
+            return false;
+        r.message = "rank " + std::to_string(first) + ": " + shared->errors[first];
+        r.status = shared->codes[first] == 3 ? "UNSUPPORTED" : "FAILED";
+        return true;
+    }
+
+    bool wait(Result& r, Clock::time_point deadline, bool shutdown, bool startup = false)
+    {
+        for (;;) {
+            bool complete = true;
+            for (auto& child : children) {
+                if (!child.pid)
+                    continue;
+                int status = 0;
+                auto done = waitpid(child.pid, &status, WNOHANG);
+                if (!done || (done < 0 && errno == EINTR)) {
+                    if (shutdown || !child.box->done.load())
+                        complete = false;
+                    continue;
+                }
+                child.pid = 0;
+                if (!shutdown || done < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+                    if (!failed(r)) {
+                        r.status = "FAILED";
+                        r.message = "device " + std::to_string(child.device) +
+                                    (shutdown ? " shutdown failed" : " worker exited unexpectedly") + ", wait status " +
+                                    std::to_string(status);
+                    }
+                    return false;
+                }
+            }
+            if (complete)
+                return !failed(r);
+            auto now = Clock::now();
+            if (shared->failure.load() >= 0)
+                deadline = std::min(deadline, now + std::chrono::seconds(3));
+            if (now >= deadline) {
+                if (failed(r))
+                    return false;
+                r.status = "TIMEOUT";
+                if (startup) {
+                    r.message = "Parallel device initialization timed out, pending devices:";
+                    for (const auto& child : children)
+                        if (!child.box->done.load())
+                            r.message += " " + std::to_string(child.device);
+                    return false;
+                }
+                r.message = shutdown ? "Device shutdown watchdog expired" : "Plan watchdog expired";
+                for (size_t rank = 0; rank < r.plan.devices.size(); ++rank)
+                    r.message += ", rank " + std::to_string(rank) + " in " + phaseName(shared->phase[rank].load());
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    }
+
+    void run(Result& r, const std::vector<Plan>& plans, const Step& step, bool last, const std::vector<int>& startup)
+    {
+        const auto& p = r.plan;
+        const auto begin = Clock::now();
+        const auto deadline = begin + std::chrono::seconds(p.timeout);
+        if (!startup.empty()) {
+            for (int id : startup) {
+                if (!acquire(id, plans, &p)) {
+                    r.status = "FAILED";
+                    r.message = "Cannot start device worker " + std::to_string(id);
+                    return;
+                }
+            }
+            if (!wait(r, deadline, false, true))
+                return;
+            if (p.verbose) {
+                for (const auto& child : children)
+                    std::fprintf(stderr, "Plan %u device %d init_ms=%.3f\n", p.index, child.device, child.box->initMs);
+                std::fprintf(stderr, "Plan %u parallel_init_ms=%.3f\n", p.index, elapsedMs(begin));
+            }
+        }
+        new (shared) Shared{};
+        for (size_t i = 0; i < p.devices.size() * p.samples; ++i)
+            new (data + i) Measurement{};
+        for (size_t rank = 0; rank < p.devices.size(); ++rank) {
+            shared->phase[rank].store(Phase::Start);
+            auto box = acquire(p.devices[rank], plans);
+            if (!box) {
+                r.status = "FAILED";
+                r.message = "Cannot create worker";
+                return;
+            }
+            box->rank = static_cast<int>(rank);
+            box->step = step;
+            box->done.store(false);
+            if (sem_post(&box->ready) != 0) {
+                r.status = "FAILED";
+                r.message = "Cannot dispatch plan";
+                return;
+            }
+        }
+        bool success = wait(r, deadline, false);
+        for (size_t rank = 0; rank < p.devices.size(); ++rank)
+            if (success || shared->phase[rank].load() == Phase::Done)
+                r.plan.socNames.emplace_back(shared->models[rank]);
+            else
+                r.plan.socNames.emplace_back();
+        if (!success)
+            return;
+        collect(r, data);
+        const auto stop = Clock::now();
+        const bool shutdown = last || r.status != "PASS";
+        if (shutdown) {
+            for (auto& child : children) {
+                child.box->rank = -1;
+                if (sem_post(&child.box->ready) != 0) {
+                    r.status = "FAILED";
+                    r.samples.clear();
+                    r.metrics.clear();
+                    r.message = "Cannot stop worker";
+                    return;
+                }
+            }
+            if (!wait(r, deadline, true)) {
+                r.samples.clear();
+                r.metrics.clear();
+                return;
+            }
+        }
+        if (p.verbose) {
+            for (size_t rank = 0; rank < p.devices.size(); ++rank) {
+                const auto& t = shared->timings[rank];
+                std::fprintf(
+                    stderr,
+                    "Plan %u rank %zu device %d reused=%d comm_reused=%d ms: device=%.3f comm=%.3f resources=%.3f "
+                    "execution=%.3f cleanup=%.3f\n",
+                    p.index, rank, p.devices[rank], t.reused, t.commReused, t.device, t.comm, t.resources, t.execution,
+                    t.cleanup);
+            }
+            std::fprintf(
+                stderr, "Plan %u ms: shutdown=%.3f total=%.3f\n", p.index, shutdown ? elapsedMs(stop) : 0.0,
+                elapsedMs(begin));
+        }
+    }
+};
+#else
+struct Runner::Workers {};
 #endif
+
+Runner::Runner(const std::vector<Plan>& plans, bool reuse, bool reorder, bool parallelInit)
+    : plans_(plans), schedule_(plans, reuse, reorder), parallelInit_(parallelInit)
+{}
+Runner::~Runner() = default;
 
 // Keep the coordinator free of runtime state before forking the rank workers.
 std::vector<int> visibleDevices(unsigned timeout)
@@ -508,8 +756,15 @@ std::vector<int> visibleDevices(unsigned timeout)
     return devices;
 }
 
-Result execute(const Plan& plan)
+Result Runner::execute(size_t position)
 {
+    if (position != next_)
+        throw std::logic_error("Execution must follow the scheduled order");
+    const auto& step = schedule_[position];
+    const auto& plan = plans_.at(step.offset);
+    ++next_;
+    if (!plan.waiver.empty())
+        return Result{plan, "WAIVED", plan.waiver, {}, {}};
     Result r{plan, {}, {}, {}, {}};
     auto reason = unavailable(plan);
     if (!reason.empty()) {
@@ -518,8 +773,38 @@ Result execute(const Plan& plan)
         return r;
     }
 #ifdef ABW_ENABLE_CANN
-    runRanks(r);
+    const auto count = plan.devices.size();
+    if (!count || count > MaxRanks || !plan.samples || plan.samples > 10000)
+        throw std::invalid_argument("Invalid worker dimensions");
+    const bool last = position + 1 == plans_.size() || !compatible(plan, plans_[offset(position + 1)]);
+    std::vector<int> startup;
+    if (!workers_) {
+        workers_ = std::make_unique<Workers>(MaxRanks * plan.samples);
+        if (parallelInit_ && !last) {
+            startup = plan.devices;
+            for (size_t i = position + 1; i < plans_.size(); ++i) {
+                const auto& next = plans_[offset(i)];
+                if (!compatible(plan, next) || next.timeout != plan.timeout)
+                    break;
+                for (int id : next.devices)
+                    if (std::find(startup.begin(), startup.end(), id) == startup.end())
+                        startup.push_back(id);
+                if (startup.size() >= MaxRanks)
+                    break;
+            }
+            // The first plan already starts its own ranks concurrently.
+            if (startup.size() == count || startup.size() > MaxRanks)
+                startup.clear();
+        }
+    }
+    workers_->run(r, plans_, step, last, startup);
+    // Do not repeatedly pre-open a faulty device on subsequent keep-going plans.
+    if (!startup.empty() && r.status != "PASS")
+        parallelInit_ = false;
+    if (last || r.status != "PASS")
+        workers_.reset();
 #else
+    (void)parallelInit_;
     r.status = "UNSUPPORTED";
     r.message = "No CANN backend";
 #endif

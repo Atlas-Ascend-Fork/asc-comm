@@ -54,6 +54,17 @@ P2P_PATHS = {
 
 
 class Cli(unittest.TestCase):
+    def test_execution_policy_preserves_plan_order(self):
+        expected = plans("batch_vs_normal", "6,3,1")
+        for flag in ("--keep-going", "--fail-fast"):
+            self.assertEqual(expected, plans("batch_vs_normal", "6,3,1", flag))
+
+    def test_removed_resource_options(self):
+        help_text = call("--help")
+        for flag in ("--no-comm-reuse", "--no-parallel-init"):
+            self.assertNotIn(flag, help_text)
+            call("--plan", "--devices", "0,1", "-t", "batch_vs_normal", flag, code=2)
+
     def test_profile_and_size_validation(self):
         self.assertTrue(all(p["profile_submit"] for p in plans("pm_comparison")))
         for command in ("--plan", "--list"):

@@ -9,11 +9,13 @@
  */
 #include "ascbandwidth_version.h"
 #include "output.h"
+#include "execution/runner.h"
 #ifdef ABW_ENABLE_CANN
 #include "cann_version_check.h"
 #endif
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <utility>
 
 namespace {
@@ -77,7 +79,12 @@ int command(int argc, char* argv[])
     std::vector<Result> results;
     size_t first = 0;
     bool warnedTs = false;
-    for (const auto& p : plans) {
+    // Fail-fast must preserve plan order and avoid opening devices for later plans.
+    Runner runner(plans, !plan, o.keepGoing, o.keepGoing);
+    std::map<size_t, Result> pending;
+    for (size_t position = 0; position < plans.size(); ++position) {
+        const auto offset = runner.offset(position);
+        const auto& p = plans[offset];
         if (banner && results.size() > first &&
             (results.back().plan.key != p.key || results.back().plan.bytes != p.bytes)) {
             printMatrices(std::cout, results, o.devices, first);
@@ -89,18 +96,23 @@ int command(int argc, char* argv[])
                          "Local queue progress alone cannot prove remote completion.\n";
             warnedTs = true;
         }
-        if (banner && (results.empty() || results.back().plan.key != p.key))
+        if (banner && pending.empty() && (results.empty() || results.back().plan.key != p.key))
             std::cout << "\nRunning " << p.key << ":\n" << std::flush;
-        auto r = !p.waiver.empty() ? Result{p, "WAIVED", p.waiver, {}, {}} :
-                 plan              ? Result{p, "PLAN", {}, {}, {}} :
-                                     execute(p);
+        auto r = plan ? Result{p, p.waiver.empty() ? "PLAN" : "WAIVED", p.waiver, {}, {}} : runner.execute(position);
         if (r.status == "UNSUPPORTED")
             r.status = "WAIVED";
-        if (o.json != "-")
-            printResult(std::cout, r);
         if (!plan && r.status != "PASS" && r.status != "WAIVED")
             exitCode = 1;
-        results.push_back(std::move(r));
+        // Groups never cross a testcase or size. Fail-fast also preserves
+        // execution order, so a stopped run always emits an original prefix.
+        pending.emplace(offset, std::move(r));
+        while (!pending.empty() && pending.begin()->first == results.size()) {
+            auto& next = pending.begin()->second;
+            if (o.json != "-")
+                printResult(std::cout, next);
+            results.push_back(std::move(next));
+            pending.erase(pending.begin());
+        }
         if (exitCode == 1 && !o.keepGoing)
             break;
     }

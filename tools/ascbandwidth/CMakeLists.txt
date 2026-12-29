@@ -28,6 +28,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(abw_core STATIC
   src/backends/registry.cpp
+  src/execution/scheduler.cpp
   src/test_settings.cpp
   src/common/plan.cpp
   src/common/environment.cpp

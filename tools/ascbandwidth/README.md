@@ -53,8 +53,10 @@ cmake --install build --prefix "$PWD/install"
 | `-s`、`--skipVerification` | 跳过数据核验，保留完成检查 |
 | `-d`、`--disableAffinity` | 关闭 CPU 亲和性绑定 |
 | `-m`、`--useMean` | 使用均值，默认取中位数 |
-| `-v`、`--verbose` | 打印样本详情 |
+| `-v`、`--verbose` | 打印样本详情、资源复用标志和分段耗时 |
 | `-j`、`--json` | 将 JSON 输出到标准输出 |
+
+同一用例内，兼容的计划自动复用通信资源，设备默认并行初始化。使用 `--fail-fast` 时，设备按需初始化，测试按原计划顺序执行，遇到错误即停止。
 
 ## 测试场景
 

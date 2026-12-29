@@ -122,8 +122,21 @@ public:
             deviceLanes_ = allocate(lanes_.size() * sizeof(Lane), ACL_MEM_MALLOC_HUGE_FIRST);
     }
 
+    void reconfigure() override
+    {
+        // Only a successful drain and operation-count check permit another plan.
+        // Leave the SQ/CQ cursors with the channel, including SIMT doorbell padding.
+        if (!verified_ || ack_ || (p_.op != "read" && p_.op != "write"))
+            throw std::logic_error("Cannot reuse an unverified or ACK channel");
+        verified_ = false;
+        method_ = methodFor(p_);
+        for (auto& lane : lanes_)
+            lane.depth = p_.depth;
+    }
+
     void prepare(uint32_t epoch) override
     {
+        verified_ = false;
         epoch_ = epoch;
         for (const auto& s : slots_) {
             const auto& e = p_.edges[s.edge];
@@ -133,6 +146,8 @@ public:
                 check(aclrtMemset(data_ + s.localOffset + padded(e.bytes), Alignment, 0, Alignment), "clear ACK flag");
             }
         }
+        // The host template never receives device results. Upload NotRun and
+        // zero counters each time, even for the first launch of a reused plan.
         for (auto& lane : lanes_)
             lane.sequenceBase = sequenceBase();
         if (deviceLanes_) {
@@ -196,6 +211,7 @@ public:
                 }
             }
         }
+        verified_ = true;
         return result;
     }
 
@@ -204,6 +220,7 @@ private:
     const Plan& p_;
     Method method_;
     bool ack_;
+    bool verified_ = false;
     uint32_t epoch_ = 0;
     HcclMemHandle handle_ = nullptr;
     uint8_t* data_ = nullptr;

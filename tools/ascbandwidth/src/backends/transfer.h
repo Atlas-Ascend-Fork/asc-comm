@@ -25,11 +25,21 @@ struct Context {
     // Private, transient inter-rank exchange (up to 1024 bytes per rank); never printed.
     std::function<void(const void*, void*, size_t)> allGather;
     std::vector<void*> registeredAllocations; // released after communicator destruction
+    int cleanupError = 0;
+    bool reserveTsWarmup = false;
+    void recordCleanup(int rc) noexcept
+    {
+        if (!cleanupError)
+            cleanupError = rc;
+    }
 };
 
 class Transfer {
 public:
     virtual ~Transfer() = default;
+    // Called only after all ranks have verified the preceding plan and the
+    // context has been updated in place. Resource sharing is opt-in per backend.
+    virtual void reconfigure() { throw std::logic_error("Transfer does not support reuse"); }
     // Called by every rank before warmup and each sample, followed by stream sync and barrier.
     virtual void prepare(uint32_t epoch) = 0;
     // Called on all ranks. Passive ranks may do nothing. Enqueue on Context::stream.

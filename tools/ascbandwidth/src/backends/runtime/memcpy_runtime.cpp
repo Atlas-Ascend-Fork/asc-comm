@@ -43,7 +43,8 @@ struct Storage {
     bool host = false;
     unsigned char* data = nullptr;
     uint64_t bytes = 0;
-    Storage() = default;
+    Context& ctx;
+    explicit Storage(Context& context) : ctx(context) {}
     Storage(const Storage&) = delete;
     void allocate(bool onHost, uint64_t len)
     {
@@ -59,10 +60,7 @@ struct Storage {
     ~Storage()
     {
         if (data) {
-            if (host)
-                aclrtFreeHost(data);
-            else
-                aclrtFree(data);
+            ctx.recordCleanup(host ? aclrtFreeHost(data) : aclrtFree(data));
         }
     }
     void set(uint32_t seed)
@@ -93,7 +91,7 @@ struct Lane {
     aclrtMemcpyKind kind = ACL_MEMCPY_DEVICE_TO_DEVICE;
     uint32_t seed = 0;
     bool own = false;
-    Lane(const Edge& e, aclrtStream existing)
+    Lane(Context& ctx, const Edge& e, aclrtStream existing) : src(ctx), dst(ctx)
     {
         src.allocate(e.src == Host, e.bytes);
         dst.allocate(e.dst == Host, e.bytes);
@@ -110,7 +108,7 @@ struct Lane {
     ~Lane()
     {
         if (own)
-            aclrtDestroyStream(stream);
+            src.ctx.recordCleanup(aclrtDestroyStream(stream));
     }
     void copy() { check(aclrtMemcpyAsync(dst.data, dst.bytes, src.data, src.bytes, kind, stream), "aclrtMemcpyAsync"); }
 };
@@ -126,7 +124,7 @@ public:
             return;
         for (const auto& e : ctx.plan.edges)
             if (e.initiator == ctx.rank)
-                streams_.emplace_back(std::make_unique<Lane>(e, streams_.empty() ? ctx.stream : nullptr));
+                streams_.emplace_back(std::make_unique<Lane>(ctx, e, streams_.empty() ? ctx.stream : nullptr));
         if (streams_.empty())
             throw std::logic_error("No Runtime flow");
     }

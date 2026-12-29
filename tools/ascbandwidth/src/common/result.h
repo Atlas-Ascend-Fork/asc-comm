@@ -40,7 +40,6 @@ struct Result {
 
 double median(std::vector<double> values);
 void summarize(Result& result);
-Result execute(const Plan& plan);
 std::vector<int> visibleDevices(unsigned timeout);
 std::string features();
 std::string environment();

@@ -36,7 +36,7 @@ For an offline build on Linux or macOS, omit the first line and the CANN option 
 ./build/ascbandwidth --devices 0,1 -t wq_cooperation --coop group --json-file run.json --csv run.csv
 ```
 
-With no arguments the tool runs applicable tests on all visible devices. Use `--plan` to check the scope before running on allocated idle devices. `--devices` takes logical IDs in rank order. Use `-t` for names or groups, or `-p` for prefixes. `-b` sets MiB per flow, `-i` sets the sample count and `--loopCount` sets rounds per sample. The default aggregation is the median. `-j` prints JSON.
+With no arguments the tool runs applicable tests on all visible devices. Use `--plan` to check the scope before running on allocated idle devices. `--devices` takes logical IDs in rank order. Use `-t` for names or groups, or `-p` for prefixes. `-b` sets MiB per flow, `-i` sets the sample count and `--loopCount` sets rounds per sample. The default aggregation is the median. `-j` prints JSON. Use `-v` for sample details, reuse flags and phase timings. Compatible plans within a testcase automatically reuse communication resources. Devices initialize in parallel by default. With `--fail-fast`, devices initialize on first use and plans run in their original order until the first error.
 
 ## Test coverage
 

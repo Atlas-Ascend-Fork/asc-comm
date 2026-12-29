@@ -1,5 +1,4 @@
 {
-  "license": "Copyright (c) 2026 ascbandwidth contributors. This program is free software, you can redistribute it and/or modify it under the terms and conditions of CANN Open Software License Agreement Version 2.0 (the \"License\"). Please refer to the License for details. You may not use this file except in compliance with the License. THIS SOFTWARE IS PROVIDED ON AN \"AS IS\" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE. See LICENSE in the root of the software repository for the full text of the License.",
   "type": "excalidraw",
   "version": 2,
   "source": "null",
@@ -349,7 +348,7 @@
           "id": "J5rdHTFAkURnOUCpYzylt"
         },
         {
-          "id": "7JWE-mjbNqcjXYauOr116",
+          "id": "dispatch",
           "type": "arrow"
         },
         {
@@ -431,10 +430,6 @@
         {
           "id": "2mNG7QQ2j5IlYtFv2ll6I",
           "type": "arrow"
-        },
-        {
-          "id": "Zb77EdJ_NGqC4xD_in_VL",
-          "type": "arrow"
         }
       ],
       "updated": 1798249056812,
@@ -482,6 +477,10 @@
         },
         {
           "id": "cRID2l_kIKxB-FFpyGtkh",
+          "type": "arrow"
+        },
+        {
+          "id": "Zb77EdJ_NGqC4xD_in_VL",
           "type": "arrow"
         }
       ],
@@ -1012,7 +1011,7 @@
       "type": "arrow",
       "x": 663,
       "y": 341,
-      "width": 0,
+      "width": 320,
       "height": 71,
       "angle": 0,
       "strokeColor": "#274d6f",
@@ -1036,11 +1035,19 @@
       "points": [
         [
           0,
-          0.5
+          0
         ],
         [
           0,
-          70.5
+          34
+        ],
+        [
+          -320,
+          34
+        ],
+        [
+          -320,
+          71
         ]
       ],
       "lastCommittedPoint": null,
@@ -1050,7 +1057,7 @@
         "gap": 6
       },
       "endBinding": {
-        "elementId": "ranks",
+        "elementId": "scheduler",
         "focus": 0,
         "gap": 6
       },
@@ -1260,10 +1267,10 @@
     {
       "id": "Zb77EdJ_NGqC4xD_in_VL",
       "type": "arrow",
-      "x": 343,
-      "y": 648,
-      "width": 0,
-      "height": 52,
+      "x": 532,
+      "y": 626,
+      "width": 58,
+      "height": 119,
       "angle": 0,
       "strokeColor": "#274d6f",
       "backgroundColor": "transparent",
@@ -1286,17 +1293,25 @@
       "points": [
         [
           0,
-          0.5
+          0
         ],
         [
-          0,
-          51.5
+          -27,
+          0
+        ],
+        [
+          -27,
+          119
+        ],
+        [
+          -58,
+          119
         ]
       ],
       "lastCommittedPoint": null,
       "startBinding": {
-        "elementId": "res",
-        "focus": 0,
+        "elementId": "loop",
+        "focus": -0.59,
         "gap": 6
       },
       "endBinding": {
@@ -1598,7 +1613,7 @@
       "type": "text",
       "x": 0,
       "y": 57,
-      "width": 760,
+      "width": 1000,
       "height": 23,
       "angle": 0,
       "strokeColor": "#435d78",
@@ -1612,21 +1627,21 @@
       "frameId": null,
       "roundness": null,
       "seed": 10038,
-      "version": 1,
+      "version": 2,
       "versionNonce": 0,
       "isDeleted": false,
       "boundElements": null,
       "updated": 1798249056807,
       "link": null,
       "locked": false,
-      "text": "一个用例可展开为多条计划。每条计划独立执行，目标流与干扰流共享同一组参与者。",
+      "text": "同一用例内按设备复用进程，兼容计划共享通信资源。设备并行初始化，计划逐个执行。",
       "fontSize": 20,
       "fontFamily": 2,
       "textAlign": "left",
       "verticalAlign": "top",
       "baseline": 18,
       "containerId": null,
-      "originalText": "一个用例可展开为多条计划。每条计划独立执行，目标流与干扰流共享同一组参与者。",
+      "originalText": "同一用例内按设备复用进程，兼容计划共享通信资源。设备并行初始化，计划逐个执行。",
       "lineHeight": 1.15
     },
     {
@@ -1742,7 +1757,7 @@
       "type": "text",
       "x": 24,
       "y": 444,
-      "width": 153.017578125,
+      "width": 160,
       "height": 20.7,
       "angle": 0,
       "strokeColor": "#006856",
@@ -1756,21 +1771,21 @@
       "frameId": null,
       "roundness": null,
       "seed": 10042,
-      "version": 1,
+      "version": 2,
       "versionNonce": 0,
       "isDeleted": false,
       "boundElements": null,
       "updated": 1798249056808,
       "link": null,
       "locked": false,
-      "text": "每个 rank 一个进程",
+      "text": "每卡一个 Worker",
       "fontSize": 18,
       "fontFamily": 2,
       "textAlign": "left",
       "verticalAlign": "top",
       "baseline": 16,
       "containerId": null,
-      "originalText": "每个 rank 一个进程",
+      "originalText": "每卡一个 Worker",
       "lineHeight": 1.15
     },
     {
@@ -1850,7 +1865,7 @@
       "type": "text",
       "x": 0,
       "y": 1044,
-      "width": 683.32275390625,
+      "width": 940,
       "height": 21.849999999999998,
       "angle": 0,
       "strokeColor": "#435d78",
@@ -1864,21 +1879,21 @@
       "frameId": null,
       "roundness": null,
       "seed": 10045,
-      "version": 1,
+      "version": 2,
       "versionNonce": 0,
       "isDeleted": false,
       "boundElements": null,
       "updated": 1798249056808,
       "link": null,
       "locked": false,
-      "text": "橙色模块由后端提供。离线规划只查询能力描述，执行时才创建具体的 Transfer。",
+      "text": "CCU 和进程屏障逐计划隔离。执行失败后回收整组进程，后续计划重新初始化。",
       "fontSize": 19,
       "fontFamily": 2,
       "textAlign": "left",
       "verticalAlign": "top",
       "baseline": 17,
       "containerId": null,
-      "originalText": "橙色模块由后端提供。离线规划只查询能力描述，执行时才创建具体的 Transfer。",
+      "originalText": "CCU 和进程屏障逐计划隔离。执行失败后回收整组进程，后续计划重新初始化。",
       "lineHeight": 1.15
     },
     {
@@ -2100,9 +2115,9 @@
     {
       "id": "J5rdHTFAkURnOUCpYzylt",
       "type": "text",
-      "x": 573,
+      "x": 563,
       "y": 434,
-      "width": 180,
+      "width": 200,
       "height": 46,
       "angle": 0,
       "strokeColor": "#172d45",
@@ -2116,21 +2131,21 @@
       "frameId": null,
       "roundness": null,
       "seed": 2002925170,
-      "version": 2,
+      "version": 3,
       "versionNonce": 1339564462,
       "isDeleted": false,
       "boundElements": null,
       "updated": 1798249056810,
       "link": null,
       "locked": false,
-      "text": "Runner\n建立进程组与共享区",
+      "text": "Runner\n分派计划与映射 rank",
       "fontSize": 20,
       "fontFamily": 2,
       "textAlign": "center",
       "verticalAlign": "middle",
       "baseline": 41,
       "containerId": "ranks",
-      "originalText": "Runner\n建立进程组与共享区",
+      "originalText": "Runner\n分派计划与映射 rank",
       "lineHeight": 1.15
     },
     {
@@ -2172,9 +2187,9 @@
     {
       "id": "FE2Ylu2YWm5oJvsz-NHYj",
       "type": "text",
-      "x": 263,
+      "x": 251,
       "y": 580,
-      "width": 160,
+      "width": 184,
       "height": 46,
       "angle": 0,
       "strokeColor": "#172d45",
@@ -2188,21 +2203,21 @@
       "frameId": null,
       "roundness": null,
       "seed": 404275698,
-      "version": 2,
+      "version": 3,
       "versionNonce": 608308782,
       "isDeleted": false,
       "boundElements": null,
       "updated": 1798249056810,
       "link": null,
       "locked": false,
-      "text": "Session\n流、事件与通信域",
+      "text": "DeviceSession\n设备上下文与亲和性",
       "fontSize": 20,
       "fontFamily": 2,
       "textAlign": "center",
       "verticalAlign": "middle",
       "baseline": 41,
       "containerId": "res",
-      "originalText": "Session\n流、事件与通信域",
+      "originalText": "DeviceSession\n设备上下文与亲和性",
       "lineHeight": 1.15
     },
     {
@@ -2224,21 +2239,21 @@
       "frameId": null,
       "roundness": null,
       "seed": 1129296818,
-      "version": 2,
+      "version": 3,
       "versionNonce": 561780846,
       "isDeleted": false,
       "boundElements": null,
       "updated": 1798249056810,
       "link": null,
       "locked": false,
-      "text": "Worker\n预热、屏障与计时",
+      "text": "Worker\n预热、同步与计时",
       "fontSize": 20,
       "fontFamily": 2,
       "textAlign": "center",
       "verticalAlign": "middle",
       "baseline": 41,
       "containerId": "loop",
-      "originalText": "Worker\n预热、屏障与计时",
+      "originalText": "Worker\n预热、同步与计时",
       "lineHeight": 1.15
     },
     {
@@ -2296,21 +2311,21 @@
       "frameId": null,
       "roundness": null,
       "seed": 1983377202,
-      "version": 2,
+      "version": 3,
       "versionNonce": 484922606,
       "isDeleted": false,
       "boundElements": null,
       "updated": 1798249056811,
       "link": null,
       "locked": false,
-      "text": "Resource\n内存、通道与数据模式",
+      "text": "CommSession\n通信域、流与注册内存",
       "fontSize": 20,
       "fontFamily": 2,
       "textAlign": "center",
       "verticalAlign": "middle",
       "baseline": 41,
       "containerId": "mem",
-      "originalText": "Resource\n内存、通道与数据模式",
+      "originalText": "CommSession\n通信域、流与注册内存",
       "lineHeight": 1.15
     },
     {
@@ -2404,7 +2419,7 @@
       "frameId": null,
       "roundness": null,
       "seed": 1942955122,
-      "version": 2,
+      "version": 3,
       "versionNonce": 1333334958,
       "isDeleted": false,
       "boundElements": null,
@@ -2424,9 +2439,9 @@
     {
       "id": "mIFlsn1VDduA6kOWohYSc",
       "type": "text",
-      "x": 892.2119140625001,
+      "x": 905.0000000000001,
       "y": 908,
-      "width": 185.576171875,
+      "width": 160,
       "height": 46,
       "angle": 0,
       "strokeColor": "#172d45",
@@ -2440,21 +2455,21 @@
       "frameId": null,
       "roundness": null,
       "seed": 1326827058,
-      "version": 2,
+      "version": 3,
       "versionNonce": 716598766,
       "isDeleted": false,
       "boundElements": null,
       "updated": 1798249056811,
       "link": null,
       "locked": false,
-      "text": "Output\n终端、JSON 与 CSV",
+      "text": "Output\n按原计划顺序输出",
       "fontSize": 20,
       "fontFamily": 2,
       "textAlign": "center",
       "verticalAlign": "middle",
       "baseline": 41,
       "containerId": "output",
-      "originalText": "Output\n终端、JSON 与 CSV",
+      "originalText": "Output\n按原计划顺序输出",
       "lineHeight": 1.15
     },
     {
@@ -2492,6 +2507,132 @@
       "containerId": "failed",
       "originalText": "跳过或失败\n保留状态与原因",
       "lineHeight": 1.15
+    },
+    {
+      "id": "scheduler",
+      "type": "rectangle",
+      "x": 218,
+      "y": 418,
+      "width": 250,
+      "height": 78,
+      "angle": 0,
+      "strokeColor": "#006856",
+      "backgroundColor": "#e9fcf5",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": null,
+      "roundness": null,
+      "seed": 10010,
+      "version": 4,
+      "versionNonce": 405131758,
+      "isDeleted": false,
+      "boundElements": [
+        {
+          "id": "schedLabel",
+          "type": "text"
+        },
+        {
+          "id": "7JWE-mjbNqcjXYauOr116",
+          "type": "arrow"
+        },
+        {
+          "id": "dispatch",
+          "type": "arrow"
+        }
+      ],
+      "updated": 1798249056812,
+      "link": null,
+      "locked": false
+    },
+    {
+      "id": "schedLabel",
+      "type": "text",
+      "x": 253,
+      "y": 434,
+      "width": 180,
+      "height": 46,
+      "angle": 0,
+      "strokeColor": "#172d45",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": null,
+      "roundness": null,
+      "seed": 2002925170,
+      "version": 3,
+      "versionNonce": 1339564462,
+      "isDeleted": false,
+      "boundElements": null,
+      "updated": 1798249056810,
+      "link": null,
+      "locked": false,
+      "text": "Scheduler\n兼容计划分组与排序",
+      "fontSize": 20,
+      "fontFamily": 2,
+      "textAlign": "center",
+      "verticalAlign": "middle",
+      "baseline": 41,
+      "containerId": "scheduler",
+      "originalText": "Scheduler\n兼容计划分组与排序",
+      "lineHeight": 1.15
+    },
+    {
+      "id": "dispatch",
+      "type": "arrow",
+      "x": 474,
+      "y": 457,
+      "width": 58,
+      "height": 0,
+      "angle": 0,
+      "strokeColor": "#274d6f",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": null,
+      "roundness": null,
+      "seed": 10027,
+      "version": 3,
+      "versionNonce": 801046642,
+      "isDeleted": false,
+      "boundElements": null,
+      "updated": 1798249056812,
+      "link": null,
+      "locked": false,
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          58,
+          0
+        ]
+      ],
+      "lastCommittedPoint": null,
+      "startBinding": {
+        "elementId": "scheduler",
+        "focus": 0,
+        "gap": 6
+      },
+      "endBinding": {
+        "elementId": "ranks",
+        "focus": 0,
+        "gap": 5.999999999999943
+      },
+      "startArrowhead": null,
+      "endArrowhead": "arrow"
     }
   ],
   "appState": {

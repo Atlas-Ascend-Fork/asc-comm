@@ -56,23 +56,27 @@ void validate(const Context& ctx)
     }
 }
 
-ChannelHandle channelFor(const Context& ctx)
+ChannelHandle channelFor(const Context& ctx, bool peerSync)
 {
     auto desc = channelRoute(ctx, 1 - ctx.rank, COMM_PROTOCOL_UB_CTP);
-    desc.notifyNum = ctx.plan.warmupInKernel() && ctx.plan.edges.size() == 2 ? BatchDone + 1 : 1;
+    // Notify slots belong to the channel, even if the first plan is immediate.
+    desc.notifyNum = peerSync ? BatchDone + 1 : 1;
     ChannelHandle result{};
     check(HcclChannelAcquire(ctx.comm, COMM_ENGINE_AICPU_TS, &desc, 1, &result), "TS HcclChannelAcquire");
     return result;
 }
 
 class Kernel {
+    Context& ctx_;
+
 public:
+    explicit Kernel(Context& ctx) : ctx_(ctx) {}
     ~Kernel()
     {
         if (binary_)
-            (void)aclrtBinaryUnLoad(binary_);
+            ctx_.recordCleanup(aclrtBinaryUnLoad(binary_));
         if (dependency_)
-            (void)aclrtBinaryUnLoad(dependency_);
+            ctx_.recordCleanup(aclrtBinaryUnLoad(dependency_));
     }
 
     void load()
@@ -232,7 +236,7 @@ void checkReport(const Report& report, bool standard)
 
 class TsTransfer final : public Transfer {
 public:
-    explicit TsTransfer(Context& ctx) : ctx_(ctx)
+    explicit TsTransfer(Context& ctx) : ctx_(ctx), kernel_(ctx)
     {
         validate(ctx);
         const Plan& p = ctx.plan;
@@ -242,10 +246,6 @@ public:
         args_.bytes = p.bytes;
         args_.chunk = p.chunk;
         args_.timeout = p.timeout;
-        args_.batch = p.mode == "batch";
-        args_.depth = p.depth;
-        args_.warmup = p.warmupInKernel() ? p.warmup : 0;
-        args_.peerSync = args_.warmup && p.edges.size() == 2 && p.op != "copy";
         args_.op = p.op == "read" ? Operation::Read : p.op == "write" ? Operation::Write : Operation::Copy;
         for (const auto& e : p.edges) {
             if (e.initiator == ctx.rank)
@@ -257,11 +257,19 @@ public:
             check(HcclThreadAcquire(ctx.comm, COMM_ENGINE_AICPU_TS, 1, 1, &args_.thread), "TS HcclThreadAcquire");
         }
         initBuffers();
+        configure();
         if (active_) {
             kernel_.load();
             report_ = allocate(sizeof(Report));
             args_.report = reinterpret_cast<uint64_t>(report_);
         }
+    }
+
+    void reconfigure() override
+    {
+        // The scheduler keeps the rank map, edges, operation and buffer layout fixed.
+        validate(ctx_);
+        configure();
     }
 
     void prepare(uint32_t epoch) override
@@ -271,7 +279,7 @@ public:
             fillDevice(source_, args_.bytes, sourceSeed(ctx_.rank, epoch));
         if (destination_)
             fillDevice(destination_, args_.bytes, epoch * 4 + 3);
-        if (warmDestination_)
+        if (args_.warmup && warmDestination_)
             fillDevice(warmDestination_, args_.bytes, epoch * 4 + 3);
         if (!active_)
             return;
@@ -312,7 +320,7 @@ public:
                             " rtsq_depth=" + std::to_string(report.probe.depth) +
                             " jfs_depth=" + std::to_string(report.jfsDepth);
         }
-        if (!ctx_.plan.skipVerification && warmDestination_)
+        if (!ctx_.plan.skipVerification && args_.warmup && warmDestination_)
             checkDevice(warmDestination_, args_.bytes, sourceSeed(sender_, args_.epoch));
         if (!ctx_.plan.skipVerification && source_)
             checkDevice(source_, args_.bytes, sourceSeed(ctx_.rank, args_.epoch));
@@ -331,6 +339,35 @@ private:
         return ptr;
     }
 
+    void configure()
+    {
+        const auto& p = ctx_.plan;
+        args_.batch = p.mode == "batch";
+        args_.depth = p.depth;
+        args_.warmup = p.warmupInKernel() ? p.warmup : 0;
+        args_.peerSync = args_.warmup && p.edges.size() == 2 && p.op != "copy";
+        args_.warmDestination = 0;
+        if (!args_.warmup)
+            return;
+        if (args_.op == Operation::Copy) {
+            // An immediate plan may have allocated space only for the measured copy.
+            if (active_ && !warmDestination_)
+                warmDestination_ = static_cast<uint8_t*>(allocate(std::max(minCapacity, args_.bytes)));
+            args_.warmDestination = reinterpret_cast<uint64_t>(warmDestination_);
+            return;
+        }
+        if (args_.peerSync && !peerSyncReserved_)
+            throw Unsupported("TS channel lacks warmup notifications");
+        if (!cclWarmSpace_)
+            throw Unsupported("TS warmup exceeds CCL buffer capacity");
+        // Both local and remote warm slots immediately follow the timed destination.
+        if (destination_)
+            warmDestination_ = destination_ + args_.bytes;
+        if (active_)
+            args_.warmDestination = args_.destination + args_.bytes;
+    }
+
+    static constexpr uint64_t minCapacity = 2ULL * 1024 * 1024;
     void initBuffers()
     {
         // HcclGetHcclBuffer returns an empty range for a single-rank communicator.
@@ -340,17 +377,15 @@ private:
                 return;
             // Small HUGE_FIRST allocations can use normal pages on Ascend 950. Increase only the
             // allocation capacity, keeping transfer, verification and bandwidth based on args_.bytes.
-            constexpr uint64_t minCapacity = 2ULL * 1024 * 1024;
             const uint64_t capacity = std::max(args_.bytes, minCapacity);
             source_ = static_cast<uint8_t*>(allocate(capacity));
-            if (args_.warmup && args_.bytes > UINT64_MAX / 2)
+            const bool warm = ctx_.plan.warmupInKernel();
+            if (warm && args_.bytes > UINT64_MAX / 2)
                 throw Unsupported("TS warmup buffer size overflow");
-            const uint64_t dstCapacity = args_.warmup ? std::max(capacity, 2 * args_.bytes) : capacity;
+            const uint64_t dstCapacity = warm ? std::max(capacity, 2 * args_.bytes) : capacity;
             destination_ = static_cast<uint8_t*>(allocate(dstCapacity));
-            if (args_.warmup) {
+            if (args_.bytes <= dstCapacity / 2)
                 warmDestination_ = destination_ + args_.bytes;
-                args_.warmDestination = reinterpret_cast<uint64_t>(warmDestination_);
-            }
             args_.source = reinterpret_cast<uint64_t>(source_);
             args_.destination = reinterpret_cast<uint64_t>(destination_);
             return;
@@ -361,34 +396,34 @@ private:
         // One-way: each rank owns either a source or a destination. Two-way:
         // source and destination must not overlap on either rank, including reads.
         const auto flows = ctx_.plan.edges.size();
-        const auto regions = flows + (args_.warmup ? 1 : 0);
-        if (!local || args_.bytes > localSize / regions)
+        if (!local || args_.bytes > localSize / flows)
             throw Unsupported("TS payloads exceed local CCL buffer capacity");
         const uint64_t offset = flows == 2 ? args_.bytes : 0;
         if (flows == 2 || sender_ < 0)
             source_ = static_cast<uint8_t*>(local);
         if (sender_ >= 0)
             destination_ = static_cast<uint8_t*>(local) + offset;
-        if (args_.warmup && destination_)
-            warmDestination_ = static_cast<uint8_t*>(local) + flows * args_.bytes;
-        args_.channel = channelFor(ctx_); // Both ranks acquire, including a passive receiver or source.
+        // Both ranks acquire, including a passive receiver or source.
+        peerSyncReserved_ = flows == 2 && (ctx_.reserveTsWarmup || ctx_.plan.warmupInKernel());
+        args_.channel = channelFor(ctx_, peerSyncReserved_);
         void* remote = nullptr;
         uint64_t remoteSize = 0;
         check(HcclChannelGetHcclBuffer(ctx_.comm, args_.channel, &remote, &remoteSize), "TS HcclChannelGetHcclBuffer");
-        if (!remote || args_.bytes > remoteSize / regions)
+        if (!remote || args_.bytes > remoteSize / flows)
             throw Unsupported("TS payloads exceed peer CCL buffer capacity");
         const auto peer = reinterpret_cast<uint64_t>(remote);
         const bool read = args_.op == Operation::Read;
         args_.source = read ? peer : reinterpret_cast<uint64_t>(source_);
         args_.destination = read ? reinterpret_cast<uint64_t>(destination_) : peer + offset;
-        if (args_.warmup && active_)
-            args_.warmDestination = read ? reinterpret_cast<uint64_t>(warmDestination_) : peer + flows * args_.bytes;
+        cclWarmSpace_ = args_.bytes <= std::min(localSize, remoteSize) / (flows + 1);
     }
 
     Context& ctx_;
     Args args_{};
     Kernel kernel_;
     bool active_{};
+    bool cclWarmSpace_{};
+    bool peerSyncReserved_{};
     int sender_{-1};
     uint8_t* source_{};
     uint8_t* destination_{};
