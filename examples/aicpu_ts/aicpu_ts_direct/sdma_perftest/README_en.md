@@ -4,6 +4,16 @@
 
 Measure issue latency and bandwidth for local copy and reduce through the ASCCOMM AICPU C ABI.
 
+`--memory-type` selects the source memory. `device` uses the communicator CCL buffer. `host` explicitly requests 1 GiB hugetlb pages with `mmap(MAP_HUGETLB | MAP_HUGE_1GB)` and falls back to ordinary system-page-aligned memory on failure. Logs identify the actual allocation method. The destination is always local device CCL memory. For peer reads, the testcase registers the mapped device VA with the communicator and passes the registration handle to the operator.
+
+The host memory is mapped with `HcommMemHostMap2Dev`. On Ascend 950 with a PCIe H2D connection this interface registers through `rtHostRegisterByPciAtu` (PCIe ATU), while plain `aclrtHostRegister` bypasses the ATU and returns an address that SDMA cannot decode. The sample loads `HcommMemHostMap2Dev`/`HcommMemHostUnmapFromDev` with `dlopen`. **Testing host memory requires CANN 9.3.0 or a later matching release**; earlier CANN builds do not export these symbols and the sample exits with a missing-symbol error. Device-memory tests do not depend on them.
+
+`--target` selects where the host memory lives: `local` reads the local host memory into the local device through `asccomm_local_copy_on_thread` without peer channels, while `peer` reads the peer host memory through `asccomm_read_on_thread` and requires at least two NPUs. The peer is selected by ring order, `(rankId + 1) % rankSize`; only that rank gets a channel and the device log prints the actual peer rank.
+
+All modes use SDMA and the multi-rank control plane, and require at least two visible NPUs. The sample validates timing records, not copied data; a successful run alone does not prove data correctness.
+
+`--memory-type host` does not support `-t reduce`; the combination is rejected by the CLI and by the operator entry. With host memory, `all` runs the SDMA access selected by `--target`.
+
 | Test type | AICPU interface |
 | --- | --- |
 | `copy` | `asccomm_local_copy_on_thread` |
@@ -35,7 +45,7 @@ The host entry point prepares the operator parameters. The AICPU kernel runs the
 
 ## Environment Preparation
 
-This sample supports Ascend 950PR&950DT and Ascend 960DT series products (CANN 9.3.0 or later) and requires at least two visible NPUs on one host. Each visible NPU runs the local copy and reduce tests.
+This sample supports Ascend 950PR&950DT and Ascend 960DT series products and requires at least two visible NPUs on one host. Each visible NPU runs the local copy and reduce tests. Host-memory tests require CANN 9.3.0 or a later matching release.
 
 ## Build the Custom Op Package
 
@@ -85,6 +95,13 @@ bash examples/aicpu_ts/aicpu_ts_direct/sdma_perftest/run.sh --install-path=/usr/
 
 This command measures bandwidth for `copy`. Omit `--drain` to measure API issue latency. See [Parameters](#parameters) for the available options.
 
+Add `--memory-type host` to test host memory, for example:
+
+```bash
+bash examples/aicpu_ts/aicpu_ts_direct/sdma_perftest/run.sh --install-path=/usr/local/Ascend \
+  -t copy --memory-type host --exponent-range 3 17 --warmup 100 --loop-count 1000 --drain
+```
+
 ### Register the AICPU Kernel Package Manually
 
 In `${ASCEND_HOME_PATH}/conf/ascend_package_load.ini`, add the following entry once so the runtime can load the SDMA kernel package.
@@ -115,7 +132,9 @@ export LD_LIBRARY_PATH="${ASCEND_HOME_PATH}/opp/vendors/cust/lib64:${ASCEND_HOME
 | Parameter | Alias | Range | Default | Description |
 | --- | --- | --- | --- | --- |
 | `--test-type <type>` | `-t` | `copy` / `reduce` / `all` | `all` | Select the local SDMA interface |
-| `--exponent-range <min> <max>` | - | `2 <= min <= max <= 28` | `3 17` | Each operation transfers `2^exp` bytes. Exponent 28 requires at least 512MiB of local CCL buffer per rank for the 256MiB source and destination regions. The CCL buffer is twice the configured `HCCL_BUFFSIZE`. Run `export HCCL_BUFFSIZE=256` before starting the test to allocate 512MiB. |
+| `--memory-type <type>` | - | `device` / `host` | `device` | Select the source memory. `host` uses the device VA returned by `HcommMemHostMap2Dev`; the destination is local device CCL memory |
+| `--target <type>` | - | `local` / `peer` | `peer` | Host memory only. `local` reads local host memory into the local device through SDMA; `peer` reads host memory from rank `(rankId + 1) % rankSize` |
+| `--exponent-range <min> <max>` | - | `2 <= min <= max <= 28` | `3 17` | Each operation transfers `2^exp` bytes. In device mode both regions live in the CCL buffer, so exponent 28 requires 512MiB per rank (256MiB each). In host mode the source is on the host and the CCL buffer only holds the destination, so exponent 28 requires 256MiB. The CCL buffer is twice the configured `HCCL_BUFFSIZE`. |
 | `--warmup <count>` | - | 0–1000000 | `100` | Warmup calls per data point, excluded from timing |
 | `--loop-count <count>` | - | 1–1000000 | `1000` | Timed calls per data point |
 | `--drain` | - | Flag | Off | Measure batch bandwidth including completion |
@@ -125,11 +144,11 @@ export LD_LIBRARY_PATH="${ASCEND_HOME_PATH}/opp/vendors/cust/lib64:${ASCEND_HOME
 Each rank measures each API and payload size independently.
 
 - With `--drain` disabled, each call runs outside batch mode. The AICPU waits for the local queue before each call and times only the API call. `SingleCoreTime/us` is the sum of these durations in microseconds divided by `loop-count`. The CSV bandwidth field is zero.
-- With `--drain` enabled, the AICPU waits for warmup to complete, starts the timer, opens a batch, submits `loop-count` operations and closes the batch. It stops the timer when the local runtime submission queue (RTSQ) head reaches the submitted tail. `Bandwidth/GB/s` is payload bytes per call × `loop-count` / elapsed nanoseconds. In this mode, `SingleCoreTime/us` is elapsed microseconds per operation averaged over the batch.
+- With `--drain` enabled, the AICPU waits for warmup to complete, starts the timer, opens a batch, submits `loop-count` operations and closes the batch. Peer mode appends `asccomm_channel_drain_on_thread` before ending the warmup and timed batches and waits for the channel to complete, so peer host reads are finished before stopping the timer. It then stops the timer when the local runtime submission queue (RTSQ) head reaches the submitted tail. `Bandwidth/GB/s` is payload bytes per call × `loop-count` / elapsed nanoseconds. In this mode, `SingleCoreTime/us` is elapsed microseconds per operation averaged over the batch.
 
 ## Sample Output
 
-Each rank writes its results to `testcase/output/sdma_lat_pe<rank>.csv` or `testcase/output/sdma_bw_pe<rank>.csv`.
+Each rank writes its results to `testcase/output/sdma_<lat|bw>_device_pe<rank>.csv`; host mode writes `testcase/output/sdma_<lat|bw>_host_<local|peer>_pe<rank>.csv`. The file name includes the target so that peer and local runs do not overwrite each other.
 
 The device logs timing results at ERROR level.
 
@@ -154,3 +173,9 @@ After stream synchronization, the host checks the API, payload exponent and comp
 2. For `reduce`, the sample uses SDMA's supported combination of `INT32` and `SUM`.
 3. Payload sizes must be multiples of 4 bytes. Set the minimum exponent to 2 or higher.
 4. Copy and reduce run locally on each rank. The sample uses the AICPU communication control plane and requires at least two NPUs.
+
+### Host resource lifetime
+
+The testcase owns host mapping and peer registration. It registers the device VA returned by `HcommMemHostMap2Dev` as `COMM_MEM_TYPE_DEVICE` using `SDMA_PERFTEST_HOST_MEM_TAG` and passes the handle to the operator. The original host VA is retained only for unmapping. Each channel serializes its own remote address and length. Only host peer mode acquires peer channels; device and host local mode skips them.
+
+Cached channels must reuse the original registration handle; recreate the communicator to switch buffers. After all ranks finish, destroy the communicator to release channels and registrations, then unmap and free host memory. Error returns also perform cleanup. If synchronization, communicator destruction or unmapping fails, retain potentially referenced resources until process exit to avoid freeing live buffers. Exit code `1` means timing-record validation failed or the run failed; exit code `2` means resource cleanup failed and mappings may be retained until process exit.

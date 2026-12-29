@@ -11,6 +11,7 @@
 #ifndef ASCCOMM_PERFTEST_HOST_RESOURCES_H
 #define ASCCOMM_PERFTEST_HOST_RESOURCES_H
 
+#include <cstring>
 #include <string>
 #include <acl/acl_rt.h>
 #include <hccl/hccl_rank_graph.h>
@@ -20,7 +21,9 @@
 #include "log.h"
 
 namespace asccomm_perftest {
-static HcclResult FillChannelDesc(HcclComm comm, uint32_t srcRank, uint32_t dstRank, HcclChannelDesc& desc)
+static HcclResult FillChannelDesc(
+    HcclComm comm, uint32_t srcRank, uint32_t dstRank, HcclChannelDesc& desc, HcclMemHandle* memHandles = nullptr,
+    uint32_t memHandleNum = 0)
 {
     uint32_t netLayer = 0;
     uint32_t listSize = 0;
@@ -42,6 +45,8 @@ static HcclResult FillChannelDesc(HcclComm comm, uint32_t srcRank, uint32_t dstR
             desc.remoteEndpoint.protocol = link.dstEndpointDesc.protocol;
             desc.remoteEndpoint.commAddr = link.dstEndpointDesc.commAddr;
             desc.remoteEndpoint.loc = link.dstEndpointDesc.loc;
+            desc.memHandles = memHandles;
+            desc.memHandleNum = memHandleNum;
             protocolExists = true;
             break;
         }
@@ -91,22 +96,34 @@ static HcclResult HcclGetThreadAICPU(
 }
 
 static HcclResult HcclGetChannelAICPU(
-    HcclComm comm, const OpParam& param, AlgResourceCtx& resCtxHost, std::vector<ChannelHandle>& channelHandles)
+    HcclComm comm, const OpParam& param, AlgResourceCtx& resCtxHost, std::vector<ChannelHandle>& channelHandles,
+    HcclMemHandle* memHandles = nullptr, uint32_t memHandleNum = 0, uint32_t targetPeerRank = INVALID_VALUE_RANKID)
 {
     if constexpr (!NEEDS_PEER_CHANNELS) {
         return HCCL_SUCCESS;
     }
-    uint32_t channelNum = param.rankSize - 1;
-    std::vector<HcclChannelDesc> descs(channelNum);
-    std::vector<uint32_t> remoteRanks(channelNum);
-
-    uint32_t idx = 0;
+    std::vector<uint32_t> targetRanks;
     for (uint32_t remoteRank = 0; remoteRank < param.rankSize; remoteRank++) {
         if (remoteRank == param.myRank) {
             continue;
         }
-        CHK_RET(FillChannelDesc(comm, param.myRank, remoteRank, descs[idx]));
-        remoteRanks[idx] = remoteRank;
+        if (targetPeerRank != INVALID_VALUE_RANKID && remoteRank != targetPeerRank) {
+            continue;
+        }
+        targetRanks.push_back(remoteRank);
+    }
+    uint32_t channelNum = targetRanks.size();
+    if (channelNum == 0) {
+        HCCL_ERROR(
+            "[HcclGetChannelAICPU] no target rank to acquire, myRank %u, rankSize %u, targetPeerRank %u", param.myRank,
+            param.rankSize, targetPeerRank);
+        return HCCL_E_PARA;
+    }
+    std::vector<HcclChannelDesc> descs(channelNum);
+
+    uint32_t idx = 0;
+    for (const uint32_t remoteRank : targetRanks) {
+        CHK_RET(FillChannelDesc(comm, param.myRank, remoteRank, descs[idx], memHandles, memHandleNum));
         idx++;
     }
 
@@ -115,7 +132,7 @@ static HcclResult HcclGetChannelAICPU(
 
     for (uint32_t i = 0; i < channelNum; i++) {
         ChannelInfo channel;
-        channel.remoteRank = remoteRanks[i];
+        channel.remoteRank = targetRanks[i];
         channel.notifyNum = CHANNEL_NOTIFY_NUM;
         void* cclBuf;
         uint64_t cclBufSize;
@@ -129,13 +146,22 @@ static HcclResult HcclGetChannelAICPU(
     return HCCL_SUCCESS;
 }
 
-static HcclResult HcclAllocAlgResourceAICPU(HcclComm comm, const OpParam& param, AlgResourceCtx& resCtxHost)
+static HcclResult HcclAllocAlgResourceAICPU(
+    HcclComm comm, const OpParam& param, AlgResourceCtx& resCtxHost, const CommBuffer* hostCclMem = nullptr,
+    HcclMemHandle hostMemHandle = nullptr, bool skipPeerChannels = false,
+    uint32_t targetPeerRank = INVALID_VALUE_RANKID)
 {
-    void* cclBufferAddr;
-    uint64_t cclBufferSize;
-    // 从通信域获取CCL buffer
-    CHK_RET(HcclGetHcclBuffer(comm, &cclBufferAddr, &cclBufferSize));
-    resCtxHost.cclMem = CommBuffer{cclBufferAddr, cclBufferSize};
+    CommBuffer cclMem{};
+    if (hostCclMem == nullptr) {
+        // 从通信域获取CCL buffer
+        void* cclBufferAddr;
+        uint64_t cclBufferSize;
+        CHK_RET(HcclGetHcclBuffer(comm, &cclBufferAddr, &cclBufferSize));
+        cclMem = CommBuffer{cclBufferAddr, cclBufferSize};
+    } else {
+        cclMem = *hostCclMem;
+    }
+    resCtxHost.cclMem = cclMem;
     uint32_t threadNum = param.rankSize > 1 ? param.rankSize - 1 : 1;
     resCtxHost.slaveThreadNum = threadNum - 1;
     resCtxHost.notifyNumOnMainThread = resCtxHost.slaveThreadNum;
@@ -146,7 +172,11 @@ static HcclResult HcclAllocAlgResourceAICPU(HcclComm comm, const OpParam& param,
     std::vector<ChannelHandle> channelHandles;
     ThreadHandle originalMainThread = 0;
     CHK_RET(HcclGetThreadAICPU(comm, param, threadHandles, &originalMainThread));
-    CHK_RET(HcclGetChannelAICPU(comm, param, resCtxHost, channelHandles));
+    if (!skipPeerChannels) {
+        HcclMemHandle* memHandles = hostMemHandle != nullptr ? &hostMemHandle : nullptr;
+        CHK_RET(HcclGetChannelAICPU(
+            comm, param, resCtxHost, channelHandles, memHandles, memHandles != nullptr ? 1U : 0U, targetPeerRank));
+    }
 
     // helper返回的线程/通道句柄已经是POD地址句柄；仅保留原始主线程句柄供控制面导出。
     resCtxHost.threads = threadHandles;
@@ -158,9 +188,13 @@ static HcclResult HcclAllocAlgResourceAICPU(HcclComm comm, const OpParam& param,
 struct AicpuMainThreadCache {
     ThreadHandle thread;
     uint32_t notifyNum;
+    HcclMemHandle hostMemHandle = nullptr;
 };
 
-static HcclResult InitAicpuResource(HcclComm comm, OpParam& param)
+static HcclResult InitAicpuResource(
+    HcclComm comm, OpParam& param, const CommBuffer* hostCclMem = nullptr, HcclMemHandle hostMemHandle = nullptr,
+    HcclResult (*prepareChannels)(HcclComm, const OpParam&, AlgResourceCtx&) = nullptr, bool skipPeerChannels = false,
+    uint32_t targetPeerRank = INVALID_VALUE_RANKID)
 {
     CommEngine engine = CommEngine::COMM_ENGINE_AICPU_TS;
 
@@ -176,6 +210,11 @@ static HcclResult InitAicpuResource(HcclComm comm, OpParam& param)
         uint64_t hostCtxSize = sizeof(AicpuMainThreadCache);
         CHK_RET(HcclEngineCtxGet(comm, param.tag, COMM_ENGINE_CPU_TS, &hostCtx, &hostCtxSize));
         auto* mainThreadCache = static_cast<AicpuMainThreadCache*>(hostCtx);
+        if (hostCtx == nullptr || hostCtxSize < sizeof(AicpuMainThreadCache) ||
+            mainThreadCache->hostMemHandle != hostMemHandle) {
+            HCCL_ERROR("[%s] cached channels require the original registered memory", param.tag);
+            return HCCL_E_PARA;
+        }
         CHK_RET(HcclThreadExportToCommEngine(
             comm, 1, &mainThreadCache->thread, COMM_ENGINE_CPU_TS, &param.aicpuThreadOnCpu));
         param.aicpuRecordCpuIdx = mainThreadCache->notifyNum;
@@ -185,7 +224,11 @@ static HcclResult InitAicpuResource(HcclComm comm, OpParam& param)
         AlgResourceCtx resCtxHost;
 
         // 申请资源Thread和Channel (comm级资源，可随context复用)
-        CHK_RET(HcclAllocAlgResourceAICPU(comm, param, resCtxHost));
+        CHK_RET(HcclAllocAlgResourceAICPU(
+            comm, param, resCtxHost, hostCclMem, hostMemHandle, skipPeerChannels, targetPeerRank));
+        if (prepareChannels != nullptr) {
+            CHK_RET(prepareChannels(comm, param, resCtxHost));
+        }
 
         // 使用threads[0]作为主AICPU thread，同时负责算法执行和host/device同步
         // 将aicpu主thread导出到cpu引擎，供host侧通知device使用
@@ -202,6 +245,7 @@ static HcclResult InitAicpuResource(HcclComm comm, OpParam& param)
         auto* mainThreadCache = static_cast<AicpuMainThreadCache*>(hostCtx);
         mainThreadCache->thread = resCtxHost.mainThreadHandle;
         mainThreadCache->notifyNum = resCtxHost.notifyNumOnMainThread;
+        mainThreadCache->hostMemHandle = hostMemHandle;
     }
     return HCCL_SUCCESS;
 }

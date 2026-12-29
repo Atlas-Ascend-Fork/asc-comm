@@ -13,6 +13,7 @@
 
 #include <acl/acl.h>
 #include <hccl/hccl_comm.h>
+#include <hccl/hccl_res.h>
 #include <hccl/hccl_types.h>
 
 #ifdef __cplusplus
@@ -23,11 +24,24 @@ enum { SDMA_PERFTEST_MIN_EXPONENT = 2, SDMA_PERFTEST_MAX_EXPONENT = 28 };
 
 enum { SDMA_PERFTEST_ALL = 2 };
 
-/* 覆盖 asccomm AICPU C ABI 的自定义通信用例 */
+enum { SDMA_PERFTEST_MEM_DEVICE = 0, SDMA_PERFTEST_MEM_HOST = 1 };
+
+// host内存的访问方式：local为本端SDMA访问本端host，peer为本端SDMA访问对端host。
+enum { SDMA_PERFTEST_TARGET_LOCAL = 0, SDMA_PERFTEST_TARGET_PEER = 1 };
+
+#define SDMA_PERFTEST_HOST_MEM_TAG "asccomm_custom_sdma_perftest_host_mem"
+
+/* Host peer mode: caller registers the mapped device VA returned by HcommMemHostMap2Dev with
+ * SDMA_PERFTEST_HOST_MEM_TAG as COMM_MEM_TYPE_DEVICE, and keeps the registration handle and the original host
+ * buffer alive until all ranks finish and the communicator is destroyed. Cached channels reuse that same handle.
+ * Other modes pass nullptr. sendBuf is the device VA (the mapped dVA in host mode), never the raw host hVA;
+ * hostReadableSize is the byte capacity that the mapping guarantees readable, and must be at least
+ * 1ULL << maxExponent in host mode. */
 HcclResult SdmaPerftestCustom(
-    void* sendBuf, void* recvBuf, uint64_t sendCount, HcclDataType dataType, HcclComm comm, aclrtStream stream,
-    uint32_t testType, uint32_t minExponent, uint32_t maxExponent, uint32_t warmup, uint32_t loopCount, uint32_t drain,
-    uint64_t resultCount);
+    void* sendBuf, HcclMemHandle hostMemHandle, void* recvBuf, uint64_t sendCount, HcclDataType dataType, HcclComm comm,
+    aclrtStream stream, uint32_t testType, uint32_t memoryType, uint32_t target, uint32_t minExponent,
+    uint32_t maxExponent, uint32_t warmup, uint32_t loopCount, uint32_t drain, uint64_t resultCount,
+    uint64_t hostReadableSize = 0);
 
 #ifdef __cplusplus
 }

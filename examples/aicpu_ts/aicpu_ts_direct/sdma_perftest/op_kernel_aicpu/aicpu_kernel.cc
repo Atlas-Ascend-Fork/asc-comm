@@ -9,6 +9,7 @@
  */
 
 #include <cstdint>
+#include <functional>
 #include <vector>
 #include <asccomm/asccomm_primitives.h>
 #include "aicpu_timing.h"
@@ -21,11 +22,17 @@ using asccomm_perftest::WaitForLocalRtsq;
 
 constexpr uint32_t UB_SIZE_KIB = 16U;
 
-enum class SdmaApi : uint32_t { COPY = 0U, REDUCE = 1U };
+enum class SdmaApi : uint32_t { COPY = 0U, REDUCE = 1U, READ = 2U };
 
 const char* ApiName(SdmaApi api)
 {
-    return api == SdmaApi::COPY ? "asccomm_local_copy_on_thread" : "asccomm_local_reduce_on_thread";
+    if (api == SdmaApi::COPY) {
+        return "asccomm_local_copy_on_thread";
+    }
+    if (api == SdmaApi::REDUCE) {
+        return "asccomm_local_reduce_on_thread";
+    }
+    return "asccomm_read_on_thread";
 }
 
 asccomm_result CheckResult(int32_t ret, const char* stage)
@@ -38,13 +45,18 @@ asccomm_result CheckResult(int32_t ret, const char* stage)
 }
 
 template <typename Submit>
-asccomm_result MeasureApi(const OpParam& param, const HcommThreadEntity& entity, Submit submit, uint64_t& elapsedTicks)
+asccomm_result MeasureApi(
+    const OpParam& param, const HcommThreadEntity& entity, Submit submit, uint64_t& elapsedTicks,
+    const std::function<asccomm_result()>& drainChannel)
 {
     if (param.drain == 0U) {
         for (uint32_t i = 0; i < param.warmup; ++i) {
             CHK_RET(WaitForLocalRtsq(entity));
             CHK_RET(CheckResult(submit(), "warmup submit"));
         }
+        // Latency mode: keep the completion wait outside the timed region.
+        CHK_RET(drainChannel());
+        CHK_RET(WaitForLocalRtsq(entity));
         for (uint32_t i = 0; i < param.loopCount; ++i) {
             CHK_RET(WaitForLocalRtsq(entity));
             uint64_t begin, end;
@@ -54,6 +66,7 @@ asccomm_result MeasureApi(const OpParam& param, const HcommThreadEntity& entity,
             elapsedTicks += end - begin;
             CHK_RET(CheckResult(ret, "timed submit"));
         }
+        CHK_RET(drainChannel());
         return WaitForLocalRtsq(entity);
     }
 
@@ -62,6 +75,10 @@ asccomm_result MeasureApi(const OpParam& param, const HcommThreadEntity& entity,
         asccomm_result ret = ASCCOMM_SUCCESS;
         for (uint32_t i = 0; i < count && ret == ASCCOMM_SUCCESS; ++i) {
             ret = CheckResult(submit(), "batch submit");
+        }
+        // A peer read completes asynchronously on the channel; drain it before ending the batch.
+        if (ret == ASCCOMM_SUCCESS) {
+            ret = drainChannel();
         }
         CHK_RET(CheckResult(asccomm_batch_mode_end(param.tag), "batch end"));
         return ret;
@@ -80,19 +97,25 @@ asccomm_result MeasureApi(const OpParam& param, const HcommThreadEntity& entity,
 }
 
 asccomm_result RunOperation(
-    SdmaApi api, ThreadHandle thread, void* src, void* dst, uint64_t bytes, const OpParam& param, PerfResult* result)
+    SdmaApi api, ThreadHandle thread, ChannelHandle channel, void* src, void* dst, uint64_t bytes, const OpParam& param,
+    PerfResult* result)
 {
     const auto& entity = *reinterpret_cast<const HcommThreadEntity*>(static_cast<uintptr_t>(thread));
     uint64_t elapsedTicks = 0;
-    if (api == SdmaApi::COPY) {
+    if (api == SdmaApi::READ) {
+        // 从对端host内存读到本端device buffer，走PCIE SDMA通路。
+        auto read = [&] { return asccomm_read_on_thread(thread, channel, dst, src, bytes); };
+        auto drain = [&] { return CheckResult(asccomm_channel_drain_on_thread(thread, channel), "channel drain"); };
+        CHK_RET(MeasureApi(param, entity, read, elapsedTicks, drain));
+    } else if (api == SdmaApi::COPY) {
         auto copy = [&] { return asccomm_local_copy_on_thread(thread, dst, src, bytes); };
-        CHK_RET(MeasureApi(param, entity, copy, elapsedTicks));
+        CHK_RET(MeasureApi(param, entity, copy, elapsedTicks, [] { return ASCCOMM_SUCCESS; }));
     } else {
         const uint64_t count = bytes / sizeof(int32_t);
         auto reduce = [&] {
             return asccomm_local_reduce_on_thread(thread, dst, src, count, ASCCOMM_DATA_TYPE_INT32, ASCCOMM_REDUCE_SUM);
         };
-        CHK_RET(MeasureApi(param, entity, reduce, elapsedTicks));
+        CHK_RET(MeasureApi(param, entity, reduce, elapsedTicks, [] { return ASCCOMM_SUCCESS; }));
     }
 
     uint64_t freqHz;
@@ -132,37 +155,96 @@ asccomm_result ExecOp(const OpParam& param, const AlgResourceCtx& resCtx)
         return ASCCOMM_E_PARA;
     }
 
-    ThreadHandle thread = resCtx.threads[0];
-    uint8_t* localBase = static_cast<uint8_t*>(resCtx.cclMem.addr);
-    const uint64_t maxBytes = 1ULL << param.maxExponent;
-    if (resCtx.cclMem.size < maxBytes * 2U) {
+    if (resCtx.threads.empty() || resCtx.cclMem.addr == nullptr) {
         HCCL_ERROR(
-            "[SDMA_PERFTEST] ccl buffer is too small for source and destination, size[%llu], required[%llu]",
-            static_cast<unsigned long long>(resCtx.cclMem.size), static_cast<unsigned long long>(maxBytes * 2U));
+            "[SDMA_PERFTEST] invalid resource context, thread count[%zu], cclMem addr[%p]", resCtx.threads.size(),
+            resCtx.cclMem.addr);
         return ASCCOMM_E_PARA;
     }
-    uint8_t* reduceBase = localBase + maxBytes;
-    auto* words = reinterpret_cast<uint32_t*>(localBase);
-    for (uint64_t i = 0U; i < maxBytes / sizeof(uint32_t); ++i) {
-        words[i] = param.myRank + 1U;
+    // host模式的源在远端或本端host映射区，本地CCL buffer只承载目的区；device模式源、目的都在CCL。
+    const bool isHostMode = param.memoryType == SDMA_PERFTEST_MEM_HOST;
+    const bool isHostPeerRead = isHostMode && param.target == SDMA_PERFTEST_TARGET_PEER;
+    const uint64_t maxBytes = 1ULL << param.maxExponent;
+    const uint64_t requiredCclBytes = isHostMode ? maxBytes : maxBytes * 2U;
+    if (resCtx.cclMem.size < requiredCclBytes) {
+        HCCL_ERROR(
+            "[SDMA_PERFTEST] ccl buffer is too small for %s, size[%llu], required[%llu]",
+            isHostMode ? "the host-mode destination" : "source and destination",
+            static_cast<unsigned long long>(resCtx.cclMem.size), static_cast<unsigned long long>(requiredCclBytes));
+        return ASCCOMM_E_PARA;
     }
-    auto* reduceWords = reinterpret_cast<uint32_t*>(reduceBase);
-    for (uint64_t i = 0U; i < maxBytes / sizeof(uint32_t); ++i) {
-        reduceWords[i] = param.myRank + 1U;
+    ThreadHandle thread = resCtx.threads[0];
+    uint8_t* localBase = static_cast<uint8_t*>(resCtx.cclMem.addr);
+    // 仅device模式在CCL内准备源数据；host模式的源区由映射缓冲区或对端提供。
+    if (!isHostMode) {
+        auto* words = reinterpret_cast<uint32_t*>(localBase);
+        for (uint64_t i = 0U; i < maxBytes / sizeof(uint32_t); ++i) {
+            words[i] = param.myRank + 1U;
+        }
+        auto* reduceWords = reinterpret_cast<uint32_t*>(localBase + maxBytes);
+        for (uint64_t i = 0U; i < maxBytes / sizeof(uint32_t); ++i) {
+            reduceWords[i] = param.myRank + 1U;
+        }
     }
+    uint8_t* reduceBase = isHostMode ? localBase : localBase + maxBytes;
 
     const uint32_t beginApi = param.testType == SDMA_PERFTEST_ALL ? 0U : param.testType;
     const uint32_t endApi = param.testType == SDMA_PERFTEST_ALL ? 1U : param.testType;
+    if (param.memoryType == SDMA_PERFTEST_MEM_HOST && param.testType == 1U) {
+        HCCL_ERROR("[SDMA_PERFTEST] reduce is not supported for host memory; use copy or all");
+        return ASCCOMM_E_PARA;
+    }
+    // host模式支持两种目标：local为本端device访问本端host，peer为本端device访问对端host。
+    if (isHostMode && param.hostReadableSize < maxBytes) {
+        HCCL_ERROR(
+            "[SDMA_PERFTEST] host mapped buffer readable size[%llu] is smaller than max read bytes[%llu]",
+            static_cast<unsigned long long>(param.hostReadableSize), static_cast<unsigned long long>(maxBytes));
+        return ASCCOMM_E_PARA;
+    }
+    const SdmaApi hostApi = isHostPeerRead ? SdmaApi::READ : SdmaApi::COPY;
+    const uint32_t firstApi = isHostMode ? static_cast<uint32_t>(hostApi) : beginApi;
+    const uint32_t lastApi = isHostMode ? static_cast<uint32_t>(hostApi) : endApi;
+    ChannelHandle channel = 0;
+    uint8_t* srcBase = localBase;
+    if (isHostPeerRead) {
+        const ChannelInfo* peerChannel = nullptr;
+        for (const auto& candidate : resCtx.channels) {
+            if (candidate.remoteRank == param.peerRank) {
+                peerChannel = &candidate;
+                break;
+            }
+        }
+        if (peerChannel == nullptr) {
+            HCCL_ERROR(
+                "[SDMA_PERFTEST] no channel for peer rank %u, acquired channel count[%zu]", param.peerRank,
+                resCtx.channels.size());
+            return ASCCOMM_E_PARA;
+        }
+        channel = peerChannel->handle;
+        srcBase = static_cast<uint8_t*>(peerChannel->remoteHostMem.addr);
+        if (srcBase == nullptr || peerChannel->remoteHostMem.size < maxBytes) {
+            HCCL_ERROR(
+                "[SDMA_PERFTEST] remote host memory is not registered for peer rank %u, addr[%p], size[%llu], "
+                "required[%llu]",
+                param.peerRank, srcBase, static_cast<unsigned long long>(peerChannel->remoteHostMem.size),
+                static_cast<unsigned long long>(maxBytes));
+            return ASCCOMM_E_PARA;
+        }
+        HCCL_INFO("[SDMA_PERFTEST] host peer read target rank[%u]", param.peerRank);
+    } else if (isHostMode) {
+        // local模式：源是本端host内存的device VA，目的是本端device buffer。
+        srcBase = static_cast<uint8_t*>(param.inputPtr);
+    }
     auto* results = static_cast<PerfResult*>(param.outputPtr);
     uint64_t resultIndex = 0U;
     const uint64_t maxResults = param.resultCount;
-    for (uint32_t apiValue = beginApi; apiValue <= endApi; ++apiValue) {
+    for (uint32_t apiValue = firstApi; apiValue <= lastApi; ++apiValue) {
         const SdmaApi api = static_cast<SdmaApi>(apiValue);
         for (uint32_t exponent = param.minExponent; exponent <= param.maxExponent; ++exponent) {
             const uint64_t bytes = 1ULL << exponent;
             if (resultIndex < maxResults) {
                 results[resultIndex] = {};
-                CHK_RET(RunOperation(api, thread, localBase, reduceBase, bytes, param, &results[resultIndex]));
+                CHK_RET(RunOperation(api, thread, channel, srcBase, reduceBase, bytes, param, &results[resultIndex]));
                 results[resultIndex].result = static_cast<uint32_t>(param.myRank + 1U);
                 ++resultIndex;
             }
