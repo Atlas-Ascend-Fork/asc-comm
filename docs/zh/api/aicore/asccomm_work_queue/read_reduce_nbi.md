@@ -80,7 +80,7 @@ __aicore__ inline int32_t read_reduce_nbi(const peer_info& peer, GM_ADDR dst_add
 - `count * sizeof(T)`为归约总长度，单位为字节，必须大于0且不超过256MB（`256 * 1024 * 1024`字节）。
 - `T`与`reduce_op`在编译期校验，不支持的类型或归约操作编译失败。
 - `dst_addr`为就地归约：调用前`dst_addr`处需预置参与归约的初值，归约结果覆盖写回该地址。
-- 调用前需通过[asccomm_peer](./asccomm_peer.md)完成对端元数据解析，并通过[urma_jetty](./urma_jetty.md)构造函数绑定工作队列；工作队列未就绪时调试模式下触发Trap。
+- 调用前需通过[asccomm_peer](./asccomm_peer.md)完成对端元数据解析，并通过[urma_jetty](./urma_jetty.md)构造函数绑定工作队列，再调用[set_wqe_buff](./set_wqe_buff.md)绑定WQE暂存缓冲。工作队列未就绪时调试模式下触发Trap。
 - `dst_addr`需落在本端注册内存范围内，`src_addr`为对端注册内存中的源地址。
 - `do_commit`模板参数设为`false`时延迟发布，本接口不支持自动轮询CQE，积攒的任务占用的WQEBB数之和不得超过`sqDepth`，需在SQ（Send Queue，发送队列）溢出前通过后续`do_commit`为`true`的读接口或[ring_doorbell](./ring_doorbell.md)发布，并按需通过[drain](./drain.md)等待完成以回收占用。
 - 归约结果何时写回本端不确定，需通过[drain](./drain.md)等待任务完成后再访问`dst_addr`处的结果。

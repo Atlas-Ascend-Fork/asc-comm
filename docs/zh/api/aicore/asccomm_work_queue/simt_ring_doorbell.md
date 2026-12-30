@@ -60,6 +60,7 @@ __simt_callee__ __forceinline__ void ring_doorbell(
 
 - 当前仅支持UB_CTP协议。
 - 调用前需通过[urma_jetty](./simt_urma_jetty.md)构造函数绑定工作队列。
+- 两个重载均在发布前检查协作组大小。`group.size() < 16`时触发Trap，空批次也执行此检查。
 - 空批次不发布，不推进SQ PI和CQ PI。指定位置发布空区间时，`num_cqe`须为0，否则触发`__trap()`。
 - 以`do_commit`为`false`入队的表项，须由SIMT或SIMD发布后硬件才会处理。
 - 多个warp并发入队时，调用方须先汇合全部生产者，再由一个组发布。改由SIMD发布时，须按 [SIMD ring_doorbell](./ring_doorbell.md)的交接顺序执行。
@@ -70,7 +71,7 @@ __simt_callee__ __forceinline__ void ring_doorbell(
 
 ring_doorbell接口的调用示例如下。为聚焦调用流程，示例省略返回值检查与错误处理，通道初始化和数据校验流程参见[02_simt_asccomm_work_queue_urma](../../../../../examples/aicore/asccomm_work_queue/02_simt_asccomm_work_queue_urma/README.md)。
 
-Kernel侧先通过[asccomm_peer](./simt_asccomm_peer.md)解析对端元数据并构造[urma_jetty](./simt_urma_jetty.md)，在warp级协同线程组内以`do_commit`为`false`连续入队多笔写任务，再调用ring_doorbell一次性发布积攒的任务，最后调用[drain](./simt_drain.md)等待全部任务完成：
+Kernel侧先通过[asccomm_peer](./simt_asccomm_peer.md)解析对端元数据并构造[urma_jetty](./simt_urma_jetty.md)，用一个32线程的warp以`do_commit`为`false`连续入队多笔写任务，再调用ring_doorbell一次性发布积攒的任务，最后调用[drain](./simt_drain.md)等待全部任务完成：
 
 ```cpp
 // 每个CQE的最大轮询重试次数
@@ -101,7 +102,14 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_ring_doorbell_vf
 
     // 以do_commit为false连续入队TASK_NUM笔写任务，任务先驻留在SQ中，尚未发布
     for (uint32_t i = 0; i < TASK_NUM; ++i) {
-        jetty.write_nbi<false>(warp, peer, remote_buffer + i * BYTES, local_buffer, BYTES);
+        if (jetty.write_nbi<false>(warp, peer, remote_buffer + i * BYTES, local_buffer, BYTES) != 0) {
+            // 预留失败时由一个线程清除失败批次，跳过本次发布。
+            warp.sync();
+            if (warp.thread_rank() == 0U) {
+                jetty.enforce_tail_ack();
+            }
+            return;
+        }
     }
 
     // 一次发布当前已入队的全部表项

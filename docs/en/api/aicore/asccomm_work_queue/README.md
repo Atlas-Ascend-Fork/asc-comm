@@ -1,6 +1,6 @@
 # AI Core urma_jetty API
 
-Low-level point-to-point communication interfaces on the AI Core side based on work queues: after resolving peer metadata via `asccomm_peer`, single-segment write, inline-value write, write-with-notify, read, and read-with-reduce tasks are asynchronously submitted to remote Device memory. SIMD (`asc::urma_jetty`) and SIMT (`asc::simt::urma_jetty`) interface sets are provided.
+Both SIMD (`asc::urma_jetty`) and SIMT (`asc::simt::urma_jetty`) support reads, writes, inline writes, and writes with notification. SIMD also supports reads with reduction and SQ-indexed padding. SIMT also supports scatter/gather writes, SQ-indexed writes, and atomic fetch-and-add.
 
 - [SIMD APIs](../../../../zh/api/aicore/asccomm_work_queue/_dump_node_urma_jetty.md)
   - [urma_jetty](../../../../zh/api/aicore/asccomm_work_queue/urma_jetty.md)
@@ -17,6 +17,12 @@ Low-level point-to-point communication interfaces on the AI Core side based on w
   - [drain](../../../../zh/api/aicore/asccomm_work_queue/drain.md)
   - [ring_doorbell](../../../../zh/api/aicore/asccomm_work_queue/ring_doorbell.md)
   - [write_nop_nbi](../../../../zh/api/aicore/asccomm_work_queue/write_nop_nbi.md)
+  - [get_sq_pi](../../../../zh/api/aicore/asccomm_work_queue/get_sq_pi.md)
+  - [get_sq_ci](../../../../zh/api/aicore/asccomm_work_queue/get_sq_ci.md)
+  - [get_sq_depth](../../../../zh/api/aicore/asccomm_work_queue/get_sq_depth.md)
+  - [get_cq_pi](../../../../zh/api/aicore/asccomm_work_queue/get_cq_pi.md)
+  - [get_cq_ci](../../../../zh/api/aicore/asccomm_work_queue/get_cq_ci.md)
+  - [get_cq_depth](../../../../zh/api/aicore/asccomm_work_queue/get_cq_depth.md)
 - [SIMT APIs](../../../../zh/api/aicore/asccomm_work_queue/_dump_node_simt_urma_jetty.md)
   - [urma_jetty](../../../../zh/api/aicore/asccomm_work_queue/simt_urma_jetty.md)
   - [asccomm_peer](../../../../zh/api/aicore/asccomm_work_queue/simt_asccomm_peer.md)
@@ -38,3 +44,4 @@ Low-level point-to-point communication interfaces on the AI Core side based on w
   - [enforce_tail_ack](../../../../zh/api/aicore/asccomm_work_queue/simt_enforce_tail_ack.md)
 - [Data Structures](../../../../zh/api/aicore/asccomm_work_queue/_dump_node_data_structures.md)
   - [asccomm_sge](../../../../zh/api/aicore/asccomm_work_queue/asccomm_sge.md)
+  - [wqe_config](../../../../zh/api/aicore/asccomm_work_queue/wqe_config.md)

@@ -34,10 +34,10 @@
 
 SQ与CQ各用一对软件游标跟踪占用情况，其中pi为生产者索引（Producer Index），ci为消费者索引（Consumer Index），均以32位无符号数回绕：
 
-- SQ游标以WQEBB为单位。`sq_pi`为生产者索引，表示软件已发布（或已预留）的SQ位置；`sq_ci`为消费者索引，表示已回收的SQ位置。二者之差为在途占用的WQEBB数，SQ可用容量为`get_sq_depth() - (get_sq_pi() - get_sq_ci())`。
-- CQ游标以CQE为单位。`cq_pi`为生产者索引，表示软件累计预期收到的CQE位置，随发布时请求的CQE数累加，不代表硬件已完成；`cq_ci`为消费者索引，表示已消费的CQE位置，随[drain](./simt_drain.md)或[drain_until](./simt_drain_until.md)推进。二者之差为在途CQE数，CQ可用容量为`get_cq_depth() - (get_cq_pi() - get_cq_ci())`。
+- SQ游标以WQEBB为单位。`sq_pi`为生产者索引，表示已计入UB队列描述符的SQ位置；`sq_ci`为消费者索引，表示已回收的SQ位置。二者之差为在途占用的WQEBB数，SQ可用容量为`get_sq_depth() - (get_sq_pi() - get_sq_ci())`。
+- CQ游标以CQE为单位。`cq_pi`为生产者索引，表示软件累计预期收到的CQE位置，按已计入描述符的请求所需CQE数累加，不代表硬件已完成；`cq_ci`为消费者索引，表示已消费的CQE位置，随[drain](./simt_drain.md)或[drain_until](./simt_drain_until.md)推进。二者之差为在途CQE数，CQ可用容量为`get_cq_depth() - (get_cq_pi() - get_cq_ci())`。
 
-游标差值仅在在途量不超过队列深度时有效。四个游标的读取接口见[simt_get_sq_pi](./simt_get_sq_pi.md)、[simt_get_sq_ci](./simt_get_sq_ci.md)、[simt_get_cq_pi](./simt_get_cq_pi.md)、[simt_get_cq_ci](./simt_get_cq_ci.md)。
+自动预留的延迟批次在收尾时更新PI，指定位置写在发布时更新PI。计算剩余容量时，另行扣除尚未计入PI的请求。游标差值仅在在途量不超过队列深度时有效。四个游标的读取接口见[simt_get_sq_pi](./simt_get_sq_pi.md)、[simt_get_sq_ci](./simt_get_sq_ci.md)、[simt_get_cq_pi](./simt_get_cq_pi.md)、[simt_get_cq_ci](./simt_get_cq_ci.md)。
 
 典型使用流程如下：
 
@@ -85,7 +85,7 @@ __simt_callee__ __forceinline__ asccomm_work_queue(__ubuf__ work_queue* wq_buff,
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
 | `wq_buff` | 输出 | 工作队列描述符`asccomm_work_queue_info`在UB中的地址，大小为sizeof(work_queue_info)，各成员由构造函数填充，用户无需初始化字段内容。 |
-| `wqe_buff` | 输出 | SIMT批次状态在UB中的地址，按`batch_state`的大小和对齐要求分配。仅使用立即提交时可传`nullptr`。 |
+| `wqe_buff` | 输入/输出 | SIMT批次状态在UB中的地址，按`batch_state`的大小和对齐要求独立分配，首次使用前清零。仅使用立即提交时可传`nullptr`。 |
 | `channels` | 输入 | Host下发的设备侧通道列表（channel_list）基址，表项为uint64通道句柄数组，需在通道建立完成后使用。 |
 | `channel_idx` | 输入 | 通道在通道列表中的下标，需与[asccomm_peer](./simt_asccomm_peer.md)构造时使用的下标一致。 |
 
@@ -116,7 +116,7 @@ __simt_callee__ __forceinline__ asccomm_work_queue(__ubuf__ work_queue* wq_buff,
 
 ## 调用示例
 
-urma_jetty接口的调用示例如下，分Host侧与Kernel侧两部分。为聚焦调用流程，示例省略返回值检查与错误处理，完整样例参见[02_simt_asccomm_work_queue_urma](../../../../../examples/aicore/asccomm_work_queue/02_simt_asccomm_work_queue_urma/README.md)。
+以下Host侧建链和SIMT立即写入示例省略返回值检查，完整样例参见[02_simt_asccomm_work_queue_urma](../../../../../examples/aicore/asccomm_work_queue/02_simt_asccomm_work_queue_urma/README.md)。
 
 Host侧建链为每个peer获取通道句柄后（参见[`HcclChannelAcquire`](https://gitcode.com/cann/hcomm/blob/master/docs/zh/api_ref/comm_opdev/control_plane_api/comms_domain_resource_mgmt/HcclChannelAcquire.md)），将句柄按peer组装为`channels`并拷入Global Memory，基址经kernel入参下发。
 
@@ -169,70 +169,76 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_write_vf(
 }
 ```
 
-SIMD与SIMT混用时，由SIMD侧初始化描述符并调用VF生产，VF返回完成V→S同步后由SIMD侧发布并等待完成，SIMT侧绑定同一描述符组WQE：
+### SIMT入队与SIMD发布
+
+同一AIV上，SIMD初始化队列和对端描述符，SIMT用一个32线程的warp将本端的256字节数据依次写入远端4个连续区间。所有lane汇合后，lane 0调用[enforce_tail_ack](./simt_enforce_tail_ack.md)。SIMD仅在入队和收尾均成功时发布并等待完成，将执行结果写入GM中的`result`。
+
+示例为SIMD的WQE暂存区预留`EVENT_ID0`，为S→V和V→S同步预留`EVENT_ID1`。
 
 ```cpp
-// 单次写入的数据长度，单位：字节
-constexpr uint64_t BYTES = 256;
-// 批量提交的任务数量
-constexpr uint32_t TASK_NUM = 4;
-// 每个CQE的最大轮询重试次数
-constexpr int64_t TIMEOUT_CYCLES = 1000000;
+using simt_jetty = asc::simt::urma_jetty<>;
+using peer_entity = simt_jetty::peer_info::peer_entity;
 
-using work_queue_info = asc::simt::urma_jetty<>::work_queue;
-
-// SIMT侧：绑定SIMD初始化的描述符，批量入队后补尾部完成项
-__simt_vf__ __launch_bounds__(1024) inline void simt_mixed_produce_vf(
-    __ubuf__ work_queue_info* wq_buff, __ubuf__ uint8_t* batch_buf,
-    GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR local_buffer, GM_ADDR remote_buffer)
+__simt_vf__ __launch_bounds__(32) inline void simt_mixed_produce_vf(
+    __ubuf__ simt_jetty::work_queue* wq, __ubuf__ uint8_t* batch, __ubuf__ peer_entity* entity,
+    __ubuf__ int32_t* status, GM_ADDR local_buffer, GM_ADDR remote_buffer)
 {
-    // warp级协同线程组
     const asc::simt::asccomm_coop_warp warp{};
-    // 用户分配的UB缓冲：对端描述符48字节，由SIMT侧本地分配
-    __ubuf__ uint8_t peer_buf[sizeof(asc::simt::urma_jetty<>::peer_info::peer_entity)];
-
-    // 绑定SIMD已初始化的描述符；batch_state与SIMD的WQE暂存区分别分配
-    asc::simt::urma_jetty<> jetty(wq_buff, batch_buf);
-    const asc::simt::urma_jetty<>::peer_info peer(
-        reinterpret_cast<__ubuf__ asc::simt::urma_jetty<>::peer_info::peer_entity*>(peer_buf), channel_list, channel_idx);
-    warp.sync();
-
-    // 以do_commit为false连续入队TASK_NUM笔写任务，任务驻留在SQ中，尚未发布
-    for (uint32_t i = 0; i < TASK_NUM; ++i) {
-        jetty.write_nbi<false>(warp, peer, remote_buffer + i * BYTES, local_buffer, BYTES);
+    const simt_jetty jetty(wq, batch);
+    const simt_jetty::peer_info peer(entity);
+    constexpr uint64_t bytes = 256;
+    int32_t rc = 0;
+    for (uint32_t i = 0; i < 4; ++i) {
+        rc = jetty.write_nbi<false>(warp, peer, remote_buffer + i * bytes, local_buffer, bytes);
+        if (rc != 0) {
+            break;
+        }
     }
 
-    // 所有生产者完成后，由一个线程为本批最后一条请求补上完成项
-    jetty.enforce_tail_ack();
+    // 单个warp的所有生产者汇合后，lane 0收尾或清除失败的预留。
+    warp.sync();
+    if (warp.thread_rank() == 0) {
+        const int32_t ack = jetty.enforce_tail_ack();
+        *status = rc != 0 ? rc : ack;
+    }
 }
 
-// SIMD侧：初始化描述符并调用VF生产，VF返回后发布并等待完成
-extern "C" __vector__ __global__ __aicore__ void work_queue_mixed_kernel(
-    GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR local_buffer, GM_ADDR remote_buffer, uint32_t wqe_event_id)
+extern "C" __global__ __vector__ void work_queue_mixed_kernel(
+    GM_ADDR channel_list, uint32_t channel_idx, GM_ADDR local_buffer, GM_ADDR remote_buffer, __gm__ int32_t* result)
 {
-    // 用户分配的UB缓冲：工作队列描述符按sizeof(work_queue_info)分配、SIMD WQE暂存缓冲128字节、SIMT批次状态
-    __ubuf__ uint8_t wq_buf[sizeof(work_queue_info)];
-    __ubuf__ uint8_t wqe_buf[128];
-    alignas(asc::simt::urma_jetty<>::batch_state) __ubuf__ uint8_t batch_buf[sizeof(asc::simt::urma_jetty<>::batch_state)]{};
+    alignas(simt_jetty::work_queue) __ubuf__ uint8_t wq_buf[sizeof(simt_jetty::work_queue)];
+    alignas(peer_entity) __ubuf__ uint8_t peer_buf[sizeof(peer_entity)];
+    alignas(32) __ubuf__ uint8_t wqe[128];
+    alignas(simt_jetty::batch_state) __ubuf__ uint8_t batch[sizeof(simt_jetty::batch_state)]{};
+    __ubuf__ int32_t status[1];
 
-    // SIMD侧构造队列，初始化描述符并绑定WQE暂存区与同步事件
-    asc::urma_jetty<> jetty(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), channel_list, channel_idx);
-    jetty.set_wqe_buff(wqe_buf, static_cast<event_t>(wqe_event_id));
+    asc::urma_jetty<> jetty(reinterpret_cast<__ubuf__ simt_jetty::work_queue*>(wq_buf), channel_list, channel_idx);
+    jetty.set_wqe_buff(wqe, EVENT_ID0);
+    const asc::urma_jetty<>::peer_info peer(
+        reinterpret_cast<__ubuf__ peer_entity*>(peer_buf), channel_list, channel_idx);
 
-    // 调用VF：SIMT绑定同一描述符，完成延迟写批量入队与尾部完成项；UB指针经VF入参传递
+    // S→V：VF绑定已初始化的队列、对端描述符和独立的批次状态。
+    asc_sync_notify(PIPE_S, PIPE_V, EVENT_ID1);
+    asc_sync_wait(PIPE_S, PIPE_V, EVENT_ID1);
     asc_vf_call<simt_mixed_produce_vf>(
-        dim3(32), jetty.get_wq_buff(), reinterpret_cast<__ubuf__ uint8_t*>(batch_buf),
-        channel_list, channel_idx, local_buffer, remote_buffer);
+        dim3(32), jetty.get_wq_buff(), batch, peer.entity, status, local_buffer, remote_buffer);
 
-    // VF返回即完成V→S同步，发布SIMT自动预留的表项并等待本批完成
+    // V→S：等VF完成后再读取状态和队列游标。
+    asc_sync_notify(PIPE_V, PIPE_S, EVENT_ID1);
+    asc_sync_wait(PIPE_V, PIPE_S, EVENT_ID1);
+
+    if (status[0] != 0) {
+        *result = status[0];
+        return;
+    }
     jetty.ring_doorbell();
-    jetty.drain<TIMEOUT_CYCLES>();
+    *result = jetty.drain<1000000U>();
 }
 ```
 
 ## WQE配置与完成语义
 
-自动预留接口通过最后一个模板参数`config`配置WQE。连续写、多SGE写、带通知写、READ和FAA默认使用`ASCCOMM_DEFAULT_WQE_CFG`（`inline_en=0`）。立即数写默认使用`ASCCOMM_SIMT_INLINE_CFG`（`inline_en=1`）。两种默认配置均关闭显式CQE和自动轮询。旧配置的`inlineEn`与`inline_en`等价，缺少`auto_poll_cq`字段时按0处理。
+自动预留接口通过最后一个模板参数`config`指定[wqe_config](./wqe_config.md)。连续写、多SGE写、带通知写、READ和FAA默认使用`ASCCOMM_DEFAULT_WQE_CFG`（`inline_en=0`）。立即数写默认使用`ASCCOMM_SIMT_INLINE_CFG`（`inline_en=1`）。两种默认配置均关闭显式CQE和自动轮询。旧配置的`inlineEn`与`inline_en`等价，缺少`auto_poll_cq`字段时按0处理。
 
 | 提交方式 | 完成项（CQE） |
 | --- | --- |

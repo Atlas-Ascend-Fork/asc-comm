@@ -14,7 +14,7 @@ API自顶向下分为面向Rank编程和面向Channel编程两个编程层次。
 | --- | --- | --- |
 | [AIV](./aicore/README.md) | [AIN](./aicore/ain/README.md) | 面向Rank编程。基于对称窗口（Symmetric Window）与通信组（Team）的单边通信API，根据对端的Rank ID自动解析通信通道与通信内存地址，提供远端读/写、本端同步、点对点同步与屏障同步能力，当前仅支持AIV引擎直驱URMA。 |
 | [AIV](./aicore/README.md) | [CommRW](./aicore/asccomm/README.md) | 统一语义的编程接口，面向Channel编程。AIV侧点对点通信原语，提供C++接口，覆盖远端读写、多SGE离散读写、远端归约写、原子操作、通知同步、批量提交。 |
-| [AIV](./aicore/README.md) | [urma_jetty](./aicore/asccomm_work_queue/README.md) | 底层开放接口，面向Channel编程。直接向工作队列构造并提交WQE通信任务，将队列、提交与完成时机的控制权开放给用户，面向自定义高性能通信算子的深度定制场景，当前支持远端写、值内联写与带通知写任务。 |
+| [AIV](./aicore/README.md) | [urma_jetty](./aicore/asccomm_work_queue/README.md) | 底层开放接口，面向Channel编程。直接向工作队列构造并提交WQE通信任务，将队列、提交与完成时机的控制权开放给用户，面向自定义高性能通信算子的深度定制场景，支持读写、立即数写、带通知写、SIMD读归约和SIMT原子加。 |
 | [AI CPU+TS](./aicpu_ts/README.md) | [CommRW](./aicpu_ts/asccomm/README.md) | 统一语义的编程接口，面向Channel编程。AI CPU+TS侧点对点通信原语，提供C语言接口，覆盖本地/远端读写与归约、通知同步、屏障和批量传输。 |
 | [CCU](./ccu/README.md) | [CCU](./ccu/README.md) | 底层开放接口，面向Channel编程。提供变量、事件、Buffer等资源抽象与数据搬运、归约、同步、流程控制原语，数据面通信逻辑经编译后由CCU硬件执行。 |
 

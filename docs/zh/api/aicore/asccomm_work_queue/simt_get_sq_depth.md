@@ -46,7 +46,7 @@ __simt_callee__ __forceinline__ uint32_t get_sq_depth() const;
 
 ## 约束说明
 
-- 按无符号差值计算在途占用时，在途占用的WQEBB数须小于SQ深度，否则计算结果失效。
+- 按32位无符号差值计算在途占用时，在途WQEBB数不得超过SQ深度。
 
 ## 调用示例
 
@@ -79,11 +79,14 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_get_sq_depth_vf(
     asc::simt::urma_jetty<> jetty(reinterpret_cast<__ubuf__ work_queue_info*>(wq_buf), batch_buf, channel_list, channel_idx);
     warp.sync();
 
-    // 本批载荷占用的WQEBB数
-    const uint32_t slots = jetty.num_slots(2U);
-    if (slots <= jetty.get_sq_depth()) {
-        // 容量满足，继续在队列上提交任务并等待完成
-        jetty.write_nbi(warp, peer, remote_buffer, local_buffer, BYTES);
+    // 单段写占1个WQEBB，SIMT发布另需2个填充WQEBB。
+    const uint32_t slots = jetty.num_slots(1U);
+    const uint32_t used = jetty.get_sq_pi() - jetty.get_sq_ci();
+    const uint32_t pending = jetty.get_cq_pi() - jetty.get_cq_ci();
+    if (jetty.get_sq_depth() - used < slots + 2U || pending >= jetty.get_cq_depth()) {
+        return;
+    }
+    if (jetty.write_nbi(warp, peer, remote_buffer, local_buffer, BYTES) == 0) {
         jetty.drain<TIMEOUT_CYCLES>(warp);
     }
 }

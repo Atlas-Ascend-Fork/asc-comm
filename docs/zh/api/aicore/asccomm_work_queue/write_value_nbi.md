@@ -79,7 +79,7 @@ __aicore__ inline int32_t write_value_nbi(const peer_info& peer, GM_ADDR dst_add
 - 当前仅支持UB_CTP协议。
 - `sizeof(T)`必须不超过16字节（编译期校验），否则编译失败。
 - 远端写入区间（起始地址`dst_addr`、长度为`sizeof(T)`）必须落在通道注册的远端注册内存范围内。
-- 调用前需通过[asccomm_peer](./asccomm_peer.md)完成对端元数据解析，并通过[urma_jetty](./urma_jetty.md)构造函数绑定工作队列；工作队列未就绪时调试模式下触发Trap。
+- 调用前需通过[asccomm_peer](./asccomm_peer.md)完成对端元数据解析，并通过[urma_jetty](./urma_jetty.md)构造函数绑定工作队列，再调用[set_wqe_buff](./set_wqe_buff.md)绑定WQE暂存缓冲。工作队列未就绪时调试模式下触发Trap。
 - `do_commit`模板参数设为`false`时延迟发布，本接口不支持自动轮询CQE，积攒的任务占用的WQEBB数之和不得超过`sqDepth`，需在SQ（Send Queue，发送队列）溢出前通过后续`do_commit`为`true`的写接口或[ring_doorbell](./ring_doorbell.md)发布，并按需通过[drain](./drain.md)等待完成以回收占用。
 
 ## 调用示例

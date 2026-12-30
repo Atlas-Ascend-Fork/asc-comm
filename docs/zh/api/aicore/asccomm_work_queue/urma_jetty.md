@@ -28,7 +28,7 @@
 
 头文件路径：`"asccomm_work_queue/asccomm_work_queue.h"`。
 
-`asc::urma_jetty`是AIV侧基于工作队列的底层点对点通信接口模板。使用前先通过[asccomm_peer](./asccomm_peer.md)将指定通道上对端的远端元数据解析到用户分配的UB（Unified Buffer，统一缓冲区）对端描述符，再通过构造函数初始化UB工作队列描述符，使用SIMD普通写接口前再调用`set_wqe_buff`绑定WQE暂存缓冲，二者需使用同一通道列表与同一`channel_idx`配对。写接口[write_nbi](./write_nbi.md)、[write_value_nbi](./write_value_nbi.md)、[write_with_notify_nbi](./write_with_notify_nbi.md)向SQ（Send Queue，发送队列）异步添加写任务，读接口[read_nbi](./read_nbi.md)异步添加读任务，[read_reduce_nbi](./read_reduce_nbi.md)异步添加读归约任务，[drain](./drain.md)通过轮询CQ（Completion Queue，完成队列）等待全部任务完成。
+`asc::urma_jetty`提供AIV侧的SIMD点对点通信接口。[write_nbi](./write_nbi.md)、[write_value_nbi](./write_value_nbi.md)和[write_with_notify_nbi](./write_with_notify_nbi.md)向远端写入数据，[read_nbi](./read_nbi.md)从远端读取数据，[read_reduce_nbi](./read_reduce_nbi.md)读取远端数据并与本端数据归约。通过[wqe_config](./wqe_config.md)配置请求的执行顺序、完成通知和轮询方式。
 
 通道的底层通信资源包含SQ与CQ：添加任务时，任务描述（WQE，Work Queue Element，工作队列元素）记录一次任务的对端地址、本地地址与长度等信息，先组装在WQE暂存缓冲中再写入SQ；任务完成后生成完成记录（CQE）写入CQ。任务提交容量即SQ深度（sqDepth），完成记录容量即CQ深度（cqDepth），均由Host侧创建通道资源时设置为2的次幂。单个任务的WQEBB（WQE Basic Block，WQE基本块，即SQ中64字节的基本存储单元）占用：`write_nbi`、`write_value_nbi`、`read_nbi`与`read_reduce_nbi`各占1个WQEBB，`write_with_notify_nbi`占2个WQEBB。
 
@@ -37,8 +37,9 @@
 典型使用流程如下：
 
 1. 构造[asccomm_peer](./asccomm_peer.md)解析对端元数据，构造`urma_jetty`绑定工作队列（同一通道列表与同一`channel_idx`）。
-2. 通过读/写接口异步提交任务（默认立即发布；批量提交时`do_commit`为`false`入队、[ring_doorbell](./ring_doorbell.md)发布）。
-3. 调用[drain](./drain.md)阻塞等待全部任务完成。
+2. 调用[set_wqe_buff](./set_wqe_buff.md)绑定WQE暂存缓冲和同步事件ID。
+3. 通过读/写接口异步提交任务（默认立即发布；批量提交时`do_commit`为`false`入队、[ring_doorbell](./ring_doorbell.md)发布）。
+4. 调用[drain](./drain.md)阻塞等待全部任务完成。
 
 ## 函数原型
 
@@ -90,7 +91,16 @@ __aicore__ inline asccomm_work_queue(
 
 ### SQ/CQ游标交接
 
-工作队列初始化时从GM载入SQ/CQ游标。PI、CI和深度从UB描述符读取。每个队列由一个消费者回收CQE。SIMD回收时更新UB中的SQ CI和CQ CI，并通过 `WriteGmBypassDCache` 写回GM。跨核移交队列时，接收核在收到交接通知后初始化本核的工作队列描述符，从GM载入最新游标。
+工作队列初始化时从GM载入SQ/CQ游标。以下接口读取UB描述符。与SIMT共享描述符时，SIMD须在V→S同步后读取SIMT更新的游标。
+
+| 队列 | 生产者索引（PI） | 消费者索引（CI） | 总容量 | 单位 |
+| --- | --- | --- | --- | --- |
+| SQ | [get_sq_pi](./get_sq_pi.md) | [get_sq_ci](./get_sq_ci.md) | [get_sq_depth](./get_sq_depth.md) | WQEBB |
+| CQ | [get_cq_pi](./get_cq_pi.md) | [get_cq_ci](./get_cq_ci.md) | [get_cq_depth](./get_cq_depth.md) | CQE |
+
+在途量不超过队列深度时，按32位无符号数计算剩余容量`depth - (PI - CI)`。[指定位置写](./simt_write_nbi.md#指定sq位置写的游标与容量)在发布时推进PI。规划下一批时，须另行扣除已分配但尚未发布的WQEBB及其预期CQE。
+
+每个队列由一个消费者回收CQE。SIMD回收时更新UB中的SQ CI和CQ CI，并通过 `WriteGmBypassDCache` 写回GM。跨核移交队列时，接收核在收到交接通知后初始化本核的工作队列描述符，从GM载入最新游标。
 
 ## 调用示例
 

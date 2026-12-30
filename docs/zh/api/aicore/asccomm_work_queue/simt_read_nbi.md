@@ -112,12 +112,10 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_work_queue_read_vf(
 }
 ```
 
-延迟提交时，`do_commit`模板参数设为`false`，读任务只入队不发布，由一个线程调用[enforce_tail_ack](./simt_enforce_tail_ack.md)为本批最后一条请求补上完成项，再经V→S同步后交给SIMD侧发布：
+由SIMD发布延迟读请求时，按[SIMT入队与SIMD发布](./simt_urma_jetty.md#simt入队与simd发布)中的流程共享队列，将VF循环内的写操作替换为以下读操作。本端和远端均需提供至少1024字节的已注册缓冲区，每次读取其中的256字节。
 
 ```cpp
-// 延迟提交：读任务先驻留在SQ中，尚未发布
-jetty.read_nbi<false>(warp, peer, local_buffer, remote_buffer, BYTES);
-
-// 所有生产者完成后，由一个线程为本批最后一条请求补上完成项
-jetty.enforce_tail_ack();
+rc = jetty.read_nbi<false>(warp, peer, local_buffer + i * bytes, remote_buffer + i * bytes, bytes);
 ```
+
+所有lane汇合后，由lane 0调用[enforce_tail_ack](./simt_enforce_tail_ack.md)。SIMD完成V→S同步并确认入队和收尾均成功后发布，等待[drain](./drain.md)成功返回后再读取本端数据。

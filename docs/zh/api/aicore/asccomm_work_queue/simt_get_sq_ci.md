@@ -46,7 +46,7 @@ __simt_callee__ __forceinline__ uint32_t get_sq_ci() const;
 
 ## 约束说明
 
-- 按无符号差值计算在途占用时，在途占用的WQEBB数须小于SQ深度，否则计算结果失效。
+- 按32位无符号差值计算在途占用时，在途WQEBB数不得超过SQ深度。
 
 ## 调用示例
 
@@ -76,10 +76,14 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_get_sq_ci_vf(
     const uint32_t pending_sqes = jetty.get_sq_pi() - jetty.get_sq_ci();
     const uint32_t free_sqes = jetty.get_sq_depth() - pending_sqes;
 
-    // 空闲容量不足时先回收，再继续预留
+    // 一条双SGE写请求一个CQE，SIMT发布另需2个填充WQEBB。
     const uint32_t slots = jetty.num_slots(2U);
-    if (free_sqes < slots) {
-        jetty.drain_until<TIMEOUT_CYCLES>(warp, slots, 1U);
+    const uint32_t free_cqes = jetty.get_cq_depth() - (jetty.get_cq_pi() - jetty.get_cq_ci());
+    if (free_sqes < slots + 2U || free_cqes < 1U) {
+        // slots只计载荷。drain_until额外检查2个填充WQEBB的空闲容量，槽位仍由调用方预留。
+        if (jetty.drain_until<TIMEOUT_CYCLES>(warp, slots, 1U) != 0) {
+            return;
+        }
     }
 }
 ```

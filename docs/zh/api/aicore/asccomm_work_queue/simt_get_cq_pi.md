@@ -28,7 +28,7 @@
 
 头文件：`asccomm_work_queue/asccomm_work_queue_simt.h`。
 
-返回CQ（Completion Queue，完成队列）的生产者索引pi（Producer Index），即软件累计预期的CQE位置，单位为CQE，按32位无符号数回绕。该位置随发布时请求的CQE数累加，不能判断硬件完成项是否就绪。读取该游标不触发轮询或预留。CQ可用容量为`get_cq_depth() - (get_cq_pi() - get_cq_ci())`。本接口与[指定位置写](./simt_write_nbi.md)配套使用。
+返回CQ（Completion Queue，完成队列）的生产者索引pi（Producer Index），即软件累计预期的CQE位置，单位为CQE，按32位无符号数回绕。自动预留的延迟批次在收尾时计入预期CQE，指定位置写在发布时按`num_cqe`累加。硬件写入CQE的进度须通过轮询确认。读取该游标不触发轮询或预留。CQ可用容量为`get_cq_depth() - (get_cq_pi() - get_cq_ci())`。本接口与[指定位置写](./simt_write_nbi.md)配套使用。
 
 ## 函数原型
 

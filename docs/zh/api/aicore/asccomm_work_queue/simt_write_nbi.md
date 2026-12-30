@@ -30,7 +30,7 @@
 
 将本端数据写入远端`dst_addr`，默认不等待完成即返回。支持连续写和多SGE（Scatter-Gather Element，离散内存段描述）离散写两种模式：连续写模式将本端`src_addr`起始的单段连续数据写入远端`dst_addr`；多SGE离散写模式将`sges`给出的多个离散源段写入远端`dst_addr`，写入数据为各源段依次拼接的结果。
 
-连续写模式下，单个`write_nbi`任务在发送队列中占用1个WQEBB（WQE Basic Block，WQE基本块，64字节）。多SGE离散写模式下，单个`write_nbi`任务的占用随内存段数量增加：占用WQEBB数 = `1 + ⌈(sge_num − 1) ÷ 4⌉`（向上取整），最多占用4个WQEBB。
+连续写的WQE占1个WQEBB（WQE Basic Block，64字节）。多SGE写按有效源段数`n`占用`1 + ⌈(n − 1) ÷ 4⌉`个WQEBB。数组重载按输入顺序保留`addr`和`len`均非零的源段。例如，`sge_num=6`且仅2段有效时占2个WQEBB。指定位置写由调用方传入`num_valid_sges`作为`n`，前`n`个lane须各提供一个有效源段。
 
 ## 函数原型
 
@@ -67,7 +67,7 @@ __simt_callee__ __forceinline__ int32_t write_nbi(
 
 | 参数名 | 描述 |
 | --- | --- |
-| `sge_num` | 多SGE接口的源段（SGE，Scatter-Gather Element，离散内存段描述）个数，取值范围[1, 13]。 |
+| `sge_num` | 多SGE接口的源段数组长度，取值范围[1, 13]。 |
 | `config` | 自动预留时默认使用`ASCCOMM_DEFAULT_WQE_CFG`，要求`inline_en=0`。立即请求和批尾强制请求一个CQE。详见[WQE配置与完成语义](./simt_urma_jetty.md#wqe配置与完成语义)。 |
 | `do_commit` | 是否随本次调用发布表项。`false`表示延迟发布，后续由[ring_doorbell](./simt_ring_doorbell.md)统一触发发布。默认`true`。 |
 | `coop_group` | SIMT协同线程组类型，默认值为`asccomm_coop_thread`；多SGE接口要求warp级线程组（如`asccomm_coop_warp`）。 |
@@ -85,7 +85,7 @@ __simt_callee__ __forceinline__ int32_t write_nbi(
 | `dst_addr` | 输出 | 远端目的GM（Global Memory，全局内存）地址。 |
 | `src_addr` | 输入 | 本端源GM地址。 |
 | `num_bytes` | 输入 | 写入长度，单位为字节。 |
-| `sges` | 输入 | 本端离散内存段描述[asccomm_sge](./asccomm_sge.md)数组（多SGE接口），每个元素包含`addr`（段起始GM地址）与`len`（段长度，单位为字节），元素个数为`sge_num`，写入远端的数据为各源段依次拼接的结果。数组按输入顺序压紧有效项（`addr`和`len`均非零），全部为空时接口返回`-1`。 |
+| `sges` | 输入 | 本端离散内存段描述[asccomm_sge](./asccomm_sge.md)数组（多SGE接口），每个元素包含`addr`（段起始GM地址）与`len`（段长度，单位为字节），元素个数为`sge_num`，写入远端的数据为各源段依次拼接的结果。warp内无有效源段时返回`-1`，不预留SQ空间。 |
 | `sq_pi` | 输入 | 调用方预留的SQ起点，以64字节WQEBB计。每条写请求需要`num_slots(num_valid_sges)`个连续逻辑槽。 |
 | `num_valid_sges` | 输入 | 有效SGE数，范围为1至13。同一warp的所有lane传入相同值。 |
 | `sge` | 输入 | 当前lane的源段。编号从0到`num_valid_sges - 1`的lane按传输顺序各提供一个有效SGE。 |
@@ -106,7 +106,7 @@ __simt_callee__ __forceinline__ int32_t write_nbi(
 ## 约束说明
 
 - 当前仅支持UB_CTP协议。
-- 写入长度`num_bytes`（多SGE离散写模式为各段`len`之和）需大于0，且不超过256MB（`256 * 1024 * 1024`字节）。
+- 写入长度`num_bytes`（多SGE离散写模式为有效源段的`len`之和）需大于0，且不超过256MB（`256 * 1024 * 1024`字节）。
 - 远端写入区间（起始地址`dst_addr`、长度为写入长度）必须落在通道注册的远端注册内存范围内。
 - SQ与CQ须能容纳本批请求占用的WQEBB和CQE；空间不足时须先发布已就绪的请求并回收。
 - 调用前需通过[asccomm_peer](./simt_asccomm_peer.md)完成对端元数据解析，并通过[urma_jetty](./simt_urma_jetty.md)构造函数绑定工作队列。
@@ -218,8 +218,11 @@ inline constexpr asc::wqe_config request_completion{1U, 0U, 0U, 1U, 0U, 0U};
 
 // VF 内，全部 lane 参与，由同一 warp 独占本次预留、写入和发布。
 const uint32_t slots = jetty.num_slots(2U);
-jetty.drain_until<TIMEOUT_CYCLES>(warp, slots, 1U);
+if (jetty.drain_until<TIMEOUT_CYCLES>(warp, slots, 1U) != 0) {
+    return;
+}
 const uint32_t sq_pi = jetty.get_sq_pi();
-jetty.write_nbi<request_completion>(warp, sq_pi, peer, dst, 2U, lane_sge);
-jetty.ring_doorbell(warp, sq_pi + slots, 1U);
+if (jetty.write_nbi<request_completion>(warp, sq_pi, peer, dst, 2U, lane_sge) == 0) {
+    jetty.ring_doorbell(warp, sq_pi + slots, 1U);
+}
 ```

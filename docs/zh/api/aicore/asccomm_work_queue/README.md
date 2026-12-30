@@ -1,6 +1,6 @@
 # AI Core urma_jetty API
 
-AI Core侧基于工作队列的底层点对点通信接口，通过`asccomm_peer`解析对端元数据后，向远端Device内存异步提交单段写、值内联写、带通知写、读与读归约任务，提供SIMD（`asc::urma_jetty`）与SIMT（`asc::simt::urma_jetty`）两套接口。
+SIMD（`asc::urma_jetty`）和SIMT（`asc::simt::urma_jetty`）均支持读、写、立即数写和带通知写。SIMD还支持读归约和指定位置填充，SIMT还支持多SGE写、指定位置写和原子加。
 
 - [SIMD接口](./_dump_node_urma_jetty.md)
   - [urma_jetty](./urma_jetty.md)
@@ -17,6 +17,12 @@ AI Core侧基于工作队列的底层点对点通信接口，通过`asccomm_peer
   - [drain](./drain.md)
   - [ring_doorbell](./ring_doorbell.md)
   - [write_nop_nbi](./write_nop_nbi.md)
+  - [get_sq_pi](./get_sq_pi.md)
+  - [get_sq_ci](./get_sq_ci.md)
+  - [get_sq_depth](./get_sq_depth.md)
+  - [get_cq_pi](./get_cq_pi.md)
+  - [get_cq_ci](./get_cq_ci.md)
+  - [get_cq_depth](./get_cq_depth.md)
 - [SIMT接口](./_dump_node_simt_urma_jetty.md)
   - [urma_jetty](./simt_urma_jetty.md)
   - [asccomm_peer](./simt_asccomm_peer.md)
@@ -38,3 +44,4 @@ AI Core侧基于工作队列的底层点对点通信接口，通过`asccomm_peer
   - [enforce_tail_ack](./simt_enforce_tail_ack.md)
 - [数据结构](./_dump_node_data_structures.md)
   - [asccomm_sge](./asccomm_sge.md)
+  - [wqe_config](./wqe_config.md)

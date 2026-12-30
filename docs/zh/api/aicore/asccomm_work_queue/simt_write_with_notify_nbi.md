@@ -61,7 +61,7 @@ __simt_callee__ __forceinline__ int32_t write_with_notify_nbi(
 | `dst_addr` | 输出 | 远端目的GM（Global Memory，全局内存）地址。 |
 | `src_addr` | 输入 | 本端源GM地址。 |
 | `num_bytes` | 输入 | 写入长度，单位为字节。 |
-| `notify_addr` | 输入 | 远端通知GM地址。 |
+| `notify_addr` | 输出 | 远端通知GM地址。 |
 | `notify_value` | 输入 | 远端通知值。 |
 
 ## 返回值说明

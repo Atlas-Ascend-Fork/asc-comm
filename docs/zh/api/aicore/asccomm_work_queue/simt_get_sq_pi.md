@@ -28,7 +28,7 @@
 
 头文件：`asccomm_work_queue/asccomm_work_queue_simt.h`。
 
-返回SQ（Send Queue，发送队列）的生产者索引pi（Producer Index），即软件已发布的SQ位置，单位为WQEBB，按32位无符号数回绕。读取该游标不触发轮询或预留。SQ可用容量为`get_sq_depth() - (get_sq_pi() - get_sq_ci())`。本接口与[指定位置写](./simt_write_nbi.md)配套使用。
+返回SQ（Send Queue，发送队列）的生产者索引pi（Producer Index），即UB队列描述符中已计入的SQ位置，单位为WQEBB，按32位无符号数回绕。读取该游标不触发轮询或预留。SQ可用容量为`get_sq_depth() - (get_sq_pi() - get_sq_ci())`。本接口与[指定位置写](./simt_write_nbi.md)配套使用。
 
 ## 函数原型
 
@@ -42,17 +42,18 @@ __simt_callee__ __forceinline__ uint32_t get_sq_pi() const;
 
 ## 返回值说明
 
-`uint32_t`，软件已发布的SQ位置，单位为WQEBB，按32位无符号数回绕。
+`uint32_t`，UB队列描述符中的SQ位置，单位为WQEBB，按32位无符号数回绕。
 
 ## 约束说明
 
-- 按无符号差值计算在途占用时，在途占用的WQEBB数须小于SQ深度，否则计算结果失效。
+- 指定位置写在发布时推进SQ PI。自动预留的延迟批次调用[enforce_tail_ack](./simt_enforce_tail_ack.md)收尾时即可推进SQ PI，随后仍需发布。
+- 按32位无符号差值计算在途占用时，在途WQEBB数不得超过SQ深度。
 
 ## 调用示例
 
 get_sq_pi接口的调用示例如下。为聚焦接口用法，示例省略返回值检查与错误处理；VF入口的`channel_list`为Host侧建链后按peer组装并拷入Global Memory的通道句柄列表基址，`channel_idx`为通道在列表中的下标。
 
-读取当前发布位置，并据此得到一条双SGE指定位置写的起点与下一条WQE的位置：
+一个warp独占队列，在当前SQ PI处写入一条单SGE请求并发布。
 
 ```cpp
 // 命名空间作用域，字段依次为odr、fence、se、cqe、inline_en、auto_poll_cq
@@ -83,9 +84,12 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_get_sq_pi_vf(
 
     // 当前发布位置作为本条WQE的起点
     const uint32_t sq_pi = jetty.get_sq_pi();
-    // 下一条WQE从sq_pi + slots开始，按32位无符号数回绕
     const uint32_t slots = jetty.num_slots(1U);
-    const uint32_t next_sq_pi = sq_pi + slots;
+    if (jetty.drain_until<TIMEOUT_CYCLES>(warp, slots, 1U) != 0) {
+        return;
+    }
+    // SIMT发布后，下一批从end_sq_pi + 2开始。
+    const uint32_t end_sq_pi = sq_pi + slots;
 
     // lane 0提供有效源段，其余lane传入值初始化的asccomm_sge{}
     asc::simt::asccomm_sge lane_sge{};
@@ -93,9 +97,11 @@ __simt_vf__ __launch_bounds__(1024) inline void simt_get_sq_pi_vf(
         lane_sge.addr = reinterpret_cast<uint64_t>(local_buffer);
         lane_sge.len = BYTES;
     }
-    // 以sq_pi为起点写入一条单SGE指定位置写，并发布[sq_pi, next_sq_pi)
-    jetty.write_nbi<request_completion>(warp, sq_pi, peer, remote_buffer, 1U, lane_sge);
-    jetty.ring_doorbell(warp, next_sq_pi, 1U);
+    // 以sq_pi为起点写入一条单SGE指定位置写，并发布[sq_pi, end_sq_pi)
+    if (jetty.write_nbi<request_completion>(warp, sq_pi, peer, remote_buffer, 1U, lane_sge) != 0) {
+        return;
+    }
+    jetty.ring_doorbell(warp, end_sq_pi, 1U);
 
     // 等待本批任务完成
     jetty.drain<TIMEOUT_CYCLES>(warp);
