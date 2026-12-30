@@ -23,8 +23,10 @@
 
 ## 功能说明
 
-该接口在CCU kernel内部对带token的地址执行一次同步标量加载或存储。每次操作只传输
-一个CCU变量值。
+这两个接口在CCU kernel内部执行同步标量读写：
+
+- `__ccu_load_variable`：从带 token 的源地址所指向的内存位置，读取一个标量值到 CCU 变量。
+- `__ccu_store_variable`：将 CCU 变量中的一个标量值，写入带 token 的目标地址所指向的内存位置。
 
 ## 函数原型
 
