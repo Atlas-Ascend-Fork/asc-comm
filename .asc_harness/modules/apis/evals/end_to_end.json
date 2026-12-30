@@ -1,0 +1,181 @@
+{
+  "skill_name": "asc-comm-query-find-apis",
+  "eval_mode": "text",
+  "note": "端到端评测：每个 prompt 是一个真实用户问题，expected_output 是回答必须包含的事实与出处。运行方式由评测方决定（人工或 LLM 判定），不进 CI。检索层回归见 evals/retrieval.json。",
+  "evals": [
+    {
+      "id": 1,
+      "title": "按方法名定位接口并给出源码位置",
+      "prompt": "WriteNbi 在哪个头文件、哪几行？它的参数顺序是什么？",
+      "expected_output": "通过 access.py lookup WriteNbi 查到 wq.simd.write_nbi 与 wq.simt.write_nbi 两条重载，返回 include/aicore/asccomm_work_queue/asccomm_work_queue.h 与 asccomm_work_queue_simt.h 的路径，location 覆盖从 Doxygen 注释块起始到声明结束的完整区间，start_line/end_line 可直接用于读源码。lookup --read 返回带行号的声明切片。",
+      "expectations": [
+        "override_id",
+        "头文件路径",
+        "行号范围",
+        "参数顺序"
+      ],
+      "files": []
+    },
+    {
+      "id": 2,
+      "title": "按 override_id 精确查重载",
+      "prompt": "wq.simt.ring_doorbell 的完整契约是什么？调用它有哪些硬性前提？",
+      "expected_output": "access.py lookup wq.simt.ring_doorbell --read 返回该方法所在的 profile、@brief、@note 与声明切片。硬性前提包括：第一个 warp 的 lane 0~15 必须同时活跃（group size < 16 会 trap）、每个队列只能由一个 group 发布、非空批次额外占用 2 个 WQEBB 且不申请 CQE。这些约束同时登记在硬件事实库的 constraints --api wq.simt.ring_doorbell 里。",
+      "expectations": [
+        "wq.simt.ring_doorbell",
+        "lane 0~15",
+        "一个 group",
+        "2 个 WQEBB"
+      ],
+      "files": []
+    },
+    {
+      "id": 3,
+      "title": "按 profile 浏览接口族",
+      "prompt": "jetty_write 这个 profile 下有哪些接口？它们共同的必填字段是什么？",
+      "expected_output": "access.py catalog --profile jetty_write 列出该 profile 下的全部声明（9 条）。access.py rules --profile jetty_write 给出机读契约：该 profile 必填 publish_mode、completion、wqe_cost，没有禁止字段。rule_ref 指向 references/jetty-api-rule.md 里对应 profile 的表格行。",
+      "expectations": [
+        "jetty_write",
+        "publish_mode",
+        "completion",
+        "wqe_cost",
+        "9 条"
+      ],
+      "files": []
+    },
+    {
+      "id": 4,
+      "title": "结构化过滤：通配符与 header 组合",
+      "prompt": "我想看 asccomm_work_queue_simt.h 里所有以 write 开头的方法，有哪些？",
+      "expected_output": "access.py search --api 'write_*' --header asccomm_work_queue_simt --format text 只返回该头文件下方法名匹配 write_* 的声明，包含 wq.simt.write_nbi、wq.simt.write_with_notify_nbi 等，并给出各自的 location。三个结构化过滤器 --api / --profile / --header 可以单独或组合使用。",
+      "expectations": [
+        "write_*",
+        "asccomm_work_queue_simt",
+        "location"
+      ],
+      "files": []
+    },
+    {
+      "id": 5,
+      "title": "中文语义查询路由到文档",
+      "prompt": "延迟提交是什么意思？什么场景下应该用？",
+      "expected_output": "API 注释是英文，中文术语不做人工映射表。CJK 查询会自动附带文档小节命中（doc_hits），需要中文语义时用 access.py docs 延迟提交，返回 docs/ 下相关小节的路径、行号、标题与摘要。回答应引用实际读过的文档路径，并说明适用边界。",
+      "expectations": [
+        "docs 子命令",
+        "doc_hits",
+        "文档路径与行号"
+      ],
+      "files": []
+    },
+    {
+      "id": 6,
+      "title": "未命中时的行为",
+      "prompt": "帮我查一下 WriteLegacy 这个接口。",
+      "expected_output": "access.py lookup WriteLegacy 返回 mode: not_found，给出改写建议（试更短的名字、用 override_id、或 search <关键词> --profile <id>），退出码为 3。不应编造接口签名或参数。若用户确实需要该能力，建议用 search 按功能关键词检索已标注接口。",
+      "expectations": [
+        "mode: not_found",
+        "退出码 3",
+        "改写建议"
+      ],
+      "files": []
+    },
+    {
+      "id": 7,
+      "title": "架构边界过滤",
+      "prompt": "有没有只在 9201 上可用的 Jetty 接口？",
+      "expected_output": "access.py search --arch 9201 返回空结果，退出码为 3。当前 46 条 public 声明全部标注 @archs 3510，没有登记 9201 的接口。这是本库未登记，不能表述为 9201 不支持 Jetty；需要核对目标 SDK 的头文件或补充标注后再下结论。",
+      "expectations": [
+        "--arch 9201",
+        "退出码 3",
+        "未登记而非不支持"
+      ],
+      "files": []
+    },
+    {
+      "id": 8,
+      "title": "标注契约校验",
+      "prompt": "我给 asccomm_work_queue.h 新增了一个 public 方法并补了注释，怎么确认标注写对了？",
+      "expected_output": "access.py lint 校验 profile 字段契约、@override_id 唯一性、@archs 合法性、枚举取值、@paired_api 引用可解析、内部符号不泄露。未标注声明报 warning 并在检索中降权。lint 输出 layout/declarations/annotated/errors/warnings 五个计数，errors 必须为 0。",
+      "expectations": [
+        "access.py lint",
+        "errors=0",
+        "@override_id",
+        "@paired_api"
+      ],
+      "files": []
+    },
+    {
+      "id": 9,
+      "title": "配套接口展开",
+      "prompt": "write_nbi 提交之后需要调用哪个接口才会真正发出？",
+      "expected_output": "access.py lookup wq.simt.write_nbi 返回的 data 里 paired_api 字段指向 wq.simt.ring_doorbell。提交只把 WQE 写进 SQ，必须由同一个 group 调 ring_doorbell 才发布。ring_doorbell 自身还有 lane 0~15 同时活跃、每队列一个 group、非空批次额外占 2 个 WQEBB 的约束，可继续用 lookup 或 hardware constraints --api wq.simt.ring_doorbell 核对。",
+      "expectations": [
+        "paired_api",
+        "wq.simt.ring_doorbell",
+        "2 个 WQEBB"
+      ],
+      "files": []
+    },
+    {
+      "id": 10,
+      "title": "检索质量回归",
+      "prompt": "怎么确认改了排序逻辑之后检索效果没有退化？",
+      "expected_output": "access.py eval 读取 evals/retrieval.json 的 22 条用例，报告 recall@5 与 MRR，阈值分别是 0.95 与 0.85，未达阈值退出码为 1。API 用例断言 override_id，中文用例断言文档小节命中，不把中文术语映射到英文 API 名。新增接口或改动排序后应同步补充用例。",
+      "expectations": [
+        "access.py eval",
+        "recall@5",
+        "MRR",
+        "22 条"
+      ],
+      "files": []
+    },
+    {
+      "id": 11,
+      "title": "中文自然语句靠卡片别名召回",
+      "prompt": "任务提交之后怎么等待完成？",
+      "expected_output": "knowledge.py search 默认模式会把中文切词并匹配知识卡声明的 aliases，drain 页面声明了“等待”别名，因此 drain 与 simt_drain 排在前列。脚本本身不认识 drain，新增接口时只需在卡片上声明别名。access.py docs 走同一套别名，优先返回该页的功能说明小节。",
+      "expectations": [
+        "aliases",
+        "drain",
+        "功能说明"
+      ],
+      "files": []
+    },
+    {
+      "id": 12,
+      "title": "分页读取与内容变化检测",
+      "prompt": "simt_urma_jetty 这页有 200 多行，怎么分段读才不会漏？",
+      "expected_output": "access.py read 返回带行号的原文、file_sha256、end_of_file 和续读命令。续读必须带上一页的 file_sha256，文件内容变化会报错并要求从第 1 行重读。read 不改写正文，也不把摘要当作原文。",
+      "expectations": [
+        "access.py read",
+        "file_sha256",
+        "end_of_file"
+      ],
+      "files": []
+    },
+    {
+      "id": 13,
+      "title": "标题骨架分诊",
+      "prompt": "我只想知道 simt_urma_jetty 里 WQE 配置那节在第几行，先不读全文。",
+      "expected_output": "access.py outline 返回 CARD_OUTLINE，列出每个标题的行号、层级和标题文本，并附 file_sha256 与 read 命令。输出带 outline_only 标记，说明骨架只用于判断相关性和定位章节，不能作为采用依据。README.md 和 index.md 是导航页，outline 与 read 都会拒绝。",
+      "expectations": [
+        "CARD_OUTLINE",
+        "outline_only",
+        "行号"
+      ],
+      "files": []
+    },
+    {
+      "id": 14,
+      "title": "2201 边界与事实库口径",
+      "prompt": "2201 上能用 asccomm_work_queue 吗？队列深度这些事实在 2201 上是多少？",
+      "expected_output": "不能。源码只有 impl/platform_v310，没有 platform_v220，Jetty 层在 2201 不支持。access.py search --arch 2201 返回未命中（退出码 3），这是预期结果，不要为了召回放宽到其他架构。事实库保留 protocol_ub_ctp=unsupported 与 jetty-api-availability 两条结论，深度、WQE 尺寸等数值事实只登记 3510，不能把 3510 的数值套到 2201 上。",
+      "expectations": [
+        "2201",
+        "不支持",
+        "退出码 3"
+      ],
+      "files": []
+    }
+  ]
+}

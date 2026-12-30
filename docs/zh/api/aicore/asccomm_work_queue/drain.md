@@ -1,3 +1,18 @@
+---
+okftype: reference.api
+description: "Poll the CQ until the initialized UB descriptor's expected CQ head is reached."
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue.h
+    kind: related
+    override_id: wq.simd.drain
+aliases:
+  - 超时
+  - 等待
+  - 阻塞
+version: ">=9.2.0"
+---
 # drain
 
 ## 产品支持情况

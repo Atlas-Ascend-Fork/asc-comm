@@ -1,0 +1,53 @@
+spec_key,arch,component_key,metric,value_numeric,value_text,unit,evidence,source_key,source_line,source_quote,notes
+3510-wqebb-size,3510,WQEBB,wqebb_size,64,64U,B,verified,asccomm-inner-def,89,constexpr uint32_t ASCCOMM_URMA_WQE_BB_SIZE = 64U;,
+3510-dwqe-size,3510,DWQE,dwqe_size,128,128U,B,verified,asccomm-inner-def,90,constexpr uint32_t ASCCOMM_URMA_DWQE_SIZE = 128U;,
+3510-dwqe-bb-cnt,3510,DWQE,dwqe_bb_count,2,2,count,verified,asccomm-inner-def,91,constexpr uint32_t ASCCOMM_URMA_DWQE_BB_CNT = ASCCOMM_URMA_DWQE_SIZE / ASCCOMM_URMA_WQE_BB_SIZE;,
+3510-dwqe-db-offset,3510,DWQE,dwqe_db_offset,128,0x80U,B,verified,asccomm-inner-def,92,constexpr uint32_t ASCCOMM_URMA_DWQE_DB_OFFSET = 0x80U;,
+3510-urma-max-transfer,3510,JETTY,max_transfer_bytes,268435456,256 MiB,B,verified,asccomm-inner-def,80,constexpr uint64_t ASCCOMM_URMA_MAX_TRANSFER_BYTES = 256ULL * 1024ULL * 1024ULL;,URMA 族传输上限（含）
+3510-roce-max-transfer,3510,JETTY,max_transfer_bytes,2147483647,2 GiB - 1,B,verified,asccomm-inner-def,81,constexpr uint64_t ASCCOMM_ROCE_MAX_TRANSFER_BYTES = (2ULL * 1024ULL * 1024ULL * 1024ULL) - 1ULL;,ROCE 族传输上限；原文注释为 accept less than 2GB
+3510-sqe-size,3510,WQE,wqe_size,48,48U,B,verified,asccomm-inner-def,711,"static_assert(sizeof(asccomm_urma_sqe_ctx) == 48U, ""asccomm_urma_sqe_ctx wire layout must not change"");",URMA SQE 线格式；READ/WRITE/REDUCE 共用
+3510-peer-entity-size,3510,PEER,struct_size,48,48U,B,verified,asccomm-wq-layout,47,"static_assert(sizeof(asccomm_peer_entity<COMM_PROTOCOL_UB_CTP>) == 48U, ""UB_CTP peer entity must be 48 bytes"");",
+3510-wq-info-size,3510,WQ_INFO,struct_size,104,104U,B,verified,asccomm-wq-layout,84,"sizeof(asccomm_work_queue_info<COMM_PROTOCOL_UB_CTP>) == 104U, ""UB_CTP work-queue info must be 104 bytes""",
+3510-simt-slot-wqebbs,3510,SQ,slot_wqebbs,4,4U,count,verified,asccomm-simt-def,37,constexpr uint32_t ASCCOMM_SIMT_SLOT_WQEBBS = 4U;,
+3510-simt-max-wqe-bytes,3510,WQE,max_wqe_bytes,256,256U,B,verified,asccomm-simt-def,38,constexpr uint32_t ASCCOMM_SIMT_MAX_WQE_BYTES = ASCCOMM_SIMT_SLOT_WQEBBS * ASCCOMM_URMA_WQE_BB_SIZE;,
+3510-simt-max-sges,3510,SGE,max_sges,13,(256-48)/16,count,verified,asccomm-simt-def,39,constexpr uint32_t ASCCOMM_SIMT_MAX_SGES = (ASCCOMM_SIMT_MAX_WQE_BYTES - sizeof(asccomm_urma_sqe_ctx)) / sizeof(asccomm_urma_sge_ctx);,按 sizeof(asccomm_sge)=16 推导
+3510-simt-warp-size,3510,JETTY,warp_size,32,32U,count,verified,asccomm-simt-def,36,constexpr uint32_t ASCCOMM_SIMT_WARP_SIZE = 32U;,
+3510-simt-dwqe-words,3510,DWQE,dwqe_words,16,16,count,verified,asccomm-simt-def,33,constexpr int ASCCOMM_SIMT_DWQE_WORDS = ASCCOMM_URMA_DWQE_SIZE / sizeof(uint64_t);,
+3510-simt-inline-cfg,3510,WQE,inline_cfg_bits,,"{1,0,0,0,1,0}",bits,verified,asccomm-simt-def,42,"inline constexpr wqe_config ASCCOMM_SIMT_INLINE_CFG{1U, 0U, 0U, 0U, 1U, 0U};",字段顺序见 wqe_config；非标量事实
+3510-sq-depth-runtime,3510,SQ,sq_depth,,runtime,count,partial,asccomm-simt-impl,717,wq_buff->sq_depth = sq->contextInfo.ubJfs.sqDepth;,运行时从 channel 读取，无编译期常量
+3510-cq-depth-runtime,3510,CQ,cq_depth,,runtime,count,partial,asccomm-simt-impl,718,wq_buff->cq_depth = cq->contextInfo.ubJfc.cqDepth;,运行时从 channel 读取，无编译期常量
+3510-cqe-size-runtime,3510,CQ,cqe_size,,runtime,B,partial,asccomm-simt-impl,716,wq_buff->num_cqe_bytes = cq->contextInfo.ubJfc.cqeSize;,运行时从 channel 读取，无编译期常量
+3510-urma-doorbell-width,3510,DOORBELL,doorbell_width,64,64bit,bits,partial,ascend950-chip-constraints,25,URMA 的 Doorbell 为 64bit，只接受完整的 64bit 写入，不支持 Mask 模式。,Doorbell 只接受完整 64bit 写入，不支持 Mask
+3510-aicore-write-granularity,3510,PIPE_MTE3,write_granularity,128,128B,B,partial,ascend950-chip-constraints,29,Aicore 从 MTE3（包含 Fixpipe）、MainScalar、Simt 写数据最小颗粒度为 128B。若数据不满足 128B 时，通过 Mask 掩掉不需要的位；故无法支持写 URMA 的 Doorbell 映射的虚拟地址（Vaddr）。,MTE3（含 Fixpipe）、MainScalar、SIMT 共用该最小写粒度
+3510-ctp-send-max,3510,JFS,max_ctp_send_bytes,4096,4KB,B,partial,ascend950-chip-constraints,59,URMA CTP send 操作单 WQE 数据量 <=4KB（客户可见）。,超过上限会触发 JFS AE 并需要重建 Jetty
+3510-rct-concurrency-max,3510,RCT,concurrent_rct_limit,12,<=12,count,partial,ascend950-chip-constraints,71,使用 URMA 流量在单 U DIE 上并发的 RCT 总数 >12 时，可能出现芯片调度卡住问题，需要复位芯片。,单 U DIE 上并发 RCT 总数不得超过 12
+3510-jetty-concurrency-for-ub-perf,3510,JETTY,min_jetty_concurrency_for_ub_perf,56,<57,count,partial,ascend950-chip-constraints,87,URMA jetty 或者 jfs 并发度 <57 且 RTP 并发度 <=64 才能发挥 UB 最优性能（客户感知）。,Jetty 或 JFS 并发度需小于 57
+3510-rtp-concurrency-for-ub-perf,3510,RTP,max_rtp_concurrency_for_ub_perf,64,<=64,count,partial,ascend950-chip-constraints,87,URMA jetty 或者 jfs 并发度 <57 且 RTP 并发度 <=64 才能发挥 UB 最优性能（客户感知）。,RTP 并发度需不超过 64
+3510-urma-jetty-per-rtp,3510,RTP,max_jetty_per_rtp,49,<50,count,partial,ascend950-chip-constraints,119,URMA 单 RTP 绑定的 jetty/jfs 个数 <50；PC16 的 UBG 单 RTP 绑定的 jetty/jfs 个数 <100。,URMA 单 RTP；原文上界写为 <50
+3510-ubg-jetty-per-rtp,3510,RTP,max_jetty_per_rtp,99,<100,count,partial,ascend950-chip-constraints,119,URMA 单 RTP 绑定的 jetty/jfs 个数 <50；PC16 的 UBG 单 RTP 绑定的 jetty/jfs 个数 <100。,PC16 UBG 单 RTP；原文上界写为 <100
+3510-jetty-requests-per-rct,3510,RCT,max_requests_per_rct,50,50,count,partial,ascend950-chip-constraints,128,read 和 write 综合使用 min：单 RCT 可接受的 jetty 请求个数 = 50 个。,READ 与 WRITE 综合取 min 后的容量
+3510-rct-h2d,3510,RCT,rct_per_port,1,1,count,partial,ascend950-chip-constraints,132,1. H2D 口占 1 个 RCT，所以 H2D 口并发的对端 jetty 个数 max = 50。,H2D 口占用 RCT 数
+3510-rct-clos-su,3510,RCT,rct_per_port,4,4,count,partial,ascend950-chip-constraints,133,2. CLOS-SU 口占 4 个 RCT，所以 CLOS-SU 口并发的 jetty 个数 max = 200。,CLOS-SU 口占用 RCT 数
+3510-rct-mesh-su,3510,RCT,rct_per_port,8,8,count,partial,ascend950-chip-constraints,134,3. MESH-SU 口占 8 个 RCT，所以 MESH-SU 口并发的 jetty 个数 max = 400。,MESH-SU 口占用 RCT 数
+3510-rct-so,3510,RCT,rct_per_port,1,1,count,partial,ascend950-chip-constraints,135,4. SO 口占 1 个 RCT，所以 SO 口并发的对端 jetty 个数 max = 50。,SO 口占用 RCT 数
+3510-peer-jetty-h2d,3510,RCT,max_peer_jetty_per_port,50,50,count,partial,ascend950-chip-constraints,132,1. H2D 口占 1 个 RCT，所以 H2D 口并发的对端 jetty 个数 max = 50。,H2D 口并发对端 Jetty 上限
+3510-peer-jetty-clos-su,3510,RCT,max_peer_jetty_per_port,200,200,count,partial,ascend950-chip-constraints,133,2. CLOS-SU 口占 4 个 RCT，所以 CLOS-SU 口并发的 jetty 个数 max = 200。,CLOS-SU 口并发对端 Jetty 上限
+3510-peer-jetty-mesh-su,3510,RCT,max_peer_jetty_per_port,400,400,count,partial,ascend950-chip-constraints,134,3. MESH-SU 口占 8 个 RCT，所以 MESH-SU 口并发的 jetty 个数 max = 400。,MESH-SU 口并发对端 Jetty 上限
+3510-peer-jetty-so,3510,RCT,max_peer_jetty_per_port,50,50,count,partial,ascend950-chip-constraints,135,4. SO 口占 1 个 RCT，所以 SO 口并发的对端 jetty 个数 max = 50。,SO 口并发对端 Jetty 上限
+3510-ummu-page-size,3510,UMMU,ummu_page_size,2097152,2M,B,partial,ascend950-chip-constraints,148,为达 URMA 带宽目标和 ub memory 时延目标，需使用 2M 粒度创建 UMMU 页表。,为 URMA 带宽与 UB Memory 时延目标建议的页表粒度
+3510-tlb-miss-latency-min,3510,UMMU,tlb_miss_extra_latency,1,1~2us,us,partial,ascend950-chip-constraints,152,1. UMMU TLB miss 之后硬件每次上总线读写数据增加 1~2us，导致 URMA 带宽下降到芯片出口带宽的约 60%。ub mem 时延增加 1~2us。,TLB miss 后每次总线读写增加的时延下限
+3510-tlb-miss-latency-max,3510,UMMU,tlb_miss_extra_latency,2,1~2us,us,partial,ascend950-chip-constraints,152,1. UMMU TLB miss 之后硬件每次上总线读写数据增加 1~2us，导致 URMA 带宽下降到芯片出口带宽的约 60%。ub mem 时延增加 1~2us。,TLB miss 后每次总线读写增加的时延上限
+3510-tlb-miss-bandwidth-ratio,3510,UMMU,bandwidth_ratio_after_tlb_miss,0.6,~60%,ratio,partial,ascend950-chip-constraints,152,1. UMMU TLB miss 之后硬件每次上总线读写数据增加 1~2us，导致 URMA 带宽下降到芯片出口带宽的约 60%。ub mem 时延增加 1~2us。,URMA 带宽下降到芯片出口带宽的约 60%
+3510-tp-per-npu,3510,TP,max_rtp_per_npu,8032,8032 / NPU,count,partial,ascend950-chip-constraints,172,| TP（RTP 和 UTP） | 8032 / NPU | G 项目 TP 系统配置为：两个 NPU 卡之间创建一个 RTP，包含 1 个 TPG + 2 REQ TPN + 2 RESP TPN；每 rank 预留 8K 个 TPN 资源，其中系统预留 160 个，剩余 8192-160 = 8032 个供业务使用；则每个 NPU 卡最多可以和 8032/4 = 2008 个对端创建 RTP。备注：受限于高安内存约束（256MB），无法扩。 | 可见 | 产品根据不同硬件形态刷新呈现 |,每 NPU 业务可用 TP（RTP 和 UTP）总数
+3510-tpg-per-npu,3510,TP,max_tpg_per_npu,8032,8032 / NPU,count,partial,ascend950-chip-constraints,173,| TPG | 8032 / NPU | NA | 不可见 | |,每 NPU TPG 数
+3510-utp-per-npu,3510,TP,max_utp_per_npu,160,160 / NPU,count,partial,ascend950-chip-constraints,174,| ipoverurma UTP | 160 / NPU | NA | 不可见 | |,每 NPU ipoverurma UTP 数
+3510-ctp-per-npu,3510,RCT,max_ctp_per_npu,10240,10240 / NPU,count,partial,ascend950-chip-constraints,175,| CTP | 10240 / NPU | 每个 NPU 卡最多可和 10240 个对端创建 CTP | 可见 | |,每 NPU 可创建 CTP 数
+3510-ccu-jetty-per-fe,3510,JETTY,max_ccu_jetty_per_fe,128,128 / FE,count,partial,ascend950-chip-constraints,177,| CCU jetty（包括 jfs 和 jfc） | 128 / FE | 每 die 可创建的 CCU jetty 个数 | 可见 | |,每 die 可创建的 CCU Jetty 数
+3510-normal-jetty-per-device,3510,JETTY,max_normal_jetty_per_device,6940,4096+2044+800,count,partial,ascend950-chip-constraints,180,| user_ctrl_normal jetty（包括 jfs 和 jfc） | 4096 / FE | 每 udma 设备可创建的 normal jetty 个数 = 4096+2044 + 800（预估可使用的公知 jetty）= 6940 | 可见 | |,每 udma 设备可创建的 normal Jetty 总数
+3510-normal-jetty-per-fe,3510,JETTY,normal_jetty_per_fe,2044,2044 / FE,count,partial,ascend950-chip-constraints,181,| normal jetty/jfs（包括 jfs 和 jfc） | 2044 / FE | 可见 | | |,每 FE 的 normal Jetty/JFS 配额
+3510-jfr-per-fe,3510,JFR,max_jfr_per_fe,3964,3964 / FE,count,partial,ascend950-chip-constraints,182,| JFR | 3964 / FE | 每 udma 设备可创建的 jfr 个数 | 可见 | |,每 udma 设备可创建的 JFR 数
+3510-tlb-cache-entries,3510,UMMU,tlb_cache_entries,512,512 个,count,partial,ascend950-chip-constraints,183,| 芯片 TLB cache | 512 个 | 点对点通信时内存地址范围 <=1GB | 可见 | |,芯片 TLB cache 项数
+3510-jetty-cache,3510,JETTY,jetty_cache_size,56,56 个,count,partial,ascend950-chip-constraints,184,| jetty cache | 56 个 | 高性能编程并发的 jetty 最大个数（TX） | 可见 | |,高性能编程并发 Jetty 最大个数（TX）
+3510-tp-cache,3510,TP,tp_cache_size,64,64 个,count,partial,ascend950-chip-constraints,185,| TP cache | 64 个 | 高性能编程并发的 TP 最大个数（TX） | 可见 | |,高性能编程并发 TP 最大个数（TX）
+3510-pcie-completion-timeout-min,3510,SDMA,pcie_completion_timeout,1,1~1.5S,s,partial,ascend950-chip-constraints,190,PCIe 部分业务场景大压力情况下，芯片间端到端处理时间可能超出 HOST 侧 RC 协商的 PCIe completion timeout 时间。当发生 CPL timeout 错误时，建议根据场景调整扩大 HOST 侧 RC 的 PCIe completion timeout 时长（例如调整到 1~1.5S）。,建议 HOST 侧 RC CPL 超时下限
+3510-pcie-completion-timeout-max,3510,SDMA,pcie_completion_timeout,1.5,1~1.5S,s,partial,ascend950-chip-constraints,190,PCIe 部分业务场景大压力情况下，芯片间端到端处理时间可能超出 HOST 侧 RC 协商的 PCIe completion timeout 时间。当发生 CPL timeout 错误时，建议根据场景调整扩大 HOST 侧 RC 的 PCIe completion timeout 时长（例如调整到 1~1.5S）。,建议 HOST 侧 RC CPL 超时上限

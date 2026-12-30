@@ -1,0 +1,25 @@
+node_key,name,component_type,parent_key,description
+SQ,发送队列,queue,,存放 WQE 的环形缓冲区，以 WQEBB 为粒度
+CQ,完成队列,queue,,返回完成信息；SIMT 门铃追加的两个填充 WQEBB 不申请 CQE
+WQE,工作队列条目,descriptor,SQ,一次通信请求的描述符；可跨多个 WQEBB
+WQEBB,WQE 块,descriptor,SQ,WQE 的分配粒度，64 字节
+DWQE,门铃 WQE,descriptor,SQ,发布时写入 SQ 尾部的 128 字节控制块，占 2 个 WQEBB
+SGE,散布表项,descriptor,WQE,描述一段本地或远端缓冲区
+PEER,对端实体,engine,,描述对端 EID/token/基址；UB_CTP 下 48 字节
+WQ_INFO,工作队列元数据,engine,,SQ/CQ 基址、深度、生产者计数等；UB_CTP 下 104 字节
+JETTY,Jetty 通信引擎,engine,,UB_CTP 直达通路，提供 read/write/atomic 等原语
+UB,统一缓冲区,memory,,AI Core 本地缓冲区，暂存 WQE 与通信元数据
+GM,全局内存,memory,,设备全局内存，承载 SQ/CQ 环形缓冲区
+PIPE_S,标量流水线,pipeline,,负责 WQE 组装与队列状态更新
+PIPE_MTE3,搬运流水线,pipeline,,负责 UB 与 GM 之间的数据搬运
+NIC,网卡引擎,engine,,ROCE 网卡；接收门铃并解析 WQE
+DOORBELL,URMA Doorbell,engine,,URMA 64 位门铃寄存器，只接受完整写入
+RCT,接收上下文,engine,,接收端请求上下文；单 U DIE 并发与单 RCT Jetty 容量受限
+RTP,TP 资源,engine,,TP 资源池；单 RTP 可绑定 Jetty/JFS 数量受限
+TP,传输路径,engine,,TP 资源；并发与缓存影响性能
+JFS,发送上下文,engine,,Jetty 发送侧上下文；超限会进入 error
+JFR,接收上下文,engine,,Jetty 接收侧上下文；RQE 不足会影响共享 TP
+UMMU,UB 内存管理单元,engine,,UB 地址翻译；TLB miss 与页表粒度影响性能
+ST_DEV,st_dev 指令,engine,,用于写 Doorbell 虚拟地址；连续调用不保序
+SDMA,SDMA 搬运引擎,engine,,D2D PCIe 互联时仅支持跨片读
+L2_CACHE,L2 Cache,engine,,L2 缓存；同地址 reduce atomic 在 Protocol Queue 与 L2 串行执行，但 Comp 可提前返回

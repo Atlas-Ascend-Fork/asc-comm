@@ -1,3 +1,17 @@
+---
+okftype: reference.api
+description: "Add add_val to remote dst_addr and fetch its old value to local fetch_addr."
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue_simt.h
+    kind: related
+    override_id: wq.simt.atomic_faa_nbi
+aliases:
+  - 原子加
+  - 原子
+version: ">=9.2.0"
+---
 # atomic_faa_nbi
 
 ## 产品支持情况

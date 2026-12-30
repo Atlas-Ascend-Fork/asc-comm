@@ -8,5 +8,9 @@ AGENTS.md
 .claude/
 .opencode/
 .cursor/
-.agent/
 third_party/
+__pycache__/
+*.pyc
+
+# derived hardware fact database (rebuilt from data/*.csv)
+*.db

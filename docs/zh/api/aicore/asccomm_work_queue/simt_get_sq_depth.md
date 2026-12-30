@@ -1,3 +1,16 @@
+---
+okftype: reference.api
+description: "Return the SQ capacity in WQEBBs."
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue_simt.h
+    kind: related
+    override_id: wq.simt.get_sq_depth
+aliases:
+  - 队列深度
+version: ">=9.2.0"
+---
 # get_sq_depth
 
 ## 产品支持情况

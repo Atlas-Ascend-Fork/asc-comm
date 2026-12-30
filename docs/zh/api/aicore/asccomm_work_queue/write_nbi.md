@@ -1,3 +1,14 @@
+---
+okftype: reference.api
+description: "Enqueue a write WQE on the work-queue SQ."
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue.h
+    kind: related
+    override_id: wq.simd.write_nbi
+version: ">=9.2.0"
+---
 # write_nbi
 
 ## 产品支持情况

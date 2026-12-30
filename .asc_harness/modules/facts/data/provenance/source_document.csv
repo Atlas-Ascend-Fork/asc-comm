@@ -1,0 +1,10 @@
+source_key,title,doc_kind,repo,path,commit_hash,notes
+asccomm-inner-def,asc-comm 通信公共定义,source-constant,asc-comm,src/aicore/asccomm/common/asccomm_inner_def.h,,URMA 几何常量与 static_assert；Jetty 的 platform_v310 实现直接引用这些常量，属于跨层来源
+asccomm-wq-layout,工作队列协议布局,source-assert,asc-comm,src/aicore/asccomm_work_queue/impl/asccomm_work_queue_impl_layout.h,, peer_entity 与 work_queue_info 的 sizeof/offsetof 断言
+asccomm-simt-def,SIMT URMA 工作队列定义,source-constant,asc-comm,src/aicore/asccomm_work_queue/impl/platform_v310/asccomm_simt_urma_work_queue_def.h,, slot/WQE/SGE 上限
+asccomm-simt-impl,SIMT URMA 工作队列实现,source-assert,asc-comm,src/aicore/asccomm_work_queue/impl/platform_v310/asccomm_simt_urma_work_queue.h,, 门铃 lane 约束与发布实现
+asccomm-aiv-impl,AIV URMA 工作队列实现,source-assert,asc-comm,src/aicore/asccomm_work_queue/impl/platform_v310/asccomm_aiv_urma_work_queue.h,, SIMD WQE 暂存到 SQ 的搬运路径
+asccomm-wq-api,Jetty 工作队列对外接口注释,api-doc,asc-comm,include/aicore/asccomm_work_queue/asccomm_work_queue_simt.h,, 对外承诺；约束以此为准
+asccomm-wq-doc,Jetty 工作队列 API 中文文档,api-doc,asc-comm,docs/zh/api/aicore/asccomm_work_queue/drain.md,, 对外 API 页的产品支持表
+asccomm-v310-roce,asccomm 310 平台 ROCE 实现,source-assert,asc-comm,src/aicore/asccomm/impl/platform_v310/asccomm_aiv_roce.h,,3510 ROCE 门铃与发布路径；Jetty 复用同一发布机制，属于跨层来源
+ascend950-chip-constraints,Ascend 950 系列芯片约束,guide,asc-comm,.asc_harness/modules/facts/sources/ascend950_chip_constraints.md,,用户提供的人工整理约束原文；覆盖 950PR/950DT/UnionS，随事实库一起维护

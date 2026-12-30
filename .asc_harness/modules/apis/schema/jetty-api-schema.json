@@ -1,0 +1,128 @@
+{
+  "schema_version": 3,
+  "module": "jetty",
+  "description": "Jetty / asccomm_work_queue 设备侧 API 注释契约。只约束 include/ 下的 public 声明；private 成员不参与索引。字段分两类：通用字段（所有 profile 共用）和 profile 专属字段（仅该 profile 可写，写了即报错）。注释是唯一真源，索引与扫描均从注释派生，不在别处维护参数语义。",
+  "rule_doc": "references/jetty-api-rule.md",
+  "upstream_preserved_fields": ["brief", "param", "tparam", "return", "note", "deprecated"],
+  "fields": [
+    {
+      "name": "override_id",
+      "scope": "universal",
+      "required": true,
+      "summary": "稳定标识，形如 wq.simd.write_nbi。重载必须各不相同；参数类型变化但语义不变时保持不变，语义变化时新增 ID。"
+    },
+    {
+      "name": "archs",
+      "scope": "universal",
+      "required": true,
+      "summary": "支持的架构号，空格分隔，如 3510 或 3510 9201。全架构支持写 all。取值必须来自 known_archs。"
+    },
+    {
+      "name": "ingroup",
+      "scope": "universal",
+      "required": true,
+      "summary": "所属 profile，取值必须来自 profiles。决定该声明必须/禁止携带哪些字段。"
+    },
+    {
+      "name": "publish_mode",
+      "scope": "write_profile",
+      "required": true,
+      "summary": "WQE 发布方式。immediate=入队即敲门铃；deferred=仅入队，需后续 ring_doorbell 发布；manual=调用方自行控制 SQ head。"
+    },
+    {
+      "name": "completion",
+      "scope": "write_profile",
+      "required": true,
+      "summary": "完成与通知语义，格式 主值[:子值]。主值：async=立即返回需显式 drain；blocking=内部轮询到完成；fire_and_forget=不保证完成可见。子值可选：inline=通知值随 WQE 携带；separate=独立通知 WQE；none=不额外通知。省略子值等同于 none。"
+    },
+    {
+      "name": "wqe_cost",
+      "scope": "write_profile",
+      "required": true,
+      "summary": "单次调用消耗的 WQEBB 数量，正整数或闭区间 1..4。用于容量规划，上限必须与实现中的常量一致。"
+    },
+    {
+      "name": "max_bytes",
+      "scope": "write_profile",
+      "required": false,
+      "summary": "单次调用可传输的最大字节数，整数或带单位字符串（如 256MiB）。"
+    },
+    {
+      "name": "alignment",
+      "scope": "write_profile",
+      "required": false,
+      "summary": "地址对齐要求，如 64B、4B、none。"
+    },
+    {
+      "name": "paired_api",
+      "scope": "universal",
+      "required": false,
+      "summary": "必须配套调用的接口，空格分隔的 override_id 列表。如 deferred 提交的写接口标注 ring_doorbell。"
+    },
+    {
+      "name": "precondition",
+      "scope": "universal",
+      "required": false,
+      "summary": "调用前置条件，自由文本。必须描述本接口自身的约束，不写兄弟接口。"
+    }
+  ],
+  "profiles": {
+    "jetty_write": {
+      "summary": "向远端写入数据的接口，含立即/延迟提交两种形态。",
+      "required_fields": ["publish_mode", "completion", "wqe_cost"],
+      "forbidden_fields": [],
+      "allowed_extra_fields": ["max_bytes", "alignment"]
+    },
+    "jetty_completion": {
+      "summary": "等待、回收、推进完成位置的接口。",
+      "required_fields": [],
+      "forbidden_fields": ["publish_mode", "completion", "wqe_cost"],
+      "allowed_extra_fields": []
+    },
+    "jetty_metadata": {
+      "summary": "队列/对端元数据构造与查询接口。",
+      "required_fields": [],
+      "forbidden_fields": ["publish_mode", "completion", "wqe_cost"],
+      "allowed_extra_fields": []
+    },
+    "jetty_doorbell": {
+      "summary": "发布已入队 WQE 的接口。",
+      "required_fields": [],
+      "forbidden_fields": ["publish_mode", "completion", "wqe_cost"],
+      "allowed_extra_fields": ["paired_api"]
+    },
+    "jetty_simt_batch": {
+      "summary": "SIMT 批量组接口，以 coop/group 为单位发布。",
+      "required_fields": [],
+      "forbidden_fields": ["publish_mode", "completion"],
+      "allowed_extra_fields": ["wqe_cost", "paired_api"]
+    },
+    "jetty_read": {
+      "summary": "从远端读取数据的接口。",
+      "required_fields": ["publish_mode", "completion", "wqe_cost"],
+      "forbidden_fields": [],
+      "allowed_extra_fields": ["max_bytes", "alignment"]
+    },
+    "jetty_atomic": {
+      "summary": "远端原子操作接口。",
+      "required_fields": ["publish_mode", "completion", "wqe_cost"],
+      "forbidden_fields": [],
+      "allowed_extra_fields": []
+    },
+    "jetty_cursor": {
+      "summary": "只读游标查询接口，不推进任何位置。",
+      "required_fields": [],
+      "forbidden_fields": ["publish_mode", "completion", "wqe_cost"],
+      "allowed_extra_fields": []
+    }
+  },
+  "known_archs": ["3510", "9201", "9202", "2201"],
+  "arch_aliases": {
+    "950": "3510", "950pr": "3510", "950dt": "3510", "dav-3510": "3510",
+    "v310": "3510", "ascend950pr_9599_aiv": "3510"
+  },
+  "doc_arch_aliases": {"950": "3510", "960": "3510", "A3": "2201", "910b": "2201"},
+  "publish_mode_values": ["immediate", "deferred", "manual"],
+  "completion_values": ["async", "blocking", "fire_and_forget"],
+  "completion_notify_values": ["none", "inline", "separate"]
+}

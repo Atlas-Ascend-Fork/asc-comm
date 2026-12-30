@@ -1,3 +1,18 @@
+---
+okftype: reference.api
+description: "Consume CQEs until the expected completion position is reached."
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue_simt.h
+    kind: related
+    override_id: wq.simt.drain
+aliases:
+  - 超时
+  - 等待
+  - 阻塞
+version: ">=9.2.0"
+---
 # drain
 
 ## 产品支持情况

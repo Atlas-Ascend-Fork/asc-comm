@@ -1,3 +1,14 @@
+---
+okftype: reference.api
+description: "读取UB工作队列描述符中的完成队列（CQ）生产者索引。该值表示软件累计预期的完成项数，按32位无符号数回绕。硬件写入CQE的进度须通过轮询确认。"
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue.h
+    kind: related
+    override_id: wq.simd.get_cq_pi
+version: ">=9.2.0"
+---
 # get_cq_pi
 
 ## 产品支持情况

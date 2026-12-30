@@ -1,3 +1,14 @@
+---
+okftype: reference.api
+description: "读取UB工作队列描述符中的完成队列（CQ）总容量。每条请求本端完成通知的WQE占用一个CQE。"
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue.h
+    kind: related
+    override_id: wq.simd.get_cq_depth
+version: ">=9.2.0"
+---
 # get_cq_depth
 
 ## 产品支持情况

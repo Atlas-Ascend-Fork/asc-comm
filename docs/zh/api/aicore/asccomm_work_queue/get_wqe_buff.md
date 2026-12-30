@@ -1,3 +1,14 @@
+---
+okftype: reference.api
+description: "Get the SIMD WQE staging buffer."
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue.h
+    kind: related
+    override_id: wq.simd.get_wqe_buff
+version: ">=9.2.0"
+---
 # get_wqe_buff
 
 ## 产品支持情况

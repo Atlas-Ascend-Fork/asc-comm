@@ -1,3 +1,13 @@
+---
+okftype: concept
+description: "asc::simt::urma_jetty是SIMD（Single Instruction Multiple Data，单指令多数据）路径asc::urma_jetty在SIMT（Single Instruction Multiple Threads，单指令多线程）执行空间的对应接口模板，提供写入、读取和原子加等点对点通信接口，适用于LocalTensor和pipe同步原语不可用的SIMT Kernel侧代码"
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue_simt.h
+    kind: constrained_by
+version: ">=9.2.0"
+---
 # urma_jetty
 
 ## 产品支持情况

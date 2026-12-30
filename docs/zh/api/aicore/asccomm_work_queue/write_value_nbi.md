@@ -1,3 +1,17 @@
+---
+okftype: reference.api
+description: "Enqueue a URMA write WQE that carries the value inline in a single WQEBB."
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue.h
+    kind: related
+    override_id: wq.simd.write_value_nbi
+aliases:
+  - 立即数写
+  - 内联
+version: ">=9.2.0"
+---
 # write_value_nbi
 
 ## 产品支持情况

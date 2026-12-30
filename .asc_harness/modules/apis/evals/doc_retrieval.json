@@ -1,0 +1,130 @@
+{
+  "schema_version": 1,
+  "k": 3,
+  "min_mrr": 0.85,
+  "note": "文档层检索评测：中文语义查询能否把目标页排到前面。期望值为页面文件名（不含 .md），title 命中或 path 末段命中都算。",
+  "questions": [
+    {
+      "id": "doc-doorbell",
+      "query": "门铃",
+      "match": "text",
+      "expect": [
+        "ring_doorbell",
+        "simt_ring_doorbell"
+      ]
+    },
+    {
+      "id": "doc-notify",
+      "query": "带通知写",
+      "match": "text",
+      "expect": [
+        "write_with_notify_nbi",
+        "simt_write_with_notify_nbi"
+      ]
+    },
+    {
+      "id": "doc-value",
+      "query": "值内联",
+      "match": "text",
+      "expect": [
+        "write_value_nbi",
+        "simt_write_value_nbi"
+      ]
+    },
+    {
+      "id": "doc-atomic",
+      "query": "原子加",
+      "match": "text",
+      "expect": [
+        "atomic_faa_nbi",
+        "simt_atomic_faa_nbi"
+      ]
+    },
+    {
+      "id": "doc-depth",
+      "query": "队列深度",
+      "match": "text",
+      "expect": [
+        "get_sq_depth",
+        "simt_get_sq_depth",
+        "get_cq_depth",
+        "simt_get_cq_depth"
+      ]
+    },
+    {
+      "id": "doc-peer",
+      "query": "对端元数据",
+      "match": "text",
+      "expect": [
+        "asccomm_peer",
+        "simt_asccomm_peer"
+      ]
+    },
+    {
+      "id": "doc-wqe",
+      "query": "WQE暂存",
+      "match": "text",
+      "expect": [
+        "set_wqe_buff",
+        "get_wqe_buff"
+      ]
+    },
+    {
+      "id": "doc-timeout",
+      "query": "超时",
+      "match": "text",
+      "expect": [
+        "drain",
+        "simt_drain"
+      ]
+    },
+    {
+      "id": "doc-reclaim",
+      "query": "回收容量",
+      "match": "text",
+      "expect": [
+        "drain_until",
+        "simt_drain_until",
+        "enforce_tail_ack"
+      ]
+    },
+    {
+      "id": "doc-literal",
+      "query": "drain",
+      "match": "literal",
+      "expect": [
+        "drain",
+        "simt_drain"
+      ]
+    },
+    {
+      "id": "camel-write-with-notify",
+      "query": "WriteWithNotify",
+      "match": "literal",
+      "expect": [
+        "write_with_notify_nbi",
+        "simt_write_with_notify_nbi"
+      ],
+      "note": "驼峰标识符应拆成子词；SIMD 与 SIMT 同名页都算正确"
+    },
+    {
+      "id": "camel-atomic-faa",
+      "query": "AtomicFaaNbi",
+      "match": "literal",
+      "expect": [
+        "simt_atomic_faa_nbi"
+      ],
+      "note": "驼峰标识符命中 SIMT 原子接口"
+    },
+    {
+      "id": "cjk-question-wait-completion",
+      "query": "任务提交后怎么等待完成",
+      "match": "literal",
+      "expect": [
+        "drain",
+        "simt_drain"
+      ],
+      "note": "中文自然语句：过滤口语噪声并扩展“等待”术语，命中 drain"
+    }
+  ]
+}

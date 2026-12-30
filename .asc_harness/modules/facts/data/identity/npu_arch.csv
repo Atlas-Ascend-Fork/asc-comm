@@ -1,0 +1,3 @@
+arch,dav_name,product,notes
+3510,dav-3510,Ascend 950PR/950DT,Ascend 950 系列；960DT 文档已声明支持 Jetty API
+2201,dav-2201,Ascend 910B / A2,Ascend 910B 系列；Jetty / asccomm_work_queue 不支持本架构，本库只登记不支持结论

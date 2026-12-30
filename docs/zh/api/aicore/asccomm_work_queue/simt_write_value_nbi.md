@@ -1,3 +1,17 @@
+---
+okftype: reference.api
+description: "Enqueue an inline WRITE value."
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue_simt.h
+    kind: related
+    override_id: wq.simt.write_value_nbi
+aliases:
+  - 立即数写
+  - 内联
+version: ">=9.2.0"
+---
 # write_value_nbi
 
 ## 产品支持情况

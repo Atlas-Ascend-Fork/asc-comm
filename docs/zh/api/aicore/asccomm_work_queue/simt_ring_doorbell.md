@@ -1,3 +1,18 @@
+---
+okftype: reference.api
+description: "Finalize pending requests and publish the SQ."
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue_simt.h
+    kind: related
+    override_id: wq.simt.ring_doorbell
+aliases:
+  - 门铃
+  - 发布
+  - 延迟批次
+version: ">=9.2.0"
+---
 # ring_doorbell
 
 ## 产品支持情况

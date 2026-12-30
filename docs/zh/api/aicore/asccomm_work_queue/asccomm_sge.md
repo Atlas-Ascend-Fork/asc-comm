@@ -1,3 +1,13 @@
+---
+okftype: concept
+description: "SIMT write_nbi 使用该结构描述一段连续的本端源数据"
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue_simt.h
+    kind: constrained_by
+version: ">=9.2.0"
+---
 # asccomm_sge
 
 ## 功能说明

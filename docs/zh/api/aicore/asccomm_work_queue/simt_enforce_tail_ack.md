@@ -1,3 +1,14 @@
+---
+okftype: reference.api
+description: "Request one tail completion for the pending writes without publishing."
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue_simt.h
+    kind: related
+    override_id: wq.simt.enforce_tail_ack
+version: ">=9.2.0"
+---
 # enforce_tail_ack
 
 ## 产品支持情况

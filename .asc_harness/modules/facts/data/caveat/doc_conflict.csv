@@ -1,0 +1,3 @@
+conflict_key,arch,topic,source_a,source_b,statement_a,statement_b,resolution,rationale,notes
+3510-cq-doorbell-mask,3510,CQ 门铃值域,asccomm-simt-impl,asccomm-wq-api,实现将 cq_tail 写入门铃寄存器时按 0xFFFFFF 截断,公开 API 注释未声明该截断行为,adopt_a,门铃行为以实现为准；对外 API 未声明值域属于文档缺口，调用方不应假设门铃值等于完整 cq_tail,
+3510-urma-max-transfer-boundary,3510,URMA 单 WQE 256MB 边界,asccomm-inner-def,ascend950-chip-constraints,源码常量为 256MiB，现有规格按含上限处理,芯片约束文档同时写 <=256MB 与 >=256MB报 AE，边界重叠,adopt_a,已确认 256MiB 允许传输；源码常量与芯片约束的 <=256MB 口径一致，>=256MB 报 AE 的表述按 >256MiB 理解,

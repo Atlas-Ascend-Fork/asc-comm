@@ -38,6 +38,7 @@ __simt_callee__ inline void simt_work_queue_warp_write_impl(
     asc::simt::asccomm_work_queue<asc::COMM_PROTOCOL_UB_CTP>& work_queue)
 {
     const asc::simt::asccomm_coop_warp warp{};
+    //! [wq.simt.write_nbi,wq.simt.drain]
     if constexpr (multi_sge) {
         asc::simt::asccomm_sge sges[CONFIGURED_SGE_NUM] = {};
         for (uint32_t sge_idx = 0U; sge_idx < CONFIGURED_SGE_NUM; ++sge_idx) {
@@ -49,6 +50,7 @@ __simt_callee__ inline void simt_work_queue_warp_write_impl(
         work_queue.template write_nbi(warp, peer, remote_dst, local_src, CONFIGURED_SGE_NUM * SLOT_BYTES);
     }
     work_queue.template drain<1000000>(warp);
+    //! [wq.simt.write_nbi,wq.simt.drain]
 }
 
 __simt_callee__ inline void simt_work_queue_fetch(

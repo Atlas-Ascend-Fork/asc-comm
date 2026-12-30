@@ -1,0 +1,14 @@
+arch,feature_key,support,evidence,source_key,source_line,notes
+3510,protocol_ub_ctp,supported,verified,asccomm-wq-layout,47,peer_entity 与 work_queue_info 均有 UB_CTP 特化
+3510,opcode_write,supported,verified,asccomm-wq-api,314,asccomm_work_queue_simt.h write_nbi
+3510,opcode_read,supported,verified,asccomm-wq-api,376,asccomm_work_queue_simt.h read_nbi
+3510,opcode_faa,supported,verified,asccomm-wq-api,409,asccomm_work_queue_simt.h atomic_faa_nbi
+3510,opcode_cas,supported,verified,asccomm-wq-api,142,@tparam op: FAA/CAS occupy two slots; NOP occupies one slot.
+3510,opcode_write_with_notify,supported,verified,asccomm-wq-api,472,asccomm_work_queue_simt.h write_with_notify_nbi
+3510,opcode_write_value,supported,verified,asccomm-wq-api,443,asccomm_work_queue_simt.h write_value_nbi
+3510,exec_model_simt,supported,verified,asccomm-wq-api,95,asccomm_work_queue_simt.h init
+2201,protocol_ub_ctp,unsupported,verified,asccomm-wq-doc,23,Jetty API 产品支持表声明 Atlas A3 系列不支持
+3510,doorbell_mask_write,unsupported,partial,ascend950-chip-constraints,25,
+3510,aicore_doorbell_vaddr_write,unsupported,partial,ascend950-chip-constraints,33,
+3510,ctp_loopback,unsupported,partial,ascend950-chip-constraints,107,
+3510,d2d_pcie_cross_chip_write,unsupported,partial,ascend950-chip-constraints,193,

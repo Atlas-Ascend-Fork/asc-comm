@@ -1,0 +1,20 @@
+condition_key,name,description
+protocol_ub_ctp,协议 UB_CTP,通道协议为 UB_CTP
+exec_model_simt,执行模型 SIMT,SIMT 协作组执行
+exec_model_simd,执行模型 SIMD,SIMD 标量执行
+always,无条件,不依赖协议或执行模型
+protocol_urma_family,URMA 协议族,URMA 族传输，含 UB_CTP 等
+protocol_roce_family,ROCE 协议族,ROCE 族传输
+exec_model_mte3,执行模型 MTE3,MTE3（包含 Fixpipe）搬运
+exec_model_mainscalar,执行模型 MainScalar,MainScalar 标量执行
+port_h2d,H2D 端口,H2D 口
+port_clos_su,CLOS-SU 端口,CLOS-SU 口
+port_mesh_su,MESH-SU 端口,MESH-SU 口
+port_so,SO 端口,SO 口
+topology_pc16_david,PC16 David 拓扑,以 PC16 的 david 为例
+topology_ubg_pc16,PC16 UBG 拓扑,PC16 的 UBG 或 SERVER 的 UBOE，每 TP 包含 2 个 RTP
+protocol_ctp,协议 CTP,CTP 协议
+traffic_multi_class,多流量并发,同一端口 UBMEM/CTP/TP/转发流量并发
+write_engine_normal,常规写引擎,MTE3/MainScalar/SIMT 常规写入
+page_2m,2M 页表,UMMU 使用 2M 粒度页表
+topology_d2d_pcie,D2D PCIe 互联,D2D PCIe 互联场景

@@ -1,3 +1,14 @@
+---
+okftype: reference.api
+description: "Get the initialized UB queue descriptor."
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue.h
+    kind: related
+    override_id: wq.simd.get_wq_buff
+version: ">=9.2.0"
+---
 # get_wq_buff
 
 ## 产品支持情况

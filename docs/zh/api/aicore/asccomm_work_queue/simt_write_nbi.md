@@ -1,3 +1,14 @@
+---
+okftype: reference.api
+description: "Enqueue one contiguous source segment."
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue_simt.h
+    kind: related
+    override_id: wq.simt.write_nbi
+version: ">=9.2.0"
+---
 # write_nbi
 
 ## 产品支持情况

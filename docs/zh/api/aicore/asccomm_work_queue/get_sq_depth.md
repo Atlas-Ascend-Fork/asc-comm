@@ -1,3 +1,14 @@
+---
+okftype: reference.api
+description: "读取UB工作队列描述符中的发送队列（SQ）总容量。一个WQEBB占64字节，一条WQE可占用多个WQEBB。"
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue.h
+    kind: related
+    override_id: wq.simd.get_sq_depth
+version: ">=9.2.0"
+---
 # get_sq_depth
 
 ## 产品支持情况

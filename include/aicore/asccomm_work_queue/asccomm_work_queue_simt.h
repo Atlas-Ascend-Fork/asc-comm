@@ -45,6 +45,9 @@ struct asccomm_peer<COMM_PROTOCOL_UB_CTP> {
 
     /*!
      * @brief Load peer addressing and protection metadata from a channel.
+     * @ingroup jetty_metadata
+     * @override_id wq.simt.peer_init
+     * @archs 3510
      * @param [out] entity: Caller-owned UB peer descriptor.
      * @param [in] channels: Device-side channel handle table.
      * @param [in] channel_idx: Remote channel index.
@@ -53,6 +56,9 @@ struct asccomm_peer<COMM_PROTOCOL_UB_CTP> {
 
     /*!
      * @brief Attach to a peer descriptor previously initialized and made visible to the calling lane.
+     * @ingroup jetty_metadata
+     * @override_id wq.simt.peer_attach
+     * @archs 3510
      * @param [in] entity: Caller-owned UB descriptor. A null pointer creates an invalid peer.
      */
     __simt_callee__ __forceinline__ explicit asccomm_peer(__ubuf__ peer_entity* entity);
@@ -85,6 +91,9 @@ public:
 
     /*!
      * @brief Initialize a SIMT queue descriptor from a host-created channel.
+     * @ingroup jetty_metadata
+     * @override_id wq.simt.init
+     * @archs 3510
      * @param [out] wq_buff: Caller-owned UB queue descriptor.
      * @param [in,out] wqe_buff: Independent UB batch_state buffer, zeroed before first use.
      * @param [in] channels: Device-side channel handle table.
@@ -95,6 +104,9 @@ public:
 
     /*!
      * @brief Attach to initialized queue metadata and independent SIMT batch state.
+     * @ingroup jetty_metadata
+     * @override_id wq.simt.attach
+     * @archs 3510
      * @param [in,out] wq_buff: Initialized caller-owned UB queue descriptor.
      * @param [in,out] wqe_buff: Separate UB buffer of sizeof(batch_state), aligned to
      *                         alignof(batch_state), zeroed before first use.
@@ -106,6 +118,9 @@ public:
 
     /*!
      * @brief Return WQEBBs for an SGE-based operation; excludes the two WQEBBs used for publication.
+     * @ingroup jetty_cursor
+     * @override_id wq.simt.num_slots_sge
+     * @archs 3510
      * @tparam op: WRITE (default), READ, WRITE_WITH_NOTIFY or WRITE_WITH_REDUCE.
      * @param [in] num_sges: Valid SGE count after compaction: 1..13, or 1..11 with notify.
      * @return 64-byte slot count; zero for an invalid count or a WQE exceeding 256 bytes.
@@ -121,6 +136,9 @@ public:
 
     /*!
      * @brief Return WQEBBs for a fixed-size operation.
+     * @ingroup jetty_cursor
+     * @override_id wq.simt.num_slots_fixed
+     * @archs 3510
      * @tparam op: FAA/CAS occupy two slots; NOP occupies one slot.
      * @return Fixed slot count, excluding the two WQEBBs used for publication.
      */
@@ -132,6 +150,9 @@ public:
 
     /*!
      * @brief Return WQEBBs for an inline WRITE value.
+     * @ingroup jetty_cursor
+     * @override_id wq.simt.num_slots_inline
+     * @archs 3510
      * @tparam op: WRITE; inline values use the WRITE opcode without an SGE list.
      * @tparam T: Trivially copyable value type of at most 16 bytes, as in write_value_nbi.
      * @return Slot count including the inline bytes and the WQE header.
@@ -145,26 +166,63 @@ public:
         return asccomm_work_queue_impl<comm_protocol>::template num_slots<op, T>();
     }
 
-    /*! @brief Return the software SQ publication position in WQEBBs. */
+    /*!
+     * @brief Return the software SQ publication position in WQEBBs.
+     * @ingroup jetty_cursor
+     * @override_id wq.simt.get_sq_pi
+     * @archs 3510
+     */
     __simt_callee__ __forceinline__ uint32_t get_sq_pi() const;
 
-    /*! @brief Return the reclaimed SQ position in WQEBBs without polling. */
+    /*!
+     * @brief Return the reclaimed SQ position in WQEBBs without polling.
+     * @ingroup jetty_cursor
+     * @override_id wq.simt.get_sq_ci
+     * @archs 3510
+     */
     __simt_callee__ __forceinline__ uint32_t get_sq_ci() const;
 
-    /*! @brief Return the SQ capacity in WQEBBs. */
+    /*!
+     * @brief Return the SQ capacity in WQEBBs.
+     * @ingroup jetty_cursor
+     * @override_id wq.simt.get_sq_depth
+     * @archs 3510
+     */
     __simt_callee__ __forceinline__ uint32_t get_sq_depth() const;
 
-    /*! @brief Return the cumulative software expected CQ position, not hardware readiness. */
+    /*!
+     * @brief Return the cumulative software expected CQ position, not hardware readiness.
+     * @ingroup jetty_cursor
+     * @override_id wq.simt.get_cq_pi
+     * @archs 3510
+     */
     __simt_callee__ __forceinline__ uint32_t get_cq_pi() const;
 
-    /*! @brief Return the consumed CQ position without polling. */
+    /*!
+     * @brief Return the consumed CQ position without polling.
+     * @ingroup jetty_cursor
+     * @override_id wq.simt.get_cq_ci
+     * @archs 3510
+     */
     __simt_callee__ __forceinline__ uint32_t get_cq_ci() const;
 
-    /*! @brief Return the CQ capacity in entries. */
+    /*!
+     * @brief Return the CQ capacity in entries.
+     * @ingroup jetty_cursor
+     * @override_id wq.simt.get_cq_depth
+     * @archs 3510
+     */
     __simt_callee__ __forceinline__ uint32_t get_cq_depth() const;
 
     /*!
      * @brief Encode a positioned WRITE from a dense prefix of source lanes.
+     * @ingroup jetty_write
+     * @override_id wq.simt.write_positioned_nbi
+     * @archs 3510
+     * @publish_mode manual
+     * @completion async:none
+     * @wqe_cost 1..4
+     * @paired_api wq.simt.ring_doorbell_prefix
      * @tparam config: WQE flags for SQ-indexed WRITE. The caller accounts for CQEs at publication.
      *       Set cqe to 1 to request one local completion (default 0).
      *       SGE WRITE requires inline_en = 0 and caller-managed polling (auto_poll_cq = 0).
@@ -190,6 +248,9 @@ public:
 
     /*!
      * @brief Publish an explicitly constructed SQ prefix without finalizing a batch.
+     * @ingroup jetty_doorbell
+     * @override_id wq.simt.ring_doorbell_prefix
+     * @archs 3510
      * @tparam coop_group: Publishing cooperation group.
      * @param [in] group: All members participate; join other producers before calling.
      * @param [in] end_sq_pi: Exclusive end position of fully written requests in WQEBBs.
@@ -209,6 +270,9 @@ public:
 
     /*!
      * @brief Reclaim published work until both free-capacity targets are satisfied.
+     * @ingroup jetty_completion
+     * @override_id wq.simt.drain_until
+     * @archs 3510
      * @tparam timeout_cycles: Per-CQE polling bound.
      * @tparam coop_group: One thread or one warp; one group consumes each queue.
      * @param [in] group: Uniformly participating group; its leader consumes CQEs.
@@ -235,6 +299,9 @@ public:
 
     /*!
      * @brief Request one tail completion for the pending writes without publishing.
+     * @ingroup jetty_completion
+     * @override_id wq.simt.enforce_tail_ack
+     * @archs 3510
      * @return 0 on success or an empty batch; -1 if a batch reservation failed.
      * @note Join all producers first, then call from one thread. Patches the last
      *       request with odr bit 2, fence and cqe set; does not add padding. Publish before drain.
@@ -243,6 +310,14 @@ public:
 
     /*!
      * @brief Enqueue one contiguous source segment.
+     * @ingroup jetty_write
+     * @override_id wq.simt.write_nbi
+     * @archs 3510
+     * @publish_mode deferred
+     * @completion async:none
+     * @wqe_cost 1
+     * @max_bytes 256MiB
+     * @paired_api wq.simt.ring_doorbell
      * @tparam do_commit: Immediate publication requires 16 to 32 participating lanes.
      * @tparam config: WQE flags. Requires inline_en = 0. For deferred requests, cqe=1 requests a completion.
      *                 Immediate requests and batch tails always request exactly one CQE, even with cqe=0.
@@ -264,6 +339,13 @@ public:
 
     /*!
      * @brief Enqueue a warp scatter/gather WRITE, compacting invalid SGEs in input order.
+     * @ingroup jetty_write
+     * @override_id wq.simt.write_sges_nbi
+     * @archs 3510
+     * @publish_mode deferred
+     * @completion async:none
+     * @wqe_cost 1..4
+     * @paired_api wq.simt.ring_doorbell
      * @tparam sge_num: Maximum SGE count, from 1 through 13.
      * @tparam do_commit: Immediate publication requires 16 to 32 participating lanes.
      * @tparam config: WQE flags. Requires inline_en = 0. For deferred requests, cqe=1 requests a completion.
@@ -290,6 +372,14 @@ public:
 
     /*!
      * @brief Enqueue a READ from remote src_addr to local dst_addr (1 through 256 MiB).
+     * @ingroup jetty_read
+     * @override_id wq.simt.read_nbi
+     * @archs 3510
+     * @publish_mode deferred
+     * @completion async:none
+     * @wqe_cost 1
+     * @max_bytes 256MiB
+     * @paired_api wq.simt.ring_doorbell
      * @tparam do_commit: Publish immediately with a group of 16 to 32 lanes, or defer publication.
      * @tparam config: WQE flags. Requires inline_en = 0. For deferred requests, cqe=1 requests a completion.
      *                 Immediate requests and batch tails always request exactly one CQE, even with cqe=0.
@@ -297,6 +387,11 @@ public:
      *                 auto_poll_cq=1 requires do_commit=true and drains all expected CQEs after publication.
      *                 A polling failure returns -1 after the WQE has been published.
      * @tparam coop_group: Participating group. All group members pass uniform arguments.
+     * @param [in] group: Participating group; every member must call uniformly.
+     * @param [in] peer: Initialized remote peer.
+     * @param [out] dst_addr: Local destination address receiving the remote data.
+     * @param [in] src_addr: Remote source address to read from.
+     * @param [in] num_bytes: Transfer size in bytes, from 1 through 256 MiB.
      * @return 0 on success; -1 on invalid group or transfer size, or reservation failure.
      * @note A valid peer and registered GM buffers are required. For deferred submissions, each
      *       participating warp enqueues one READ. An asccomm_coop_thread can enqueue alongside
@@ -310,6 +405,13 @@ public:
 
     /*!
      * @brief Add add_val to remote dst_addr and fetch its old value to local fetch_addr.
+     * @ingroup jetty_atomic
+     * @override_id wq.simt.atomic_faa_nbi
+     * @archs 3510
+     * @publish_mode deferred
+     * @completion async:none
+     * @wqe_cost 2
+     * @paired_api wq.simt.ring_doorbell
      * @tparam T: int32_t, uint32_t, int64_t or uint64_t. Both addresses must be aligned to sizeof(T).
      * @tparam do_commit: Publish immediately with a group of 16 to 32 lanes, or defer publication.
      * @tparam config: WQE flags. Requires inline_en = 0. For deferred requests, cqe=1 requests a completion.
@@ -318,6 +420,11 @@ public:
      *                 auto_poll_cq=1 requires do_commit=true and drains all expected CQEs after publication.
      *                 A polling failure returns -1 after the WQE has been published.
      * @tparam coop_group: At most one warp per request. All group members pass uniform arguments.
+     * @param [in] group: Participating group; every member must call uniformly.
+     * @param [in] peer: Initialized remote peer.
+     * @param [out] dst_addr: Remote address holding the value to update.
+     * @param [out] fetch_addr: Local address receiving the value read before the update.
+     * @param [in] add_val: Value added to the remote operand; T selects 32-bit or 64-bit arithmetic.
      * @return 0 on success; -1 on invalid group or reservation failure.
      * @note A valid peer and registered GM buffers are required. For multi-warp deferred submission,
      *       have each warp call separately. An asccomm_coop_thread can enqueue alongside
@@ -332,6 +439,13 @@ public:
 
     /*!
      * @brief Enqueue an inline WRITE value.
+     * @ingroup jetty_write
+     * @override_id wq.simt.write_value_nbi
+     * @archs 3510
+     * @publish_mode deferred
+     * @completion async:inline
+     * @wqe_cost 1
+     * @paired_api wq.simt.ring_doorbell
      * @tparam T: Value type, at most 16 bytes.
      * @tparam do_commit: Immediate publication requires 16 to 32 participating lanes.
      * @tparam config: WQE flags. Requires inline_en = 1. For deferred requests, cqe=1 requests a completion.
@@ -354,6 +468,14 @@ public:
 
     /*!
      * @brief Enqueue a WRITE with a remote notification value.
+     * @ingroup jetty_write
+     * @override_id wq.simt.write_with_notify_nbi
+     * @archs 3510
+     * @publish_mode deferred
+     * @completion async:separate
+     * @wqe_cost 2
+     * @max_bytes 256MiB
+     * @paired_api wq.simt.ring_doorbell
      * @tparam do_commit: Immediate publication requires 16 to 32 participating lanes.
      * @tparam config: WQE flags. Requires inline_en = 0. For deferred requests, cqe=1 requests a completion.
      *                 Immediate requests and batch tails always request exactly one CQE, even with cqe=0.
@@ -378,6 +500,9 @@ public:
 
     /*!
      * @brief Finalize pending requests and publish the SQ.
+     * @ingroup jetty_doorbell
+     * @override_id wq.simt.ring_doorbell
+     * @archs 3510
      * @tparam coop_group: Group participating in publication.
      * @param [in] group: Publishing group; all producers must have joined beforehand.
      * @note The first warp must have lanes 0 through 15 active together: each supplies one
@@ -393,6 +518,9 @@ public:
 
     /*!
      * @brief Consume CQEs until the expected completion position is reached.
+     * @ingroup jetty_completion
+     * @override_id wq.simt.drain
+     * @archs 3510
      * @tparam timeout_cycles: Polling retry bound used by the SIMT implementation.
      * @tparam coop_group: Group participating in completion polling.
      * @param [in] group: Polling group; publish pending requests before calling.

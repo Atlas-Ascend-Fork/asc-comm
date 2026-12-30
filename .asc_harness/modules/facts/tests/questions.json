@@ -1,0 +1,900 @@
+[
+  {
+    "id": "F01",
+    "question": "3510 上一个 WQEBB 是多少字节？DWQE 占几个 WQEBB？",
+    "intent": "WQE 格式",
+    "command": [
+      "specs",
+      "--arch",
+      "3510",
+      "--component",
+      "WQEBB"
+    ],
+    "expect_command": {
+      "table": "specs",
+      "rows": [
+        {
+          "spec_key": "3510-wqebb-size",
+          "metric": "wqebb_size",
+          "value_numeric": 64,
+          "unit": "B",
+          "evidence": "verified"
+        }
+      ]
+    },
+    "sql": "SELECT spec_key, metric, value_numeric, unit, evidence FROM v_spec WHERE arch = '3510' AND component_key = 'WQEBB' AND metric = 'wqebb_size'",
+    "expect_sql": {
+      "columns": [
+        "spec_key",
+        "metric",
+        "value_numeric",
+        "unit",
+        "evidence"
+      ],
+      "rows": [
+        [
+          "3510-wqebb-size",
+          "wqebb_size",
+          64,
+          "B",
+          "verified"
+        ]
+      ],
+      "ordered": false
+    },
+    "note": "来源 asccomm_inner_def.h:89 的 constexpr。DWQE 128B = 2 个 WQEBB，见 ASCCOMM_URMA_DWQE_BB_CNT。"
+  },
+  {
+    "id": "F02",
+    "question": "SIMT 单个槽位最多容纳多少字节的 WQE？最多几个 SGE？",
+    "intent": "SIMT 槽位容量",
+    "command": [
+      "specs",
+      "--arch",
+      "3510",
+      "--component",
+      "SGE"
+    ],
+    "expect_command": {
+      "table": "specs",
+      "rows": [
+        {
+          "spec_key": "3510-simt-max-sges",
+          "metric": "max_sges",
+          "value_numeric": 13,
+          "evidence": "verified"
+        }
+      ]
+    },
+    "sql": "SELECT spec_key, metric, value_numeric, unit FROM v_spec WHERE metric IN ('max_wqe_bytes', 'max_sges') ORDER BY metric",
+    "expect_sql": {
+      "columns": [
+        "spec_key",
+        "metric",
+        "value_numeric",
+        "unit"
+      ],
+      "rows": [
+        [
+          "3510-simt-max-sges",
+          "max_sges",
+          13,
+          "count"
+        ],
+        [
+          "3510-simt-max-wqe-bytes",
+          "max_wqe_bytes",
+          256,
+          "B"
+        ]
+      ],
+      "ordered": false
+    },
+    "note": "max_sges 由 (256-48)/16 推导，sizeof(asccomm_urma_sge_ctx)=16。"
+  },
+  {
+    "id": "F03",
+    "question": "URMA 和 ROCE 的单次传输上限分别是多少？",
+    "intent": "传输上限",
+    "command": [
+      "specs",
+      "--arch",
+      "3510",
+      "--metric",
+      "max_transfer_bytes"
+    ],
+    "expect_command": {
+      "table": "specs",
+      "count": 2,
+      "rows": [
+        {
+          "spec_key": "3510-urma-max-transfer",
+          "value_numeric": 268435456
+        },
+        {
+          "spec_key": "3510-roce-max-transfer",
+          "value_numeric": 2147483647
+        }
+      ]
+    },
+    "sql": "SELECT spec_key, value_numeric, value_text FROM v_spec WHERE arch = '3510' AND metric = 'max_transfer_bytes' ORDER BY value_numeric DESC",
+    "expect_sql": {
+      "columns": [
+        "spec_key",
+        "value_numeric",
+        "value_text"
+      ],
+      "rows": [
+        [
+          "3510-roce-max-transfer",
+          2147483647,
+          "2 GiB - 1"
+        ],
+        [
+          "3510-urma-max-transfer",
+          268435456,
+          "256 MiB"
+        ]
+      ],
+      "ordered": true
+    },
+    "note": "ROCE 上限 2 GiB - 1 高于 URMA 的 256 MiB。DESC 排序下 ROCE 在前。两者都是 verified 的 constexpr。"
+  },
+  {
+    "id": "F04",
+    "question": "调用 wq.simt.ring_doorbell 有哪些硬件约束？",
+    "intent": "约束 → 接口反查",
+    "command": [
+      "constraints",
+      "--api",
+      "wq.simt.ring_doorbell"
+    ],
+    "expect_command": {
+      "table": "constraints",
+      "rows": [
+        {
+          "constraint_key": "simt-payload-dwqe-reserve",
+          "category": "capacity"
+        },
+        {
+          "constraint_key": "stdev-doorbell-ordering",
+          "category": "ordering"
+        },
+        {
+          "constraint_key": "aicore-doorbell-vaddr-write",
+          "category": "publish"
+        },
+        {
+          "constraint_key": "simt-doorbell-16-lanes",
+          "category": "publish"
+        },
+        {
+          "constraint_key": "simt-doorbell-one-group",
+          "category": "publish"
+        },
+        {
+          "constraint_key": "urma-doorbell-full-write",
+          "category": "publish"
+        }
+      ],
+      "count": 6
+    },
+    "sql": "SELECT k.constraint_key, k.category FROM hardware_constraint k JOIN constraint_api ca ON ca.constraint_key = k.constraint_key WHERE ca.override_id = 'wq.simt.ring_doorbell' ORDER BY k.category, k.constraint_key",
+    "expect_sql": {
+      "columns": [
+        "constraint_key",
+        "category"
+      ],
+      "rows": [
+        [
+          "simt-payload-dwqe-reserve",
+          "capacity"
+        ],
+        [
+          "stdev-doorbell-ordering",
+          "ordering"
+        ],
+        [
+          "aicore-doorbell-vaddr-write",
+          "publish"
+        ],
+        [
+          "simt-doorbell-16-lanes",
+          "publish"
+        ],
+        [
+          "simt-doorbell-one-group",
+          "publish"
+        ],
+        [
+          "urma-doorbell-full-write",
+          "publish"
+        ]
+      ],
+      "ordered": true
+    },
+    "note": "wq.simt.ring_doorbell 同时受 SIMT 协作组约束与 URMA Doorbell 芯片约束影响。"
+  },
+  {
+    "id": "F05",
+    "question": "3510 支持哪些操作码？CAS 支持吗？",
+    "intent": "特性支持",
+    "command": [
+      "features",
+      "--arch",
+      "3510"
+    ],
+    "expect_command": {
+      "table": "features",
+      "rows": [
+        {
+          "feature_key": "opcode_write",
+          "support": "supported"
+        },
+        {
+          "feature_key": "opcode_read",
+          "support": "supported"
+        },
+        {
+          "feature_key": "opcode_faa",
+          "support": "supported"
+        },
+        {
+          "feature_key": "opcode_cas",
+          "support": "supported"
+        },
+        {
+          "feature_key": "opcode_write_with_notify",
+          "support": "supported"
+        }
+      ]
+    },
+    "sql": "SELECT feature_key, support FROM arch_feature WHERE arch = '3510' AND support = 'supported' ORDER BY feature_key",
+    "expect_sql": {
+      "columns": [
+        "feature_key",
+        "support"
+      ],
+      "rows": [
+        [
+          "exec_model_simt",
+          "supported"
+        ],
+        [
+          "opcode_cas",
+          "supported"
+        ],
+        [
+          "opcode_faa",
+          "supported"
+        ],
+        [
+          "opcode_read",
+          "supported"
+        ],
+        [
+          "opcode_write",
+          "supported"
+        ],
+        [
+          "opcode_write_value",
+          "supported"
+        ],
+        [
+          "opcode_write_with_notify",
+          "supported"
+        ],
+        [
+          "protocol_ub_ctp",
+          "supported"
+        ]
+      ],
+      "ordered": true
+    },
+    "note": "CAS 的对外证据是 num_slots_fixed 的注释（FAA/CAS occupy two slots），include 下无独立 CAS 接口。"
+  },
+  {
+    "id": "F06",
+    "question": "“WQEBB 是 64 字节”这条事实的出处是什么？我想自己核对。",
+    "intent": "溯源",
+    "command": [
+      "evidence",
+      "--key",
+      "3510-wqebb-size"
+    ],
+    "expect_command": {
+      "table": "evidence",
+      "rows": [
+        {
+          "spec_key": "3510-wqebb-size",
+          "source_path": "src/aicore/asccomm/common/asccomm_inner_def.h",
+          "source_line": 89
+        }
+      ]
+    },
+    "sql": "SELECT spec_key, source_path, source_line, source_quote FROM v_spec WHERE spec_key = '3510-wqebb-size'",
+    "expect_sql": {
+      "columns": [
+        "spec_key",
+        "source_path",
+        "source_line",
+        "source_quote"
+      ],
+      "rows": [
+        [
+          "3510-wqebb-size",
+          "src/aicore/asccomm/common/asccomm_inner_def.h",
+          89,
+          "constexpr uint32_t ASCCOMM_URMA_WQE_BB_SIZE = 64U;"
+        ]
+      ],
+      "ordered": false
+    },
+    "note": "引用格式是“来源路径:行号”加原文摘录，由 evidence 命令给出。"
+  },
+  {
+    "id": "F07",
+    "question": "SQ 深度是多少？是编译期常量吗？",
+    "intent": "运行时值识别",
+    "command": [
+      "specs",
+      "--arch",
+      "3510",
+      "--metric",
+      "sq_depth"
+    ],
+    "expect_command": {
+      "table": "specs",
+      "rows": [
+        {
+          "spec_key": "3510-sq-depth-runtime",
+          "value_text": "runtime",
+          "evidence": "partial"
+        }
+      ]
+    },
+    "sql": "SELECT spec_key, value_numeric, value_text, evidence FROM v_spec WHERE arch = '3510' AND metric = 'sq_depth'",
+    "expect_sql": {
+      "columns": [
+        "spec_key",
+        "value_numeric",
+        "value_text",
+        "evidence"
+      ],
+      "rows": [
+        [
+          "3510-sq-depth-runtime",
+          null,
+          "runtime",
+          "partial"
+        ]
+      ],
+      "ordered": false
+    },
+    "note": "SQ 深度由 channel 运行时配置，没有编译期常量；缺失不写 0 占位。"
+  },
+  {
+    "id": "F08",
+    "question": "全文搜 DWQE 能搜到哪些事实？",
+    "intent": "全文检索",
+    "command": [
+      "search",
+      "--query",
+      "DWQE"
+    ],
+    "expect_command": {
+      "table": "search",
+      "rows": [
+        {
+          "kind": "spec",
+          "key": "3510-dwqe-size"
+        },
+        {
+          "kind": "constraint",
+          "key": "simt-doorbell-16-lanes"
+        }
+      ]
+    },
+    "sql": "SELECT 'spec' AS kind, spec_key AS key FROM v_spec WHERE spec_key LIKE '%dwqe%' UNION ALL SELECT 'constraint', constraint_key FROM v_constraint WHERE constraint_key LIKE '%dwqe%' OR summary LIKE '%DWQE%' OR rationale LIKE '%DWQE%' OR component_key = 'DWQE' ORDER BY kind, key",
+    "expect_sql": {
+      "columns": [
+        "kind",
+        "key"
+      ],
+      "rows": [
+        [
+          "spec",
+          "3510-dwqe-bb-cnt"
+        ],
+        [
+          "spec",
+          "3510-dwqe-db-offset"
+        ],
+        [
+          "spec",
+          "3510-dwqe-size"
+        ],
+        [
+          "spec",
+          "3510-simt-dwqe-words"
+        ],
+        [
+          "constraint",
+          "simt-doorbell-16-lanes"
+        ],
+        [
+          "constraint",
+          "simt-payload-dwqe-reserve"
+        ]
+      ],
+      "ordered": false
+    },
+    "note": "search 同时覆盖规格与约束；此处的 expect_command 只断言代表性子集。"
+  },
+  {
+    "id": "F09",
+    "question": "3510 上已经登记了哪些数据通路？GM 能不能直接到 SQ？",
+    "intent": "数据通路查询与未登记语义",
+    "command": [
+      "paths",
+      "--arch",
+      "3510"
+    ],
+    "expect_command": {
+      "table": "paths",
+      "exit_code": 0
+    },
+    "sql": "SELECT path_key, src_key, dst_key, status FROM v_data_path WHERE arch = '3510'",
+    "expect_sql": {
+      "columns": [
+        "path_key",
+        "src_key",
+        "dst_key",
+        "status"
+      ],
+      "rows": [
+        [
+          "3510-sq-cq-completion-path",
+          "SQ",
+          "CQ",
+          "via"
+        ],
+        [
+          "3510-sq-doorbell-direct",
+          "SQ",
+          "NIC",
+          "direct"
+        ],
+        [
+          "3510-ub-to-sq-direct",
+          "UB",
+          "SQ",
+          "direct"
+        ]
+      ]
+    },
+    "note": "path 领域已登记 3510 的 UB→SQ 直达与 SQ→CQ 完成通知；GM 不能直达 SQ，须经 UB 暂存。"
+  },
+  {
+    "id": "F11",
+    "question": "3510 的通信硬件事实里，有没有登记文档之间的说法分歧？",
+    "intent": "文档分歧查询与未登记语义",
+    "command": [
+      "conflicts",
+      "--arch",
+      "3510"
+    ],
+    "expect_command": {
+      "table": "conflicts",
+      "exit_code": 0
+    },
+    "sql": "SELECT conflict_key, topic, resolution FROM v_doc_conflict WHERE arch = '3510'",
+    "expect_sql": {
+      "columns": [
+        "conflict_key",
+        "topic",
+        "resolution"
+      ],
+      "rows": [
+        [
+          "3510-cq-doorbell-mask",
+          "CQ 门铃值域",
+          "adopt_a"
+        ],
+        [
+          "3510-urma-max-transfer-boundary",
+          "URMA 单 WQE 256MB 边界",
+          "adopt_a"
+        ]
+      ]
+    },
+    "note": "caveat 领域登记了 CQ 门铃 24 位截断与 API 注释未声明的分歧；URMA 256MB 边界已确认按含上限处理。"
+  },
+  {
+    "id": "F12",
+    "question": "discover 报告的覆盖率里，3510 六个领域各有多少行？",
+    "intent": "覆盖率口径",
+    "command": [
+      "discover"
+    ],
+    "expect_command": {
+      "table": "discover_coverage",
+      "rows": [
+        {
+          "kind": "spec",
+          "rows": 52
+        },
+        {
+          "kind": "constraint",
+          "rows": 32
+        },
+        {
+          "kind": "feature",
+          "rows": 12
+        },
+        {
+          "kind": "path",
+          "rows": 3
+        },
+        {
+          "kind": "change",
+          "rows": 1
+        },
+        {
+          "kind": "conflict",
+          "rows": 2
+        }
+      ]
+    },
+    "sql": "SELECT kind, \"rows\" FROM v_domain_coverage WHERE arch = '3510' ORDER BY kind",
+    "expect_sql": {
+      "columns": [
+        "kind",
+        "rows"
+      ],
+      "rows": [
+        [
+          "change",
+          1
+        ],
+        [
+          "conflict",
+          2
+        ],
+        [
+          "constraint",
+          32
+        ],
+        [
+          "feature",
+          12
+        ],
+        [
+          "path",
+          3
+        ],
+        [
+          "spec",
+          52
+        ]
+      ],
+      "ordered": true
+    },
+    "note": "v_domain_coverage 对每个已登记架构列出六个领域；3510 的 change 只保留 Jetty API 可用性这一条，asccomm 层的迁移差异不属于本库范围。"
+  },
+  {
+    "id": "F13",
+    "question": "用一条命令同时查 3510 的 SIMT 最大 WQE 字节数和最大 SGE 数。",
+    "intent": "多指标过滤",
+    "command": [
+      "specs",
+      "--arch",
+      "3510",
+      "--metric",
+      "max_wqe_bytes,max_sges"
+    ],
+    "expect_command": {
+      "table": "specs",
+      "count": 2,
+      "rows": [
+        {
+          "spec_key": "3510-simt-max-wqe-bytes",
+          "value_numeric": 256
+        },
+        {
+          "spec_key": "3510-simt-max-sges",
+          "value_numeric": 13
+        }
+      ]
+    },
+    "sql": "SELECT spec_key, value_numeric FROM v_spec WHERE arch = '3510' AND metric IN ('max_wqe_bytes', 'max_sges')",
+    "expect_sql": {
+      "columns": [
+        "spec_key",
+        "value_numeric"
+      ],
+      "rows": [
+        [
+          "3510-simt-max-sges",
+          13
+        ],
+        [
+          "3510-simt-max-wqe-bytes",
+          256
+        ]
+      ]
+    },
+    "note": "--metric 与 --metrics 是同一参数的两种写法，支持逗号分隔多值。对齐 cannbot-knowledge 的 specs --metrics M,N。"
+  },
+  {
+    "id": "F14",
+    "question": "URMA Doorbell 是否支持 Mask 写入？",
+    "intent": "特性支持查询",
+    "command": [
+      "features",
+      "--arch",
+      "3510",
+      "--feature",
+      "doorbell_mask_write"
+    ],
+    "expect_command": {
+      "table": "features",
+      "count": 1,
+      "rows": [
+        {
+          "feature_key": "doorbell_mask_write",
+          "support": "unsupported"
+        }
+      ]
+    },
+    "sql": "SELECT feature_key, support FROM arch_feature WHERE arch = '3510' AND feature_key = 'doorbell_mask_write'",
+    "expect_sql": {
+      "columns": [
+        "feature_key",
+        "support"
+      ],
+      "rows": [
+        [
+          "doorbell_mask_write",
+          "unsupported"
+        ]
+      ]
+    },
+    "note": "Doorbell 只接受完整 64bit 写入。"
+  },
+  {
+    "id": "F15",
+    "question": "写 URMA Doorbell 应该使用什么指令？连续两次写是否保序？",
+    "intent": "顺序约束查询",
+    "command": [
+      "constraints",
+      "--arch",
+      "3510",
+      "--component",
+      "ST_DEV"
+    ],
+    "expect_command": {
+      "table": "constraints",
+      "count": 1,
+      "rows": [
+        {
+          "constraint_key": "stdev-doorbell-ordering",
+          "category": "ordering"
+        }
+      ]
+    },
+    "sql": "SELECT constraint_key, category FROM hardware_constraint WHERE arch = '3510' AND component_key = 'ST_DEV'",
+    "expect_sql": {
+      "columns": [
+        "constraint_key",
+        "category"
+      ],
+      "rows": [
+        [
+          "stdev-doorbell-ordering",
+          "ordering"
+        ]
+      ]
+    },
+    "note": "应使用 st_dev；同 Core 连续 2 次 st_dev 不保序，需保序时插入 dsb。"
+  },
+  {
+    "id": "F16",
+    "question": "URMA CTP SEND 单 WQE 数据量上限是多少？超过会怎样？",
+    "intent": "规格与约束联合查询",
+    "command": [
+      "specs",
+      "--arch",
+      "3510",
+      "--metric",
+      "max_ctp_send_bytes"
+    ],
+    "expect_command": {
+      "table": "specs",
+      "count": 1,
+      "rows": [
+        {
+          "spec_key": "3510-ctp-send-max",
+          "value_numeric": 4096
+        }
+      ]
+    },
+    "sql": "SELECT spec_key, value_numeric FROM v_spec WHERE arch = '3510' AND metric = 'max_ctp_send_bytes'",
+    "expect_sql": {
+      "columns": [
+        "spec_key",
+        "value_numeric"
+      ],
+      "rows": [
+        [
+          "3510-ctp-send-max",
+          4096
+        ]
+      ]
+    },
+    "note": "超过 4KB 会触发 jfs AE，需要重建 jetty。"
+  },
+  {
+    "id": "F17",
+    "question": "单 U DIE 上允许并发多少个 RCT？超限后果是什么？",
+    "intent": "容量约束查询",
+    "command": [
+      "constraints",
+      "--arch",
+      "3510",
+      "--component",
+      "RCT"
+    ],
+    "expect_command": {
+      "table": "constraints",
+      "count": 2,
+      "rows": [
+        {
+          "constraint_key": "rct-concurrency-u-die"
+        },
+        {
+          "constraint_key": "jetty-request-rct-capacity"
+        }
+      ]
+    },
+    "sql": "SELECT constraint_key FROM hardware_constraint WHERE arch = '3510' AND component_key = 'RCT' ORDER BY constraint_key",
+    "expect_sql": {
+      "columns": [
+        "constraint_key"
+      ],
+      "rows": [
+        [
+          "jetty-request-rct-capacity"
+        ],
+        [
+          "rct-concurrency-u-die"
+        ]
+      ]
+    },
+    "note": ">12 可能调度卡住需复位；单 RCT 可接受 50 个 jetty 请求。"
+  },
+  {
+    "id": "F18",
+    "question": "CTP 是否支持环回？D2D PCIe 场景 SDMA 能否跨片写？",
+    "intent": "特性支持查询",
+    "command": [
+      "features",
+      "--arch",
+      "3510",
+      "--feature",
+      "ctp_loopback,d2d_pcie_cross_chip_write"
+    ],
+    "expect_command": {
+      "table": "features",
+      "count": 2,
+      "rows": [
+        {
+          "feature_key": "ctp_loopback",
+          "support": "unsupported"
+        },
+        {
+          "feature_key": "d2d_pcie_cross_chip_write",
+          "support": "unsupported"
+        }
+      ]
+    },
+    "sql": "SELECT feature_key, support FROM arch_feature WHERE arch = '3510' AND feature_key IN ('ctp_loopback','d2d_pcie_cross_chip_write') ORDER BY feature_key",
+    "expect_sql": {
+      "columns": [
+        "feature_key",
+        "support"
+      ],
+      "rows": [
+        [
+          "ctp_loopback",
+          "unsupported"
+        ],
+        [
+          "d2d_pcie_cross_chip_write",
+          "unsupported"
+        ]
+      ]
+    },
+    "note": "环回仅支持 RTP；D2D PCIe 下 SDMA 仅支持跨片读。"
+  },
+  {
+    "id": "F19",
+    "question": "UMMU 页表推荐使用多大粒度？为什么？",
+    "intent": "规格与约束联合查询",
+    "command": [
+      "specs",
+      "--arch",
+      "3510",
+      "--metric",
+      "ummu_page_size"
+    ],
+    "expect_command": {
+      "table": "specs",
+      "count": 1,
+      "rows": [
+        {
+          "spec_key": "3510-ummu-page-size",
+          "value_numeric": 2097152
+        }
+      ]
+    },
+    "sql": "SELECT spec_key, value_numeric FROM v_spec WHERE arch = '3510' AND metric = 'ummu_page_size'",
+    "expect_sql": {
+      "columns": [
+        "spec_key",
+        "value_numeric"
+      ],
+      "rows": [
+        [
+          "3510-ummu-page-size",
+          2097152
+        ]
+      ]
+    },
+    "note": "TLB miss 增加 1~2us 时延并使带宽降至约 60%，推荐 2M 页表。"
+  },
+  {
+    "id": "F20",
+    "question": "单个 RTP 最多能绑定多少个 Jetty/JFS？",
+    "intent": "容量规格查询",
+    "command": [
+      "specs",
+      "--arch",
+      "3510",
+      "--metric",
+      "max_jetty_per_rtp"
+    ],
+    "expect_command": {
+      "table": "specs",
+      "count": 2,
+      "rows": [
+        {
+          "spec_key": "3510-urma-jetty-per-rtp",
+          "value_numeric": 49
+        },
+        {
+          "spec_key": "3510-ubg-jetty-per-rtp",
+          "value_numeric": 99
+        }
+      ]
+    },
+    "sql": "SELECT spec_key, value_numeric FROM v_spec WHERE arch = '3510' AND metric = 'max_jetty_per_rtp' ORDER BY spec_key",
+    "expect_sql": {
+      "columns": [
+        "spec_key",
+        "value_numeric"
+      ],
+      "rows": [
+        [
+          "3510-ubg-jetty-per-rtp",
+          99
+        ],
+        [
+          "3510-urma-jetty-per-rtp",
+          49
+        ]
+      ]
+    },
+    "note": "URMA 单 RTP <50，PC16 UBG 单 RTP <100。"
+  }
+]

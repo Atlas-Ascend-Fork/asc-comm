@@ -1,3 +1,14 @@
+---
+okftype: reference.api
+description: "Fill one caller-reserved SQ slot with a zero-SGE WRITE."
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue.h
+    kind: related
+    override_id: wq.simd.write_nop_nbi
+version: ">=9.2.0"
+---
 # write_nop_nbi
 
 ## 产品支持情况

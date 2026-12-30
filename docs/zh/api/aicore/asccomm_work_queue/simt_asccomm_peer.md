@@ -1,3 +1,17 @@
+---
+okftype: reference.api
+description: "Load peer addressing and protection metadata from a channel."
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue_simt.h
+    kind: related
+    override_id: wq.simt.peer_init
+aliases:
+  - 对端
+  - 元数据
+version: ">=9.2.0"
+---
 # asccomm_peer
 
 ## 产品支持情况

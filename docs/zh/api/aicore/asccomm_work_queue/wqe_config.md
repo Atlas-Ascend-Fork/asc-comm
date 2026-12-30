@@ -1,3 +1,13 @@
+---
+okftype: concept
+description: "SIMD和SIMT的Jetty接口通过模板参数config指定WQE标志和发布后的轮询方式"
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue.h
+    kind: constrained_by
+version: ">=9.2.0"
+---
 # wqe_config
 
 ## 功能说明

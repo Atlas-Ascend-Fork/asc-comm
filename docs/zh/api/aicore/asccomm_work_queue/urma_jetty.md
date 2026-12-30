@@ -1,3 +1,15 @@
+---
+okftype: concept
+description: "asc::urma_jetty是AIV侧基于工作队列的底层点对点通信接口模板"
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue.h
+    kind: constrained_by
+aliases:
+  - 批量
+version: ">=9.2.0"
+---
 # urma_jetty
 
 ## 产品支持情况

@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "bundle_id": "asc-comm-hardware",
+  "provider_id": "asc-comm",
+  "role": "hardware_facts_bundle",
+  "contract_version": "facts.v1",
+  "repository": "https://gitcode.com/cann/asc-comm.git",
+  "subpath": ".asc_harness/modules/facts",
+  "license": "CANN Open Software License Agreement Version 2.0",
+  "description": "昇腾 NPU 通信硬件事实库：队列深度、WQE/SGE 格式与容量、单次传输上限、协议与操作码支持、门铃与完成约束、架构迁移变化。每条事实带来源路径、行号与原文摘录。",
+  "cache_namespace": "hardware",
+  "build_cache": [
+    [
+      "python3",
+      "build_db.py"
+    ]
+  ],
+  "skills": {
+    "asc-comm-query-find-hardware-facts": {
+      "category": "query",
+      "module": "hardware",
+      "contract_version": "facts.v1",
+      "path": "skills/asc-comm-query-find-hardware-facts"
+    }
+  }
+}

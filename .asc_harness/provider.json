@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "provider_id": "asc-comm",
+  "description": "asc-comm Jetty API annotations, communication hardware facts and communication Skills exported to asc-harness.",
+  "cache_namespace": "asc-comm",
+  "cache_environment": [
+    "ASCCOMM_KNOWLEDGE_CACHE_DIR"
+  ],
+  "resources": {
+    "asc-comm": ".asc_harness/modules/facts",
+    "asc-comm-skills": ".asc_harness/modules/skills"
+  },
+  "skills": {
+    "asc-comm-design-jetty-operator": {
+      "category": "design",
+      "resource": "asc-comm-skills",
+      "path": "design/asc-comm-design-jetty-operator"
+    },
+    "asc-comm-diagnose-jetty": {
+      "category": "debug",
+      "resource": "asc-comm-skills",
+      "path": "debug/asc-comm-diagnose-jetty"
+    },
+    "asc-comm-optimize-jetty": {
+      "category": "optimize",
+      "resource": "asc-comm-skills",
+      "path": "optimize/asc-comm-optimize-jetty"
+    },
+    "asc-comm-query-find-apis": {
+      "category": "query",
+      "resource": "asc-comm-skills",
+      "path": "query/asc-comm-query-find-apis"
+    },
+    "asc-comm-query-find-hardware-facts": {
+      "category": "query",
+      "resource": "asc-comm",
+      "path": "skills/asc-comm-query-find-hardware-facts"
+    }
+  },
+  "build_cache": [
+    [
+      "python3",
+      ".asc_harness/modules/facts/build_db.py"
+    ]
+  ],
+  "checks": [
+    [
+      "python3",
+      ".asc_harness/modules/facts/check_bundle.py"
+    ],
+    [
+      "python3",
+      ".asc_harness/modules/facts/query.py",
+      "check",
+      "--json"
+    ],
+    [
+      "python3",
+      ".asc_harness/modules/facts/query.py",
+      "sources",
+      "--verify-root",
+      ".",
+      "--json"
+    ],
+    [
+      "python3",
+      ".asc_harness/modules/apis/scripts/access.py",
+      "lint"
+    ]
+  ]
+}

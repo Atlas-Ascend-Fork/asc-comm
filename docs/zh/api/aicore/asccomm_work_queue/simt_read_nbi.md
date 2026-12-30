@@ -1,3 +1,14 @@
+---
+okftype: reference.api
+description: "Enqueue a READ from remote src_addr to local dst_addr (1 through 256 MiB)."
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue_simt.h
+    kind: related
+    override_id: wq.simt.read_nbi
+version: ">=9.2.0"
+---
 # read_nbi
 
 ## 产品支持情况

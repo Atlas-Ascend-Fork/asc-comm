@@ -66,6 +66,9 @@ struct asccomm_peer<COMM_PROTOCOL_UB_CTP> {
 
     /*!
      * @brief Resolve the remote peer metadata of a channel into user-allocated UB memory.
+     * @ingroup jetty_metadata
+     * @override_id wq.simd.peer_init
+     * @archs 3510
      * @param [out] entity: The user-allocated 48-byte UB_CTP peer descriptor in UB.
      * @param [in] channels: The device-side channel table published by the host.
      * @param [in] channel_idx: The index of the channel in the table.
@@ -111,6 +114,9 @@ public:
 
     /*!
      * @brief Initialize a work queue from channel metadata into caller-owned UB bookkeeping.
+     * @ingroup jetty_metadata
+     * @override_id wq.simd.init
+     * @archs 3510
      * @param [out] wq_buff: Caller-owned UB storage of at least sizeof(work_queue) bytes.
      * @param [in] channels: The device-side work queue table published by the host.
      * @param [in] channel_idx: The index of the channel in the table.
@@ -120,21 +126,33 @@ public:
 
     /*!
      * @brief Get the initialized UB queue descriptor.
+     * @ingroup jetty_metadata
+     * @override_id wq.simd.get_wq_buff
+     * @archs 3510
      * @return Descriptor shared with SIMT attach; lifetime is owned by the caller.
      */
     __aicore__ inline __ubuf__ work_queue* get_wq_buff() const;
     /*!
      * @brief Bind an initialized UB queue descriptor while producers are idle.
+     * @ingroup jetty_metadata
+     * @override_id wq.simd.set_wq_buff
+     * @archs 3510
      * @param [in] wq_buff: Initialized queue metadata; contents are preserved.
      */
     __aicore__ inline void set_wq_buff(__ubuf__ work_queue* wq_buff);
     /*!
      * @brief Get the SIMD WQE staging buffer.
+     * @ingroup jetty_metadata
+     * @override_id wq.simd.get_wqe_buff
+     * @archs 3510
      * @return Caller-owned UB staging buffer; it is not SIMT batch state.
      */
     __aicore__ inline __ubuf__ uint8_t* get_wqe_buff() const;
     /*!
      * @brief Bind SIMD WQE staging while producers are idle.
+     * @ingroup jetty_metadata
+     * @override_id wq.simd.set_wqe_buff
+     * @archs 3510
      * @param [in] wqe_buff: Caller-owned UB staging buffer, at least 128 bytes.
      * @param [in] event_id: Caller-reserved event for PIPE_S/PIPE_MTE3 synchronization.
      * @note Both directions use this event. Do not share it with outstanding caller events;
@@ -144,6 +162,14 @@ public:
 
     /*!
      * @brief Enqueue a write WQE on the work-queue SQ.
+     * @ingroup jetty_write
+     * @override_id wq.simd.write_nbi
+     * @archs 3510
+     * @publish_mode deferred
+     * @completion async:none
+     * @wqe_cost 1
+     * @max_bytes 256MiB
+     * @paired_api wq.simd.ring_doorbell
      * @note Returns asynchronously by default.
      * @tparam do_commit: Ring the SQ doorbell after enqueueing. Set false to defer publication.
      * @tparam config: WQE flags and software polling control. Set auto_poll_cq=1 with do_commit=true to
@@ -161,6 +187,13 @@ public:
 
     /*!
      * @brief Enqueue a URMA write WQE that carries the value inline in a single WQEBB.
+     * @ingroup jetty_write
+     * @override_id wq.simd.write_value_nbi
+     * @archs 3510
+     * @publish_mode deferred
+     * @completion async:inline
+     * @wqe_cost 1
+     * @paired_api wq.simd.ring_doorbell
      * @note Returns asynchronously by default.
      * @tparam T: Type of the inline value.
      * @tparam do_commit: Ring the SQ doorbell after enqueueing. Set false to defer publication.
@@ -176,6 +209,14 @@ public:
 
     /*!
      * @brief Enqueue a URMA write WQE and notify the remote side once it completes.
+     * @ingroup jetty_write
+     * @override_id wq.simd.write_with_notify_nbi
+     * @archs 3510
+     * @publish_mode deferred
+     * @completion async:separate
+     * @wqe_cost 2
+     * @max_bytes 256MiB
+     * @paired_api wq.simd.ring_doorbell
      * @note Returns asynchronously by default.
      * @tparam do_commit: Ring the SQ doorbell after enqueueing. Set false to defer publication.
      * @tparam config: WQE flags and software polling control. Set auto_poll_cq=1 with do_commit=true to
@@ -197,6 +238,14 @@ public:
 
     /*!
      * @brief Enqueue a read WQE on the work-queue SQ without waiting for completion.
+     * @ingroup jetty_read
+     * @override_id wq.simd.read_nbi
+     * @archs 3510
+     * @publish_mode deferred
+     * @completion async:none
+     * @wqe_cost 1
+     * @max_bytes 256MiB
+     * @paired_api wq.simd.ring_doorbell
      * @tparam do_commit: Set false to enqueue the WQE without ringing the SQ doorbell; a later
      *                    read<..., true> or ring_doorbell publishes the accumulated SQ entries.
      * @tparam config: WQE flags and software polling control. Set auto_poll_cq=1 with do_commit=true to
@@ -212,6 +261,14 @@ public:
 
     /*!
      * @brief Enqueue a read-reduce WQE on the work-queue SQ without waiting for completion.
+     * @ingroup jetty_read
+     * @override_id wq.simd.read_reduce_nbi
+     * @archs 3510
+     * @publish_mode deferred
+     * @completion async:none
+     * @wqe_cost 1
+     * @max_bytes 256MiB
+     * @paired_api wq.simd.ring_doorbell
      * @tparam T: The element type of the reduction; int8_t, int16_t, int32_t, uint32_t, half,
      *            float and bfloat16_t are supported.
      * @tparam reduce_op: The reduction operation; MAX, MIN or SUM.
@@ -234,6 +291,9 @@ public:
 
     /*!
      * @brief Poll the CQ until the initialized UB descriptor's expected CQ head is reached.
+     * @ingroup jetty_completion
+     * @override_id wq.simd.drain
+     * @archs 3510
      * @note Publish deferred work first. Only one consumer may poll this queue; join
      *       SIMT producers before using their updated shared descriptor. For positioned WRITEs,
      *       drain waits for CQEs counted at publication. A prefix without a CQE needs a later
@@ -246,6 +306,9 @@ public:
 
     /*!
      * @brief Ring the SQ doorbell to publish all SQ entries enqueued so far.
+     * @ingroup jetty_doorbell
+     * @override_id wq.simd.ring_doorbell
+     * @archs 3510
      * @note Supports the scenario where SIMT composes WQEs while SIMD rings the doorbell: the SIMT
      *       side must complete its WQE writes before the SIMD side rings the doorbell, since the
      *       doorbell write from this core cannot order writes issued by another core.
@@ -257,6 +320,13 @@ public:
 
     /*!
      * @brief Fill one caller-reserved SQ slot with a zero-SGE WRITE.
+     * @ingroup jetty_write
+     * @override_id wq.simd.write_nop_nbi
+     * @archs 3510
+     * @publish_mode manual
+     * @completion async:none
+     * @wqe_cost 1
+     * @paired_api wq.simd.ring_doorbell_prefix
      * @tparam config: WQE ordering, fence and local completion flags. se, inline_en and auto_poll_cq must be clear. The default requests no CQE.
      * @param [in] sq_pi: Logical WQEBB index of the unpublished slot (modulo 2^32).
      * @note The caller owns the slot and accounts for its CQE, if requested, when
@@ -269,6 +339,9 @@ public:
 
     /*!
      * @brief Publish a ready positioned-WRITE prefix while producers may prepare later WQEs.
+     * @ingroup jetty_doorbell
+     * @override_id wq.simd.ring_doorbell_prefix
+     * @archs 3510
      * @param [in] end_sq_pi: Exclusive SQ end in WQEBBs, modulo 2^32.
      * @param [in] num_cqe: Number of CQE-requesting WQEs in the newly published interval.
      * @note SIMT may already be writing the next batch into disjoint SQ slots when SIMD rings for
@@ -281,22 +354,52 @@ public:
      */
     __aicore__ inline void ring_doorbell(uint32_t end_sq_pi, uint32_t num_cqe);
 
-    /*! @brief Return the software SQ publication position in WQEBBs. */
+    /*!
+     * @brief Return the software SQ publication position in WQEBBs.
+     * @ingroup jetty_cursor
+     * @override_id wq.simd.get_sq_pi
+     * @archs 3510
+     */
     __aicore__ inline uint32_t get_sq_pi() const;
 
-    /*! @brief Return the reclaimed SQ position in WQEBBs without polling. */
+    /*!
+     * @brief Return the reclaimed SQ position in WQEBBs without polling.
+     * @ingroup jetty_cursor
+     * @override_id wq.simd.get_sq_ci
+     * @archs 3510
+     */
     __aicore__ inline uint32_t get_sq_ci() const;
 
-    /*! @brief Return the SQ capacity in WQEBBs. */
+    /*!
+     * @brief Return the SQ capacity in WQEBBs.
+     * @ingroup jetty_cursor
+     * @override_id wq.simd.get_sq_depth
+     * @archs 3510
+     */
     __aicore__ inline uint32_t get_sq_depth() const;
 
-    /*! @brief Return the software expected CQ position, not hardware readiness. */
+    /*!
+     * @brief Return the software expected CQ position, not hardware readiness.
+     * @ingroup jetty_cursor
+     * @override_id wq.simd.get_cq_pi
+     * @archs 3510
+     */
     __aicore__ inline uint32_t get_cq_pi() const;
 
-    /*! @brief Return the consumed CQ position without polling. */
+    /*!
+     * @brief Return the consumed CQ position without polling.
+     * @ingroup jetty_cursor
+     * @override_id wq.simd.get_cq_ci
+     * @archs 3510
+     */
     __aicore__ inline uint32_t get_cq_ci() const;
 
-    /*! @brief Return the CQ capacity in entries. */
+    /*!
+     * @brief Return the CQ capacity in entries.
+     * @ingroup jetty_cursor
+     * @override_id wq.simd.get_cq_depth
+     * @archs 3510
+     */
     __aicore__ inline uint32_t get_cq_depth() const;
 
 private:

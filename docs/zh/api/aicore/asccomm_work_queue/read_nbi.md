@@ -1,3 +1,14 @@
+---
+okftype: reference.api
+description: "Enqueue a read WQE on the work-queue SQ without waiting for completion."
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue.h
+    kind: related
+    override_id: wq.simd.read_nbi
+version: ">=9.2.0"
+---
 # read_nbi
 
 ## 产品支持情况

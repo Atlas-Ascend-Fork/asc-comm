@@ -1,3 +1,16 @@
+---
+okftype: reference.api
+description: "Enqueue a URMA write WQE and notify the remote side once it completes."
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue.h
+    kind: related
+    override_id: wq.simd.write_with_notify_nbi
+aliases:
+  - 通知
+version: ">=9.2.0"
+---
 # write_with_notify_nbi
 
 ## 产品支持情况

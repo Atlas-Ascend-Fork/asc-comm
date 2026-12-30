@@ -1,3 +1,16 @@
+---
+okftype: reference.api
+description: "Return the consumed CQ position without polling."
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue_simt.h
+    kind: related
+    override_id: wq.simt.get_cq_ci
+aliases:
+  - 游标
+version: ">=9.2.0"
+---
 # get_cq_ci
 
 ## 产品支持情况

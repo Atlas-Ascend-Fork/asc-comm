@@ -1,3 +1,17 @@
+---
+okftype: reference.api
+description: "Reclaim published work until both free-capacity targets are satisfied."
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue_simt.h
+    kind: related
+    override_id: wq.simt.drain_until
+aliases:
+  - 超时
+  - 回收
+version: ">=9.2.0"
+---
 # drain_until
 
 ## 产品支持情况

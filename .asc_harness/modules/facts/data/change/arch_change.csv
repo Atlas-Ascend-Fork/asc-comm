@@ -1,0 +1,2 @@
+change_key,from_arch,to_arch,area,summary,impact,evidence,source_key,source_line,source_quote,notes
+jetty-api-availability,3510,2201,protocol,Jetty / asccomm_work_queue 公开 API 在 2201 上不支持,unsupported,partial,asccomm-wq-doc,23,Atlas A3系列产品：不支持,依据公开 API 页的产品支持表；完整迁移差异待补

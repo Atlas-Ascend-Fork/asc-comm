@@ -1,3 +1,17 @@
+---
+okftype: reference.api
+description: "Resolve the remote peer metadata of a channel into user-allocated UB memory."
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue.h
+    kind: related
+    override_id: wq.simd.peer_init
+aliases:
+  - 对端
+  - 元数据
+version: ">=9.2.0"
+---
 # asccomm_peer
 
 ## 产品支持情况

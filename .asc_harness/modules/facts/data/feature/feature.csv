@@ -1,0 +1,15 @@
+feature_key,name,description
+protocol_ub_ctp,UB_CTP 协议,基于 UB 的直达通信协议
+opcode_write,WRITE 操作码,远端写
+opcode_read,READ 操作码,远端读
+opcode_faa,FAA 操作码,远端原子加
+opcode_cas,CAS 操作码,远端比较并交换
+opcode_write_with_notify,WRITE_WITH_NOTIFY 操作码,带通知的写
+opcode_write_value,WRITE_VALUE 操作码,写立即数
+exec_model_simt,SIMT 执行模型,SIMT 协作组执行
+exec_model_simd,SIMD 执行模型,SIMD 标量执行
+protocol_roce,ROCE 协议族,基于 RDMA 的传统通信协议族
+doorbell_mask_write,Doorbell Mask 写入,以 Mask 模式部分写入 Doorbell
+aicore_doorbell_vaddr_write,Aicore 写 Doorbell Vaddr,MTE3/MainScalar/SIMT 直接写 Doorbell 映射的虚拟地址
+ctp_loopback,CTP 环回,使用 CTP 实现环回功能
+d2d_pcie_cross_chip_write,D2D PCIe 跨片写,D2D PCIe 互联场景下将本卡数据搬运到其它卡

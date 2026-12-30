@@ -1,0 +1,218 @@
+{
+  "schema_version": 3,
+  "k": 5,
+  "min_recall": 0.95,
+  "min_mrr": 0.85,
+  "scope": "jetty-layer public API (include/**) plus module docs",
+  "note": "API 用例断言 override_id；中文用例断言文档小节命中，不把中文术语映射到英文 API 名。未标注声明的 ID 以 auto. 开头，只作为可寻址兜底，不作为稳定契约。 同名重载得分相同时按 override_id 排序并列，用 expect_any 而非 expect 断言，避免把并列当成功减分。",
+  "questions": [
+    {
+      "id": "api-exact-name",
+      "q": "Drain",
+      "expect_any": [
+        "wq.simd.drain"
+      ],
+      "note": "精确方法名，应排第一"
+    },
+    {
+      "id": "api-exact-id",
+      "q": "wq.simd.write_nbi",
+      "expect_any": [
+        "wq.simd.write_nbi"
+      ],
+      "note": "精确 override_id；每条结果必须带源码位置、规则引用和文档反向链接",
+      "expected_fields": [
+        "location",
+        "rule_ref",
+        "docs",
+        "path"
+      ]
+    },
+    {
+      "id": "api-name-vs-variant",
+      "q": "WriteNbi",
+      "expect_any": [
+        "wq.simd.write_nbi",
+        "wq.simt.write_nbi"
+      ],
+      "note": "WriteValue/WriteWithNotify 是前缀变体，不应挤掉精确名"
+    },
+    {
+      "id": "api-doorbell",
+      "q": "doorbell",
+      "expect_any": [
+        "wq.simd.ring_doorbell",
+        "wq.simt.ring_doorbell"
+      ],
+      "note": "语义词出现在 brief 中"
+    },
+    {
+      "id": "api-write-value",
+      "q": "WriteValue",
+      "expect_any": [
+        "wq.simd.write_value_nbi",
+        "wq.simt.write_value_nbi"
+      ]
+    },
+    {
+      "id": "api-peer",
+      "q": "asccomm_peer",
+      "expect_any": [
+        "wq.simd.peer_init",
+        "wq.simt.peer_init",
+        "wq.simt.peer_attach"
+      ]
+    },
+    {
+      "id": "api-notify",
+      "q": "WriteWithNotify",
+      "expect_any": [
+        "wq.simd.write_with_notify_nbi",
+        "wq.simt.write_with_notify_nbi"
+      ]
+    },
+    {
+      "id": "api-atomic",
+      "q": "AtomicFaa",
+      "expect_any": [
+        "wq.simt.atomic_faa_nbi"
+      ],
+      "excluded": [
+        "wq.simd.write_value_nbi",
+        "wq.simt.write_value_nbi",
+        "wq.simd.write_with_notify_nbi",
+        "wq.simt.write_with_notify_nbi"
+      ],
+      "expected_fields": [
+        "location",
+        "rule_ref",
+        "path",
+        "start_line",
+        "end_line"
+      ],
+      "note": "原子接口不应混入值内联写系列；每条结果必须带源码位置和规则引用"
+    },
+    {
+      "id": "api-positioned-write",
+      "q": "positioned WRITE",
+      "expect_any": [
+        "wq.simt.write_positioned_nbi",
+        "wq.simd.write_nop_nbi"
+      ]
+    },
+    {
+      "id": "cjk-docs-commit",
+      "q": "延迟提交",
+      "expect_docs": true,
+      "note": "中文查询走文档正文，不断言 API 命中"
+    },
+    {
+      "id": "cjk-docs-doorbell",
+      "q": "发布",
+      "expect_docs": true
+    },
+    {
+      "id": "cjk-docs-cq",
+      "q": "回收",
+      "expect_docs": true,
+      "note": "文档用 CQ/CQE 英文缩写，中文查询改用文档真实出现的动词"
+    },
+    {
+      "id": "no-hit",
+      "q": "zzzqqq不存在的接口xyz",
+      "expect": [],
+      "expect_docs": false,
+      "note": "必须无命中"
+    },
+    {
+      "id": "filter-profile-only",
+      "filters": {
+        "profile": "jetty_cursor"
+      },
+      "note": "--profile 单独使用应返回该 profile 全部声明",
+      "expect_exact": 15
+    },
+    {
+      "id": "filter-header-only",
+      "filters": {
+        "header": "asccomm_work_queue_simt"
+      },
+      "note": "--header 单独使用应返回该头文件全部声明",
+      "expect_exact": 25
+    },
+    {
+      "id": "filter-model-only",
+      "filters": {
+        "model": "simt"
+      },
+      "note": "--model 单独使用应返回 SIMT 全部声明",
+      "expect_exact": 25
+    },
+    {
+      "id": "filter-arch-only",
+      "filters": {
+        "arch": "3510"
+      },
+      "note": "当前 46 条声明全部 @archs 3510；--arch 3510 应返回全部",
+      "expect_exact": 46
+    },
+    {
+      "id": "filter-api-suffix",
+      "filters": {
+        "api": "peer_*"
+      },
+      "expect_any": [
+        "wq.simd.peer_init",
+        "wq.simt.peer_init",
+        "wq.simt.peer_attach"
+      ],
+      "note": "--api 应匹配 override_id 末段"
+    },
+    {
+      "id": "filter-api-slots",
+      "filters": {
+        "api": "num_slots*"
+      },
+      "expect_any": [
+        "wq.simt.num_slots_sge",
+        "wq.simt.num_slots_fixed",
+        "wq.simt.num_slots_inline"
+      ],
+      "note": "三个 num_slots 重载都必须能被扫到（检视意见 High 项的回归）"
+    },
+    {
+      "id": "api-num-slots-sge",
+      "q": "num_slots_sge",
+      "expect_any": [
+        "wq.simt.num_slots_sge"
+      ],
+      "note": "带函数体的类内声明，曾被 find_stmt_end 漏扫"
+    },
+    {
+      "id": "api-get-sq-pi-simt",
+      "q": "get_sq_pi",
+      "expect_any": [
+        "wq.simt.get_sq_pi"
+      ],
+      "note": "SIMD 与 SIMT 同名重载得分相同（112.00），按 override_id 字典序并列；两者都应返回，MRR 惩罚并列属于指标特性而非检索缺陷"
+    },
+    {
+      "id": "filter-arch-unsupported",
+      "filters": {
+        "arch": "2201"
+      },
+      "expect_exact": 0,
+      "note": "2201 未登记任何声明，--arch 2201 必须返回 0 条，不能退化成全量返回"
+    },
+    {
+      "id": "docs-scope-jetty-only",
+      "q": "延迟提交",
+      "expect_docs": true,
+      "excluded_doc_dirs": [
+        "docs/zh/api/aicore/asccomm/",
+        "examples/ccu/"
+      ],
+      "note": "中文文档检索只能命中 asccomm_work_queue；asccomm / ain / CCU 层不算 Jetty 知识"
+    }
+  ]
+}

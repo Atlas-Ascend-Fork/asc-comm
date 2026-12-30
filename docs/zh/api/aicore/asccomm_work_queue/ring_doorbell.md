@@ -1,3 +1,17 @@
+---
+okftype: reference.api
+description: "Ring the SQ doorbell to publish all SQ entries enqueued so far."
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue.h
+    kind: related
+    override_id: wq.simd.ring_doorbell
+aliases:
+  - 发布
+  - 延迟写
+version: ">=9.2.0"
+---
 # ring_doorbell
 
 ## 产品支持情况

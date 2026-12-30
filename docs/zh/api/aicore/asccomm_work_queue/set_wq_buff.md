@@ -1,3 +1,14 @@
+---
+okftype: reference.api
+description: "Bind an initialized UB queue descriptor while producers are idle."
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue.h
+    kind: related
+    override_id: wq.simd.set_wq_buff
+version: ">=9.2.0"
+---
 # set_wq_buff
 
 ## 产品支持情况

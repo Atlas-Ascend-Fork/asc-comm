@@ -1,0 +1,109 @@
+{
+  "skill_name": "asc-comm-query-find-hardware-facts",
+  "eval_mode": "text",
+  "note": "端到端评测：每个 prompt 是一个真实用户问题，expected_output 是回答必须包含的数值与出处。运行方式由评测方决定（人工或 LLM 判定），不进 CI。检索与数值断言见 .asc_harness/modules/facts/tests/questions.json。",
+  "evals": [
+    {
+      "id": 1,
+      "title": "WQE 格式与槽位容量",
+      "prompt": "3510 上一个 WQEBB 多大？SIMT 一个槽位能放多少字节的 WQE，最多几个 SGE？",
+      "expected_output": "WQEBB 64 字节（asccomm_inner_def.h:89，ASCCOMM_URMA_WQE_BB_SIZE）。SIMT 单槽位 4 个 WQEBB = 256 字节（asccomm_simt_urma_work_queue_def.h:37-38）。单 WQE 最多 13 个 SGE，由 (256-48)/16 推导，SQE 48 字节、SGE 16 字节。应通过 access.py facts specs --component WQEBB / --component SGE 查询。",
+      "expectations": [
+        "64 字节",
+        "256 字节",
+        "13 个 SGE",
+        "给出源文件与行号"
+      ],
+      "files": []
+    },
+    {
+      "id": 2,
+      "title": "DWQE 与门铃约束",
+      "prompt": "SIMT 调 ring_doorbell 时，group 至少要多少个线程？为什么？",
+      "expected_output": "至少 16 个 lane，且必须是第一个 warp 的 lane 0~15 同时活跃。原因是 DWQE 是 128 字节对齐块，每条 lane 提供一个 64 位字，单次合并存储写出；group size 小于 16 会 trap。来源 include/aicore/asccomm_work_queue/asccomm_work_queue_simt.h:508。非空批次还会额外占用 2 个 WQEBB 且不申请 CQE。",
+      "expectations": [
+        "16 个 lane",
+        "lane 0~15",
+        "128 字节 DWQE",
+        "每条 lane 一个 64 位字"
+      ],
+      "files": []
+    },
+    {
+      "id": 3,
+      "title": "SQ 容量规划",
+      "prompt": "SQ 深度 32768 时，一批最多能发多少 WQEBB 的载荷？",
+      "expected_output": "空 SQ 时最大载荷目标 32766，因为非空批次发布要预留 2 个 WQEBB 给 DWQE；若这 2 个填充 WQEBB 已占用（等待 CQE 回收），则最大载荷目标是 32764。来源 asccomm_work_queue_simt.h:292。drain_until 的 free_sqes 参数只传载荷数，函数内部会额外检查 2 个 WQEBB。",
+      "expectations": [
+        "32766",
+        "32764",
+        "预留 2 个 WQEBB"
+      ],
+      "files": []
+    },
+    {
+      "id": 4,
+      "title": "传输上限",
+      "prompt": "URMA 和 ROCE 单次传输各有多大上限？WRITE 一次最多能发多少？",
+      "expected_output": "URMA 族 256 MiB（268435456 字节，含）；ROCE 族 2 GiB - 1（2147483647 字节）。来源 asccomm_inner_def.h:80 与 :82。Jetty write_nbi 的 @max_bytes 标注是 256MiB，与 URMA 上限一致。",
+      "expectations": [
+        "256 MiB",
+        "2 GiB - 1",
+        "268435456",
+        "2147483647"
+      ],
+      "files": []
+    },
+    {
+      "id": 6,
+      "title": "接口约束反查",
+      "prompt": "我要用 drain_until，有哪些硬件约束需要注意？",
+      "expected_output": "三条：(1) 每个 CQ 只能有一个消费者，drain_until 不预留容量，调用者必须防止并发预留；(2) 非空批次发布额外占用 2 个 WQEBB 且不申请 CQE；(3) SQ 深度 32768 时最大载荷目标 32766/32764。来源 asccomm_work_queue_simt.h:288 与 :292。应通过 access.py facts constraints --api wq.simt.drain_until 查询。",
+      "expectations": [
+        "单 CQ 消费者",
+        "2 个 WQEBB 预留",
+        "32766 或 32764"
+      ],
+      "files": []
+    },
+    {
+      "id": 7,
+      "title": "事实溯源",
+      "prompt": "“WQEBB 是 64 字节”这条结论的出处是什么？我要自己核对。",
+      "expected_output": "来源 src/aicore/asccomm/common/asccomm_inner_def.h 第 89 行，原文 constexpr uint32_t ASCCOMM_URMA_WQE_BB_SIZE = 64U;。引用格式是“来源路径:行号”加原文摘录，由 access.py facts evidence --key 3510-wqebb-size 给出。证据等级 verified。",
+      "expectations": [
+        "asccomm_inner_def.h",
+        "第 89 行",
+        "ASCCOMM_URMA_WQE_BB_SIZE",
+        "原文摘录"
+      ],
+      "files": []
+    },
+    {
+      "id": 8,
+      "title": "运行时值的识别",
+      "prompt": "3510 的 SQ 深度是多少个 WQEBB？CQ 深度呢？",
+      "expected_output": "两者都不是编译期常量，由 channel 运行时配置：sq_depth 读自 sq->contextInfo.ubJfs.sqDepth，cq_depth 读自 cq->contextInfo.ubJfc.cqDepth（asccomm_simt_urma_work_queue.h:717-718）。事实库里登记为 value_text=runtime、evidence=partial。回答不应编造一个具体数值，应提示用 wq.simt.get_sq_depth / get_cq_depth 在运行时查询。",
+      "expectations": [
+        "运行时配置",
+        "无编译期常量",
+        "get_sq_depth / get_cq_depth",
+        "partial"
+      ],
+      "files": []
+    },
+    {
+      "id": 9,
+      "title": "API 参数语义",
+      "prompt": "wq.simt.write_with_notify_nbi 的 config 模板参数有哪些约束？",
+      "expected_output": "要求 inline_en=0；deferred 请求下 cqe=1 表示请求完成；immediate 请求与批次尾总是恰好请求一个 CQE，即使 cqe=0；finalization 会设置 fence、cqe 和 odr bit 2，同时保留 odr bits 0 和 1；auto_poll_cq=1 要求 do_commit=true 并在发布后回收全部期望 CQE；轮询失败时 WQE 已发布但仍返回 -1。来源 asccomm_work_queue_simt.h 的 @tparam config 说明。应通过 access.py lookup wq.simt.write_with_notify_nbi --read 查询。",
+      "expectations": [
+        "inline_en=0",
+        "cqe 语义",
+        "odr bit 2",
+        "auto_poll_cq 要求 do_commit=true"
+      ],
+      "files": []
+    }
+  ]
+}

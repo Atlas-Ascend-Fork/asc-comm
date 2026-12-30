@@ -1,0 +1,5 @@
+{
+  "annotated": 40,
+  "documented_declarations": 36,
+  "note": "Lower bound for the doc_coverage gate. Raise these numbers when new pages or declaration links are added; they never auto-relax."
+}

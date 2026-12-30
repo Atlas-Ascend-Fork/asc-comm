@@ -1,0 +1,49 @@
+metric,name,dimension,description
+wqebb_size,WQEBB 大小,data_size,单个 WQEBB 的字节数
+wqe_size,WQE 大小,data_size,单个 WQE 描述符的字节数
+dwqe_size,DWQE 大小,data_size,单个门铃控制块的字节数
+dwqe_bb_count,DWQE 占用 WQEBB 数,count,门铃控制块跨越的 WQEBB 个数
+dwqe_db_offset,DWQE 门铃偏移,data_size,发布 DWQE 时写到 dbVa 之前的偏移量
+max_transfer_bytes,单次传输上限,data_size,单个 WRITE/READ 请求的最大字节数（含）
+max_sges,单 WQE 最大 SGE 数,count,一个 WQE 可携带的 SGE 上限
+max_wqe_bytes,单个槽位 WQE 上限,data_size,一个 SIMT 槽位可容纳的 WQE 总字节数
+slot_wqebbs,槽位 WQEBB 数,count,单个 SIMT 槽位占用的 WQEBB 个数
+warp_size,warp 大小,count,SIMT 协作组的 warp 内 lane 数
+sq_depth,SQ 深度,count,SQ 可容纳的 WQEBB 个数；由 channel 运行时配置
+cq_depth,CQ 深度,count,CQ 可容纳的 CQE 个数；由 channel 运行时配置
+cqe_size,CQE 大小,data_size,单个 CQE 的字节数；由 channel 运行时配置
+struct_size,结构体大小,data_size,结构体或描述符的 sizeof 字节数
+dwqe_words,DWQE 字数,count,门铃控制块按 64 位字计的数量
+inline_cfg_bits,inline 配置位,bits,WQE flags 中 inline 相关字段的取值
+sge_addr_offset,SGE 起始偏移,data_size,2201 ROCE WQE 中 SGE 段相对 WQE 起始的字节偏移
+wqe_write_length,WQE 写入长度,data_size,2201 post_send 单次写入 WQE 的字节数
+sq_db_pi_bits,SQ 门铃 PI 位宽,bits,2201 ROCE SQ 门铃中 DB_PI 字段的位宽
+doorbell_width,Doorbell 位宽,bits,URMA Doorbell 接受的完整写入位宽
+write_granularity,写数据粒度,data_size,Aicore 写数据的最小颗粒度
+max_ctp_send_bytes,CTP SEND 单 WQE 上限,data_size,URMA CTP SEND 单 WQE 数据量上限
+max_rct_per_u_dies,单 U DIE RCT 并发,count,单 U DIE 上允许并发的 RCT 总数
+max_jetty_per_rtp,单 RTP Jetty/JFS 数,count,单个 RTP 可绑定的 Jetty/JFS 数量上限
+max_requests_per_rct,单 RCT Jetty 请求数,count,单个 RCT 可接受的 Jetty 请求个数
+jetty_cache_size,Jetty Cache 容量,count,高性能编程并发的 Jetty 最大个数（TX）
+tp_cache_size,TP Cache 容量,count,高性能编程并发的 TP 最大个数（TX）
+ummu_page_size,UMMU 页表粒度,data_size,建议创建 UMMU 页表的粒度
+tlb_cache_entries,TLB Cache 项数,count,芯片 TLB cache 项数
+max_tlb_address_range,TLB 覆盖地址范围,data_size,点对点通信时 TLB cache 覆盖的内存地址范围
+max_rtp_per_npu,每 NPU TP 数,count,每 NPU 可供业务使用的 TP（RTP 和 UTP）数量
+max_tpg_per_npu,每 NPU TPG 数,count,每 NPU 的 TPG 数量
+max_utp_per_npu,每 NPU UTP 数,count,每 NPU 的 ipoverurma UTP 数量
+max_ctp_per_npu,每 NPU CTP 数,count,每 NPU 可创建的 CTP 数量
+max_ccu_jetty_per_fe,每 FE CCU Jetty 数,count,每 die 可创建的 CCU jetty 个数
+max_jfr_per_fe,每 FE JFR 数,count,每 udma 设备可创建的 jfr 个数
+max_normal_jetty_per_device,每设备 Normal Jetty 数,count,每 udma 设备可创建的 normal jetty 总数
+normal_jetty_per_fe,每 FE Normal Jetty 配额,count,每 FE 可创建的 normal jetty/jfs 配额
+tpn_per_peer_rtp,每对端 RTP TPN 消耗,count,每 rank 创建一个 RTP 所需的 TPN 资源数
+rct_per_port,每端口 RCT 数,count,指定端口类型占用的 RCT 数量
+max_peer_jetty_per_port,每端口对端 Jetty 数,count,指定端口类型允许并发的对端 Jetty 个数
+concurrent_rct_limit,并发 RCT 上限,count,指定端口或 U DIE 上并发 RCT 的约束上限
+min_jetty_concurrency_for_ub_perf,UB 最优性能 Jetty 并发,count,发挥 UB 最优性能所需的最小 Jetty/JFS 并发度
+max_rtp_concurrency_for_ub_perf,UB 最优性能 RTP 并发,count,发挥 UB 最优性能允许的最大 RTP 并发度
+flag_spacing,Flag 错开粒度,data_size,向多 NPU 写 flag 时推荐的错开粒度
+tlb_miss_extra_latency,TLB Miss 额外时延,time,UMMU TLB miss 后每次总线读写增加的时延
+bandwidth_ratio_after_tlb_miss,TLB Miss 后带宽比例,ratio,UMMU TLB miss 后 URMA 带宽相对芯片出口带宽的比例
+pcie_completion_timeout,PCIe Completion Timeout,time,建议调整到的 HOST 侧 RC CPL 超时时间

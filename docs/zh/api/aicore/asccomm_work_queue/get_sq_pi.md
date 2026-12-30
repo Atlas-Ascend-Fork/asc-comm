@@ -1,3 +1,14 @@
+---
+okftype: reference.api
+description: "读取UB工作队列描述符中的发送队列（SQ）生产者索引。普通请求成功入队时推进该索引，延迟发布的请求也计入其中。"
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue.h
+    kind: related
+    override_id: wq.simd.get_sq_pi
+version: ">=9.2.0"
+---
 # get_sq_pi
 
 ## 产品支持情况

@@ -1,3 +1,16 @@
+---
+okftype: reference.api
+description: "Return WQEBBs for an SGE-based operation; excludes the two WQEBBs used for publication."
+tag:
+  - roles: [communication]
+dependencies:
+  - path: include/aicore/asccomm_work_queue/asccomm_work_queue_simt.h
+    kind: related
+    override_id: wq.simt.num_slots_sge
+aliases:
+  - SGE
+version: ">=9.2.0"
+---
 # num_slots
 
 ## 产品支持情况
