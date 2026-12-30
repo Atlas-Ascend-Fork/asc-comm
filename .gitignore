@@ -14,3 +14,5 @@ __pycache__/
 
 # derived hardware fact database (rebuilt from data/*.csv)
 *.db
+prof_bw/
+prof_data*/

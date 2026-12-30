@@ -8,24 +8,36 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 # -----------------------------------------------------------------------------------------------------------
-# CCU 数据面接口时延/带宽打点样例（被测原语：ccu::read 远端读，双卡跨卡）：编译 + msprof 采集执行 + trace 导出
-# 多场景经 SCENARIO_NUM 选择（编译期注入，写法参考 10_ccu_transfer）：
-#   1（默认）：read(local_addr, remote_addr)   对端片上内存 -> 本端片上内存（mem2mem），
-#              顶层探针夹 CCU_PROF_REPEAT 次串行 read，适合测接口时延与带宽
-#   2        ：read(ccu_buffer, remote_addr)   对端片上内存 -> 本端 CCU Buffer，1 个
-#              config-based loop + loop_group 克隆展开 16 个并发 clone 覆盖整个源窗口，
-#              适合测涉及 ccu_buffer 的搬运接口带宽；不加探针，耗时取 type16
-#              "LoopGroup" trace 事件的 dur
+# CCU 数据面接口时延/带宽打点样例（双卡跨卡）：编译 + msprof 采集执行 + trace 导出
+# 两条正交选择轴（均为编译期注入）：
+# - SCENARIO_NUM 测量模式：
+#   1（默认）mem2mem 被测原语串行打点（探针夹 CCU_PROF_REPEAT 次循环）；
+#   2 read 等 buffer 形态经 1 个 config-based loop + loop_group 克隆展开 16 个并发
+#     clone 覆盖整个搬运窗口，不加探针，耗时取 type16 "LoopGroup" trace 事件的 dur；
+# - CCU_API 被测原语（经 CMake 映射为 CCU_API_ID 注入）：
+#   场景 1（Mem2Mem 家族，默认 ReadMem2Mem，即原 read mem2mem 流程）：
+#     ReadMem2Mem        ：read(ch, local, remote)            对端 -> 本端
+#     LocalMem2Mem       ：local_copy(local, local)           本端原地拷贝
+#     LocalReduceMem2Mem ：local_reduce(local, local)         本端原地归约（FP32 SUM）
+#     WriteMem2Mem       ：write(ch, remote, local)           本端 -> 对端
+#     WriteReduceMem2Mem ：write_reduce(ch, remote, local)    本端 -> 对端归约写
+#     ReadReduceMem2Mem ：read_reduce(ch, local, remote)     对端 -> 本端归约读
+#   场景 2（ccu_buffer 家族，默认 ReadMem2Buf，即原 read 到 ccu_buffer 流程）：
+#     LocalMem2Buf       ：local_copy(ccu_buffer, local)       本端片上内存 -> 本端 CCU Buffer
+#     LocalBuf2Mem       ：local_copy(local, ccu_buffer)      本端 CCU Buffer -> 本端片上内存
+#     ReadMem2Buf        ：read(ch, ccu_buffer, remote)       对端片上内存 -> 本端 CCU Buffer
+#     WriteBuf2Mem       ：write(ch, remote, ccu_buffer)      本端 CCU Buffer -> 对端片上内存
 #
 # 用法:
 #   bash run.sh                    # 编译 → msprof 采集（task-time=l1 + hccl）→ 导出 trace JSON
 #   BUILD_ONLY=1 bash run.sh       # 仅编译（无卡/单卡环境也可编译验证）
 #   EXEC_ONLY=1 bash run.sh        # 跳过编译，直接采集（产物已存在时）
-#   SCENARIO_NUM=2 bash run.sh     # 选择场景（默认 1）；build/prof 目录按场景独立
+#   SCENARIO_NUM=2 bash run.sh     # 选择场景（默认 1）；build/prof 目录按场景与 API 独立
+#   CCU_API=WriteMem2Mem bash run.sh  # 被测原语（默认随场景：1=ReadMem2Mem / 2=ReadMem2Buf）
 #   CCU_PROF_BYTES=2097152 bash run.sh  # 搬运字节数（默认 1MB）：场景 1 为单次搬运长度，
 #                                       # 场景 2 为 16 并发 clone 覆盖的总窗口；可扫尺寸看带宽
 #   CCU_PROF_REPEAT=500 bash run.sh     # 被测原语循环次数（默认 100，编译期注入，仅场景 1）
-#   PROF_DIR=xxx bash run.sh       # 自定义采集输出目录（默认 ./prof_data_<场景>）
+#   PROF_DIR=xxx bash run.sh       # 自定义采集输出目录（默认 ./prof_data_s<场景>_<API>）
 #   MSPROF_BIN=xxx bash run.sh     # 显式指定 msprof（默认 PATH 或 ${ASCEND_HOME_PATH}/bin/msprof）
 #   MSPROF_EXTRA_ARGS="..." bash run.sh  # 追加 msprof 采集参数
 #
@@ -63,11 +75,29 @@ log() { printf '[ccu_prof_probe] %s\n' "$*"; }
 fatal() { printf '[ccu_prof_probe][ERROR] %s\n' "$*" >&2; exit 2; }
 
 # 场景选择（与 10_ccu_transfer 一致）：环境变量 SCENARIO_NUM > 默认 1；
-# build/prof 目录按场景独立，避免多场景产物互相覆盖
+# 被测原语选择：环境变量 CCU_API > 按场景默认（1=ReadMem2Mem / 2=ReadMem2Buf），
+# 并按 API 家族校验与场景的匹配；build/prof 目录按场景与 API 独立，避免多配置产物互相覆盖
 SCENARIO="${SCENARIO_NUM:-1}"
 [[ "${SCENARIO}" =~ ^[1-2]$ ]] || fatal "SCENARIO_NUM must be 1 or 2, got: ${SCENARIO}"
-BUILD_DIR="${BUILD_DIR:-${SCRIPT_DIR}/build-${SCENARIO}}"
-PROF_DIR="${PROF_DIR:-${SCRIPT_DIR}/prof_data_${SCENARIO}}"
+if [[ "${SCENARIO}" == "1" ]]; then
+    CCU_API="${CCU_API:-ReadMem2Mem}"
+    case "${CCU_API}" in
+        ReadMem2Mem | LocalMem2Mem | LocalReduceMem2Mem | WriteMem2Mem | WriteReduceMem2Mem | ReadReduceMem2Mem) ;;
+        *)
+            fatal "CCU_API='${CCU_API}' is not a Mem2Mem API; SCENARIO_NUM=1 accepts: ReadMem2Mem, LocalMem2Mem, LocalReduceMem2Mem, WriteMem2Mem, WriteReduceMem2Mem, ReadReduceMem2Mem"
+            ;;
+    esac
+else
+    CCU_API="${CCU_API:-ReadMem2Buf}"
+    case "${CCU_API}" in
+        LocalMem2Buf | LocalBuf2Mem | ReadMem2Buf | WriteBuf2Mem) ;;
+        *)
+            fatal "CCU_API='${CCU_API}' is not a ccu_buffer API; SCENARIO_NUM=2 accepts: LocalMem2Buf, LocalBuf2Mem, ReadMem2Buf, WriteBuf2Mem"
+            ;;
+    esac
+fi
+BUILD_DIR="${BUILD_DIR:-${SCRIPT_DIR}/build-s${SCENARIO}_${CCU_API}}"
+PROF_DIR="${PROF_DIR:-${SCRIPT_DIR}/prof_data_s${SCENARIO}_${CCU_API}}"
 APP_BIN="${BUILD_DIR}/ccu_prof_probe"
 MARKER_SCRIPT="${SCRIPT_DIR}/ccu_marker.py"
 
@@ -116,12 +146,13 @@ if [[ "${EXEC_ONLY:-0}" != "1" ]]; then
     # 防止把任意文本注入编译定义
     CCU_PROF_REPEAT="${CCU_PROF_REPEAT:-100}"
     [[ "${CCU_PROF_REPEAT}" =~ ^[1-9][0-9]*$ ]] || fatal "CCU_PROF_REPEAT must be a positive integer, got: ${CCU_PROF_REPEAT}"
-    log "build: cmake configure + make (${BUILD_DIR}), scenario=${SCENARIO}, repeat=${CCU_PROF_REPEAT} (可调)"
+    log "build: cmake configure + make (${BUILD_DIR}), scenario=${SCENARIO}, api=${CCU_API}, repeat=${CCU_PROF_REPEAT} (可调)"
     cmake -S "${SCRIPT_DIR}" -B "${BUILD_DIR}" \
         -DASCEND_CANN_PACKAGE_PATH="${ASCEND_HOME_PATH}" \
         -DCMAKE_ASC_ARCHITECTURES="${CMAKE_ASC_ARCHITECTURES:-dav-3510}" \
         -DCCU_PROF_REPEAT="${CCU_PROF_REPEAT}" \
-        -DSCENARIO_NUM="${SCENARIO}"
+        -DSCENARIO_NUM="${SCENARIO}" \
+        -DCCU_API="${CCU_API}"
     cmake --build "${BUILD_DIR}" -j"${jobs}"
     [[ -x "${APP_BIN}" ]] || fatal "build output missing: ${APP_BIN}"
     log "build ok: ${APP_BIN}"
@@ -136,7 +167,7 @@ fi
 # ---------------------------------------------------------------------------
 resolve_msprof
 log "msprof: ${MSPROF_BIN}"
-log "scenario: ${SCENARIO} (1 read mem2mem 探针测时延 / 2 read to ccu_buffer loop_group 测带宽)"
+log "scenario: ${SCENARIO} (1 mem2mem 串行探针 / 2 loop_group 16 并发 clone), api: ${CCU_API}"
 log "bytes: ${CCU_PROF_BYTES:-1048576} (CCU_PROF_BYTES 可调：场景 1 单次搬运长度，场景 2 总窗口)"
 log "repeat: ${CCU_PROF_REPEAT:-100} (CCU_PROF_REPEAT 编译期生效，默认 100，仅场景 1)"
 

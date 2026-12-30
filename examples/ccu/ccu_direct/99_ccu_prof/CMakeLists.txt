@@ -30,12 +30,59 @@ if(NOT CCU_PROF_REPEAT MATCHES "^[1-9][0-9]*$")
     message(FATAL_ERROR "CCU_PROF_REPEAT must be a positive integer")
 endif()
 
-# 被测 read 的目的形态：run.sh 用 -DSCENARIO_NUM 覆盖，默认 1
-# 1 read(local_addr, remote_addr) mem2mem（探针测时延/带宽）；
+# 场景选择：run.sh 用 -DSCENARIO_NUM 覆盖，默认 1
+# 1 mem2mem 被测原语串行打点（CCU_API 选择原语，测时延/带宽）；
 # 2 read(ccu_buffer, remote_addr) loop_group 16 并发 clone（LoopGroup trace 事件测带宽）
-set(SCENARIO_NUM "1" CACHE STRING "Profiling scenario: 1 read mem2mem, 2 read to ccu_buffer")
+set(SCENARIO_NUM "1" CACHE STRING "Profiling scenario: 1 mem2mem probe, 2 read to ccu_buffer")
 if(NOT SCENARIO_NUM MATCHES "^[1-2]$")
     message(FATAL_ERROR "SCENARIO_NUM must be 1 or 2")
+endif()
+
+# 被测原语选择：CCU_API 名称映射为 CCU_API_ID 注入；Mem2Mem 家族（1~6）仅场景 1，
+# buffer 家族（7~10）仅场景 2。缺省时按场景取默认（1: ReadMem2Mem，2: ReadMem2Buf）
+set(CCU_API "" CACHE STRING "Measured CCU API name; empty = scenario default")
+if(NOT CCU_API)
+    if(SCENARIO_NUM EQUAL 2)
+        set(CCU_API "ReadMem2Buf")
+    else()
+        set(CCU_API "ReadMem2Mem")
+    endif()
+endif()
+set(CCU_API_ID 0)
+if(CCU_API STREQUAL "ReadMem2Mem")
+    set(CCU_API_ID 1)
+elseif(CCU_API STREQUAL "LocalMem2Mem")
+    set(CCU_API_ID 2)
+elseif(CCU_API STREQUAL "LocalReduceMem2Mem")
+    set(CCU_API_ID 3)
+elseif(CCU_API STREQUAL "WriteMem2Mem")
+    set(CCU_API_ID 4)
+elseif(CCU_API STREQUAL "WriteReduceMem2Mem")
+    set(CCU_API_ID 5)
+elseif(CCU_API STREQUAL "ReadReduceMem2Mem")
+    set(CCU_API_ID 6)
+elseif(CCU_API STREQUAL "LocalMem2Buf")
+    set(CCU_API_ID 7)
+elseif(CCU_API STREQUAL "LocalBuf2Mem")
+    set(CCU_API_ID 8)
+elseif(CCU_API STREQUAL "ReadMem2Buf")
+    set(CCU_API_ID 9)
+elseif(CCU_API STREQUAL "WriteBuf2Mem")
+    set(CCU_API_ID 10)
+endif()
+if(CCU_API_ID EQUAL 0)
+    message(FATAL_ERROR "CCU_API must be one of: ReadMem2Mem, LocalMem2Mem, LocalReduceMem2Mem, "
+        "WriteMem2Mem, WriteReduceMem2Mem, ReadReduceMem2Mem, LocalMem2Buf, LocalBuf2Mem, "
+        "ReadMem2Buf, WriteBuf2Mem (got: ${CCU_API})")
+endif()
+if(SCENARIO_NUM EQUAL 1 AND CCU_API_ID GREATER 6)
+    message(FATAL_ERROR "SCENARIO_NUM=1 only accepts Mem2Mem family CCU_API "
+        "(ReadMem2Mem/LocalMem2Mem/LocalReduceMem2Mem/WriteMem2Mem/WriteReduceMem2Mem/ReadReduceMem2Mem), "
+        "got: ${CCU_API}")
+endif()
+if(SCENARIO_NUM EQUAL 2 AND CCU_API_ID LESS 7)
+    message(FATAL_ERROR "SCENARIO_NUM=2 only accepts ccu_buffer family CCU_API "
+        "(LocalMem2Buf/LocalBuf2Mem/ReadMem2Buf/WriteBuf2Mem), got: ${CCU_API}")
 endif()
 
 add_executable(ccu_prof_probe
@@ -71,6 +118,7 @@ target_compile_definitions(ccu_prof_probe PRIVATE
     _GLIBCXX_USE_CXX11_ABI=0
     CCU_PROF_REPEAT=${CCU_PROF_REPEAT}
     SCENARIO_NUM=${SCENARIO_NUM}
+    CCU_API_ID=${CCU_API_ID}
 )
 target_link_options(ccu_prof_probe PRIVATE
     -pie
