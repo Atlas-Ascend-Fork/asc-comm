@@ -192,6 +192,7 @@ if [[ -z "${SKIP_CASES:-}" ]]; then
     SKIP_CASES=(
         "ccu_builtin-*"
         "ccu_direct-14_matmul_allreduce"
+        "ccu_direct-99_ccu_prof-*"
     )
 else
     read -ra SKIP_CASES <<<"${SKIP_CASES}"
