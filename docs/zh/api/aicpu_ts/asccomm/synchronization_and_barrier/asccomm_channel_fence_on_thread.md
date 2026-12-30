@@ -49,7 +49,7 @@ int32_t asccomm_channel_fence_on_thread(ThreadHandle thread, ChannelHandle chann
 
 | 返回值 | 说明 |
 | --- | --- |
-| `ASCCOMM_SUCCESS`（0） | 屏障标志设置成功；PCIE协议下不设置fence标志，直接返回成功。 |
+| `ASCCOMM_SUCCESS` | 屏障标志设置成功；PCIE协议下不设置fence标志，直接返回成功。 |
 | `ASCCOMM_E_PTR` | Thread或Channel句柄为0，或Thread资源指针为空。 |
 | `ASCCOMM_E_PARA` | Thread/Channel资源不合法；非PCIE协议下通信上下文参数不合法。 |
 

@@ -51,7 +51,7 @@ int32_t asccomm_local_copy_on_thread(ThreadHandle thread, void *dst, const void 
 
 | 返回值 | 说明 |
 | --- | --- |
-| `ASCCOMM_SUCCESS`（0） | 任务已生成（`len`为0时不生成任务），不表示拷贝完成；确认完成方法见[确认通信任务完成](../synchronization_and_barrier/asccomm_channel_drain_on_thread.md#确认通信任务完成)。 |
+| `ASCCOMM_SUCCESS` | 任务已生成（`len`为0时不生成任务），不表示拷贝完成；确认完成方法见[确认通信任务完成](../synchronization_and_barrier/asccomm_channel_drain_on_thread.md#确认通信任务完成)。 |
 | `ASCCOMM_E_PTR` | Thread句柄为0、源地址或目的地址为空，或Thread内部任务缓存地址为空。 |
 | `ASCCOMM_E_PARA` | Thread资源描述或通信任务提交队列参数不合法，或dst/src地址范围溢出。 |
 | `ASCCOMM_E_TIMEOUT` | 通信任务提交队列空间不足，等待可用空间超时。 |

@@ -51,7 +51,7 @@ int32_t asccomm_channel_drain_on_thread(ThreadHandle thread, ChannelHandle chann
 
 | 返回值 | 说明 |
 | --- | --- |
-| `ASCCOMM_SUCCESS`（0） | 处理成功，不表示通信任务已完成。UB类协议下表示已向本端任务队列追加Notify等待任务（批量提交模式下先缓存，缓存满时提前提交，或调用`asccomm_batch_mode_end`后提交），内部drain资源缺失时跳过等待并返回成功；PCIE协议下不做完成等待，直接返回成功。 |
+| `ASCCOMM_SUCCESS` | 处理成功，不表示通信任务已完成。UB类协议下表示已向本端任务队列追加Notify等待任务（批量提交模式下先缓存，缓存满时提前提交，或调用`asccomm_batch_mode_end`后提交），内部drain资源缺失时跳过等待并返回成功；PCIE协议下不做完成等待，直接返回成功。 |
 | `ASCCOMM_E_PTR` | Thread或Channel句柄为0，或Thread资源、本地任务缓存指针为空。 |
 | `ASCCOMM_E_PARA` | Thread/Channel资源、通信任务提交队列或UB drain资源参数不合法。 |
 | `ASCCOMM_E_NOT_SUPPORT` | Channel协议不是`COMM_PROTOCOL_PCIE`或当前支持的UB类协议。 |

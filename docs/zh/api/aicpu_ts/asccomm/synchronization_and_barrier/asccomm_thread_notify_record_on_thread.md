@@ -50,7 +50,7 @@ int32_t asccomm_thread_notify_record_on_thread(ThreadHandle thread, ThreadHandle
 
 | 返回值 | 说明 |
 | --- | --- |
-| `ASCCOMM_SUCCESS`（0） | 通知任务已生成；不表示目标Notify已收到同步信号。 |
+| `ASCCOMM_SUCCESS` | 通知任务已生成；不表示目标Notify已收到同步信号。 |
 | `ASCCOMM_E_PTR` | `thread`或`dstThread`为0，或Thread资源、本地任务缓存指针为空。 |
 | `ASCCOMM_E_PARA` | Thread资源、通信任务提交队列、目标Notify索引或Notify资源参数不合法。 |
 | `ASCCOMM_E_TIMEOUT` | 触发任务提交时，等待通信任务提交队列空间超时。 |

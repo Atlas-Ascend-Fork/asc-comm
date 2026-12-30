@@ -50,7 +50,7 @@ int32_t asccomm_set_notify_wait_timeout(float timeOut)
 
 | 返回值 | 说明 |
 | --- | --- |
-| `ASCCOMM_SUCCESS`（0） | 默认超时时间设置成功。 |
+| `ASCCOMM_SUCCESS` | 默认超时时间设置成功。 |
 | `ASCCOMM_E_PARA` | `timeOut`为负数、NaN或大于`UINT32_MAX`。 |
 
 ## 约束说明

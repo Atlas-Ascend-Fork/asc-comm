@@ -77,7 +77,7 @@ int32_t asccomm_local_reduce_on_thread(ThreadHandle thread, void *dst, const voi
 
 | 返回值 | 说明 |
 | --- | --- |
-| `ASCCOMM_SUCCESS`（0） | 归约任务已生成（`count`为0时不生成任务），不表示归约操作已经完成；确认完成方法见[确认通信任务完成](../synchronization_and_barrier/asccomm_channel_drain_on_thread.md#确认通信任务完成)。 |
+| `ASCCOMM_SUCCESS` | 归约任务已生成（`count`为0时不生成任务），不表示归约操作已经完成；确认完成方法见[确认通信任务完成](../synchronization_and_barrier/asccomm_channel_drain_on_thread.md#确认通信任务完成)。 |
 | `ASCCOMM_E_PTR` | Thread句柄为0、源地址或目的地址为空，或Thread内部任务缓存地址为空。 |
 | `ASCCOMM_E_PARA` | 数据类型或归约操作非法、总数据长度计算溢出，或Thread/通信任务提交队列参数不合法。 |
 | `ASCCOMM_E_NOT_SUPPORT` | 当前本地归约不支持指定的归约操作或数据类型。 |

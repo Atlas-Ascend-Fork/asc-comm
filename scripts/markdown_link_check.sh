@@ -597,6 +597,9 @@ def split_gitcode_branch_path(parts):
     return parts[0], parts[1:]
 
 
+GITCODE_REPOSITORY = ["cann", "asc-comm"]
+
+
 def normalize_gitcode_self_target(target):
     parsed = urlparse(target.strip().strip("<>").strip("\"'"))
     if parsed.scheme not in ("http", "https") or parsed.netloc != "gitcode.com":
@@ -605,7 +608,7 @@ def normalize_gitcode_self_target(target):
     parts = [unquote(part) for part in parsed.path.split("/") if part]
     if len(parts) < 5:
         return None
-    if parts[0:2] != ["cann", "asc-devkit"] or parts[2] not in ("blob", "tree"):
+    if parts[0:2] != GITCODE_REPOSITORY or parts[2] not in ("blob", "tree"):
         return None
 
     _, path_parts = split_gitcode_branch_path(parts[3:])
@@ -718,6 +721,8 @@ scan_set_file = Path(sys.argv[2])
 output_file = Path(sys.argv[3])
 duration = sys.argv[4]
 
+GITCODE_REPOSITORY = ["cann", "asc-comm"]
+
 reference_pattern = re.compile(r"(?m)^(\s*\[[^\]]+\]:\s*)(\S+)")
 html_href_pattern = re.compile(r"""(?i)(\bhref\s*=\s*["'])([^"']+)(["'])""")
 fence_pattern = re.compile(r"^\s*(`{3,}|~{3,})")
@@ -804,7 +809,7 @@ def normalize_gitcode_content_target(target):
         return None
 
     parts = [unquote(part) for part in parsed.path.split("/") if part]
-    if len(parts) < 5 or parts[:2] != ["cann", "asc-devkit"] or parts[3] != "master":
+    if len(parts) < 5 or parts[:2] != GITCODE_REPOSITORY or parts[3] != "master":
         return None
     if parts[2] not in ("blob", "tree", "raw"):
         return None
@@ -973,8 +978,11 @@ PY
 CROSS_LINK_RC=$?
 set -e
 
-set +e
 LYCHEE_BIN=$(find_lychee)
+if [ -z "$LYCHEE_BIN" ] || [ ! -x "$LYCHEE_BIN" ]; then
+    echo "[Markdown check] lychee missing" >&2
+    exit 1
+fi
 LYCHEE_ARGS=(--no-progress --config "$CONFIG_FILE")
 if [ "$MARKDOWN_LINK_CHECK_ONLINE" != "1" ]; then
     LYCHEE_ARGS+=(--offline)

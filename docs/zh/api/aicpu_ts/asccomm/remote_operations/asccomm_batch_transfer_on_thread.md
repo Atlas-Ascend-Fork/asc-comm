@@ -94,7 +94,7 @@ int32_t asccomm_batch_transfer_on_thread(ThreadHandle thread, ChannelHandle chan
 
 | 返回值 | 说明 |
 | --- | --- |
-| `ASCCOMM_SUCCESS`（0） | 传输任务已生成：批量提交模式下先缓存，由`asccomm_batch_mode_end`统一提交；非批量模式下立即提交。不表示任务已完成，确认方法见[确认通信任务完成](../synchronization_and_barrier/asccomm_channel_drain_on_thread.md#确认通信任务完成)。 |
+| `ASCCOMM_SUCCESS` | 传输任务已生成：批量提交模式下先缓存，由`asccomm_batch_mode_end`统一提交；非批量模式下立即提交。不表示任务已完成，确认方法见[确认通信任务完成](../synchronization_and_barrier/asccomm_channel_drain_on_thread.md#确认通信任务完成)。 |
 | `ASCCOMM_E_PARA` | 参数或通信资源配置不合法。 |
 | `ASCCOMM_E_PTR` | 句柄、指针或任务地址为空或无效。 |
 | `ASCCOMM_E_NOT_SUPPORT` | Channel协议不是当前支持的UB类协议，或当前不支持指定的数据类型或归约操作。 |

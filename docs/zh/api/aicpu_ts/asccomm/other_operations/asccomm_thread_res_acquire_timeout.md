@@ -48,7 +48,7 @@ int32_t asccomm_thread_res_acquire_timeout(float timeOut)
 
 | 返回值 | 说明 |
 | --- | --- |
-| `ASCCOMM_SUCCESS`（0） | 通信任务提交队列满等待超时时间设置成功。 |
+| `ASCCOMM_SUCCESS` | 通信任务提交队列满等待超时时间设置成功。 |
 | `ASCCOMM_E_PARA` | `timeOut`为负数、NaN或大于`UINT32_MAX`。 |
 
 ## 约束说明

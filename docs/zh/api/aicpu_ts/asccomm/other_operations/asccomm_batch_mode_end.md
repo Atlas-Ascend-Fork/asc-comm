@@ -48,7 +48,7 @@ int32_t asccomm_batch_mode_end(const char *batchTag)
 
 | 返回值 | 说明 |
 | --- | --- |
-| `ASCCOMM_SUCCESS`（0） | 结束批量提交模式并提交缓存任务成功；没有待提交任务时也返回此值。 |
+| `ASCCOMM_SUCCESS` | 结束批量提交模式并提交缓存任务成功；没有待提交任务时也返回此值。 |
 | `ASCCOMM_E_PTR` | Thread资源、本地任务缓存指针为空，或提交缓存任务时所需地址为空。 |
 | `ASCCOMM_E_PARA` | Thread资源、通信任务提交队列或上下文参数不合法，或非NULL的`batchTag`长度超过上限。 |
 | `ASCCOMM_E_TIMEOUT` | 提交缓存任务时，通信队列空间不足且等待超时。 |
