@@ -324,7 +324,7 @@ check_install_for_all()
         collect_install_for_all_parent_directories \
             "${path}" "${managed_directories}" "${directories_to_check}"
     done < "${package_paths}"
-    while IFS=$'\t' read -r path _; do
+    while IFS=$'\t' read -r path _ || [[ -n "${path}" ]]; do
         collect_install_for_all_parent_directories \
             "${path}" "${managed_directories}" "${directories_to_check}"
     done < "${PACKAGE_LINKS}"
@@ -523,7 +523,7 @@ collect_managed_directories()
     local managed_root
 
     : > "${output}"
-    while IFS= read -r path; do
+    while IFS= read -r path || [[ -n "${path}" ]]; do
         is_allowed_path "${path}" || fail "unsafe managed path: ${path}"
         case "${path}" in
             asc/include/adv_api/*)
@@ -572,7 +572,7 @@ collect_checksum_paths()
 
     [[ -f "${manifest}" ]] || fail "manifest not found: ${manifest}"
     : > "${output}"
-    while read -r checksum path extra; do
+    while read -r checksum path extra || [[ -n "${checksum}${path}${extra}" ]]; do
         [[ -z "${extra:-}" ]] || fail "invalid manifest entry in ${manifest}"
         [[ "${checksum}" =~ ^[0-9A-Fa-f]{64}$ ]] || fail "invalid checksum in ${manifest}"
         is_allowed_path "${path}" || fail "unsafe path in ${manifest}: ${path}"
@@ -607,7 +607,7 @@ validate_link_manifest()
 
     [[ -f "${manifest}" && ! -L "${manifest}" ]] || \
         fail "link manifest is missing or invalid: ${manifest}"
-    while IFS=$'\t' read -r path link_target extra; do
+    while IFS=$'\t' read -r path link_target extra || [[ -n "${path}${link_target}${extra}" ]]; do
         [[ -z "${extra:-}" ]] || fail "invalid link entry in ${manifest}"
         is_allowed_link "${path}" "${link_target}" || \
             fail "unsafe link entry in ${manifest}: ${path}"
@@ -636,7 +636,7 @@ validate_link_destinations()
     local target
     local actual_target
 
-    while IFS=$'\t' read -r path link_target; do
+    while IFS=$'\t' read -r path link_target || [[ -n "${path}${link_target}" ]]; do
         target="${CANN_ROOT}/${path}"
         check_target_parent "${target}"
         if [[ -L "${target}" ]]; then
@@ -658,7 +658,7 @@ check_managed_links()
     local link_target
     local target
 
-    while IFS=$'\t' read -r path link_target; do
+    while IFS=$'\t' read -r path link_target || [[ -n "${path}${link_target}" ]]; do
         target="${CANN_ROOT}/${path}"
         [[ -L "${target}" && "$(readlink -- "${target}")" == "${link_target}" ]] || \
             return 1
@@ -674,7 +674,7 @@ record_link_baseline()
     local target
 
     : > "${output}"
-    while IFS=$'\t' read -r path link_target; do
+    while IFS=$'\t' read -r path link_target || [[ -n "${path}${link_target}" ]]; do
         target="${CANN_ROOT}/${path}"
         check_target_parent "${target}"
         if [[ -L "${target}" ]]; then
@@ -702,7 +702,7 @@ validate_link_baseline()
 
     [[ -f "${manifest}" && ! -L "${manifest}" ]] || \
         fail "link baseline is missing or invalid: ${manifest}"
-    while IFS=$'\t' read -r status path link_target extra; do
+    while IFS=$'\t' read -r status path link_target extra || [[ -n "${status}${path}${link_target}${extra}" ]]; do
         [[ -z "${extra:-}" ]] || fail "invalid link baseline entry in ${manifest}"
         [[ "${status}" == "present" || "${status}" == "absent" ]] || \
             fail "invalid link baseline state in ${manifest}: ${status}"
@@ -721,7 +721,7 @@ restore_link_baseline()
     local link_target
     local target
 
-    while IFS=$'\t' read -r status path link_target; do
+    while IFS=$'\t' read -r status path link_target || [[ -n "${status}${path}${link_target}" ]]; do
         target="${CANN_ROOT}/${path}"
         check_target_parent "${target}"
         if [[ -L "${target}" ]]; then
@@ -745,7 +745,7 @@ install_managed_links()
     local link_target
     local target
 
-    while IFS=$'\t' read -r path link_target; do
+    while IFS=$'\t' read -r path link_target || [[ -n "${path}${link_target}" ]]; do
         target="${CANN_ROOT}/${path}"
         check_target_parent "${target}"
         if [[ -L "${target}" ]]; then
@@ -1414,7 +1414,7 @@ check_package()
     verify_checksums "${PAYLOAD_DIR}" "${PACKAGE_MANIFEST}" || fail "package payload checksum verification failed"
     log "INFO" "Package version: $(read_info_value PackageVersion "${PACKAGE_INFO}"); architecture: $(read_info_value Arch "${PACKAGE_INFO}")"
     log "INFO" "Source commit: $(read_info_value GitCommit "${PACKAGE_INFO}"); source modified: $(read_info_value GitDirty "${PACKAGE_INFO}")"
-    log "INFO" "Required package versions: asc-devkit=$(read_info_value required_package_asc-devkit_version "${PACKAGE_INFO}"), hcomm=$(read_info_value required_package_hcomm_version "${PACKAGE_INFO}"), runtime=$(read_info_value required_package_runtime_version "${PACKAGE_INFO}"); files: $(wc -l < "${package_paths}"); links: $(wc -l < "${PACKAGE_LINKS}")"
+    log "INFO" "Required package versions: asc-devkit=$(read_info_value required_package_asc-devkit_version "${PACKAGE_INFO}"), hcomm=$(read_info_value required_package_hcomm_version "${PACKAGE_INFO}"), runtime=$(read_info_value required_package_runtime_version "${PACKAGE_INFO}"); files: $(wc -l < "${package_paths}"); links: $(awk 'END {print NR}' "${PACKAGE_LINKS}")"
     rm -rf -- "${WORK_DIR}"
     WORK_DIR=""
     log "INFO" "Package payload checksums are valid."

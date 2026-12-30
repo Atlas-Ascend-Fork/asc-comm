@@ -469,4 +469,21 @@ if [[ $(id -u) -ne 0 ]]; then
     grep -q '^Uninstall MAJOR .* succeeded installmode=uninstall;' "${LOG_DIR}/operation.log"
 fi
 
+# A final manifest record remains valid without its trailing newline.
+NO_NEWLINE_CANN="${TEST_ROOT}/no-newline-cann"
+mkdir -p "${NO_NEWLINE_CANN}/asc/include/adv_api" "${NO_NEWLINE_CANN}/asc/impl/adv_api/detail"
+write_dependency_versions "${NO_NEWLINE_CANN}"
+last_payload_path=$(awk 'END {print $2}' "${EXTRACT_DIR}/manifest.sha256")
+chmod u+w "${EXTRACT_DIR}/manifest.sha256" "${EXTRACT_DIR}/links.tsv"
+truncate -s -1 -- "${EXTRACT_DIR}/manifest.sha256" "${EXTRACT_DIR}/links.tsv"
+env HOME="${TEST_HOME}" bash "${EXTRACT_DIR}/install.sh" --check \
+    --install-path="${NO_NEWLINE_CANN}" > "${ERROR_LOG}" 2>&1
+grep -q "files: ${EXPECTED_FILE_COUNT}; links: 1$" "${ERROR_LOG}"
+env HOME="${TEST_HOME}" bash "${EXTRACT_DIR}/install.sh" --full --install-path="${NO_NEWLINE_CANN}"
+cmp "${EXTRACT_DIR}/payload/${last_payload_path}" "${NO_NEWLINE_CANN}/${last_payload_path}"
+managed_link="${NO_NEWLINE_CANN}/asc/include/comm_api/aicore/hcomm"
+[[ "$(readlink -- "${managed_link}")" == "../../adv_api/hcomm" ]]
+env HOME="${TEST_HOME}" bash "${EXTRACT_DIR}/install.sh" --uninstall --install-path="${NO_NEWLINE_CANN}"
+[[ ! -e "${NO_NEWLINE_CANN}/${last_payload_path}" && ! -L "${managed_link}" ]]
+
 echo "asc-comm run package install/reinstall/uninstall test passed"
