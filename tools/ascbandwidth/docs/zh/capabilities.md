@@ -2,9 +2,9 @@
 
 选择测试路径时先确定谁发起操作，再确定用哪层接口、如何编程、通过什么协议访问对端。例如，AI Core 上的 SIMT 可以直接读写映射内存，也可以通过 Channel 批量提交请求，或操作 Work Queue。三者的资源、请求数和完成条件都不同。
 
-![通信引擎、接口、编程模型和协议之间的关系](../figures/capabilities.png)
+![通信引擎、接口、编程模型和协议之间的关系](../figures/capabilities.drawio.svg)
 
-[编辑图源](../figures/capabilities.excalidraw.json) · [架构与测量方法](design.md)
+[可编辑图源（draw.io）](../figures/capabilities.drawio.svg) · [架构与测量方法](design.md)
 
 实线表示工具已有实现，虚线表示候选方向。图中也标出了非 AI Core 引擎的调用方式和本地访问范围，只有下表列出的值可用作相应筛选参数。
 

@@ -2,9 +2,9 @@
 
 ascbandwidth 把一次测试拆成三个阶段。用例描述要测的场景，规划器将它展开成明确的传输计划，各后端执行计划并返回可核验的样本。读取结果时先看计划里的数据方向、发起端和完成条件，再比较同一计时口径下的速率。
 
-![从选择用例、展开计划到执行和统计的架构图](../figures/architecture.png)
+![从选择用例、展开计划到执行和统计的架构图](../figures/architecture.drawio.svg)
 
-[编辑图源](../figures/architecture.excalidraw.json) · [通信能力矩阵](capabilities.md)
+[可编辑图源（draw.io）](../figures/architecture.drawio.svg) · [通信能力矩阵](capabilities.md)
 
 ## 模块与依赖
 

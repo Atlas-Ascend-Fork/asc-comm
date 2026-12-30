@@ -2,9 +2,9 @@
 
 Select the initiator, API, programming model and protocol for a test. For example, AI Core SIMT can access mapped memory directly, submit batches through a Channel or operate a Work Queue. Each path has its own resource requirements, request counts and completion criteria.
 
-![Relationships between communication engines, APIs, programming models and protocols](../figures/capabilities.png)
+![Relationships between communication engines, APIs, programming models and protocols](../figures/capabilities.drawio.svg)
 
-[Editable diagram](../figures/capabilities.excalidraw.json) · [Architecture and measurement](design.md)
+[Editable diagram (draw.io)](../figures/capabilities.drawio.svg) · [Architecture and measurement](design.md)
 
 Solid lines indicate implemented paths. Dashed lines indicate potential extensions. The diagram also shows how other engines issue operations and which paths support local access. Only the values in the table below are valid filter arguments.
 

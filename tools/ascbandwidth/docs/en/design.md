@@ -2,9 +2,9 @@
 
 A test runs in three stages. A test case defines a scenario, the planner expands it into transfer plans, and each backend executes its plans and returns verifiable samples. Before comparing rates, check the data direction, initiator, completion condition and timing scope of each plan.
 
-![From test selection and plan expansion to execution and statistics](../figures/architecture.png)
+![From test selection and plan expansion to execution and statistics](../figures/architecture.drawio.svg)
 
-[Editable diagram](../figures/architecture.excalidraw.json) · [Capability matrix](capabilities.md)
+[Editable diagram (draw.io)](../figures/architecture.drawio.svg) · [Capability matrix](capabilities.md)
 
 ## Modules and dependencies
 
