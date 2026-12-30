@@ -210,9 +210,24 @@ ccu_result ccu_kernel_mgr::register_kernel(
     curr_kernel_->flush_closable_pending_ifs(); // 处理未闭合的if
     CCU_CHK_RET(curr_kernel_->validate_and_apply_die(die_id, res_pack.get_valid_die_mask()));
 
-    // 记录翻译过程所需常量并申请对应资源；此时已 configure，translator 必已实例化。
-    const auto& translator = translators_[curr_kernel_->get_die_id()][0];
-    CCU_CHK_PTR_NULL(translator);
+    // 记录翻译过程所需常量并申请对应资源。正常流程 translator 已在 configure 中实例化，
+    // 以下检查用于防御未 configure / 实例化失败后未回滚干净等异常路径。
+    // 使用 find 而非 operator[]：后者对不存在的 key 会默认插入空 shared_ptr 污染容器
+    const auto translator_outer_iter = translators_.find(curr_kernel_->get_die_id());
+    CHK_PRT_RET(
+        translator_outer_iter == translators_.end(),
+        HCCL_ERROR(
+            "[%s] failed, translator for die_id[%u] is not instantiated, please call configure() first.", __func__,
+            curr_kernel_->get_die_id()),
+        ccu_result::CCU_E_INTERNAL);
+    const auto translator_iter = translator_outer_iter->second.find(0);
+    CHK_PRT_RET(
+        translator_iter == translator_outer_iter->second.end() || translator_iter->second == nullptr,
+        HCCL_ERROR(
+            "[%s] failed, translator for die_id[%u] is not instantiated, please call configure() first.", __func__,
+            curr_kernel_->get_die_id()),
+        ccu_result::CCU_E_INTERNAL);
+    const auto& translator = translator_iter->second;
     CCU_CHK_RET(prepare_const_value_resources(translator->get_trans_dep()));
 
     ccu_result ret = alloc_res(res_pack);
@@ -472,7 +487,9 @@ template <typename t1, typename t2>
 HcclResult reset_rep_resource_template(
     std::vector<t1>& resource, const std::vector<t2>& repository, const uint32_t start_index = 0)
 {
-    if (resource.size() > repository.size() - start_index) {
+    // 先判 start_index 再做减法：repository.size() 与 start_index 均为无符号，
+    // 直接相减在 start_index > repository.size() 时下溢回绕，越界守卫恒失效
+    if (start_index > repository.size() || resource.size() > repository.size() - start_index) {
         HCCL_ERROR(
             "[ccu_kernel_mgr][reset_rep_resource_template] resource size[%zu] bigger than "
             "repository size[%zu] minus start_index[%u], typeid[%s]",
@@ -514,6 +531,10 @@ using die_res_infos = std::array<std::vector<asc_ccu_res_range>, CCU_MAX_IODIE_N
 static HcclResult save_kernel_mission_info(ccu_kernel* kernel, const die_res_infos& mission_id)
 {
     const uint32_t die_id = kernel->get_die_id();
+    if (die_id >= CCU_MAX_IODIE_NUM) {
+        HCCL_ERROR("[%s] failed, die_id[%u] is out of range [0, %u).", __func__, die_id, CCU_MAX_IODIE_NUM);
+        return HcclResult::HCCL_E_PARA;
+    }
     // 从missionId中获取一个元素并从missionId中删除，当前应只有一个元素，且无需删除
     if (mission_id[die_id].empty()) {
         HCCL_ERROR("[%s] failed, die_id[%u] does not have missions.", __func__, die_id);
@@ -657,7 +678,13 @@ ccu_result ccu_kernel_mgr::translate(const std::vector<ccu_kernel_handle>& kerne
     }
 
     std::vector<ccu_kernel*> kernels{};
-    std::unique_lock<std::mutex> map_lock(kernel_map_mutex_);
+    // kernel_map_ 持有 unique_ptr<ccu_kernel>，un_register/deinit 只持 kernel_map_mutex_
+    // 不持 translate_mutex_；提取裸指针后若提前释放本锁，翻译期间并发的 erase/clear
+    // 会使 kernels 悬空（UAF）并令 reference_mgrs_ 遍历与 clear 产生数据竞争，
+    // 因此两把锁必须同持到翻译结束。
+    std::unique_lock<std::mutex> map_lock(kernel_map_mutex_, std::defer_lock);
+    std::unique_lock<std::mutex> translate_lock(translate_mutex_, std::defer_lock);
+    std::lock(map_lock, translate_lock);
     for (const auto kernel_handle : kernel_handles) {
         const auto& iter = kernel_map_.find(kernel_handle);
         if (iter == kernel_map_.end()) {
@@ -668,11 +695,9 @@ ccu_result ccu_kernel_mgr::translate(const std::vector<ccu_kernel_handle>& kerne
 
         kernels.push_back(iter->second.get());
     }
-    map_lock.unlock();
 
     constexpr bool is_func_block = false; // 当前不支持MC2
 
-    std::unique_lock<std::mutex> translate_lock(translate_mutex_);
     CCU_CHK_RET(trans_rep_res_to_phy_res(kernels));
     CCU_CHK_RET(trans_rep_sequence_to_microcode(kernels, is_func_block));
 
@@ -765,9 +790,29 @@ HcclResult ccu_kernel_mgr::trans_rep_sequence_to_microcode(const std::vector<ccu
         const uint32_t die_id = kernel->get_die_id();
         const uint32_t mission_id = kernel->get_mission_id();
 
+        // 使用 find 查找 translator 而非 operator[]：后者对未实例化的槽位会默认插入
+        // 空 shared_ptr 并在此处直接解引用崩溃；find 路径可给出明确的错误码
+        const auto translator_outer_iter = translators_.find(static_cast<uint16_t>(die_id));
+        CHK_PRT_RET(
+            translator_outer_iter == translators_.end(),
+            HCCL_ERROR(
+                "[%s] failed, translator for die_id[%u] is not instantiated, please call configure() first.", __func__,
+                die_id),
+            HcclResult::HCCL_E_NOT_FOUND);
+        const auto translator_iter = translator_outer_iter->second.find(static_cast<uint16_t>(mission_id));
+        CHK_PRT_RET(
+            mission_id >= ccu_rep::ccu_translator_mission_slot_num ||
+                translator_iter == translator_outer_iter->second.end() || translator_iter->second == nullptr,
+            HCCL_ERROR(
+                "[%s] failed, translator for die_id[%u] mission_id[%u] is not instantiated, "
+                "please call configure() first.",
+                __func__, die_id, mission_id),
+            HcclResult::HCCL_E_NOT_FOUND);
+        const auto& translator = translator_iter->second;
+
         try {
-            const auto& instr_info = translators_[die_id][mission_id]->translate(
-                kernel, kernel->get_rep_sequence(), kernel->get_instr_id(), is_func_block);
+            const auto& instr_info =
+                translator->translate(kernel, kernel->get_rep_sequence(), kernel->get_instr_id(), is_func_block);
             const size_t region_size = compute_kernel_instr_region_size(*kernel);
             CHK_PRT_RET(
                 instr_info.instr_vec.size() > region_size,
@@ -780,9 +825,6 @@ HcclResult ccu_kernel_mgr::trans_rep_sequence_to_microcode(const std::vector<ccu
         } catch (const ::asc::ccu::detail::ccu_exception& exception) {
             HCCL_ERROR("[%s] exception: %s", __func__, exception.what());
             return static_cast<HcclResult>(exception.code());
-        } catch (const std::out_of_range& exception) {
-            HCCL_ERROR("[%s] out of range: %s", __func__, exception.what());
-            return HcclResult::HCCL_E_NOT_FOUND;
         } catch (const std::runtime_error& exception) {
             HCCL_ERROR("[%s] runtime error: %s", __func__, exception.what());
             return HcclResult::HCCL_E_RUNTIME;
