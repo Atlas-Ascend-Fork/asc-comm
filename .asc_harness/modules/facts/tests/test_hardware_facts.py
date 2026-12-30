@@ -158,8 +158,12 @@ class QueryTests(unittest.TestCase):
 
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
-            code = query.main(argv)
-        return code, json.loads(buffer.getvalue())
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                code = query.main(argv)
+        payload = json.loads(buffer.getvalue())
+        payload["_stderr"] = stderr.getvalue()
+        return code, payload
 
     def test_specs_filter_by_component(self):
         code, payload = self.run_query("specs", "--component", "WQE")
@@ -253,8 +257,85 @@ class QueryTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             code, payload = self.run_query("sources", "--verify-root", tmp)
-        self.assertEqual(code, 0)
+        self.assertEqual(code, 1)
         self.assertTrue(all(row["verify"] == "missing" for row in payload["sources"]))
+
+    def test_sources_tolerate_line_drift(self):
+        """行号漂移不等于事实失效。
+
+        source_quote 是事实的主锚点，source_line 只是加速定位的提示。源码在事实
+        上方插入几行后行号会变，但只要摘录还能在全文找到，事实就仍然成立。
+        """
+        original = query._rows
+
+        def drifted(connection, sql, params=()):
+            rows = original(connection, sql, params)
+            if rows and isinstance(rows[0], dict) and "source_quote" in rows[0]:
+                for row in rows:
+                    if row.get("source_quote"):
+                        row["source_line"] = 1
+            return rows
+
+        query._rows = drifted
+        try:
+            code, payload = self.run_query("sources", "--verify-root", str(ROOT))
+        finally:
+            query._rows = original
+
+        self.assertEqual(code, 0, payload)
+        self.assertEqual(payload["failed"], 0)
+        self.assertGreater(payload["relocated"], 0)
+
+    def test_sources_quote_mismatch_fails_the_command(self):
+        """行号漂移或摘录失配必须让命令失败，不能只把问题写进输出。
+
+        providers check 依据退出码判定来源复核结果；只打印不报错会让失效的出处
+        在 CI 里被当成成功。
+        """
+
+        original = query._rows
+
+        def drifted(connection, sql, params=()):
+            rows = original(connection, sql, params)
+            if rows and isinstance(rows[0], dict) and "source_quote" in rows[0]:
+                for row in rows:
+                    row["source_quote"] = "THIS QUOTE DOES NOT EXIST"
+            return rows
+
+        query._rows = drifted
+        try:
+            code, payload = self.run_query("sources", "--verify-root", str(ROOT))
+        finally:
+            query._rows = original
+
+        self.assertEqual(code, 1)
+        self.assertGreater(payload["failed"], 0)
+
+        # 文本模式必须保留逐条来源明细，便于直接定位需要更新的行号与摘录。
+        import contextlib
+        import io
+
+        query._rows = drifted
+        try:
+            buffer = io.StringIO()
+            errors = io.StringIO()
+            with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(errors):
+                text_code = query.main(
+                    ["sources", "--verify-root", str(ROOT), "--database", str(self.db)]
+                )
+        finally:
+            query._rows = original
+
+        self.assertEqual(text_code, 1)
+        failed_keys = {
+            row["source_key"]
+            for row in payload["sources"]
+            if row.get("verify") not in ("ok", None)
+        }
+        output = errors.getvalue()
+        self.assertIn("quote not found", output)
+        for key in failed_keys:
+            self.assertIn(key, output)
 
 
 if __name__ == "__main__":

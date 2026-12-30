@@ -398,7 +398,7 @@ def collect_override_ids() -> set[str]:
     import json  # noqa: PLC0415
     import subprocess  # noqa: PLC0415
 
-    api_cli = MODULE_ROOT.parent / "apis" / "scripts" / "access.py"
+    api_cli = _api_cli()
     result = subprocess.run(
         [sys.executable, str(api_cli), "catalog", "--format", "json"],
         capture_output=True,
@@ -419,6 +419,19 @@ def collect_override_ids() -> set[str]:
         for item in entries
         if item.get("override_id")
     }
+
+
+def _api_cli() -> Path:
+    """定位 API 查询入口；挂载后 facts 与 apis 是两个独立资源目录。"""
+    for candidate in (
+        MODULE_ROOT.parent / "apis" / "scripts" / "access.py",
+        MODULE_ROOT.parent / "asc-comm-apis" / "scripts" / "access.py",
+    ):
+        if candidate.is_file():
+            return candidate
+    raise LoadError(
+        f"cannot locate the API skill CLI next to the facts bundle: {MODULE_ROOT.parent}"
+    )
 
 
 def run_api_reference_check(connection) -> list[tuple[str, list]]:

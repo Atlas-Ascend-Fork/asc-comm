@@ -18,8 +18,8 @@ description: 规划基于 Jetty / asccomm_work_queue 的通信算子实现方案
 ## 查询顺序
 
 ```bash
-API_Q=.asc_harness/modules/apis/scripts/access.py
-HW=.asc_harness/modules/facts
+API_Q=$ASC_WORKSPACE/.asc_harness/resources/asc-comm-apis/scripts/access.py
+HW=$ASC_WORKSPACE/.asc_harness/resources/asc-comm
 
 # 1. 类级契约
 python3 $API_Q lookup wq.simd.init --read
@@ -80,4 +80,4 @@ python3 $HW/query.py specs --arch 3510 --metric struct_size --json
 
 - 只做设计，不生成实现代码。
 - 不替代真机验证；设计里的性能预期是推断，不是实测。
-- 架构号未确定时先按[平台识别](../../../apis/references/platform-identification.md)确认。
+- 架构号未确定时先按[平台识别]($ASC_WORKSPACE/.asc_harness/resources/asc-comm-apis/references/platform-identification.md)确认。

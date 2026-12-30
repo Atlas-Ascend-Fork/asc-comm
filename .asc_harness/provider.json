@@ -8,7 +8,8 @@
   ],
   "resources": {
     "asc-comm": ".asc_harness/modules/facts",
-    "asc-comm-skills": ".asc_harness/modules/skills"
+    "asc-comm-skills": ".asc_harness/modules/skills",
+    "asc-comm-apis": ".asc_harness/modules/apis"
   },
   "skills": {
     "asc-comm-design-jetty-operator": {

@@ -17,6 +17,8 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -116,6 +118,35 @@ class ProviderTests(unittest.TestCase):
             provider.build_cache(self.cache)
         self.assertEqual((self.cache / "marker").read_text(encoding="utf-8"), "ok")
         self.assertFalse((provider.REPO_ROOT / "marker").exists())
+
+    def test_mounted_workspace_runs_query_commands(self):
+        """按 Skill 写法在挂载工作区执行命令，资源必须真实可达。"""
+        provider.mount(self.workspace)
+        facts = self.workspace / ".asc_harness/resources/asc-comm"
+        apis = self.workspace / ".asc_harness/resources/asc-comm-apis"
+        env = {**os.environ, "ASCCOMM_KNOWLEDGE_CACHE_DIR": str(self.cache)}
+
+        def run(*argv):
+            return subprocess.run(
+                [sys.executable, *argv],
+                cwd=self.workspace,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        catalog = run(str(apis / "scripts/access.py"), "catalog", "--format", "json")
+        self.assertEqual(catalog.returncode, 0, catalog.stderr)
+        facts_query = run(
+            str(facts / "query.py"),
+            "constraints",
+            "--api",
+            "wq.simt.ring_doorbell",
+            "--json",
+        )
+        self.assertEqual(facts_query.returncode, 0, facts_query.stderr)
+        self.assertIn("simt-doorbell-16-lanes", facts_query.stdout)
 
 
 if __name__ == "__main__":

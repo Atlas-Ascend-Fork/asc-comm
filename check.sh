@@ -39,6 +39,7 @@ run() {
   fi
 }
 
+run "doc_index_build"  python3 "$KNOWLEDGE" build
 run "api_contract"     python3 "$API" lint
 run "retrieval_eval"   python3 "$API" eval
 run "api_unit"         python3 "$API" test

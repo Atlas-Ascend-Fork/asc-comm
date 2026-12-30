@@ -14,9 +14,9 @@ spec_key,arch,component_key,metric,value_numeric,value_text,unit,evidence,source
 3510-simt-warp-size,3510,JETTY,warp_size,32,32U,count,verified,asccomm-simt-def,36,constexpr uint32_t ASCCOMM_SIMT_WARP_SIZE = 32U;,
 3510-simt-dwqe-words,3510,DWQE,dwqe_words,16,16,count,verified,asccomm-simt-def,33,constexpr int ASCCOMM_SIMT_DWQE_WORDS = ASCCOMM_URMA_DWQE_SIZE / sizeof(uint64_t);,
 3510-simt-inline-cfg,3510,WQE,inline_cfg_bits,,"{1,0,0,0,1,0}",bits,verified,asccomm-simt-def,42,"inline constexpr wqe_config ASCCOMM_SIMT_INLINE_CFG{1U, 0U, 0U, 0U, 1U, 0U};",字段顺序见 wqe_config；非标量事实
-3510-sq-depth-runtime,3510,SQ,sq_depth,,runtime,count,partial,asccomm-simt-impl,717,wq_buff->sq_depth = sq->contextInfo.ubJfs.sqDepth;,运行时从 channel 读取，无编译期常量
-3510-cq-depth-runtime,3510,CQ,cq_depth,,runtime,count,partial,asccomm-simt-impl,718,wq_buff->cq_depth = cq->contextInfo.ubJfc.cqDepth;,运行时从 channel 读取，无编译期常量
-3510-cqe-size-runtime,3510,CQ,cqe_size,,runtime,B,partial,asccomm-simt-impl,716,wq_buff->num_cqe_bytes = cq->contextInfo.ubJfc.cqeSize;,运行时从 channel 读取，无编译期常量
+3510-sq-depth-runtime,3510,SQ,sq_depth,,runtime,count,partial,asccomm-simt-impl,231,wq_buff->sq_depth = sq->contextInfo.ubJfs.sqDepth;,运行时从 channel 读取，无编译期常量
+3510-cq-depth-runtime,3510,CQ,cq_depth,,runtime,count,partial,asccomm-simt-impl,232,wq_buff->cq_depth = cq->contextInfo.ubJfc.cqDepth;,运行时从 channel 读取，无编译期常量
+3510-cqe-size-runtime,3510,CQ,cqe_size,,runtime,B,partial,asccomm-simt-impl,230,wq_buff->num_cqe_bytes = cq->contextInfo.ubJfc.cqeSize;,运行时从 channel 读取，无编译期常量
 3510-urma-doorbell-width,3510,DOORBELL,doorbell_width,64,64bit,bits,partial,ascend950-chip-constraints,25,URMA 的 Doorbell 为 64bit，只接受完整的 64bit 写入，不支持 Mask 模式。,Doorbell 只接受完整 64bit 写入，不支持 Mask
 3510-aicore-write-granularity,3510,PIPE_MTE3,write_granularity,128,128B,B,partial,ascend950-chip-constraints,29,Aicore 从 MTE3（包含 Fixpipe）、MainScalar、Simt 写数据最小颗粒度为 128B。若数据不满足 128B 时，通过 Mask 掩掉不需要的位；故无法支持写 URMA 的 Doorbell 映射的虚拟地址（Vaddr）。,MTE3（含 Fixpipe）、MainScalar、SIMT 共用该最小写粒度
 3510-ctp-send-max,3510,JFS,max_ctp_send_bytes,4096,4KB,B,partial,ascend950-chip-constraints,59,URMA CTP send 操作单 WQE 数据量 <=4KB（客户可见）。,超过上限会触发 JFS AE 并需要重建 Jetty

@@ -1,4 +1,4 @@
 path_key,arch,src_key,dst_key,status,via_key,pipeline,evidence,source_key,source_line,source_quote,notes
 3510-ub-to-sq-direct,3510,UB,SQ,direct,,PIPE_MTE3,verified,asccomm-aiv-impl,186,"asc_copy_ub2gm_align(sq_base + wqebb_bytes * sq_idx, ubuf_wqe, 1, wqebb_bytes * first)",SIMD 将暂存在 UB 的 WQE 搬运到 SQ；需要 PIPE_S 与 PIPE_MTE3 同步后才能搬运
-3510-sq-cq-completion-path,3510,SQ,CQ,via,PIPE_MTE3,PIPE_MTE3,verified,asccomm-simt-impl,982,*reinterpret_cast<__gm__ uint32_t*>(info->cq_doorbell_addr) = current & 0xFFFFFFU,完成路径通过 CQ doorbell 通知；值被截断到低 24 位
+3510-sq-cq-completion-path,3510,SQ,CQ,via,PIPE_MTE3,PIPE_MTE3,verified,asccomm-simt-impl,931,*reinterpret_cast<__gm__ uint32_t*>(info->cq_doorbell_addr) = current & 0xFFFFFFU,完成路径通过 CQ doorbell 通知；值被截断到低 24 位
 3510-sq-doorbell-direct,3510,SQ,NIC,direct,,PIPE_S,verified,asccomm-v310-roce,532,"st_dev(db_value, db_hw_addr + (sq_head & 0xff), 0);",3510 ROCE 门铃由标量流水线直接写设备地址；写前需 DSB_DDR 屏障保证 WQE 已落 DDR

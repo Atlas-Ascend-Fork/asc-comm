@@ -11,10 +11,10 @@ description: 按症状定位 Jetty / asccomm_work_queue 通信故障。用户报
 
 ## 第一层：核对接口契约
 
-用 [API 查询技能](../../query/asc-comm-query-find-apis/SKILL.md) 读完整注释与声明：
+用 [API 查询技能]($ASC_WORKSPACE/.agents/skills/asc-comm-query-find-apis/SKILL.md) 读完整注释与声明：
 
 ```bash
-API_Q=.asc_harness/modules/apis/scripts/access.py
+API_Q=$ASC_WORKSPACE/.asc_harness/resources/asc-comm-apis/scripts/access.py
 python3 $API_Q lookup <override_id> --read
 ```
 
@@ -27,10 +27,10 @@ python3 $API_Q lookup <override_id> --read
 
 ## 第二层：核对硬件约束
 
-用[硬件事实技能](../../../facts/skills/asc-comm-query-find-hardware-facts/SKILL.md)：
+用[硬件事实技能]($ASC_WORKSPACE/.asc_harness/resources/asc-comm/skills/asc-comm-query-find-hardware-facts/SKILL.md)：
 
 ```bash
-HW=.asc_harness/modules/facts
+HW=$ASC_WORKSPACE/.asc_harness/resources/asc-comm
 python3 $HW/query.py constraints --arch <架构号> --json
 python3 $HW/query.py specs --arch <架构号> --json
 python3 $HW/query.py conflicts --arch <架构号> --json
@@ -63,5 +63,5 @@ python3 $HW/query.py conflicts --arch <架构号> --json
 ## 边界
 
 - 只读诊断，不修改代码、不跑真机测试。
-- 不替代性能分析；时延或带宽问题转[性能优化模式](../../../apis/modes/performance-optimization/MODE.md)。
-- 架构号未确定时先按[平台识别](../../../apis/references/platform-identification.md)确认，不要猜。
+- 不替代性能分析；时延或带宽问题转[性能优化模式]($ASC_WORKSPACE/.asc_harness/resources/asc-comm-apis/modes/performance-optimization/MODE.md)。
+- 架构号未确定时先按[平台识别]($ASC_WORKSPACE/.asc_harness/resources/asc-comm-apis/references/platform-identification.md)确认，不要猜。

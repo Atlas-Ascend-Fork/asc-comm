@@ -80,9 +80,80 @@ def check_skills() -> dict:
             clean = target.split("#", 1)[0]
             if not clean:
                 continue
-            resolved = (path.parent / clean).resolve()
+            # 挂载后的 Skill 用 $ASC_WORKSPACE 指向工作区根；源仓校验时映射回
+            # .asc_harness/modules 与 .asc_harness/modules/skills 的真源布局。
+            if clean.startswith("$ASC_WORKSPACE/"):
+                workspace_relative = clean[len("$ASC_WORKSPACE/") :]
+                if workspace_relative.startswith(".agents/skills/"):
+                    skill_name = workspace_relative[len(".agents/skills/") :]
+                    # 合法形态是 <skill-name>/SKILL.md，不允许更多层级。
+                    parts = [part for part in skill_name.split("/") if part]
+                    if len(parts) != 2 or parts[1] != "SKILL.md":
+                        errors.append(
+                            f"{rel_path}: unsupported workspace skill path {target}"
+                        )
+                        continue
+                    # 工作区按 Skill 名扁平挂载；真源可能在 modules/skills/<category>/ 下，
+                    # 也可能是 facts bundle 自带的 Skill（provider.json 里 resource=asc-comm）。
+                    skill_name = parts[0]
+                    candidates = sorted(
+                        (ROOT / ".asc_harness/modules/skills").glob(f"*/{skill_name}")
+                    ) + sorted(
+                        (ROOT / ".asc_harness/modules/facts/skills").glob(skill_name)
+                    )
+                    if not candidates:
+                        errors.append(
+                            f"{rel_path}: workspace skill {skill_name!r} is not exported by this repo"
+                        )
+                        continue
+                    resolved = candidates[0]
+                elif workspace_relative.startswith(".asc_harness/resources/"):
+                    resource, _, tail = workspace_relative[
+                        len(".asc_harness/resources/") :
+                    ].partition("/")
+                    module = {
+                        "asc-comm": "facts",
+                        "asc-comm-apis": "apis",
+                        "asc-comm-skills": "skills",
+                    }.get(resource)
+                    if module is None:
+                        errors.append(
+                            f"{rel_path}: unknown workspace resource {resource}"
+                        )
+                        continue
+                    resolved = ROOT / ".asc_harness/modules" / module / tail
+                else:
+                    errors.append(f"{rel_path}: unsupported workspace path {target}")
+                    continue
+            else:
+                resolved = (path.parent / clean).resolve()
             if not resolved.exists():
                 errors.append(f"{rel_path}: broken link {target}")
+        # 挂载后 Skill 以 $ASC_WORKSPACE 为根，命令块也必须使用同一套路径；
+        # 否则链接可达但 python3 找不到脚本，现有链接校验发现不了。
+        mounted_links = "$ASC_WORKSPACE/" in text[end:]
+        # end 是字符偏移，报错要用源文件行号：先数 end 之前的换行，再加相对行号。
+        # text[end:] 以空串开头（换行与 --- 之间），所以 lineno=1 对应空行，
+        # 源文件行号 = end 之前的换行数 + lineno。
+        body_start_line = text.count("\n", 0, end)
+        for lineno, line in enumerate(text[end:].splitlines(), start=1):
+            if not mounted_links:
+                break
+            if "$ASC_WORKSPACE" in line or line.lstrip().startswith((">", "|", "#")):
+                continue
+            # 只检查命令：python3/bash 直接调用，或先赋给变量再调用。
+            # prose / JSON 示例 / 表格中的路径是数据，不是要执行的命令。
+            if re.search(
+                r"(?:python3?|bash|sh)\s+(?:-\S+\s+)*\.asc_harness/modules/(?:apis|facts)",
+                line,
+            ) or re.search(
+                r"^\s*[A-Za-z_][A-Za-z0-9_]*\s*=\s*[\"']?\.asc_harness/modules/(?:apis|facts)",
+                line,
+            ):
+                errors.append(
+                    f"{rel_path}:{body_start_line + lineno}: command uses source-repo path; "
+                    "use $ASC_WORKSPACE/.asc_harness/resources/ instead"
+                )
     return {"checked": checked, "errors": errors}
 
 

@@ -28,8 +28,8 @@ description: 审计 Jetty 通信路径的同步正确性并定位性能瓶颈。
 ## 查询命令
 
 ```bash
-API_Q=.asc_harness/modules/apis/scripts/access.py
-HW=.asc_harness/modules/facts
+API_Q=$ASC_WORKSPACE/.asc_harness/resources/asc-comm-apis/scripts/access.py
+HW=$ASC_WORKSPACE/.asc_harness/resources/asc-comm
 
 python3 $API_Q catalog --profile jetty_write --format json   # 浏览 profile 成员
 python3 $API_Q lookup wq.simd.write_nbi              # wqe_cost / publish_mode / completion 在 lookup 里
@@ -63,4 +63,4 @@ python3 $HW/query.py paths --arch 3510 --json
 
 - 只读分析，不修改代码、不跑真机测试。
 - 不给绝对时延数字；本库没有实测性能数据。
-- 正确性问题转[故障诊断](../../debug/asc-comm-diagnose-jetty/SKILL.md)。
+- 正确性问题转[故障诊断]($ASC_WORKSPACE/.agents/skills/asc-comm-diagnose-jetty/SKILL.md)。

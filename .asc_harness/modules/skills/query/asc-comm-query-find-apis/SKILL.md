@@ -13,15 +13,15 @@ description: 检索 asc-comm 中带 OKF 标注的 Jetty / asccomm_work_queue 公
 | 查询需求 | 使用路径 |
 | --- | --- |
 | Jetty / asccomm_work_queue API 声明、重载、参数语义、提交与完成语义、架构边界 | 本 Skill 的 `search` / `lookup` / `catalog` |
-| 队列深度、WQE 尺寸、传输上限、协议支持等硬件事实 | 改查 [asc-comm-query-find-hardware-facts](../../../facts/skills/asc-comm-query-find-hardware-facts/SKILL.md) |
+| 队列深度、WQE 尺寸、传输上限、协议支持等硬件事实 | 改查 [asc-comm-query-find-hardware-facts]($ASC_WORKSPACE/.asc_harness/resources/asc-comm/skills/asc-comm-query-find-hardware-facts/SKILL.md) |
 | 指南、最佳实践、样例的中文语义 | 本 Skill 的 `docs` 子命令 |
 
 ## 推荐查询流程
 
-在仓库根目录执行：
+在挂载后的工作区根目录执行（`ASC_WORKSPACE` 指向 asc-harness 工作区）：
 
 ```bash
-API_Q=.asc_harness/modules/apis/scripts/access.py
+API_Q=$ASC_WORKSPACE/.asc_harness/resources/asc-comm-apis/scripts/access.py
 python3 $API_Q status
 python3 $API_Q catalog [--model simd|simt] [--profile <id>] [--format text|json]
 python3 $API_Q search doorbell [--model simd] [--api 'write_*'] [--profile jetty_write] [--k 5]
@@ -29,15 +29,16 @@ python3 $API_Q lookup wq.simd.write_nbi [--read]
 python3 $API_Q docs 延迟提交
 python3 $API_Q read docs/zh/api/aicore/asccomm_work_queue/drain.md
 python3 $API_Q outline docs/zh/api/aicore/asccomm_work_queue/simt_urma_jetty.md
-python3 .asc_harness/modules/apis/scripts/knowledge.py discover
-python3 .asc_harness/modules/apis/scripts/knowledge.py search --query '超时' --match text
+API_K=$ASC_WORKSPACE/.asc_harness/resources/asc-comm-apis/scripts
+python3 $API_K/knowledge.py discover
+python3 $API_K/knowledge.py search --query '超时' --match text
 ```
 
 复杂任务（算子实现、故障诊断、性能优化）把检索过程绑定到决策：每次查询用 `--decision` 绑定决策 id、`--receipt` 落盘哈希回执；
 全部查询完成后，用 `retrieval_state.py` 校验证据链并生成 ready 回执；结论落地后，用 `retrieval_outcome.py` 把实际观测结果与 ready 回执绑定。
 
 ```bash
-AUDIT=.asc_harness/modules/apis/scripts
+AUDIT=$ASC_WORKSPACE/.asc_harness/resources/asc-comm-apis/scripts
 python3 $AUDIT/knowledge.py search --query drain --decision d1 --receipt /tmp/audit/r1.json --json
 python3 $AUDIT/retrieval_state.py /tmp/audit/state.json --require-ready --receipt /tmp/audit/ready.json
 python3 $AUDIT/retrieval_outcome.py /tmp/audit/manifest.json --require-complete --receipt /tmp/audit/outcome.json
@@ -73,24 +74,24 @@ CJK 查询会自动附带文档小节命中（`doc_hits`）；需要中文语义
 文档侧 OKF 头由 `annotate_docs.py` 从 Doxygen 标注生成，已带头的页面跳过：
 
 ```bash
-python3 .asc_harness/modules/apis/scripts/annotate_docs.py           # dry-run
-python3 .asc_harness/modules/apis/scripts/annotate_docs.py --write   # 写回
+python3 $API_K/annotate_docs.py           # dry-run
+python3 $API_K/annotate_docs.py --write   # 写回
 ```
 
-标注格式见 [references/annotation-format.md](../../../apis/references/annotation-format.md)，
-字段契约见 [schema/jetty-api-schema.json](../../../apis/schema/jetty-api-schema.json) 与
-[references/jetty-api-rule.md](../../../apis/references/jetty-api-rule.md)。
-按问题选命令、参数组合与结果读法见 [references/query-guide.md](../../../apis/references/query-guide.md)。
-按问题选一个主要模式，见 [模式总览](../../../apis/modes/README.md)：
+标注格式见 [references/annotation-format.md]($ASC_WORKSPACE/.asc_harness/resources/asc-comm-apis/references/annotation-format.md)，
+字段契约见 [schema/jetty-api-schema.json]($ASC_WORKSPACE/.asc_harness/resources/asc-comm-apis/schema/jetty-api-schema.json) 与
+[references/jetty-api-rule.md]($ASC_WORKSPACE/.asc_harness/resources/asc-comm-apis/references/jetty-api-rule.md)。
+按问题选命令、参数组合与结果读法见 [references/query-guide.md]($ASC_WORKSPACE/.asc_harness/resources/asc-comm-apis/references/query-guide.md)。
+按问题选一个主要模式，见 [模式总览]($ASC_WORKSPACE/.asc_harness/resources/asc-comm-apis/modes/README.md)：
 
-- 还没确定具体接口：走 [API 选型](../../../apis/modes/api-selection/MODE.md)，确定执行模型 → 操作类型 → 数据形态 → 提交时机。
-- 要实现通信算子：走 [算子实现](../../../apis/modes/operator-implementation/MODE.md)，先定类级契约与布局，再核对容量约束。
-- 调用报错或挂死：走 [故障诊断](../../../apis/modes/failure-diagnosis/MODE.md)，按接口契约 → 硬件约束 → 调用序列三层排查。
-- 时延或带宽不达标：走 [性能优化](../../../apis/modes/performance-optimization/MODE.md)，先定位瓶颈层再查对应规格。
-- 概念或能力边界问题：走 [技术问答](../../../apis/modes/operator-qa/MODE.md)，先区分概念题与契约题。
+- 还没确定具体接口：走 [API 选型]($ASC_WORKSPACE/.asc_harness/resources/asc-comm-apis/modes/api-selection/MODE.md)，确定执行模型 → 操作类型 → 数据形态 → 提交时机。
+- 要实现通信算子：走 [算子实现]($ASC_WORKSPACE/.asc_harness/resources/asc-comm-apis/modes/operator-implementation/MODE.md)，先定类级契约与布局，再核对容量约束。
+- 调用报错或挂死：走 [故障诊断]($ASC_WORKSPACE/.asc_harness/resources/asc-comm-apis/modes/failure-diagnosis/MODE.md)，按接口契约 → 硬件约束 → 调用序列三层排查。
+- 时延或带宽不达标：走 [性能优化]($ASC_WORKSPACE/.asc_harness/resources/asc-comm-apis/modes/performance-optimization/MODE.md)，先定位瓶颈层再查对应规格。
+- 概念或能力边界问题：走 [技术问答]($ASC_WORKSPACE/.asc_harness/resources/asc-comm-apis/modes/operator-qa/MODE.md)，先区分概念题与契约题。
 
-平台与架构号的对应关系见[平台识别](../../../apis/references/platform-identification.md)；
-复杂任务的检索与补证顺序见[查询工作流](../../../apis/references/query-workflows.md)。
+平台与架构号的对应关系见[平台识别]($ASC_WORKSPACE/.asc_harness/resources/asc-comm-apis/references/platform-identification.md)；
+复杂任务的检索与补证顺序见[查询工作流]($ASC_WORKSPACE/.asc_harness/resources/asc-comm-apis/references/query-workflows.md)。
 
 `schema` 决定每个 profile 的必填/禁止字段。每条 public 声明需 `@override_id`、`@archs`、`@ingroup`；
 profile 决定其余必填/禁止字段（如 `jetty_write` 必填 `publish_mode` / `completion` / `wqe_cost`）。

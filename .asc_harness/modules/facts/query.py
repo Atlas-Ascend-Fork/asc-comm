@@ -599,6 +599,42 @@ def cmd_dictionary(connection, args):
     return 0 if rows else NOT_FOUND
 
 
+def _normalize_quote(text: str) -> str:
+    """压缩空白并去掉注释装饰符，用于原文与摘录的宽松比较。"""
+    return " ".join(text.replace("*", "").split())
+
+
+def _locate_quote(lines, normalized_quote: str):
+    """在全文中定位摘录，返回所在行号（1 起）；找不到返回 None。
+
+    原文可能被折行，所以用滑动的行窗口匹配；多处匹配时返回第一处，
+    行号只用于展示，事实内容靠摘录本身保证。
+    """
+    if not normalized_quote:
+        return None
+    if normalized_quote not in _normalize_quote(" ".join(lines)):
+        return None
+    window = []
+    start = 0
+    for raw in lines:
+        window.append(raw)
+        while (
+            window
+            and normalized_quote not in _normalize_quote(" ".join(window))
+            and len(window) > 24
+        ):
+            window.pop(0)
+            start += 1
+        if normalized_quote in _normalize_quote(" ".join(window)):
+            while len(window) > 1 and normalized_quote in _normalize_quote(
+                " ".join(window[1:])
+            ):
+                window.pop(0)
+                start += 1
+            return start + 1
+    return None
+
+
 def cmd_sources(connection, args):
     """列出来源清单；给出 --verify-root 时对照本地原文复核行号与摘录。"""
     sql = """SELECT source_key, title, doc_kind, repo, path, commit_hash, notes,
@@ -628,7 +664,9 @@ def cmd_sources(connection, args):
             except OSError as error:
                 row["verify"] = f"error: {error}"
                 continue
-            # 抽查该来源下已登记的事实，核对行号非空且原文摘录能对上。
+            # 以原文摘录为主锚点复核：摘录能定位到，事实就仍然成立。
+            # 行号只是加速定位的提示，源码改动导致行号漂移时按摘录重新定位，
+            # 不因为行号变化判定事实失效。
             facts = _rows(
                 connection,
                 "SELECT source_line, source_quote FROM spec_value WHERE source_key = ? UNION ALL "
@@ -636,37 +674,72 @@ def cmd_sources(connection, args):
                 (row["source_key"], row["source_key"]),
             )
             problems = []
+            relocated = 0
             for fact in facts:
                 line = fact["source_line"]
                 quote = fact["source_quote"]
-                if line is None:
-                    problems.append("missing line")
-                    continue
-                if not (1 <= line <= len(lines)):
-                    problems.append(f"line {line} out of range (file has {len(lines)})")
-                    continue
                 if not quote:
+                    # 存在性声明（如某架构支持某 opcode）没有可摘录的原句，
+                    # 行号是唯一锚点：只要求行号在范围内且该行有内容。
+                    if (
+                        line is None
+                        or not (1 <= line <= len(lines))
+                        or not lines[line - 1].strip()
+                    ):
+                        problems.append(f"line {line} has no content")
                     continue
-                # 原文可能跨行、带 // 或 * 前缀；摘录是压缩后的单行。
-                # 用窗口匹配 + 规范化空白来比较，避免把格式差异误报成内容错误。
-                window = " ".join(lines[max(0, line - 2) : line + 5])
-
-                def normalize(text: str) -> str:
-                    return " ".join(text.replace("*", "").split())
-
-                if normalize(quote) not in normalize(window):
-                    problems.append(f"line {line} quote mismatch")
+                normalized_quote = _normalize_quote(quote)
+                found = None
+                if line is not None and 1 <= line <= len(lines):
+                    window = " ".join(lines[max(0, line - 2) : line + 5])
+                    if normalized_quote in _normalize_quote(window):
+                        found = line
+                if found is None:
+                    found = _locate_quote(lines, normalized_quote)
+                    if found is not None:
+                        relocated += 1
+                if found is None:
+                    problems.append(f"quote not found: {quote[:60]}")
             row["verify"] = "ok" if not problems else "; ".join(problems[:3])
+            row["relocated"] = relocated
             if not problems:
                 verified += 1
+
+    if args.verify_root:
+        failed = [row for row in rows if row.get("verify") not in ("ok", None)]
+    else:
+        failed = []
 
     if args.json:
         print(
             json.dumps(
-                {"count": len(rows), "sources": rows}, ensure_ascii=False, indent=2
+                {
+                    "count": len(rows),
+                    "verified": verified,
+                    "failed": len(failed),
+                    "relocated": sum(row.get("relocated", 0) for row in rows),
+                    "sources": rows,
+                },
+                ensure_ascii=False,
+                indent=2,
             )
         )
+        if failed:
+            return 1
         return 0 if rows else NOT_FOUND
+
+    if failed:
+        print(
+            f"query.py: {len(failed)} 份来源与登记的原文不一致，"
+            "请以来源清单登记的版本为准更新行号与摘录。",
+            file=sys.stderr,
+        )
+        for row in failed:
+            print(
+                f"  {row['source_key']}  {row['path']}  verify={row['verify']}",
+                file=sys.stderr,
+            )
+        return 1
     print(
         f"共 {len(rows)} 个来源"
         + (f"，本地复核通过 {verified}/{len(rows)}" if args.verify_root else "")
@@ -741,8 +814,15 @@ def cmd_build(connection, args):
 
 
 def _open(args):
-    database = Path(args.database) if args.database else build_db.default_output()[0]
-    build_db.ensure_database(database)
+    if args.database:
+        # 显式指定数据库时直接只读打开：路径可能是用户自建或另外维护的库，
+        # 不应按当前模块的数据指纹重建覆盖。
+        database = Path(args.database)
+        if not database.is_file():
+            raise build_db.LoadError(f"数据库不存在：{database}")
+    else:
+        database, _ = build_db.default_output()
+        build_db.ensure_database(database)
     return build_db.connect_readonly(database)
 
 

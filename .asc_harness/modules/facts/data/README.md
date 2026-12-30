@@ -6,7 +6,7 @@
 
 **用自然键，不用编号。** CSV 里写架构号（`3510`）、组件的 `node_key`（`SQ`、`CQ`、`WQE`）、来源的 `source_key`、指标与条件编码。业务编码直接作为 TEXT 主键，不出现代理 id。
 
-**每条事实必须有出处。** `provenance/source_document.csv` 登记来源文档与仓库路径，事实表通过 `source_key` + 行号引用。
+**每条事实必须有出处。** `provenance/source_document.csv` 登记来源文档与仓库路径，事实表通过 `source_key` + `source_quote` 引用。`source_quote` 摘录原文，是事实的主锚点；`source_line` 只是加速定位的提示，源码改动导致行号漂移时，复核会按摘录在全文重新定位，不因行号变化判定事实失效。只有存在性声明（如某架构支持某 opcode）没有可摘录的原句，才以行号为唯一锚点，此时要求该行号在范围内且该行有内容。
 
 **条件显式化。** 规格在什么前提下成立（如 `protocol_ub_ctp`、`exec_model_simt`）写进 `spec/spec_condition.csv`，不塞进备注列。
 
@@ -41,6 +41,6 @@
 
 1. 在 `provenance/source_document.csv` 登记来源（已有则复用）。
 2. 如需新指标或条件，先补 `vocabulary/`。
-3. 在 `spec/spec_value.csv` 加一行，`spec_key` 用 `<架构>-<含义>` 的稳定命名，`source_line` 写源文件行号，`source_quote` 摘录原文。
+3. 在 `spec/spec_value.csv` 加一行，`spec_key` 用 `<架构>-<含义>` 的稳定命名，`source_quote` 摘录原文（必填，事实的主锚点），`source_line` 写当前源文件行号（仅用于加速定位）。
 4. 如有限定前提，在 `spec/spec_condition.csv` 加关联行。
 5. 跑 `python3 build_db.py --force`，构建会执行全部校验。
