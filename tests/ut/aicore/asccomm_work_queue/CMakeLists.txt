@@ -16,6 +16,7 @@ add_asccomm_ut(
     Ascend950PR_9599
     SOURCES test_asccomm_work_queue_950.cpp
     FILTERS
+        asccomm_jetty_test_suite.SIMT_GM_REBIND_PUBLISH_TAIL_ONCE
         asccomm_jetty_test_suite.SIMT_CONFIG_NOTIFY_AND_MULTI_SGE
         asccomm_jetty_test_suite.SIMT_FETCH_WORDS_MATCH_ACROSS_WRAP
         asccomm_jetty_test_suite.SIMT_IMMEDIATE_WITHOUT_BATCH_BUFFER

@@ -1453,4 +1453,49 @@ TEST_F(asccomm_jetty_test_suite, SIMT_IMMEDIATE_TAIL_PRESERVES_DEFERRED_SCALAR_C
     EXPECT_EQ(queue.get_cq_ci(), 2U);
 }
 
+using gm_queue = asc::simt::detail::gm_work_queue;
+
+void publish_gm_tail(gm_queue* queue) { queue->ring_doorbell(test_warp{}); }
+
+TEST_F(asccomm_jetty_test_suite, SIMT_GM_REBIND_PUBLISH_TAIL_ONCE)
+{
+    jetty_channel_resource local(8U);
+    alignas(128) std::array<uint64_t, 32> mmio{};
+    local.sq_ctx.contextInfo.ubJfs.dbVa = reinterpret_cast<uint64_t>(&mmio[16]);
+    gm_queue::batch_state state{};
+    auto* batch = reinterpret_cast<uint8_t*>(&state);
+    {
+        gm_queue producer(local.get_jetty_table(), 0U, batch);
+        gm_queue::peer_info peer(local.get_jetty_table(), 0U);
+        ASSERT_EQ(
+            producer.write_nbi<false>(
+                asc::simt::asccomm_coop_thread{}, peer, reinterpret_cast<GM_ADDR>(0x1000U),
+                reinterpret_cast<GM_ADDR>(0x2000U), 8U),
+            0);
+        ASSERT_EQ(producer.enforce_tail_ack(), 0);
+        EXPECT_EQ(producer.get_sq_pi(), 1U);
+        EXPECT_EQ(producer.get_cq_pi(), 1U);
+        EXPECT_EQ(state.pending_tail_wqebbs, 1U);
+    }
+
+    // Only the shared batch survives the producer. Publish two padding blocks exactly once.
+    gm_queue publisher(local.get_jetty_table(), 0U, batch);
+    AscendC::Simt::VF_CALL<publish_gm_tail>(AscendC::Simt::Dim3(32), &publisher);
+    ASSERT_EQ(publisher.get_sq_pi(), 3U);
+    EXPECT_EQ(publisher.get_cq_pi(), 1U);
+    EXPECT_EQ(state.pending_tail_wqebbs, 0U);
+    EXPECT_EQ(mmio[6], 1U);
+    EXPECT_EQ(mmio[14], 1U);
+    mmio.fill(0U);
+    AscendC::Simt::VF_CALL<publish_gm_tail>(AscendC::Simt::Dim3(32), &publisher);
+    EXPECT_EQ(publisher.get_sq_pi(), 3U);
+    EXPECT_EQ(publisher.get_cq_pi(), 1U);
+    EXPECT_EQ(mmio, (std::array<uint64_t, 32>{}));
+
+    local.set_cqe_header(0U, 4U, 0U);
+    ASSERT_EQ(publisher.drain<1U>(), 0);
+    EXPECT_EQ(publisher.get_cq_ci(), 1U);
+    EXPECT_EQ(publisher.get_sq_ci(), 1U);
+}
+
 } // namespace

@@ -17,6 +17,7 @@
 #define IMPL_COMM_API_AICORE_ASCCOMM_WORK_QUEUE_IMPL_PLATFORM_V310_ASCCOMM_SIMT_URMA_WORK_QUEUE_DEF_H
 
 #include <cstdint>
+#include <type_traits>
 
 #include "../../../asccomm/common/asccomm_inner_def.h"
 #include "../../../utils/simt_utils.h"
@@ -80,14 +81,22 @@ struct inline_post_send_args {
 template <CommProtocol comm_protocol>
 class asccomm_peer;
 
-template <CommProtocol comm_protocol>
+namespace detail {
+struct gm_peer {
+    uint64_t channel;
+    __simt_callee__ __forceinline__ explicit gm_peer(uint64_t addr) : channel(addr) {}
+    __simt_callee__ __forceinline__ gm_peer(GM_ADDR channels, uint32_t index);
+};
+} // namespace detail
+
+template <CommProtocol comm_protocol, bool from_gm = false>
 class asccomm_work_queue_impl;
 
-template <>
-class asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP> {
+template <bool from_gm>
+class asccomm_work_queue_impl<COMM_PROTOCOL_UB_CTP, from_gm> {
 public:
     static constexpr CommProtocol protocol = COMM_PROTOCOL_UB_CTP;
-    using peer_info = asccomm_peer<COMM_PROTOCOL_UB_CTP>;
+    using peer_info = std::conditional_t<from_gm, detail::gm_peer, asccomm_peer<COMM_PROTOCOL_UB_CTP>>;
     using work_queue = asccomm_work_queue_info<COMM_PROTOCOL_UB_CTP>;
 
     static constexpr uint32_t num_wqebb_lanes = ASCCOMM_SIMT_WQEBB_LANES;
@@ -119,7 +128,16 @@ public:
     __simt_callee__ __forceinline__
     asccomm_work_queue_impl(__ubuf__ work_queue* wq_buff, __ubuf__ uint8_t* wqe_buff, uint64_t channel_addr);
 
-    __simt_callee__ __forceinline__ __ubuf__ work_queue* wq_buff() const;
+    // Deferred posts require a shared, aligned batch at a nonzero UB address.
+    // Zero it before first use. A null batch leaves the queue unbound for deferred posts.
+    __simt_callee__ __forceinline__ asccomm_work_queue_impl(uint64_t channel_addr, __ubuf__ uint8_t* batch);
+    __simt_callee__ __forceinline__ asccomm_work_queue_impl(GM_ADDR channels, uint32_t index, __ubuf__ uint8_t* batch);
+
+    __simt_callee__ __forceinline__ __ubuf__ work_queue* wq_buff() const
+    {
+        static_assert(!from_gm, "Only a UB queue has a persistent work queue buffer");
+        return reinterpret_cast<__ubuf__ work_queue*>(info_addr);
+    }
 
     __simt_callee__ __forceinline__ int32_t enforce_tail_ack() const;
 
@@ -215,14 +233,28 @@ public:
         __ubuf__ work_queue* wq_buff, __ubuf__ uint8_t* wqe_buff, uint64_t channel_addr);
 
     // Shared SIMT reservation state. Zero-initialize once before attaching producers.
-    struct batch_state {
+    struct ub_batch_state {
         uint32_t wqebb_count; // Total reservation in WQEBBs relative to the unpublished SQ head.
         uint32_t last_offset; // Largest WQE start offset in the current batch.
         uint32_t failed;      // A reservation failed; finalization must discard the batch before publication.
         uint32_t cqe_count;   // Explicit CQE requests, one per WQE regardless of WQEBB count.
     };
 
+    // GM has no persistent UB queue descriptor to hold an acknowledged, unpublished tail.
+    struct gm_batch_state : ub_batch_state {
+        uint32_t pending_tail_wqebbs;
+    };
+    using batch_state = std::conditional_t<from_gm, gm_batch_state, ub_batch_state>;
+
 private:
+    __simt_callee__ __forceinline__ explicit asccomm_work_queue_impl(const asccomm_work_queue_impl* binding);
+    __simt_callee__ __forceinline__ auto* queue_info() const;
+    template <typename coop_group>
+    __simt_callee__ __forceinline__ void publish(const coop_group& group) const;
+    template <uint64_t timeout_cycles>
+    __simt_callee__ __forceinline__ int32_t drain_queue() const;
+    template <uint64_t timeout_cycles, typename coop_group>
+    __simt_callee__ __forceinline__ int32_t drain_queue(const coop_group& group) const;
     template <typename coop_group>
     __simt_callee__ __forceinline__ void commit_doorbell_padding(
         const coop_group& group, const detail::padding_context& pad, uint64_t end_pi) const;
@@ -248,7 +280,9 @@ private:
 
     __simt_callee__ __forceinline__ int32_t advance_batch() const;
 
-    uint64_t info_addr = 0U;
+    // UB stores the shared descriptor address. GM binds the queue layout at construction
+    // and refreshes cursors in a private copy for each operation.
+    mutable std::conditional_t<from_gm, work_queue, uint64_t> info_addr{};
 
     uint64_t stage_addr = 0U;
 
@@ -279,19 +313,23 @@ private:
     template <uint32_t sge_num>
     __simt_callee__ __forceinline__ static uint32_t count_scalar_sges(const asccomm_sge* sges);
 
+    using resolved_peer = std::conditional_t<from_gm, asccomm_peer_entity<COMM_PROTOCOL_UB_CTP>, peer_info>;
+
     template <
         uint32_t sge_num, asccomm_post_opcode opcode, uint32_t inline_bytes, uint64_t flags, bool do_commit,
         typename coop_group, typename post_args>
     __simt_callee__ __forceinline__ void fill_sq_warp_lane(
-        const coop_group& group, const peer_info& peer, const post_args& args, const uint32_t head,
+        const coop_group& group, const resolved_peer& peer, const post_args& args, const uint32_t head,
         const uint32_t runtime_wqebb_count, const uint32_t active_sges, const uint32_t valid_sge_mask) const;
 
     template <uint32_t payload_words, uint32_t inline_bytes>
     __simt_callee__ __forceinline__ static uint64_t build_value_word(
-        const peer_info& peer, const detail::inline_post_send_args& args, const uint32_t word, const uint32_t sq_idx);
+        const resolved_peer& peer, const detail::inline_post_send_args& args, const uint32_t word,
+        const uint32_t sq_idx);
 
     __simt_callee__ __forceinline__ static uint64_t build_notify_word(
-        const peer_info& peer, const detail::post_send_args<true>& args, const uint32_t word, const uint32_t sq_idx);
+        const resolved_peer& peer, const detail::post_send_args<true>& args, const uint32_t word,
+        const uint32_t sq_idx);
 };
 
 } // namespace asc::simt
