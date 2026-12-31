@@ -30,6 +30,7 @@ CCU API分为Host控制面和CCU kernel数据面两类。控制面负责通信�
 - [数据搬运](data_movement/README.md)
 - [资源申请与操作](resource_allocation_operation/README.md)
 - [同步](synchronization/README.md)
+- [循环与循环组](loop/README.md)
 
 ## Host控制面
 
