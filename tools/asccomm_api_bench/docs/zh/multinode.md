@@ -29,12 +29,12 @@ server-b:8
 HOSTS
 ```
 
-两行各表示该节点启动8个进程。所有节点的设备数须一致；Hostfile每行已写明`:8`时，后续命令中的`-ranks 16 -devices 8`可省略自动推导。
+两行各表示该节点启动8个进程。所有节点的设备数须一致；Hostfile每行已写明`:8`时，后续命令中的`--ranks 16 --devices 8`可省略自动推导。
 
 开跑前可先检查两端SSH、CANN和MPI是否就绪：
 
 ```bash
-bash run_alg_bench.sh -check-env -hostfile ./hosts_2x8
+bash run_alg_bench.sh --check-env --hostfile ./hosts_2x8
 ```
 
 ## 查询跨机候选
@@ -44,31 +44,44 @@ bash run_alg_bench.sh -check-env -hostfile ./hosts_2x8
 ```bash
 export HCCL_SOCKET_FAMILY=AF_INET
 export HCCL_SOCKET_IFNAME=eth0
-bash run_alg_bench.sh -ranks 16 -devices 8 -hostfile ./hosts_2x8 -query-only \
-  -op allreduce -engine aicpu_ts
+bash run_alg_bench.sh --ranks 16 --devices 8 --hostfile ./hosts_2x8 --query-only \
+  --op allreduce --engine aicpu_ts
 ```
 
-仅查询会建立真实通信域，终端列出候选，结果保存为`query_summary.json`。切换到CCU查询时使用`-engine ccu_sched`；一个拓扑的候选不能直接用于推断其他拓扑。
+仅查询会建立真实通信域，终端列出候选，结果保存为`query_summary.json`。切换到CCU查询时使用`--engine ccu_sched`；一个拓扑的候选不能直接用于推断其他拓扑。
 
 ## 执行两机测试
 
 把`sole[mesh]`替换为当前跨机查询返回的完整算法名：
 
 ```bash
-bash run_alg_bench.sh -ranks 16 -devices 8 -hostfile ./hosts_2x8 \
-  -op allreduce -engine aicpu_ts -size 32K -alg 'sole[mesh]'
+bash run_alg_bench.sh --ranks 16 --devices 8 --hostfile ./hosts_2x8 \
+  --op allreduce --engine aicpu_ts --size 32K --alg 'sole[mesh]'
 ```
 
 CCU使用相同入口：
 
 ```bash
-bash run_alg_bench.sh -ranks 16 -devices 8 -hostfile ./hosts_2x8 \
-  -op allreduce -engine ccu_sched -size 32K -alg 'sole[mesh]'
+bash run_alg_bench.sh --ranks 16 --devices 8 --hostfile ./hosts_2x8 \
+  --op allreduce --engine ccu_sched --size 32K --alg 'sole[mesh]'
 ```
 
 默认流程自动构建、分发、安装对应引擎的算子包，执行测量并汇总各节点数据。
 
-指定算法未命中时跳过，省略`-alg`则测试候选并集。不要把AllToAllVWrite直接套用到该16Rank示例，须先核对安装SDK的支持条件。
+指定算法未命中时跳过，省略`--alg`则测试候选并集。不要把AllToAllVWrite直接套用到该16Rank示例，须先核对安装SDK的支持条件。
+
+## 跨机启动偏差与`--sync`选择
+
+跨机场景下，默认的`--sync mpi`在Host侧通过MPI放行各节点，受跨机控制面网络与Host下发抖动影响，小消息档位可能出现数十至数百μs的启动偏差：
+
+- **跨机单独压测API小消息延迟（`--mode api`）**：建议显式追加`--sync device`，在NPU数据面完成对齐后再进入计时窗：
+
+  ```bash
+  bash run_alg_bench.sh --ranks 16 --devices 8 --hostfile ./hosts_2x8 \
+    --op allreduce --engine aicpu_ts --size 16:1M --sync device
+  ```
+
+- **跨机对照标准HCCL（`--mode all`）**：由于HCCL基线固定使用Host侧同步，请保持默认`--sync mpi`以保证两侧起跑口径一致，并结合报告中的节点内启动偏差（`node_local`）与跨节点残余启动偏差（`cross_node_residual`）评估对齐质量。
 
 ## 检查结果
 

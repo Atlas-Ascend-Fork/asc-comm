@@ -531,13 +531,12 @@ def parse_arguments(argv, *, backend_override=None, output_override=None):
             "  -d TYPE, TYPE1,TYPE2,... or all (default: fp16; bfp16 aliases bf16)\n"
             "     AICPU: int8,int64,uint64,fp16,fp32,fp64,bf16; CCU: int8,fp16,fp32,bf16\n"
             "  -o sum|prod|max|min (default: sum; SDK support required)\n"
-            "  -b BEGIN -e END (default: 256K to 256M) or -size SIZE|[BEGIN]:[END]\n"
+            "  -b BEGIN -e END (default: 256K to 256M) or --size SIZE|[BEGIN]:[END]\n"
             "  -f FACTOR (default: 2) or -i BYTE_STEP; mutually exclusive\n"
             "  --alg 'complete-candidate-name' (repeatable; omit to test all candidates)\n"
-            "  Unified single-dash full names (-mode, -ranks, -devices, -op, -ops, -engine,\n"
-            "  -dtype, -reduce, -size, -factor, -alg, -sync, -soc, ...) are also accepted.\n\n"
+            "  Legacy single-dash full names (-mode, -ranks, ...) also remain accepted.\n\n"
             "Example:\n"
-            "  bash run_alg_bench.sh -ranks 2 -devices 2 -op allreduce -size 256K:32M"
+            "  bash run_alg_bench.sh --ranks 2 --devices 2 --op allreduce --size 256K:32M"
         ),
     )
     parser.add_argument(
@@ -790,7 +789,7 @@ def parse_arguments(argv, *, backend_override=None, output_override=None):
             parts = [part.strip() for part in raw_size.split(":")]
             if len(parts) != 2:
                 raise ValueError(
-                    "--size expects SIZE or [BEGIN]:[END] (for example -size 32K, -size 16:32M, -size :32M, -size 1M:)"
+                    "--size expects SIZE or [BEGIN]:[END] (for example --size 32K, --size 16:32M, --size :32M, --size 1M:)"
                 )
             begin_size = parts[0] or DEFAULT_BEGIN_SIZE
             end_size = parts[1] or DEFAULT_END_SIZE
