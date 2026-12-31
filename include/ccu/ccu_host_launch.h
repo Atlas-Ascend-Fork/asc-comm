@@ -30,10 +30,6 @@ typedef void* aclrtStream; // 无 acl 头环境的最小兜底，实际为 aclrt
 extern "C" {
 #endif
 
-// 与 hcomm 侧同名句柄类型 ABI 等价，供过渡期驼峰入口及实现使用。
-typedef uint64_t CcuInsHandle;
-typedef uint64_t CcuKernelHandle;
-
 typedef struct {
     uint32_t num_blocks; // mission 个数
     uint32_t reserved;
@@ -43,7 +39,7 @@ typedef struct {
 
 typedef struct {
     asccomm_ccu_schd ccu_schd;
-    void* ccu_ins; // CCU 实例句柄
+    CcuInsHandle ccu_ins; // CCU 实例句柄
     aclrtStream stream;
     void* attrs;
 } asccomm_launch_kernel_cfg;

@@ -52,11 +52,14 @@ static ccu_result ccu_prepare_instance(
     return static_cast<ccu_result>(ccu_ins->load_register_context(ins_handle));
 }
 
-ccu_result asccomm_ccu_kernel_register_start(void* ins_handle)
+ccu_result asccomm_ccu_kernel_register_start(CcuInsHandle ins_handle)
 {
-    CCU_CHK_PTR_NULL_ASC(ins_handle);
+    if (ins_handle == 0) {
+        HCCL_ERROR("[%s] ins_handle is 0, return ccu_result::CCU_E_PTR", __func__);
+        return ccu_result::CCU_E_PTR;
+    }
     (void)asc::ccu_profiling::init_ccu_profiling_once();
-    HcommCcuInstanceEntity instanceHandle = *static_cast<HcommCcuInstanceEntity*>(ins_handle);
+    HcommCcuInstanceEntity instanceHandle = *reinterpret_cast<const HcommCcuInstanceEntity*>(ins_handle);
     // Instance 不再携带设备号：以当前线程设备定位 per-device registry/kernel mgr
     int32_t dev_logic_id = -1;
     asc::ccu_kernel_registry* ccu_ins = nullptr;
@@ -97,11 +100,14 @@ static ccu_result ccu_kernel_try_register(
 }
 
 ccu_result asccomm_ccu_kernel_register(
-    void* ins_handle, uint32_t die_id, const char* kernel_func_name, const void* kernel_func, const void** kernel_args,
-    uint32_t arg_num, ccu_kernel_handle* kernel_handle)
+    CcuInsHandle ins_handle, uint32_t die_id, const char* kernel_func_name, const void* kernel_func,
+    const void** kernel_args, uint32_t arg_num, ccu_kernel_handle* kernel_handle)
 {
-    CCU_CHK_PTR_NULL_ASC(ins_handle);
-    HcommCcuInstanceEntity instanceHandle = *static_cast<HcommCcuInstanceEntity*>(ins_handle);
+    if (ins_handle == 0) {
+        HCCL_ERROR("[%s] ins_handle is 0, return ccu_result::CCU_E_PTR", __func__);
+        return ccu_result::CCU_E_PTR;
+    }
+    HcommCcuInstanceEntity instanceHandle = *reinterpret_cast<const HcommCcuInstanceEntity*>(ins_handle);
     HCCL_RUN_INFO("Entry-%s", __func__);
 
     CCU_CHK_PTR_NULL_ASC(kernel_func);
@@ -138,10 +144,13 @@ ccu_result asccomm_ccu_kernel_register(
     return ccu_result::CCU_SUCCESS;
 }
 
-ccu_result asccomm_ccu_kernel_register_end(void* ins_handle)
+ccu_result asccomm_ccu_kernel_register_end(CcuInsHandle ins_handle)
 {
-    CCU_CHK_PTR_NULL_ASC(ins_handle);
-    HcommCcuInstanceEntity instanceHandle = *static_cast<HcommCcuInstanceEntity*>(ins_handle);
+    if (ins_handle == 0) {
+        HCCL_ERROR("[%s] ins_handle is 0, return ccu_result::CCU_E_PTR", __func__);
+        return ccu_result::CCU_E_PTR;
+    }
+    HcommCcuInstanceEntity instanceHandle = *reinterpret_cast<const HcommCcuInstanceEntity*>(ins_handle);
     const uint32_t dev_logic_id = asc::get_current_ccu_device_logic_id();
     auto* ccu_ins = asc::ccu_kernel_registry_mgr::get_instance(dev_logic_id).get(instanceHandle);
     CCU_CHK_PTR_NULL_ASC(ccu_ins);
@@ -161,11 +170,14 @@ ccu_result asccomm_ccu_kernel_register_end(void* ins_handle)
 // resNum 下标使用 asc_ccu_resource_local.h 中同步的 hcomm 公共资源类型值。
 
 ccu_result asccomm_ccu_kernel_query_res_req(
-    void* ins_handle, uint32_t die_id, const void* kernel_func, const void** kernel_args, uint32_t arg_num,
+    CcuInsHandle ins_handle, uint32_t die_id, const void* kernel_func, const void** kernel_args, uint32_t arg_num,
     asccomm_ccu_res_desc* res_desc)
 {
-    CCU_CHK_PTR_NULL_ASC(ins_handle);
-    HcommCcuInstanceEntity instanceHandle = *static_cast<HcommCcuInstanceEntity*>(ins_handle);
+    if (ins_handle == 0) {
+        HCCL_ERROR("[%s] ins_handle is 0, return ccu_result::CCU_E_PTR", __func__);
+        return ccu_result::CCU_E_PTR;
+    }
+    HcommCcuInstanceEntity instanceHandle = *reinterpret_cast<const HcommCcuInstanceEntity*>(ins_handle);
     HCCL_RUN_INFO("Entry-%s, die_id[%u]", __func__, die_id);
 
     CCU_CHK_PTR_NULL_ASC(kernel_func);
@@ -318,10 +330,13 @@ static ccu_result ccu_alloc_var_event_res(
 }
 
 ccu_result asccomm_ccu_variable_reserved(
-    void* ins_handle, uint8_t die_id, uint32_t num, ccu_variable_handle* var_handle)
+    CcuInsHandle ins_handle, uint8_t die_id, uint32_t num, ccu_variable_handle* var_handle)
 {
-    CCU_CHK_PTR_NULL_ASC(ins_handle);
-    HcommCcuInstanceEntity instanceHandle = *static_cast<HcommCcuInstanceEntity*>(ins_handle);
+    if (ins_handle == 0) {
+        HCCL_ERROR("[%s] ins_handle is 0, return ccu_result::CCU_E_PTR", __func__);
+        return ccu_result::CCU_E_PTR;
+    }
+    HcommCcuInstanceEntity instanceHandle = *reinterpret_cast<const HcommCcuInstanceEntity*>(ins_handle);
     CCU_CHK_PTR_NULL_ASC(var_handle);
     *var_handle = 0;
     CCU_CHK_RET_ASC(
@@ -329,10 +344,14 @@ ccu_result asccomm_ccu_variable_reserved(
     return ccu_result::CCU_SUCCESS;
 }
 
-ccu_result asccomm_ccu_event_reserved(void* ins_handle, uint8_t die_id, uint32_t num, ccu_event_handle* event_handle)
+ccu_result asccomm_ccu_event_reserved(
+    CcuInsHandle ins_handle, uint8_t die_id, uint32_t num, ccu_event_handle* event_handle)
 {
-    CCU_CHK_PTR_NULL_ASC(ins_handle);
-    HcommCcuInstanceEntity instanceHandle = *static_cast<HcommCcuInstanceEntity*>(ins_handle);
+    if (ins_handle == 0) {
+        HCCL_ERROR("[%s] ins_handle is 0, return ccu_result::CCU_E_PTR", __func__);
+        return ccu_result::CCU_E_PTR;
+    }
+    HcommCcuInstanceEntity instanceHandle = *reinterpret_cast<const HcommCcuInstanceEntity*>(ins_handle);
     CCU_CHK_PTR_NULL_ASC(event_handle);
     *event_handle = 0;
     CCU_CHK_RET_ASC(

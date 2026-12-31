@@ -36,7 +36,7 @@
 
 ```c
 ccu_result asccomm_ccu_kernel_query_res_req(
-    void* ins_handle, uint32_t die_id, const void* kernel_func, const void** kernel_args, uint32_t arg_num,
+    CcuInsHandle ins_handle, uint32_t die_id, const void* kernel_func, const void** kernel_args, uint32_t arg_num,
     asccomm_ccu_res_desc* res_desc);
 ```
 
@@ -44,7 +44,7 @@ ccu_result asccomm_ccu_kernel_query_res_req(
 
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
-| ins_handle | 输入 | CCU 实例不透明句柄，标识资源快照所属实例，不能为空指针。 |
+| ins_handle | 输入 | CCU 实例不透明句柄，标识资源快照所属实例，不能为 0。 |
 | die_id | 输入 | 待查询资源的 ioDie 编号，取值范围 `[0, CCU_MAX_IODIE_NUM)`。 |
 | kernel_func | 输入 | CCU Kernel 函数指针，不能为空指针。`arg_num` 为 `0` 时须与无入参 Kernel 签名一致；`arg_num` 为 `1` 时须与单入参 Kernel 签名一致。 |
 | kernel_args | 输入 | Kernel 函数入参指针数组。`arg_num` 为 `0` 时被忽略，可传空指针；`arg_num` 为 `1` 时不能为空指针，且 `kernel_args[0]` 不能为空指针。 |
@@ -58,7 +58,7 @@ ccu_result asccomm_ccu_kernel_query_res_req(
 | 返回值 | 说明 |
 | --- | --- |
 | `CCU_SUCCESS` | 查询成功，各类资源诉求数量已写入 `res_desc`。 |
-| `CCU_E_PTR` | `ins_handle`、`kernel_func` 或 `res_desc` 为空指针；或 `arg_num` 为 `1` 时 `kernel_args`/`kernel_args[0]` 为空指针。 |
+| `CCU_E_PTR` | `ins_handle` 为 0，或 `kernel_func`、`res_desc` 为空指针；或 `arg_num` 为 `1` 时 `kernel_args`/`kernel_args[0]` 为空指针。 |
 | `CCU_E_PARA` | `die_id` 越界，或 `arg_num` 大于 `1`。 |
 | `CCU_E_NOT_FOUND` | `ins_handle` 对应的实例不存在。 |
 | `CCU_E_INTERNAL` | Kernel dry-run 或资源统计过程中发生内部错误。 |

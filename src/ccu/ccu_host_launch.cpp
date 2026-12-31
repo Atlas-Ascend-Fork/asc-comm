@@ -110,7 +110,8 @@ ccu_result register_ccu_kernel(
     ccu_result ret = asccomm_ccu_kernel_register_start(cfg->ccu_ins);
     if (ret != ccu_result::CCU_SUCCESS) {
         ASCCOMM_CCU_LOG_ERROR(
-            "[%s] asccomm_ccu_kernel_register_start failed, ret[%d], ccu_ins[%p].", __func__, ret, cfg->ccu_ins);
+            "[%s] asccomm_ccu_kernel_register_start failed, ret[%d], ccu_ins[0x%llx].", __func__, ret,
+            static_cast<unsigned long long>(cfg->ccu_ins));
         return ret;
     }
 
@@ -182,12 +183,12 @@ public:
         if (cache_tag == 0U) {
             return register_and_get_task_args_num(kernel_func, kernel_name, cfg, args, kernel_handle, task_args_num);
         }
-        if (cfg->ccu_ins == nullptr) {
-            ASCCOMM_CCU_LOG_ERROR("[%s] ccu_ins is null while binary cache is enabled.", __func__);
+        if (cfg->ccu_ins == 0) {
+            ASCCOMM_CCU_LOG_ERROR("[%s] ccu_ins is 0 while binary cache is enabled.", __func__);
             return ccu_result::CCU_E_PTR;
         }
 
-        const auto* ccu_instance = static_cast<const HcommCcuInstanceEntity*>(cfg->ccu_ins);
+        const auto* ccu_instance = reinterpret_cast<const HcommCcuInstanceEntity*>(cfg->ccu_ins);
         const KernelCacheKey cache_key{
             cache_tag,
             {ccu_instance->ccuInsKey, reinterpret_cast<std::uintptr_t>(ccu_instance)},
@@ -274,7 +275,7 @@ extern "C" ccu_result asccomm_ccu_host_kernel_launch(
     }
 
     // ccu_ins 为 hcomm 持有的 HcommCcuInstanceEntity 稳定地址
-    const auto* ccu_instance = static_cast<const HcommCcuInstanceEntity*>(cfg->ccu_ins);
+    const auto* ccu_instance = reinterpret_cast<const HcommCcuInstanceEntity*>(cfg->ccu_ins);
     if (!is_valid_instance_entity(ccu_instance)) {
         return ccu_result::CCU_E_PARA;
     }
@@ -345,7 +346,7 @@ extern "C" ccu_result HcommCcuHostKernelLaunch(
     asccomm_cfg.ccu_schd.reserved = cfg->ccuSchd.reserved;
     asccomm_cfg.ccu_schd.phy_die_mask = cfg->ccuSchd.phyDieMask;
     asccomm_cfg.ccu_schd.binary_cache_tag = cfg->ccuSchd.binaryCacheTag;
-    asccomm_cfg.ccu_ins = reinterpret_cast<void*>(cfg->ccuIns); // 保持 token 位型
+    asccomm_cfg.ccu_ins = cfg->ccuIns; // 位型一致，直接透传
     asccomm_cfg.stream = cfg->stream;
     asccomm_cfg.attrs = cfg->attrs;
     return asccomm_ccu_host_kernel_launch(kernel_func, kernel_name, &asccomm_cfg, args);

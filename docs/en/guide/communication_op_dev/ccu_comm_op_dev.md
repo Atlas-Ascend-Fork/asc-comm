@@ -184,7 +184,7 @@ The subsequent content of this chapter is organized according to this process, a
     The sample queries the CCU instance bound to the communicator through `HcclCommQueryCcuIns`. The public helper function `QueryCcuInstance` encapsulates this call and verifies that the communicator is bound to exactly one instance:
 
     ```cpp
-    void* insHandle{};
+    CcuInsHandle insHandle = 0;
     HCCLCHECK(asccomm_examples::QueryCcuInstance(hcclComm, insHandle));
     ```
 

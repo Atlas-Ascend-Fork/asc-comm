@@ -51,21 +51,21 @@ typedef struct asccomm_ccu_res_desc {
  * 汇总 Loop、CCU Buffer、Variable、Address、Event、Mission、Instruction 七类资源数量写入
  * res_desc->resNum[]。查询为规划视图，仅返回资源诉求数量，不实际分配资源。
  *
- * @param[in] ins_handle CCU 实例不透明句柄，标识资源快照所属实例，不可为 nullptr。
+ * @param[in] ins_handle CCU 实例不透明句柄，标识资源快照所属实例，不可为 0。
  * @param[in] die_id 待查询资源的 ioDie 编号，取值范围 [0, CCU_MAX_IODIE_NUM)。
  * @param[in] kernel_func CCU Kernel 函数指针，不可为 nullptr。
  * @param[in] kernel_args Kernel 参数数组；arg_num == 0 时可为 nullptr。
  * @param[in] arg_num Kernel 参数个数，当前仅支持 0 或 1。
  * @param[out] res_desc 资源诉求查询结果，不可为 nullptr，由调用方提供有效内存。
  *
- * @return ccu_result。CCU_SUCCESS 成功；CCU_E_PTR 空指针入参；CCU_E_PARA die_id 越界或 arg_num 非法；
- *         CCU_E_NOT_FOUND 实例不存在；CCU_E_INTERNAL 内部统计失败。
+ * @return ccu_result。CCU_SUCCESS 成功；CCU_E_PTR 入参无效（ins_handle 为 0 或含空指针）；
+ *         CCU_E_PARA die_id 越界或 arg_num 非法；CCU_E_NOT_FOUND 实例不存在；CCU_E_INTERNAL 内部统计失败。
  *
  * @note 仅允许 host 端调用，不能在 Kernel 函数体内调用；调用前须已通过 aclrtSetDevice 设置设备上下文；
  *       ins_handle 必须为当前设备上的有效实例句柄。
  */
 extern ccu_result asccomm_ccu_kernel_query_res_req(
-    void* ins_handle, uint32_t die_id, const void* kernel_func, const void** kernel_args, uint32_t arg_num,
+    CcuInsHandle ins_handle, uint32_t die_id, const void* kernel_func, const void** kernel_args, uint32_t arg_num,
     asccomm_ccu_res_desc* res_desc);
 
 #ifdef __cplusplus

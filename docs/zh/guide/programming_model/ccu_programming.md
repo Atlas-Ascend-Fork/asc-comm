@@ -403,10 +403,10 @@ kernel_name<<<schd, insHandle, stream>>>(argument list);
     asccomm_ccu_schd schd = {1, 0, dieMask, 0};  // 1个mission，不缓存Kernel句柄
     ```
 
-- **insHandle**：类型为`void*`，不透明的CCU实例句柄，指向hcomm持有的CCU实例实体。Kernel翻译产生的指令空间、寄存器、片上缓存等资源都挂载在CCU实例上。通过`HcclCommQueryCcuIns`查询通信域获得，样例公共辅助函数`QueryCcuInstance`封装了该调用：
+- **insHandle**：类型为`CcuInsHandle`，不透明的CCU实例句柄，指向hcomm持有的CCU实例实体。Kernel翻译产生的指令空间、寄存器、片上缓存等资源都挂载在CCU实例上。通过`HcclCommQueryCcuIns`查询通信域获得，样例公共辅助函数`QueryCcuInstance`封装了该调用：
 
     ```cpp
-    void* insHandle = nullptr;
+    CcuInsHandle insHandle = 0;
     asccomm_examples::QueryCcuInstance(comm, insHandle);
     ```
 

@@ -411,8 +411,7 @@ public:
 
         ccu_event_handle handle = 0;
         ccu_result result = asccomm_ccu_event_reserved(
-            reinterpret_cast<void*>(static_cast<uintptr_t>(hcommContext->instance)), static_cast<uint8_t>(dieId), count,
-            &handle);
+            static_cast<CcuInsHandle>(hcommContext->instance), static_cast<uint8_t>(dieId), count, &handle);
         if (result != ccu_result::CCU_SUCCESS)
             return mapResourceError(result);
 
@@ -470,8 +469,7 @@ public:
 
         ccu_variable_handle handle = 0;
         ccu_result result = asccomm_ccu_variable_reserved(
-            reinterpret_cast<void*>(static_cast<uintptr_t>(hcommContext->instance)), static_cast<uint8_t>(dieId), count,
-            &handle);
+            static_cast<CcuInsHandle>(hcommContext->instance), static_cast<uint8_t>(dieId), count, &handle);
         if (result != ccu_result::CCU_SUCCESS)
             return mapResourceError(result);
 

@@ -69,6 +69,10 @@ typedef uint64_t ccu_local_addr_handle;
 typedef uint64_t ccu_remote_addr_handle;
 typedef void* ccu_kernel_arg;
 
+// CCU 实例句柄与 kernel 句柄：跨 hcomm/asc-comm 契约面的 64 位不透明句柄，ABI 与 void* 同宽。
+typedef uint64_t CcuInsHandle;
+typedef uint64_t CcuKernelHandle;
+
 #ifdef __cplusplus
 }
 #endif

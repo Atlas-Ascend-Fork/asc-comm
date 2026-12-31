@@ -45,7 +45,7 @@ asccomm_launch_kernel_cfg MakeLaunchCfg()
     cfg.ccu_schd = {1, 0, 0x01, 0};
     InitCcuInstanceEntity(g_defaultCcuInstance);
     g_defaultCcuInstance.ccuInsKey = 0x01U;
-    cfg.ccu_ins = &g_defaultCcuInstance;
+    cfg.ccu_ins = reinterpret_cast<CcuInsHandle>(&g_defaultCcuInstance);
     cfg.stream = reinterpret_cast<aclrtStream>(0x22);
     cfg.attrs = nullptr;
     return cfg;
@@ -114,7 +114,7 @@ TEST_F(TestCcuHostLaunch, NullInstanceWithBinaryCacheTagSkipsDataplane)
     asccomm_launch_kernel_cfg cfg = MakeLaunchCfg();
     uint64_t args[] = {1, 2, 3};
     cfg.ccu_schd.binary_cache_tag = 0x5701U;
-    cfg.ccu_ins = nullptr; // 非法实体地址，由实体头校验拒绝
+    cfg.ccu_ins = 0; // 非法实体地址，由实体头校验拒绝
 
     EXPECT_EQ(
         asccomm_ccu_host_kernel_launch(reinterpret_cast<const void*>(DummyKernel), DUMMY_KERNEL_NAME, &cfg, args),
@@ -294,9 +294,9 @@ TEST_F(TestCcuHostLaunch, BinaryCacheTagIsScopedToCcuInstanceAndDie)
     firstCfg.ccu_schd.binary_cache_tag = SHARED_BINARY_TAG;
     secondCfg.ccu_schd.binary_cache_tag = SHARED_BINARY_TAG;
     firstInstance.ccuInsKey = 0x11U;
-    firstCfg.ccu_ins = &firstInstance;
+    firstCfg.ccu_ins = reinterpret_cast<CcuInsHandle>(&firstInstance);
     secondInstance.ccuInsKey = 0x22U;
-    secondCfg.ccu_ins = &secondInstance;
+    secondCfg.ccu_ins = reinterpret_cast<CcuInsHandle>(&secondInstance);
 
     EXPECT_EQ(
         asccomm_ccu_host_kernel_launch(reinterpret_cast<const void*>(DummyKernel), DUMMY_KERNEL_NAME, &firstCfg, args),

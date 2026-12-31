@@ -420,8 +420,8 @@ ccu_var_event_res_mgr& ccu_var_event_res_mgr::get_instance(int32_t) { std::abort
 ccu_result ccu_var_event_res_mgr::release_by_handle(uint64_t) { std::abort(); }
 } // namespace asc
 extern "C" {
-ccu_result asccomm_ccu_variable_reserved(void*, uint8_t, uint32_t, ccu_variable_handle*) { std::abort(); }
-ccu_result asccomm_ccu_event_reserved(void*, uint8_t, uint32_t, ccu_event_handle*) { std::abort(); }
+ccu_result asccomm_ccu_variable_reserved(CcuInsHandle, uint8_t, uint32_t, ccu_variable_handle*) { std::abort(); }
+ccu_result asccomm_ccu_event_reserved(CcuInsHandle, uint8_t, uint32_t, ccu_event_handle*) { std::abort(); }
 ccu_result asccomm_ccu_variable_get_addr(ccu_variable_handle, uint32_t, uint64_t*) { std::abort(); }
 ccu_result asccomm_ccu_event_get_addr(ccu_event_handle, uint32_t, uint64_t*) { std::abort(); }
 }

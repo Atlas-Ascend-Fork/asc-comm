@@ -82,7 +82,7 @@ inline const char* CcuResTypeName(HcommCcuResType type)
 
 /**
  * 查询通信域 CCU 实例并返回原语链句柄。直接调用 hcomm 对外接口；
- * void* 请求地址由用户侧传入，返回 hcomm 持有的 HcommCcuInstanceEntity 稳定地址。
+ * CcuInsHandle 请求地址由用户侧传入，返回 hcomm 持有的 HcommCcuInstanceEntity 稳定地址。
  * CCU 实例资源数量说明：
  * - HcclCommQueryCcuIns 返回的 insNum 恒为 1（一个通信域至多绑定一个 CCU 实例）
  *   按 CCU_MS / CCU_SCHED 使用固定申请量
@@ -91,18 +91,16 @@ inline const char* CcuResTypeName(HcommCcuResType type)
  * - 若用户显式用 HcommCcuInsCreate + ResDesc 创建实例，资源数量改由资源描述符决定；
  *   HcommCcuInsCreateDefault 则取设备全部可用资源。
  */
-inline HcclResult QueryCcuInstance(HcclComm comm, void*& insHandle)
+inline HcclResult QueryCcuInstance(HcclComm comm, CcuInsHandle& insHandle)
 {
-    CcuInsHandle insPtr = reinterpret_cast<CcuInsHandle>(&insHandle);
     uint32_t insNum = 0;
-    HcclResult ret = HcclCommQueryCcuIns(comm, &insPtr, &insNum);
+    HcclResult ret = HcclCommQueryCcuIns(comm, &insHandle, &insNum);
     if (ret != HCCL_SUCCESS) {
         return ret;
     }
     if (insNum != 1) {
         return HCCL_E_INTERNAL;
     }
-    insHandle = reinterpret_cast<void*>(insPtr);
     return HCCL_SUCCESS;
 }
 

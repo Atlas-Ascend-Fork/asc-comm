@@ -33,7 +33,7 @@ extern "C" {
  * @return ccu_result::CCU_SUCCESS on success; otherwise a ccu_result error code.
  */
 extern ccu_result asccomm_ccu_variable_reserved(
-    void* ins_handle, uint8_t die_id, uint32_t num_, ccu_variable_handle* var_handle);
+    CcuInsHandle ins_handle, uint8_t die_id, uint32_t num_, ccu_variable_handle* var_handle);
 
 /**
  * @brief Reserve contiguous event (CKE) resources on a CCU instance.
@@ -44,7 +44,7 @@ extern ccu_result asccomm_ccu_variable_reserved(
  * @return ccu_result::CCU_SUCCESS on success; otherwise a ccu_result error code.
  */
 extern ccu_result asccomm_ccu_event_reserved(
-    void* ins_handle, uint8_t die_id, uint32_t num_, ccu_event_handle* event_handle);
+    CcuInsHandle ins_handle, uint8_t die_id, uint32_t num_, ccu_event_handle* event_handle);
 
 /**
  * @brief Query the process-accessible address of a reserved variable resource.
