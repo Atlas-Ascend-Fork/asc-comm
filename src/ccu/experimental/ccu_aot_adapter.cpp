@@ -74,40 +74,6 @@ namespace aot = ccu::experimental::aot;
 
 namespace {
 
-// HComm's CCU launch path caches the first device observed by each host
-// thread.  Reusing one host thread for rank 0 and rank 1 therefore cannot be
-// repaired by a later aclrtSetDevice alone.  Run APIs that consume HComm's
-// implicit current-device state on a fresh, synchronously joined thread.
-template <typename Result, typename Callable>
-static Result runOnFreshDeviceThread(int32_t device, Result deviceError, Callable&& callable)
-{
-    Result result = deviceError;
-    try {
-        std::thread worker([&]() {
-            try {
-                aclError rc = aclrtSetDevice(device);
-                if (rc != ACL_SUCCESS) {
-                    CCU_AOT_LOGE("device worker aclrtSetDevice(%d) failed: %d\n", device, static_cast<int>(rc));
-                    return;
-                }
-                result = callable();
-            } catch (const std::exception& error) {
-                CCU_AOT_LOGE("device worker device=%d exception: %s\n", device, error.what());
-                result = deviceError;
-            } catch (...) {
-                CCU_AOT_LOGE("device worker device=%d unknown exception\n", device);
-                result = deviceError;
-            }
-        });
-        worker.join();
-    } catch (const std::exception& error) {
-        CCU_AOT_LOGE("device worker create/join device=%d exception: %s\n", device, error.what());
-    } catch (...) {
-        CCU_AOT_LOGE("device worker create/join device=%d unknown exception\n", device);
-    }
-    return result;
-}
-
 struct ParsedKernelData {
     uint32_t kernelIndex = 0;
     std::string name;
@@ -810,6 +776,28 @@ const char* ccu_aot_strerror(CcuAotError err)
     return "unknown";
 }
 
+// 通过 aclrtSetDevice 通知 HComm 更新当前线程的设备缓存。
+// 即使设备相同，aclrtSetDevice 也可能切换到默认 Context，因此先保存用户的 Context，必要时再恢复。
+static aclError refreshCurrentDevice(int32_t device)
+{
+    aclrtContext saved = nullptr;
+    const aclError query = aclrtGetCurrentContext(&saved);
+    if (query == ACL_ERROR_RT_CONTEXT_NULL)
+        return aclrtSetDevice(device);
+    if (query != ACL_SUCCESS)
+        return query;
+
+    const aclError bind = aclrtSetDevice(device);
+    if (bind != ACL_SUCCESS || !saved)
+        return bind;
+    aclrtContext bound = nullptr;
+    const aclError check = aclrtGetCurrentContext(&bound);
+    if (check == ACL_SUCCESS && saved == bound)
+        return ACL_SUCCESS;
+    const aclError restore = aclrtSetCurrentContext(saved);
+    return restore == ACL_SUCCESS ? check : restore;
+}
+
 static CcuAotError ccuAotAttach(CcuAotContext** outCtx, int32_t device, uint32_t rank, uint32_t worldSize)
 {
     if (!outCtx || worldSize == 0 || rank >= worldSize)
@@ -820,11 +808,7 @@ static CcuAotError ccuAotAttach(CcuAotContext** outCtx, int32_t device, uint32_t
     ctx->rankBinding = {rank, worldSize};
     ctx->devices.assign(1, device);
 
-    // ACL lifecycle belongs to the caller. Select the current device without
-    // calling aclInit, which may conflict with the caller's initialization.
-    aclError aclRc = aclrtSetDevice(device);
-    if (aclRc != 0) {
-        CCU_AOT_LOGE("attach aclrtSetDevice(%d) failed: %d\n", device, (int)aclRc);
+    if (refreshCurrentDevice(device) != ACL_SUCCESS) {
         delete ctx;
         return CCU_AOT_E_INIT;
     }
@@ -1002,7 +986,9 @@ static bool queryChannelEntity(
             static_cast<unsigned long>(channel), queryRc);
         return false;
     }
-    return channelPod.header.version == HCOMM_CCU_CHANNEL_ABI_VERSION &&
+    // HComm 可能查到其他设备上的 Channel，使用前需确认它属于当前 rank 绑定的设备。
+    return rank < ctx->devices.size() && channelPod.deviceLogicId == ctx->devices[rank] &&
+           channelPod.header.version == HCOMM_CCU_CHANNEL_ABI_VERSION &&
            channelPod.header.magicWord == HCOMM_CCU_CHANNEL_MAGIC_WORD &&
            channelPod.header.size == sizeof(HcommCcuChannelEntity) && channelPod.header.reserved == 0;
 }
@@ -1951,14 +1937,23 @@ static CcuAotError launchKernelHandle(
 {
     if (!ctx || rank >= ctx->ndev || !executionStream)
         return CCU_AOT_E_PARAM;
-    auto* profile = ccu::runtime::profiling::LaunchScope::take(ctx->devices[rank], executionStream);
-    return runOnFreshDeviceThread(ctx->devices[rank], CCU_AOT_E_LAUNCH, [&]() {
-        // Match 1.0: time registered-kernel lookup, argument preparation and all submissions.
-        // Device binding and worker creation/join are outside Node@launch.
+    try {
+        // Runtime 会校验 Stream，但仅凭 Stream 无法判断 Kernel 注册在哪张卡上。
+        // 下发前还需确认调用线程的当前设备与 Kernel 注册时的设备一致。
+        int32_t device = -1;
+        if (aclrtGetDevice(&device) != ACL_SUCCESS || device != ctx->devices[rank])
+            return CCU_AOT_E_NOT_SUBMITTED;
+
+        auto* profile = ccu::runtime::profiling::LaunchScope::take(device, executionStream);
         if (profile)
             profile->beginSubmission();
         return launchKernelHandleOnStream(ctx, rank, handle, taskArgs, argCount, label, executionStream, profile);
-    });
+    } catch (...) {
+        // 发生异常时，设备可能已经接收了部分任务，重新下发可能导致重复执行。
+        // 这里返回下发错误，后续通过同步接口确认任务是否结束。
+        CCU_AOT_LOGE("%s rank=%u caller submission exception\n", label, rank);
+        return CCU_AOT_E_LAUNCH;
+    }
 }
 
 static CcuAotKernelState::RegisteredKernel* lookupRegisteredKernel(CcuAotContext* ctx, uint32_t kernelId)
@@ -1967,6 +1962,19 @@ static CcuAotKernelState::RegisteredKernel* lookupRegisteredKernel(CcuAotContext
         return nullptr;
     auto& rk = ctx->kernelState->registeredKernels[kernelId];
     return rk.active ? &rk : nullptr;
+}
+
+// 如果已在目标设备上，刷新设备缓存并保留用户的 Context。
+// 跨卡同步时直接切换到目标设备，同步后不切回原设备。
+static aclError selectDeviceForSync(int32_t device)
+{
+    int32_t current = -1;
+    const aclError rc = aclrtGetDevice(&current);
+    if (rc == ACL_SUCCESS && current == device)
+        return refreshCurrentDevice(device);
+    if (rc != ACL_SUCCESS && rc != ACL_ERROR_RT_CONTEXT_NULL)
+        return rc;
+    return aclrtSetDevice(device);
 }
 
 // 注销 kernel 时归还注册阶段为其单独申请的内部资源，并清除注册记录。
@@ -1980,13 +1988,18 @@ static CcuAotError releaseRegisteredKernel(CcuAotContext* ctx, uint32_t kernelId
         auto& rankRecord = rk.rankRecords[rank];
         auto& base = rankRecord.resources.base;
         if (base.xnLeaseHandle != 0 || base.ckeLeaseHandle != 0) {
-            if (aclrtSetDevice(ctx->devices[rank]) != ACL_SUCCESS) {
-                CCU_AOT_LOGE("rank=%u failed to select device while releasing internal resources\n", rank);
-                return CCU_AOT_E_REGISTER;
+            const int32_t deviceLogicId = ctx->devices[rank];
+            // 仅在当前设备与资源所属设备不一致时切换，避免同卡重复绑定改变用户的 Context。
+            // 如果无法确定当前设备，暂不释放资源。
+            const int32_t current = asc::get_current_ccu_device_logic_id();
+            if (current < 0) {
+                CCU_AOT_LOGE("rank=%u failed to query device while releasing internal resources\n", rank);
+                return CCU_AOT_E_INIT;
             }
-            const int32_t deviceLogicId = asc::get_current_ccu_device_logic_id();
-            if (deviceLogicId < 0)
-                return CCU_AOT_E_REGISTER;
+            if (current != deviceLogicId && aclrtSetDevice(deviceLogicId) != ACL_SUCCESS) {
+                CCU_AOT_LOGE("rank=%u failed to select device while releasing internal resources\n", rank);
+                return CCU_AOT_E_INIT;
+            }
             auto& resourceManager = asc::ccu_var_event_res_mgr::get_instance(deviceLogicId);
             if (base.xnLeaseHandle != 0) {
                 const ccu_result releaseRc = resourceManager.release_by_handle(base.xnLeaseHandle);
@@ -2214,7 +2227,12 @@ static void registerRankKernel(
     const ccu_jit_action_t* jitActions, uint32_t jitActionCount, const uint64_t* taskArgs, uint32_t taskArgCount,
     const CcuAotExternalArg* externalArgs, uint32_t externalArgCount, uint32_t dieId)
 {
-    aclrtSetDevice(ctx->devices[rank]);
+    // 注册在独立线程中执行，需要为该线程单独绑定设备。
+    // 绑定失败时立即停止注册，避免在错误的设备上申请资源。
+    if (aclrtSetDevice(ctx->devices[rank]) != ACL_SUCCESS) {
+        status = CCU_AOT_E_INIT;
+        return;
+    }
     rankRecord.handle = static_cast<CcuKernelHandle>(newKernelId + 1);
 
     CcuInsHandle metadataHandle = 0;
@@ -2290,9 +2308,10 @@ static CcuAotError registerRanksInParallel(
                 taskArgs, taskArgCount, externalArgs, externalArgCount, dieId);
         });
     }
+    // 注册线程绑定设备不会改变调用线程的当前设备。
+    // 等待注册完成后无需重新绑定设备，以免切换用户的 Context。
     for (auto& thread : threads)
         thread.join();
-    aclrtSetDevice(ctx->devices[0]);
 
     for (uint32_t rank = 0; rank < ctx->ndev; ++rank) {
         if (statuses[rank] == CCU_AOT_SUCCESS)
@@ -2330,6 +2349,12 @@ CcuAotError ccu_aot_register_kernel(
         return CCU_AOT_E_PARAM;
     if (kernelId)
         *kernelId = UINT32_MAX;
+
+    // 注册线程自行绑定设备，无法发现调用线程选错了设备。
+    // 在注册前先检查调用线程的当前设备，避免不必要的资源申请和指令上传。
+    int32_t device = -1;
+    if (ctx->devices.empty() || aclrtGetDevice(&device) != ACL_SUCCESS || device != ctx->devices.front())
+        return CCU_AOT_E_NOT_SUBMITTED;
 
     CcuAotKernelState::RegisteredKernel entry;
     entry.rankRecords.resize(ctx->ndev);
@@ -2625,7 +2650,17 @@ static CcuAotError ccuAotSyncImpl(
     if (!ctx || rank >= ctx->ndev || !stream || !out)
         return CCU_AOT_E_PARAM;
     *out = {CCU_AOT_SUCCESS, CCU_AOT_ABORT_NONE, 0, 0};
-    aclrtSetDevice(ctx->devices[rank]);
+    // 设备恢复期间，即使设备号未变也要重新调用 aclrtSetDevice。
+    // 如果重新绑定失败，设备恢复仍未完成。
+    const aclError bindRc =
+        requireDeviceRecovery ? aclrtSetDevice(ctx->devices[rank]) : selectDeviceForSync(ctx->devices[rank]);
+    if (bindRc != ACL_SUCCESS) {
+        // 此时还没有等待或中止任务，设备可能仍在执行已下发的任务。
+        // 保留任务使用的资源，后续通过同步接口确认任务是否结束。
+        out->status = CCU_AOT_E_INIT;
+        out->runtimeCode = static_cast<uint32_t>(bindRc);
+        return out->status;
+    }
 
     SyncRecoveryTrace trace;
     aclrtStream executionStream = reinterpret_cast<aclrtStream>(stream);

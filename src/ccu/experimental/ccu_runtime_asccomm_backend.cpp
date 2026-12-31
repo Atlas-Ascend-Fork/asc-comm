@@ -358,8 +358,14 @@ public:
             it = hcommContext->kernelCache.erase(it);
         }
 
+        // 销毁 Context 时，调用线程可能已经切换到其他设备。
+        // 释放外部资源前，需确认当前设备与资源所属设备一致。
+        const bool hasExternal = !hcommContext->externalEventSets.empty() || !hcommContext->externalXnSets.empty();
+        const int32_t device = hasExternal ? asc::get_current_ccu_device_logic_id() : -1;
         while (!hcommContext->externalEventSets.empty()) {
             ExternalEventSet* set = hcommContext->externalEventSets.back();
+            if (device != set->deviceLogicId)
+                return CCU_STATUS_RUNTIME_ERROR;
             const ccu_result result =
                 asc::ccu_var_event_res_mgr::get_instance(set->deviceLogicId).release_by_handle(set->handle);
             if (result != ccu_result::CCU_SUCCESS)
@@ -369,6 +375,8 @@ public:
         }
         while (!hcommContext->externalXnSets.empty()) {
             ExternalXnSet* set = hcommContext->externalXnSets.back();
+            if (device != set->deviceLogicId)
+                return CCU_STATUS_RUNTIME_ERROR;
             const ccu_result result =
                 asc::ccu_var_event_res_mgr::get_instance(set->deviceLogicId).release_by_handle(set->handle);
             if (result != ccu_result::CCU_SUCCESS)
@@ -745,6 +753,12 @@ public:
                     status = CCU_STATUS_RUNTIME_ERROR;
                 else if (coreResult.status == CCU_AOT_SUCCESS)
                     status = CCU_STATUS_SUCCESS;
+            } else if (
+                coreResult.status == CCU_AOT_E_INIT && coreResult.abortAction == CCU_AOT_ABORT_NONE &&
+                !continuingDeviceRecovery) {
+                // 普通同步时，若选择设备或恢复 Context 失败，可稍后重试同步。
+                // 如果实例已进入设备恢复流程，同样的错误仍按恢复失败处理。
+                status = CCU_STATUS_RUNTIME_ERROR;
             } else {
                 status = CCU_STATUS_RECOVERY_FAILED;
             }

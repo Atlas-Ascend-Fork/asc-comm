@@ -745,7 +745,9 @@ void unregisterContextInstance(ccu_context* context)
         instanceRegistry.erase(address);
 }
 
-ccu_status_t destroyContextLocked(ccu_context* context, std::unique_lock<std::mutex>& lock, ccu_status_t cleanupStatus)
+ccu_status_t destroyContextLocked(
+    ccu_context* context, std::unique_lock<std::mutex>& lock, ccu_status_t cleanupStatus,
+    ccu_context_t** owner = nullptr)
 {
     const ccu_status_t destroyStatus = normalizeStatus(context->backend->contextDestroy(context->backendContext));
     if (destroyStatus != CCU_STATUS_SUCCESS)
@@ -755,6 +757,9 @@ ccu_status_t destroyContextLocked(ccu_context* context, std::unique_lock<std::mu
     deleteExternalXnSets(context);
 
     unregisterContextInstance(context);
+    // 后端销毁成功后再清空调用方的 Context 句柄，销毁失败时调用方仍可用原句柄重试。
+    if (owner)
+        *owner = nullptr;
     lock.unlock();
     delete context;
     return cleanupStatus;
@@ -773,8 +778,7 @@ ccu_status_t ccu_context_destroy(ccu_context_t** contextPointer)
         const ccu_status_t cleanupStatus = cleanupPendingLaunchesLocked(context);
         if (context->pendingLaunch)
             return cleanupStatus;
-        *contextPointer = nullptr;
-        return destroyContextLocked(context, lock, cleanupStatus);
+        return destroyContextLocked(context, lock, cleanupStatus, contextPointer);
     } catch (...) {
         return CCU_STATUS_RUNTIME_ERROR;
     }

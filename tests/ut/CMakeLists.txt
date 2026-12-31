@@ -426,6 +426,31 @@ run_llt_test(
     FILTERS CcuRuntimeExternal.*
 )
 
+# external 单测模拟了 AOT 接口，无法验证适配层实际的任务下发和同步逻辑。
+# 因此单独构建测试程序，直接链接 AOT 适配层的实现。
+add_executable(asccomm_ut_ccu_runtime_submit
+    ${ASCCOMM_UT_ROOT}/ccu/experimental/ut_ccu_runtime_submit.cpp
+    ${ASCCOMM_ROOT}/src/ccu/experimental/ccu_runtime.cpp
+    ${ASCCOMM_ROOT}/src/ccu/experimental/ccu_runtime_backend.cpp
+    ${ASCCOMM_ROOT}/src/ccu/experimental/ccu_runtime_asccomm_backend.cpp
+    ${ASCCOMM_ROOT}/src/ccu/experimental/ccu_aot_adapter.cpp
+    ${ASCCOMM_ROOT}/src/ccu/experimental/ccu_launch_profiling.cc
+)
+target_include_directories(asccomm_ut_ccu_runtime_submit PRIVATE
+    $<TARGET_PROPERTY:asccomm_ut_ccu_runtime_external,INCLUDE_DIRECTORIES>
+)
+target_compile_features(asccomm_ut_ccu_runtime_submit PRIVATE cxx_std_17)
+target_compile_definitions(asccomm_ut_ccu_runtime_submit PRIVATE
+    ASCCOMM_CCU_LOCAL_LOGGING ASCCOMM_CCU_PROFILING_LIB=nullptr
+    $<$<BOOL:${ASCCOMM_GTEST_USES_CXX11_ABI0}>:_GLIBCXX_USE_CXX11_ABI=0>
+)
+target_link_libraries(asccomm_ut_ccu_runtime_submit PRIVATE ${ASCCOMM_GTEST_TARGET} pthread ${CMAKE_DL_LIBS})
+run_llt_test(
+    TARGET asccomm_ut_ccu_runtime_submit
+    TASK_NUM 1
+    FILTERS CcuRuntimeSubmit.*
+)
+
 set(ASCCOMM_UT_V310_NPU_ARCH "3510" CACHE STRING "NPU architecture used by v310-compatible Hcomm UT targets")
 set_property(CACHE ASCCOMM_UT_V310_NPU_ARCH PROPERTY STRINGS 3510 9201 9202)
 if(NOT ASCCOMM_UT_V310_NPU_ARCH MATCHES "^(3510|9201|9202)$")

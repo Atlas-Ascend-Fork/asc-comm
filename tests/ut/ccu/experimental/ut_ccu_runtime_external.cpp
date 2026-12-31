@@ -428,6 +428,8 @@ ccu_result asccomm_ccu_event_get_addr(ccu_event_handle, uint32_t, uint64_t*) { s
 
 static uint32_t registrations = 0;
 static uint32_t submittedKernel = 0;
+static uint32_t submitCalls = 0;
+static CcuAotSyncResult nextSync{CCU_AOT_SUCCESS, CCU_AOT_ABORT_NONE, 0, 1};
 static uint64_t submittedOrdinary = 0;
 extern "C" {
 CcuAotError ccu_aot_attach_current(CcuAotContext**, uint32_t*, uint32_t*) { return CCU_AOT_E_INIT; }
@@ -455,6 +457,7 @@ CcuAotError ccu_aot_register_kernel(
 CcuAotError ccu_aot_launch_registered_on_stream(
     CcuAotContext*, uint32_t id, uint32_t, const uint64_t* args, uint32_t, const CcuAotExternalArg*, uint32_t, void*)
 {
+    ++submitCalls;
     submittedKernel = id;
     submittedOrdinary = args[1];
     return CCU_AOT_SUCCESS;
@@ -462,11 +465,52 @@ CcuAotError ccu_aot_launch_registered_on_stream(
 CcuAotError ccu_aot_sync_ex_on_stream(
     CcuAotContext*, uint32_t, void*, uint64_t, uint64_t, uint32_t, CcuAotSyncResult* result)
 {
-    *result = {};
-    result->status = CCU_AOT_SUCCESS;
-    result->terminal = 1;
-    return CCU_AOT_SUCCESS;
+    *result = nextSync;
+    nextSync = {CCU_AOT_SUCCESS, CCU_AOT_ABORT_NONE, 0, 1};
+    return result->status;
 }
+}
+
+TEST(CcuRuntimeExternal, RetrySyncPreparationWithoutPoisoningOrReplay)
+{
+    using namespace ccu::runtime;
+    HcommBackend backend;
+    ccu_context context{};
+    context.backend = &backend;
+    HcommLaunch active{};
+    HcommContext owner{};
+    active.context = &owner;
+    ccu_launch launch{};
+    launch.context = &context;
+    launch.backendLaunch = &active;
+    context.pendingLaunch = &launch;
+    const auto before = submitCalls;
+    nextSync = {CCU_AOT_E_INIT, CCU_AOT_ABORT_NONE, 7104, 0};
+    EXPECT_EQ(synchronizeLocked(&launch, 100), CCU_STATUS_RUNTIME_ERROR);
+    EXPECT_FALSE(context.poisoned);
+    EXPECT_FALSE(launch.terminal);
+    EXPECT_EQ(context.pendingLaunch, &launch);
+    EXPECT_EQ(synchronizeLocked(&launch, 100), CCU_STATUS_SUCCESS);
+    EXPECT_TRUE(launch.terminal);
+    EXPECT_FALSE(context.poisoned);
+    EXPECT_EQ(submitCalls, before);
+}
+
+TEST(CcuRuntimeExternal, PreparationFailureCannotDowngradeDeviceRecovery)
+{
+    using namespace ccu::runtime;
+    HcommBackend backend;
+    HcommLaunch active{};
+    HcommContext owner{};
+    active.context = &owner;
+    nextSync = {CCU_AOT_E_LAUNCH, CCU_AOT_ABORT_DEVICE, 1, 0};
+    EXPECT_EQ(backend.synchronize(&active, 100, 100).status, CCU_STATUS_RECOVERY_FAILED);
+    nextSync = {CCU_AOT_E_INIT, CCU_AOT_ABORT_NONE, 7104, 0};
+    const auto result = backend.synchronize(&active, 100, 100);
+    EXPECT_FALSE(result.terminal);
+    EXPECT_EQ(result.status, CCU_STATUS_RECOVERY_FAILED);
+    EXPECT_EQ(result.abortAction, CCU_ABORT_DEVICE);
+    EXPECT_TRUE(active.recoveryPending);
 }
 
 TEST(CcuRuntimeExternal, CacheValuesAndInstanceIsolation)

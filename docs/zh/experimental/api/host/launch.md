@@ -23,7 +23,12 @@
 
 ## 功能说明
 
-通过`<<<schd, instance, stream>>>`语法启动CCU kernel。启动是异步的；返回成功只表示启动请求已提交，不表示设备执行已经完成。
+通过`<<<schd, instance, stream>>>`语法异步启动CCU kernel。启动返回成功后，仍需调用
+[`ccu_synchronize`](synchronize.md)确认本批任务的结果。部分下发错误会在同步时报告，不要重复提交本批任务。
+
+调用线程直接下发本批全部任务。调用方应保证当前设备与实例、通道所属设备一致，且stream属于当前Context。
+切换Context后请使用该Context的stream。运行时不会切换到其他线程重试。
+下发可能更新调用线程的最近任务ID和流ID，请勿据此判断本批任务是否完成。
 
 ## 调用形式
 
