@@ -42,7 +42,7 @@ int32_t asccomm_thread_notify_wait_on_thread(ThreadHandle thread, uint32_t notif
 | --- | --- | --- |
 | thread | 输入 | 通信线程句柄。控制面创建Thread资源后，将该句柄作为AI CPU Kernel参数传入；调用时不能为0。类型为`ThreadHandle`，包含`"aicpu_ts/asccomm/asccomm_primitives.h"`后即可使用。 |
 | notifyIdx | 输入 | 本地Notify索引。取值范围为`[0, Thread资源中的Notify数量)`。 |
-| timeOut | 输入 | 等待超时时间，单位：秒。0表示永久等待，大于0表示指定超时时间。 |
+| timeOut | 输入 | 等待同步信号下发超时时间，单位：秒。0表示永久等待，大于0表示指定超时时间。 |
 
 ## 返回值说明
 
