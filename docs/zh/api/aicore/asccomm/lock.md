@@ -56,7 +56,7 @@ __aicore__ inline int32_t lock(ChannelHandle channel);
 
 ## 约束说明
 
-- 支持UB_CTP与RoCE协议。
+- 支持UB_CTP、UBoE与RoCE协议。
 - 锁不可重入。释放锁前，不得对同一通道再次调用`lock`。
 - 每次成功调用`lock`后，都必须由同一AI Core调用[unlock](./unlock.md)，错误退出路径也需要释放锁。
 - 仅用于同步同一设备上共享同一通道的AI Core。

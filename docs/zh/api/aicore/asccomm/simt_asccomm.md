@@ -53,11 +53,11 @@ class asccomm;
 
 | 参数名 | 描述 |
 | --- | --- |
-| `comm_protocol` | 通信协议类型，当前仅支持UB_CTP，默认值为`COMM_PROTOCOL_UB_CTP`，选定协议即确定对应通信路径。 |
+| `comm_protocol` | 通信协议类型，当前支持UB_CTP与UBoE，默认值为`COMM_PROTOCOL_UB_CTP`，选定协议即确定对应通信路径。 |
 
 ## 约束说明
 
-- 当前仅支持UB_CTP协议。
+- 当前支持UB_CTP与UBoE协议。
 - 调用通信接口前，通信通道资源需要由调用方完成初始化。
 - 调用[init](./simt_init.md)后使用批量通信接口，并保证传输长度满足对应接口的约束。提交接口的状态码不用于验证这些前置条件。
 - `group`必须至少包含16个线程。

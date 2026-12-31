@@ -62,7 +62,7 @@ __simt_callee__ inline int32_t drain(ubc_ctp_batch_handle& batch_handle);
 
 ## 约束说明
 
-- 仅支持UB_CTP协议。
+- 仅支持UB_CTP与UBoE协议。
 - 必须由单个线程调用，且在所有提交任务的线程返回之后再调用。
 - 批量任务须经[batch_commit](./simt_batch_commit.md)提交后，才能通过本接口等待其完成。
 - 使用批量句柄期间需要独占其关联的通道资源，不能混用SIMD路径的通信接口。

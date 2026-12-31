@@ -57,7 +57,7 @@ __aicore__ inline int32_t unlock(ChannelHandle channel);
 
 ## 约束说明
 
-- 支持UB_CTP与RoCE协议。
+- 支持UB_CTP、UBoE与RoCE协议。
 - 仅在[lock](./lock.md)成功后调用`unlock`，并由获取锁的同一AI Core释放。
 - 同一次锁获取不得重复调用`unlock`。
 - 仅用于同步同一设备上共享同一通道的AI Core。

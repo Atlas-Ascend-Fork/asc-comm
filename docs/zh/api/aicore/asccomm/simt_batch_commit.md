@@ -63,7 +63,7 @@ __simt_callee__ inline int32_t batch_commit(ubc_ctp_batch_handle& batch_handle, 
 
 ## 约束说明
 
-- 仅支持UB_CTP协议。
+- 仅支持UB_CTP与UBoE协议。
 - `group`必须至少包含16个线程。
 - 调用前需要通过批量接口（如[write_nbi](./simt_write_nbi.md)、[read_nbi](./simt_read_nbi.md)）至少添加一个任务。
 - 追加失败的轮次不进入批次，此前成功追加的轮次仍可提交。因队列空间不足需要重试时，先提交已成功追加的轮次（如有），再由组内一个线程调用[drain](./simt_drain.md)。组内同步后根据同一等待结果决定是否重试，`drain`成功才重试。

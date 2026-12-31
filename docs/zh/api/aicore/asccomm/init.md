@@ -60,7 +60,7 @@ __aicore__ inline int32_t init(__ubuf__ uint8_t* buff, uint32_t len);
 
 ## 约束说明
 
-- 支持UB_CTP与RoCE协议。
+- 支持UB_CTP、UBoE与RoCE协议。
 - 使用`buff`作为通信任务组装所需的临时工作区，当前最小工作区大小为512字节，起始地址必须按32字节对齐。
 - 该接口只用于普通`ChannelHandle`调用链，batch_handle批量接口不需要调用该接口。
 

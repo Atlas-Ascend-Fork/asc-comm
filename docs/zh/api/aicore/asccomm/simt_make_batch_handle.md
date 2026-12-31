@@ -61,7 +61,7 @@ __simt_callee__ inline batch_handle<ChannelHandle> make_batch_handle(
 
 ## 约束说明
 
-- 仅支持UB_CTP协议。
+- 仅支持UB_CTP与UBoE协议。
 - `channel`必须有效，并且对应的通信资源已完成初始化。
 - 批量工作区由调用方提供，`buff`须为非空指针且起始地址按16字节对齐，`buff_len`不能小于256字节。
 - 通过返回句柄添加的每个远端数据区间和通知地址必须落在该通道的远端注册内存内，该约束由调用方保证。

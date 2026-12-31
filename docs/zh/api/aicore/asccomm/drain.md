@@ -75,10 +75,10 @@ __aicore__ inline int32_t drain(T& batch_handle);
 | --- | --- |
 | `0` | 等待成功。 |
 | `-1` | RoCE协议下，完成记录轮询失败时返回的通用失败码。 |
-| `0xFF` | UB_CTP协议下，完成队列轮询超时。 |
-| 除`0xFF`外的其他正值 | UB_CTP协议下，完成记录报告错误；返回值高8位为`status`，低8位为`substatus`。 |
+| `0xFF` | UB_CTP与UBoE协议下，完成队列轮询超时。 |
+| 除`0xFF`外的其他正值 | UB_CTP与UBoE协议下，完成记录报告错误；返回值高8位为`status`，低8位为`substatus`。 |
 
-完成记录轮询超时或完成记录报告错误时，接口返回对应错误码；UB_CTP协议下返回前先触发调试断言（Trap），RoCE协议下只记录错误日志，不触发调试断言（Trap）。
+完成记录轮询超时或完成记录报告错误时，接口返回对应错误码；UB_CTP与UBoE协议下返回前先触发调试断言（Trap），RoCE协议下只记录错误日志，不触发调试断言（Trap）。
 
 **表4** `status`取值说明
 
@@ -111,7 +111,7 @@ __aicore__ inline int32_t drain(T& batch_handle);
 
 **通用约束**
 
-- 支持UB_CTP与RoCE协议。
+- 支持UB_CTP、UBoE与RoCE协议。
 - 已提交任务占用SQ（Send Queue，发送队列）槽位，需在SQ溢出前调用drain等待任务完成，以释放已完成任务占用的槽位及对应完成记录。
 
 **普通接口**
@@ -123,7 +123,7 @@ __aicore__ inline int32_t drain(T& batch_handle);
 
 - 不需要调用`init`。
 - 多通道模式下，将`make_batch_handle`返回的多通道批量句柄传入批量`drain`，逻辑通道选择参见[get_handle_ref](./get_handle_ref.md)。
-- 多通道批量仅UB_CTP协议支持，RoCE不支持多通道模式。
+- 多通道批量由UB_CTP与UBoE协议支持，RoCE不支持多通道模式。
 - 调用前必须通过[batch_commit](./batch_commit.md)提交当前批次中的全部任务。存在尚未提交的任务时，调试模式下触发Trap，不返回错误码。
 - 可以执行多次`batch_commit`后统一调用一次批量`drain`，接口会等待该batch_handle累计提交任务生成的全部完成记录。
 - 若所有已提交任务均配置为`cqe = 0`，本接口会直接返回，但不能据此确认这些任务已经完成。如需通过本接口确认整批任务完成，需要为能够代表整批完成的任务配置`cqe = 1`。默认配置`ASCCOMM_DEFAULT_CFG`的`cqe`为`1`，因此每个任务都会生成完成记录。

@@ -70,7 +70,7 @@ __simt_callee__ inline int32_t write_value_nbi(
 
 ## 约束说明
 
-- 仅支持UB_CTP协议。
+- 仅支持UB_CTP与UBoE协议。
 - `group`必须至少包含16个线程。
 - `sizeof(T)`必须能放入WQE的内联数据（inline payload）区域。
 - 远端写入区间（起始地址`dst`、长度为`sizeof(T)`）必须落在通道注册的远端注册内存范围内。

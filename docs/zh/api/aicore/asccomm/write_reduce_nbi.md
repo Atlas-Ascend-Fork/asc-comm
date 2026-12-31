@@ -75,7 +75,7 @@ __aicore__ inline int32_t write_reduce_nbi(ChannelHandle channel, GM_ADDR dst, G
 
 ## 约束说明
 
-- 仅支持UB_CTP协议。
+- 仅支持UB_CTP与UBoE协议。
 - `config.inline_en`必须为0，否则编译报错。
 - 远端写入区间（起始地址`dst`、长度为`count * sizeof(T)`字节）必须落在通道注册的远端注册内存范围内。
 - 调用前通信通道需已完成初始化，并通过[init](./init.md)提供临时工作区。

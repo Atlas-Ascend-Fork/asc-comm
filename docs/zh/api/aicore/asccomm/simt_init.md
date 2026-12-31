@@ -28,7 +28,7 @@
 
 头文件路径：`"asccomm/asccomm_simt.h"`。
 
-初始化接口。UB_CTP协议下SIMT接口不需要临时工作区，`buff`传入`nullptr`、`len`传入0即可。
+初始化接口。UB_CTP与UBoE协议下SIMT接口不需要临时工作区，`buff`传入`nullptr`、`len`传入0即可。
 
 ## 函数原型
 
@@ -42,8 +42,8 @@ __simt_callee__ inline int32_t init(__ubuf__ uint8_t* buff, uint32_t len);
 
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
-| `buff` | 输入 | 临时工作区指针。UB_CTP协议下传入`nullptr`。 |
-| `len` | 输入 | 临时工作区长度，单位为字节。UB_CTP协议下传入0。 |
+| `buff` | 输入 | 临时工作区指针。UB_CTP与UBoE协议下传入`nullptr`。 |
+| `len` | 输入 | 临时工作区长度，单位为字节。UB_CTP与UBoE协议下传入0。 |
 
 ## 返回值说明
 

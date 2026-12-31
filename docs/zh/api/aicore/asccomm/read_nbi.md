@@ -101,7 +101,7 @@ __aicore__ inline int32_t read_nbi(T& batch_handle, const buf_desc* dst_descs, u
 | `src` | 输入 | 远端源GM绝对地址。 |
 | `len` | 输入 | 读取长度，单位为字节。 |
 | `dst_descs` | 输入 | 本端离散内存段描述数组（多SGE接口），每个元素包含`addr`（段起始GM地址）与`len`（段长度，单位为字节）。 |
-| `dst_num` | 输入 | 内存段数量（多SGE接口）。UB_CTP协议下为[1, 6]，RoCE协议下为[1, 24]。 |
+| `dst_num` | 输入 | 内存段数量（多SGE接口）。UB_CTP与UBoE协议下为[1, 6]，RoCE协议下为[1, 24]。 |
 
 ## 返回值说明
 
@@ -117,15 +117,15 @@ __aicore__ inline int32_t read_nbi(T& batch_handle, const buf_desc* dst_descs, u
 
 **通用约束**
 
-- 支持UB_CTP与RoCE协议。
-- 读取长度`len`（多SGE离散读模式为各段`len`之和）需大于0：UB_CTP协议下不超过256MB（`256 * 1024 * 1024`字节）；RoCE（CX7网卡）协议下不超过1GB（`1024 * 1024 * 1024`字节）；RoCE（1825网卡）协议下小于2GB（`2 * 1024 * 1024 * 1024`字节）。
+- 支持UB_CTP、UBoE与RoCE协议。
+- 读取长度`len`（多SGE离散读模式为各段`len`之和）需大于0：UB_CTP与UBoE协议下不超过256MB（`256 * 1024 * 1024`字节）；RoCE（CX7网卡）协议下不超过1GB（`1024 * 1024 * 1024`字节）；RoCE（1825网卡）协议下小于2GB（`2 * 1024 * 1024 * 1024`字节）。
 - 远端读取区间（起始地址`src`、长度为读取长度）必须落在通道注册的远端注册内存范围内。
 
 **普通接口**
 
 - 调用前通信通道需已完成初始化，并通过[init](./init.md)提供临时工作区。
 - `commit`模板参数设为`false`时，积攒的延迟提交任务槽位数之和不得超过`sqDepth`，需在SQ（Send Queue，发送队列）溢出前通过[commit](./commit.md)或自动commit全部提交，并按需通过[drain](./drain.md)回收完成记录。
-- 延迟提交场景（多次延迟commit + 最后一次commit）下，仅最后一次commit应生成完成记录（即中间任务的`config.cqe`设为0，最后一次设为1）。该约束仅适用于UB_CTP协议，RoCE协议下无此限制。
+- 延迟提交场景（多次延迟commit + 最后一次commit）下，仅最后一次commit应生成完成记录（即中间任务的`config.cqe`设为0，最后一次设为1）。该约束仅适用于UB_CTP与UBoE协议，RoCE协议下无此限制。
 
 **批量接口**
 

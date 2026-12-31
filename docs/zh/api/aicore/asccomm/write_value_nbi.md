@@ -77,13 +77,13 @@ __aicore__ inline int32_t write_value_nbi(
 
 ## 约束说明
 
-- 支持UB_CTP与RoCE协议。
+- 支持UB_CTP、UBoE与RoCE协议。
 - `config.inline_en`必须为`1`（即使用内联模式），否则编译报错。
 - `sizeof(T)`必须为1、2、4或8字节；`dst`必须按`sizeof(T)`自然对齐。
 - 远端写入区间（起始地址`dst`、长度为`sizeof(T)`字节）必须落在通道注册的远端注册内存范围内。
 - 调用前通信通道需已完成初始化，并通过[init](./init.md)提供临时工作区。
 - `commit`模板参数设为`false`时，积攒的延迟提交任务槽位数之和不得超过`sqDepth`，需在SQ（Send Queue，发送队列）溢出前通过[commit](./commit.md)或自动commit全部提交，并按需通过[drain](./drain.md)回收完成记录。
-- 延迟提交场景（多次延迟commit + 最后一次commit）下，仅最后一次commit应产生CQE（即中间任务的`config.cqe`设为0，最后一次设为1）。该约束仅适用于UB_CTP协议，RoCE协议下无此限制。
+- 延迟提交场景（多次延迟commit + 最后一次commit）下，仅最后一次commit应产生CQE（即中间任务的`config.cqe`设为0，最后一次设为1）。该约束仅适用于UB_CTP与UBoE协议，RoCE协议下无此限制。
 
 ## 调用示例
 

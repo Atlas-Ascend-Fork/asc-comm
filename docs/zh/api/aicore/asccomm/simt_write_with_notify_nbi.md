@@ -73,7 +73,7 @@ __simt_callee__ inline int32_t write_with_notify_nbi(
 
 ## 约束说明
 
-- 仅支持UB_CTP协议。
+- 仅支持UB_CTP与UBoE协议。
 - `group`必须至少包含16个线程。
 - `len`为传输长度，单位为字节，必须不超过256MB（`256 * 1024 * 1024`字节）。
 - 远端写入区间（起始地址`dst`、长度为`len`）和远端通知地址（起始地址`notify_addr`、长度为8字节）必须落在通道注册的远端注册内存范围内。

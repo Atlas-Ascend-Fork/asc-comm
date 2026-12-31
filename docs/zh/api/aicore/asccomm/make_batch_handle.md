@@ -56,11 +56,11 @@ __aicore__ inline batch_handle<T> make_batch_handle(
 
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
-| `channel` | 输入 | 单通道`ChannelHandle`（UB_CTP与RoCE协议均支持），或Host侧[make_multi_channel_handle](./make_multi_channel_handle.md)创建的`multi_channel_handle`。 |
+| `channel` | 输入 | 单通道`ChannelHandle`（UB_CTP、UBoE与RoCE协议均支持），或Host侧[make_multi_channel_handle](./make_multi_channel_handle.md)创建的`multi_channel_handle`。 |
 | `buff` | 输入 | 调用方提供的UB工作区起始地址（`__ubuf__ uint8_t*`），作为批量操作的工作区。 |
 | `buff_len` | 输入 | 工作区可用长度，单位为字节。 |
-| `remote_addr` | 输入 | 单通道模式下用于选择远端注册内存（MR）。RoCE协议下必须传入具体值：该地址须位于Host侧预先注册的远端MR范围内，用于选中该MR；UB_CTP协议下传入`nullptr`时选择第一个远端注册内存。多通道模式下忽略。默认值为`nullptr`。 |
-| `local_addr` | 输入 | 单通道模式下用于选择本端注册内存（MR）。RoCE协议下必须传入具体值：该地址须位于Host侧预先注册的本端MR范围内，用于选中该MR；UB_CTP协议下当前版本不使用。默认值为`nullptr`。 |
+| `remote_addr` | 输入 | 单通道模式下用于选择远端注册内存（MR）。RoCE协议下必须传入具体值：该地址须位于Host侧预先注册的远端MR范围内，用于选中该MR；UB_CTP与UBoE协议下传入`nullptr`时选择第一个远端注册内存。多通道模式下忽略。默认值为`nullptr`。 |
+| `local_addr` | 输入 | 单通道模式下用于选择本端注册内存（MR）。RoCE协议下必须传入具体值：该地址须位于Host侧预先注册的本端MR范围内，用于选中该MR；UB_CTP与UBoE协议下当前版本不使用。默认值为`nullptr`。 |
 
 ## 返回值说明
 
@@ -68,10 +68,10 @@ __aicore__ inline batch_handle<T> make_batch_handle(
 
 ## 约束说明
 
-- 支持UB_CTP与RoCE协议。
+- 支持UB_CTP、UBoE与RoCE协议。
 - `channel`必须有效，并且对应的通信资源已完成初始化。
 - 单通道模式下，`remote_addr`非空时必须位于一个远端注册内存内。后续批量操作访问的远端地址必须属于该注册内存。
-- RoCE协议下，`remote_addr`与`local_addr`都必须传入具体值，且分别位于Host侧预先注册的远端、本端MR（通信内存）范围内，不满足时调试期断言；后续[write_nbi](./write_nbi.md)、[read_nbi](./read_nbi.md)等批量操作访问的本端与远端地址都必须落在对应MR范围内；批量[write_with_notify_nbi](./write_with_notify_nbi.md)仅UB_CTP协议支持。UB_CTP协议下`local_addr`为保留参数。
+- RoCE协议下，`remote_addr`与`local_addr`都必须传入具体值，且分别位于Host侧预先注册的远端、本端MR（通信内存）范围内，不满足时调试期断言；后续[write_nbi](./write_nbi.md)、[read_nbi](./read_nbi.md)等批量操作访问的本端与远端地址都必须落在对应MR范围内；批量[write_with_notify_nbi](./write_with_notify_nbi.md)仅UB_CTP与UBoE协议支持。UB_CTP与UBoE协议下`local_addr`为保留参数。
 - 多通道模式下，通过`get_handle_ref`选择逻辑通道和远端注册内存。
 - `buff`起始地址必须按32字节对齐。
 - `buff_len`不能小于64字节。不能被64整除的剩余空间不可用。
@@ -79,7 +79,7 @@ __aicore__ inline batch_handle<T> make_batch_handle(
 - batch_handle、通道资源、`multi_channel_handle`和`buff`的生命周期由调用方负责。batch_handle使用完成前，不得释放或并发复用这些资源。
 - 使用batch_handle期间必须独占其关联的通道资源，不能交叉调用普通`ChannelHandle`接口，也不能并发使用其他batch_handle。
 - batch_handle应作为不透明句柄使用，调用方不应直接访问或修改其成员。
-- RoCE协议下批量句柄类型为`roce_batch_handle`，不支持多通道选择；多通道批量仅UB_CTP协议支持，RoCE协议不支持多通道模式，[get_handle_ref](./get_handle_ref.md)为直通实现。
+- RoCE协议下批量句柄类型为`roce_batch_handle`，不支持多通道选择；多通道批量由UB_CTP与UBoE协议支持，RoCE协议不支持多通道模式，[get_handle_ref](./get_handle_ref.md)为直通实现。
 
 ## 调用示例
 

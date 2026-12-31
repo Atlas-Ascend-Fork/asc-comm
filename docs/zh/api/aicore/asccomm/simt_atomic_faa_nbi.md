@@ -71,7 +71,7 @@ __simt_callee__ inline int32_t atomic_faa_nbi(
 
 ## 约束说明
 
-- 仅支持UB_CTP协议。
+- 仅支持UB_CTP与UBoE协议。
 - `group`必须至少包含16个线程。
 - 远端原子操作区间（起始地址`dst`、长度为`sizeof(T)`字节）必须落在通道注册的远端注册内存范围内。
 - 任务添加完成后，需调用[batch_commit](./simt_batch_commit.md)提交当前批次。

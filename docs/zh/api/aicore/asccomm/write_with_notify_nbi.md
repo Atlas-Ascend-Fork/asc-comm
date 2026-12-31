@@ -30,7 +30,7 @@
 
 将本端数据写入远端`dst`，并携带远端通知地址和通知值。写任务支持连续写和多SGE（Scatter-Gather Element，离散内存段描述）离散写两种模式：连续写模式将本端`src`起始的单段连续数据写入远端`dst`；多SGE离散写模式将`src_descs`给出的多个离散内存段写入远端`dst`，写入数据为各源段依次拼接的结果。接口提供普通`channel`重载和批量`batch_handle`重载：普通重载直接向通道添加任务；批量重载将写通知任务添加到当前批次，后续由[batch_commit](./batch_commit.md)统一提交。
 
-连续写模式下，单个`write_with_notify_nbi`任务在发送队列中占用2个任务槽位（128字节）。多SGE离散写模式下，单个`write_with_notify_nbi`任务的占用随内存段数量增加：UB_CTP协议下占用任务槽位数 = `2 + ⌈(src_num − 3) ÷ 4⌉`（向上取整）。
+连续写模式下，单个`write_with_notify_nbi`任务在发送队列中占用2个任务槽位（128字节）。多SGE离散写模式下，单个`write_with_notify_nbi`任务的占用随内存段数量增加：UB_CTP与UBoE协议下占用任务槽位数 = `2 + ⌈(src_num − 3) ÷ 4⌉`（向上取整）。
 
 ## 函数原型
 
@@ -140,7 +140,7 @@ __aicore__ inline int32_t write_with_notify_nbi(
 
 **通用约束**
 
-- 仅支持UB_CTP协议。
+- 仅支持UB_CTP与UBoE协议。
 - 写入长度`len`（多SGE离散写模式为各段`len`之和）需大于0，且不超过256MB（`256 * 1024 * 1024`字节）。
 - 远端写入区间（起始地址`dst`、长度为写入长度）和远端通知地址（起始地址`notify_addr`、长度为8字节）必须落在通道注册的远端注册内存范围内。
 

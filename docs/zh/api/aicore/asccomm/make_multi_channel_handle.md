@@ -61,7 +61,7 @@ HcommResult make_multi_channel_handle(
 | --- | --- | --- |
 | `comm` | 输入 | 已初始化的HCCL通信域。 |
 | `shared_queue_tag` | 输入 | 本组多通道资源的标签，在同一通信域内必须唯一。 |
-| `endpoint_handle` | 输入 | 已初始化且支持AIV（AI Vector，向量核）引擎`COMM_PROTOCOL_UB_CTP`协议的Hcomm Endpoint。 |
+| `endpoint_handle` | 输入 | 已初始化且支持AIV（AI Vector，向量核）引擎和UB_CTP或UBoE协议的Hcomm Endpoint。 |
 | `channel_descs` | 输入 | 包含`channel_num`个元素的HCCL或Hcomm通道描述数组，参见[HcclChannelDesc](https://gitcode.com/cann/hcomm/blob/master/docs/zh/api_ref/comm_opdev/datatype_definition/HcclChannelDesc.md)和[HcommChannelDesc](https://gitcode.com/cann/hcomm/blob/master/docs/zh/api_ref/comm_opdev/datatype_definition/HcommChannelDesc.md)。数组下标对应Device侧[get_handle_ref](./get_handle_ref.md)的`channel_idx`。 |
 | `channel_num` | 输入 | 通道描述数量，必须大于0。 |
 | `multi_channel` | 输出 | Device侧多通道句柄，须指向有效可写地址（不能为`nullptr`）。创建失败时置为0。 |
@@ -87,7 +87,7 @@ HCCL通信域重载成功时返回`HCCL_SUCCESS`，失败时返回对应的HCCL�
 - HCCL通信域重载要求`comm`已完成初始化，并在Kernel使用`multi_channel`句柄期间保持有效。同一通信域内，每个`shared_queue_tag`只能用于一次成功调用。
 - 通信域重载中，通道描述的协议（`HcclChannelDesc.channelProtocol`）必须与Kernel侧`asc::asccomm`模板协议一致，详见[CommProtocol](./CommProtocol.md)。
 - HCCL通信域重载创建的资源由`comm`管理，并随通信域销毁自动释放，不能调用[destroy_multi_channel_handle](./destroy_multi_channel_handle.md)释放。
-- Endpoint重载要求`endpoint_handle`已完成初始化并支持`COMM_ENGINE_AIV`和`COMM_PROTOCOL_UB_CTP`协议。
+- Endpoint重载要求`endpoint_handle`已完成初始化并支持`COMM_ENGINE_AIV`以及`COMM_PROTOCOL_UB_CTP`或`COMM_PROTOCOL_UBOE`协议。
 - Endpoint重载创建的资源由调用方管理。使用该句柄的Kernel执行并同步完成后，必须调用`destroy_multi_channel_handle`，然后才能销毁`endpoint_handle`。
 - 创建的多通道资源不能被并发使用。
 - `channel_descs`在Host侧的数组下标必须与Device侧传给`asccomm.get_handle_ref`的`channel_idx`保持一致。
@@ -117,7 +117,7 @@ HcclResult make_channels_by_comm(
 Endpoint重载：
 
 ```cpp
-// endpointHandle为已初始化且支持AIV引擎COMM_PROTOCOL_UB_CTP协议的Endpoint，channel_descs为已填充的通道描述数组
+// endpointHandle为已初始化且支持AIV引擎和UB_CTP或UBoE协议的Endpoint，channel_descs为已填充的通道描述数组
 HcommResult make_channels_by_endpoint(
     EndpointHandle endpoint_handle, HcommChannelDesc* channel_descs, uint32_t channel_num,
     asc::multi_channel_handle* multi_channel)
