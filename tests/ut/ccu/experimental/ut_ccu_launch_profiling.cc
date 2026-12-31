@@ -13,8 +13,10 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
+#include <string>
 #include <vector>
 
 #include "ccu_launch_profiling.h"
@@ -30,6 +32,9 @@ void FakeDeviceCommand(uint32_t type, uint64_t mask, uint32_t device);
 void FakeProfApiReset(int32_t registerTypeResult);
 void FakeProfApiCommand(uint32_t type, uint64_t profSwitch);
 void FakeProfApiClearEvents();
+void FakeProfApiSetItemId(uint64_t id);
+void FakeProfApiSetClock(uint64_t start, uint64_t step);
+void FakeProfApiFailTaskReport(uint32_t task);
 std::size_t FakeProfApiEventCount();
 const char* FakeProfApiEvent(std::size_t index);
 uint32_t FakeProfApiEventNumber(std::size_t index);
@@ -56,6 +61,7 @@ ccu_status_t ccu_compiler_submit(
 }
 
 namespace {
+namespace profiling = ccu::runtime::profiling;
 
 class TestBackend final : public ccu::runtime::Backend {
 public:
@@ -97,16 +103,7 @@ public:
     {
         ++launchCount;
         if (auto* profile = ccu::runtime::profiling::LaunchScope::take(3, stream)) {
-            std::thread worker([this, profile]() {
-                profile->beginSubmission();
-                FakeRuntimeSetLastTask(331U, 41U);
-                profile->captureTask(1U, 7U, 0x1234U);
-                if (failSubmit)
-                    return;
-                FakeRuntimeSetLastTask(332U, 41U);
-                profile->finishSubmission();
-                profile->captureTask(1U, 7U, 0x1234U);
-            });
+            std::thread worker([this, profile]() { submitTasks(*profile); });
             worker.join();
         }
         *launchHandle = this;
@@ -120,7 +117,37 @@ public:
 
     ccu_status_t launchDestroy(void*) noexcept override { return CCU_STATUS_SUCCESS; }
 
-    bool failSubmit = false;
+    void submitTasks(profiling::LaunchContext& profile)
+    {
+        submitted = 0;
+        profile.beginSubmission();
+        for (uint32_t i = 0; i < taskCount; ++i) {
+            const uint32_t task = firstTask + i;
+            if (task == failSubmitTask)
+                return;
+            ++submitted;
+            FakeRuntimeSetLastTask(task, 41U);
+            if (submitted == taskCount)
+                profile.finishSubmission();
+            if (task == failQueryTask)
+                FakeRuntimeSetQueryResult(-1);
+            profile.captureTask(1U, 7U, 0x1234U);
+            if (task == failQueryTask)
+                FakeRuntimeSetQueryResult(0);
+            if (switchAfterFirst && submitted == 1U) {
+                FakeDeviceCommand(PROF_COMMANDHANDLE_TYPE_STOP, 0U, 3U);
+                EXPECT_EQ(profiling::currentSession(3), 0U);
+                FakeDeviceCommand(PROF_COMMANDHANDLE_TYPE_START, PROF_TASK_TIME_L1_MASK, 3U);
+            }
+        }
+    }
+
+    uint32_t firstTask = 331U;
+    uint32_t taskCount = 2U;
+    uint32_t submitted = 0U;
+    uint32_t failSubmitTask = UINT32_MAX;
+    uint32_t failQueryTask = UINT32_MAX;
+    bool switchAfterFirst = false;
     uint32_t launchCount = 0;
 };
 
@@ -184,58 +211,14 @@ std::vector<uint8_t> makeInstructions()
 
 bool isEvent(std::size_t index, const char* kind) { return std::strcmp(FakeProfApiEvent(index), kind) == 0; }
 
-} // namespace
-
-namespace ccu::runtime {
-Backend& hcommBackend() noexcept
+ccu_status_t submitKernel(ccu_context_t* context, void* stream, const char* name = "ccu::allgather__rank0(int)")
 {
-    static TestBackend backend;
-    return backend;
-}
-} // namespace ccu::runtime
-
-int main(int argc, char** argv)
-{
-    ::testing::InitGoogleTest(&argc, argv);
-    return RUN_ALL_TESTS();
-}
-
-TEST(CcuLaunchProfiling, ReportsNodeAndTaskInfoAfterSubmit)
-{
-    FakeProfApiReset(0);
-    FakeRuntimeReset(0);
-    FakeProfApiClearEvents();
-    ASSERT_EQ(FakeProfApiEventCount(), 0U);
-
-    TestBackend backend;
-    ccu::runtime::setBackendForTesting(&backend);
-    ccu_context_options_t options{};
-    options.struct_size = sizeof(options);
-    options.default_sync_timeout_ms = 30000;
-    options.abort_timeout_ms = 10000;
-    ccu_context_t* context = nullptr;
-    ASSERT_EQ(ccu_context_create(&options, &context), CCU_STATUS_SUCCESS);
-
-    // Attach the 2.0 subscriber before enabling L1.
-    EXPECT_FALSE(ccu::runtime::profiling::isReportReady());
-    ASSERT_EQ(FakeProfApiEventCount(), 1U);
-    EXPECT_STREQ(FakeProfApiEvent(0), "register_callback");
-    EXPECT_EQ(FakeProfApiEventNumber(0), 3U);
-
-    FakeProfApiCommand(PROF_COMMANDHANDLE_TYPE_START, PROF_TASK_TIME_L1_MASK);
-    EXPECT_TRUE(ccu::runtime::profiling::isReportReady());
-    EXPECT_TRUE(ccu::runtime::profiling::isReportReady());
-    EXPECT_EQ(FakeProfApiEventCount(), 2U);
-    EXPECT_TRUE(isEvent(1, "register_type"));
-    EXPECT_EQ(FakeProfApiEventNumber(1), 14U);
-    EXPECT_STREQ(FakeProfApiEventText(1), "ccu_task_info");
-
     const uint32_t kernelIndices[] = {1U, 2U};
     const ccu_image_descriptor_t image{"dav-3510"};
     const auto jitPlan = makeEmptyJitPlan();
     const auto elfMetadata = makeElfMetadata(1U);
     const auto instructions = makeInstructions();
-    const auto selected = makeElfResources("ccu::allgather__rank0(int)");
+    const auto selected = makeElfResources(name);
     const auto otherDie = makeElfResources("other_die");
     const auto otherRank = makeElfResources("other_rank");
     auto makeEntry = [&](uint32_t kernelIndex, uint32_t die, const std::vector<uint8_t>& resources) {
@@ -269,8 +252,109 @@ TEST(CcuLaunchProfiling, ReportsNodeAndTaskInfoAfterSubmit)
         elfEntries,
         4U,
         0U};
+    return ccu_compiler_submit(context, &descriptor, stream, nullptr, 0U, nullptr, 0U);
+}
+
+// The callback and broker are process-wide. Keep each scenario independent of test order.
+void runIsolated(void (*scenario)())
+{
+    ASSERT_EXIT(
+        {
+            scenario();
+            std::_Exit(::testing::Test::HasFailure() ? 1 : 0);
+        },
+        ::testing::ExitedWithCode(0), "");
+}
+
+void submitOnce(TestBackend& backend, const char* name = "test_kernel")
+{
+    ccu::runtime::setBackendForTesting(&backend);
+    ccu_context_options_t options{};
+    options.struct_size = sizeof(options);
+    options.default_sync_timeout_ms = 30000;
+    options.abort_timeout_ms = 10000;
+    ccu_context_t* context = nullptr;
+    ASSERT_EQ(ccu_context_create(&options, &context), CCU_STATUS_SUCCESS);
+    if (!profiling::currentSession(3))
+        FakeDeviceCommand(PROF_COMMANDHANDLE_TYPE_START, PROF_TASK_TIME_L1_MASK, 3U);
+    ASSERT_NE(profiling::currentSession(3), 0U);
+    FakeProfApiClearEvents();
     int stream = 0;
-    ASSERT_EQ(ccu_compiler_submit(context, &descriptor, &stream, nullptr, 0U, nullptr, 0U), CCU_STATUS_SUCCESS);
+    EXPECT_EQ(submitKernel(context, &stream, name), CCU_STATUS_SUCCESS);
+    EXPECT_EQ(ccu_context_destroy(&context), CCU_STATUS_SUCCESS);
+    ccu::runtime::setBackendForTesting(nullptr);
+}
+
+void expectNode()
+{
+    ASSERT_GE(FakeProfApiEventCount(), 4U);
+    EXPECT_STREQ(FakeProfApiEvent(0), "sys_cycle");
+    EXPECT_STREQ(FakeProfApiEvent(1), "sys_cycle");
+    EXPECT_STREQ(FakeProfApiEvent(2), "str2id");
+    EXPECT_STREQ(FakeProfApiEvent(3), "report_api");
+    EXPECT_EQ(FakeProfApiEventType(3), static_cast<uint32_t>(MSPROF_REPORT_NODE_LAUNCH_TYPE));
+}
+
+void expectTask(std::size_t index, uint32_t task)
+{
+    EXPECT_STREQ(FakeProfApiEvent(index), "report_additional");
+    EXPECT_EQ(FakeProfApiEventType(index), 14U);
+    EXPECT_EQ(FakeProfApiTask(index), task);
+    EXPECT_EQ(FakeProfApiStream(index), 41U);
+    EXPECT_TRUE(FakeProfApiMatchesTaskIdentity(index, 1U, 7U, 0x1234U));
+    EXPECT_EQ(FakeProfApiEventItemId(index), FakeProfApiEventItemId(3));
+    EXPECT_EQ(FakeProfApiEventTimeStamp(index), FakeProfApiEventEndTime(3));
+}
+
+} // namespace
+
+namespace ccu::runtime {
+Backend& hcommBackend() noexcept
+{
+    static TestBackend backend;
+    return backend;
+}
+} // namespace ccu::runtime
+
+int main(int argc, char** argv)
+{
+    ::testing::InitGoogleTest(&argc, argv);
+    return RUN_ALL_TESTS();
+}
+
+static void checkReportsNodeAndTaskInfoAfterSubmit()
+{
+    FakeProfApiReset(0);
+    FakeRuntimeReset(0);
+    FakeProfApiClearEvents();
+    ASSERT_EQ(FakeProfApiEventCount(), 0U);
+
+    TestBackend backend;
+    ccu::runtime::setBackendForTesting(&backend);
+    ccu_context_options_t options{};
+    options.struct_size = sizeof(options);
+    options.default_sync_timeout_ms = 30000;
+    options.abort_timeout_ms = 10000;
+    ccu_context_t* context = nullptr;
+    ASSERT_EQ(ccu_context_create(&options, &context), CCU_STATUS_SUCCESS);
+
+    // Attach the 2.0 subscriber before enabling L1.
+    EXPECT_FALSE(ccu::runtime::profiling::isReportReady());
+    ASSERT_EQ(FakeProfApiEventCount(), 1U);
+    EXPECT_STREQ(FakeProfApiEvent(0), "register_callback");
+    EXPECT_EQ(FakeProfApiEventNumber(0), 3U);
+
+    FakeProfApiCommand(PROF_COMMANDHANDLE_TYPE_START, PROF_TASK_TIME_L1_MASK);
+    EXPECT_TRUE(ccu::runtime::profiling::isReportReady());
+    EXPECT_TRUE(ccu::runtime::profiling::isReportReady());
+    EXPECT_EQ(FakeProfApiEventCount(), 2U);
+    EXPECT_TRUE(isEvent(1, "register_type"));
+    EXPECT_EQ(FakeProfApiEventNumber(1), 14U);
+    EXPECT_STREQ(FakeProfApiEventText(1), "ccu_task_info");
+
+    FakeProfApiSetClock(100U, 60U);
+    int stream = 0;
+    ASSERT_EQ(submitKernel(context, &stream), CCU_STATUS_SUCCESS);
     EXPECT_EQ(backend.launchCount, 1U);
 
     ASSERT_EQ(FakeProfApiEventCount(), 8U);
@@ -289,14 +373,17 @@ TEST(CcuLaunchProfiling, ReportsNodeAndTaskInfoAfterSubmit)
 
     EXPECT_EQ(FakeProfApiEventLevel(5), static_cast<uint32_t>(MSPROF_REPORT_NODE_LEVEL));
     EXPECT_EQ(FakeProfApiEventType(5), static_cast<uint32_t>(MSPROF_REPORT_NODE_LAUNCH_TYPE));
-    EXPECT_GT(FakeProfApiEventBeginTime(5), 0U);
-    EXPECT_GE(FakeProfApiEventEndTime(5), FakeProfApiEventBeginTime(5));
+    EXPECT_EQ(FakeProfApiEventBeginTime(5), 100U);
+    EXPECT_EQ(FakeProfApiEventEndTime(5), 160U);
+    EXPECT_EQ(FakeProfApiEventEndTime(5) - FakeProfApiEventBeginTime(5), 60U);
     EXPECT_EQ(FakeProfApiEventItemId(5), 12345U);
 
     EXPECT_EQ(FakeProfApiEventLevel(6), static_cast<uint32_t>(MSPROF_REPORT_HCCL_NODE_LEVEL));
     EXPECT_EQ(FakeProfApiEventType(6), 14U);
     EXPECT_EQ(FakeProfApiEventDataLen(6), 48U);
     EXPECT_EQ(FakeProfApiEventTimeStamp(6), FakeProfApiEventEndTime(5));
+    EXPECT_EQ(FakeProfApiEventType(7), 14U);
+    EXPECT_EQ(FakeProfApiEventTimeStamp(7), FakeProfApiEventEndTime(5));
 
     ASSERT_EQ(ccu_context_destroy(&context), CCU_STATUS_SUCCESS);
     // Backend device 3 is independent of device 0 and of the selected rank.
@@ -305,16 +392,17 @@ TEST(CcuLaunchProfiling, ReportsNodeAndTaskInfoAfterSubmit)
     ASSERT_EQ(ccu::runtime::profiling::currentSession(3), 0U);
     ASSERT_EQ(ccu_context_create(&options, &context), CCU_STATUS_SUCCESS);
     FakeProfApiClearEvents();
-    ASSERT_EQ(ccu_compiler_submit(context, &descriptor, &stream, nullptr, 0U, nullptr, 0U), CCU_STATUS_SUCCESS);
+    ASSERT_EQ(submitKernel(context, &stream), CCU_STATUS_SUCCESS);
     EXPECT_EQ(FakeProfApiEventCount(), 0U);
     ASSERT_EQ(ccu_context_destroy(&context), CCU_STATUS_SUCCESS);
     FakeDeviceCommand(PROF_COMMANDHANDLE_TYPE_START, PROF_TASK_TIME_L1_MASK, 3U);
 
     // Recovery retains a handle and returns success even after a failed submission.
-    backend.failSubmit = true;
+    backend.failSubmitTask = 332U;
     ASSERT_EQ(ccu_context_create(&options, &context), CCU_STATUS_SUCCESS);
     FakeProfApiClearEvents();
-    ASSERT_EQ(ccu_compiler_submit(context, &descriptor, &stream, nullptr, 0U, nullptr, 0U), CCU_STATUS_SUCCESS);
+    ASSERT_EQ(submitKernel(context, &stream), CCU_STATUS_SUCCESS);
+    EXPECT_EQ(backend.submitted, 1U);
     ASSERT_EQ(FakeProfApiEventCount(), 1U);
     EXPECT_TRUE(isEvent(0, "sys_cycle"));
     ASSERT_EQ(ccu_context_destroy(&context), CCU_STATUS_SUCCESS);
@@ -357,4 +445,163 @@ TEST(CcuLaunchProfiling, ReportsNodeAndTaskInfoAfterSubmit)
     EXPECT_TRUE(isEvent(2, "report_api"));
     // 没有第 4 个事件，即 ccu_task_info 未上报。
     EXPECT_EQ(FakeProfApiEvent(3), nullptr);
+}
+
+TEST(CcuLaunchProfiling, ReportsNodeAndTaskInfoAfterSubmit) { runIsolated(checkReportsNodeAndTaskInfoAfterSubmit); }
+
+TEST(CcuLaunchProfiling, SingleTaskSubmitAndQueryFailures)
+{
+    runIsolated([] {
+        TestBackend backend;
+        backend.taskCount = 1U;
+        backend.failSubmitTask = 331U;
+        ASSERT_NO_FATAL_FAILURE(submitOnce(backend));
+        EXPECT_EQ(backend.submitted, 0U);
+        ASSERT_EQ(FakeProfApiEventCount(), 1U);
+        EXPECT_STREQ(FakeProfApiEvent(0), "sys_cycle");
+
+        backend.failSubmitTask = UINT32_MAX;
+        backend.failQueryTask = 331U;
+        ASSERT_NO_FATAL_FAILURE(submitOnce(backend));
+        EXPECT_EQ(backend.submitted, 1U);
+        ASSERT_EQ(FakeProfApiEventCount(), 4U);
+        expectNode();
+    });
+}
+
+TEST(CcuLaunchProfiling, SkipsOnlyTaskWhoseIdentityQueryFailed)
+{
+    runIsolated([] {
+        TestBackend backend;
+        backend.taskCount = 3U;
+        backend.failQueryTask = 332U;
+        ASSERT_NO_FATAL_FAILURE(submitOnce(backend));
+        EXPECT_EQ(backend.submitted, 3U);
+        ASSERT_EQ(FakeProfApiEventCount(), 6U);
+        expectNode();
+        expectTask(4, 331U);
+        expectTask(5, 333U);
+    });
+}
+
+TEST(CcuLaunchProfiling, ContinuesAfterMiddleTaskReportFails)
+{
+    runIsolated([] {
+        TestBackend backend;
+        backend.taskCount = 3U;
+        FakeProfApiFailTaskReport(332U);
+        ASSERT_NO_FATAL_FAILURE(submitOnce(backend));
+        EXPECT_EQ(backend.submitted, 3U);
+        ASSERT_EQ(FakeProfApiEventCount(), 7U);
+        expectNode();
+        expectTask(4, 331U);
+        EXPECT_STREQ(FakeProfApiEvent(5), "failed_additional");
+        EXPECT_EQ(FakeProfApiTask(5), 332U);
+        expectTask(6, 333U);
+    });
+}
+
+TEST(CcuLaunchProfiling, DropsLaunchIfSessionChangesBetweenTasks)
+{
+    runIsolated([] {
+        TestBackend backend;
+        (void)profiling::currentSession(3);
+        FakeDeviceCommand(PROF_COMMANDHANDLE_TYPE_START, PROF_TASK_TIME_L1_MASK, 3U);
+        const auto previous = profiling::currentSession(3);
+        ASSERT_NE(previous, 0U);
+        backend.switchAfterFirst = true;
+        ASSERT_NO_FATAL_FAILURE(submitOnce(backend));
+        EXPECT_EQ(backend.submitted, 2U);
+        const auto current = profiling::currentSession(3);
+        ASSERT_NE(current, 0U);
+        EXPECT_NE(current, previous);
+        // The switch may re-register type 14. Neither host record may cross sessions.
+        uint32_t samples = 0;
+        for (std::size_t i = 0; i < FakeProfApiEventCount(); ++i) {
+            if (isEvent(i, "sys_cycle"))
+                ++samples;
+            EXPECT_FALSE(isEvent(i, "report_api"));
+            EXPECT_FALSE(isEvent(i, "report_additional"));
+        }
+        EXPECT_EQ(samples, 2U);
+
+        backend.switchAfterFirst = false;
+        backend.firstTask = 431U;
+        ASSERT_NO_FATAL_FAILURE(submitOnce(backend));
+        EXPECT_EQ(profiling::currentSession(3), current);
+        ASSERT_EQ(FakeProfApiEventCount(), 6U);
+        expectNode();
+        expectTask(4, 431U);
+        expectTask(5, 432U);
+    });
+}
+
+TEST(CcuLaunchProfiling, PreservesLongElfNamesWithoutLosingTaskIdentity)
+{
+    runIsolated([] {
+        constexpr char longName[] =
+            "_ZN7Catlass13KernelAdapterINS_4Gemm6Kernel30W4A8GroupedMatmulMSDPerChannelINS1_5Block9Bloc"
+            "kMmadINS1_41MmadAtlasA2W4A8GroupedMatmulMSDPerChannelILj1ELj2ELj2ELj2ELj1ELb0ELb1EEENS_9Ge"
+            "mmShapeILj128ELj256ELj512EEENS8_ILj128ELj256ELj128EEENS1_8GemmTypeI16integer_sub_typeILi4E"
+            "Lb1EENS_6layout8RowMajorELN7AscendC9TPositionE0EEENSB_ISD_NSE_2zNELSH_0EEENSB_IDhSF_LSH_0E"
+            "EEvNS1_4Tile13QuantTileCopyINS_4Arch7AtlasA2ESI_SL_vLNSM_16ScaleGranularityE2EEENSM_8TileM"
+            "madISP_SI_vEEEENS_8Epilogue5Block13BlockEpilogueIN";
+        static_assert(sizeof(longName) - 1 == 500U);
+        const std::string rank0 = std::string(longName) + "__u32_2__rank0";
+        const std::string rank1 = std::string(longName) + "__u32_2__rank1";
+        const std::string names[] = {std::string(127, 'x'),  std::string(128, 'y'), longName, rank0, rank1,
+                                     std::string(2048, 'z'), "short_name"};
+        TestBackend backend;
+        uint64_t itemId = 9000U;
+        for (const auto& name : names) {
+            SCOPED_TRACE(name.size());
+            FakeProfApiSetItemId(++itemId);
+            ASSERT_NO_FATAL_FAILURE(submitOnce(backend, name.c_str()));
+            ASSERT_EQ(FakeProfApiEventCount(), 6U);
+            expectNode();
+            EXPECT_STREQ(FakeProfApiEventText(2), name.c_str());
+            EXPECT_EQ(FakeProfApiEventNumber(2), name.size());
+            EXPECT_EQ(FakeProfApiEventItemId(3), itemId);
+            expectTask(4, 331U);
+            expectTask(5, 332U);
+        }
+    });
+}
+
+TEST(CcuLaunchProfiling, RespectsNameBoundsAndDecorations)
+{
+    runIsolated([] {
+        profiling::LaunchContext ctx{};
+        ctx.session = profiling::currentSession();
+        if (!ctx.session) {
+            FakeProfApiCommand(PROF_COMMANDHANDLE_TYPE_START, PROF_TASK_TIME_L1_MASK);
+            ctx.session = profiling::currentSession();
+        }
+        ASSERT_NE(ctx.session, 0U);
+        ctx.submitted = true;
+        ctx.beginTime = 100U;
+        ctx.endTime = 160U;
+        auto check = [&](const char* text, uint32_t size, const std::string& expected) {
+            ctx.kernelName = text;
+            ctx.kernelNameLength = size;
+            FakeProfApiClearEvents();
+            profiling::reportLaunchAfterSubmit(ctx);
+            ASSERT_EQ(FakeProfApiEventCount(), 2U);
+            EXPECT_STREQ(FakeProfApiEvent(0), "str2id");
+            EXPECT_STREQ(FakeProfApiEventText(0), expected.c_str());
+            EXPECT_EQ(FakeProfApiEventNumber(0), expected.size());
+            EXPECT_STREQ(FakeProfApiEvent(1), "report_api");
+        };
+        const char unterminated[] = {'c', 'c', 'u', ':', ':', 'a', 'd', 'd'};
+        check(unterminated, sizeof(unterminated), "add");
+        const std::string plain = std::string(500, 'k') + "__u32_2__rank1";
+        const std::string decorated = std::string(150, 'a') + "::ccu::" + plain + "(other::arg)";
+        check(decorated.c_str(), static_cast<uint32_t>(decorated.size()), plain);
+        const std::string withTail = plain + "outside_span";
+        check(withTail.data(), static_cast<uint32_t>(plain.size()), plain);
+        const std::string embedded = plain + '\0' + "::hidden";
+        check(embedded.data(), static_cast<uint32_t>(embedded.size()), plain);
+        check(nullptr, 0U, "ccu_kernel");
+        check("anything", 0U, "ccu_kernel");
+    });
 }

@@ -13,7 +13,6 @@
 #include <unistd.h>
 #include <dlfcn.h>
 
-#include <algorithm>
 #include <cstring>
 
 #include "common/dfx/ccu_profiling_broker.h"
@@ -89,17 +88,15 @@ const BrokerApiV2* brokerApi() noexcept
 // 用系统线程号而非 pthread 自编号，才能与 msprof 侧的线程轨道对上。
 uint32_t currentThreadId() noexcept { return static_cast<uint32_t>(::syscall(SYS_gettid)); }
 
-// 在给定长度内提取 kernel 展示名，去掉参数列表和命名空间。
-void getDisplayKernelName(const LaunchContext& context, char (&display)[LaunchContext::maxKernelNameLength]) noexcept
+// 在给定长度内提取展示名，去掉参数列表和命名空间。
+uint64_t registerKernelName(const BrokerApiV2& api, const LaunchContext& context) noexcept
 {
     const char* name = context.kernelName;
     uint32_t length = context.kernelNameLength;
     if (name == nullptr || length == 0U) {
-        std::memcpy(display, "ccu_kernel", sizeof("ccu_kernel"));
-        return;
+        return api.str2Id("ccu_kernel", sizeof("ccu_kernel") - 1U);
     }
 
-    length = std::min(length, LaunchContext::maxKernelNameCopyLength);
     // 先按 '\0' 收缩，再找 '('：顺序不能反，否则找 '(' 时可能越过字符串真实结尾。
     const void* terminator = std::memchr(name, '\0', length);
     if (terminator != nullptr) {
@@ -123,9 +120,8 @@ void getDisplayKernelName(const LaunchContext& context, char (&display)[LaunchCo
             begin = 2U;
         }
     }
-    length -= begin;
-    std::memcpy(display, name + begin, length);
-    display[length] = '\0';
+    // 展示名可能在原字符串中间结束，按实际字节数注册。
+    return api.str2Id(name + begin, length - begin);
 }
 
 // 上报 Node@launch 耗时条。
@@ -271,10 +267,8 @@ void reportLaunchAfterSubmit(const LaunchContext& context) noexcept
         ~ReportGuard() { owner->endReport(device); }
     } guard{api, context.device};
 
-    char display[LaunchContext::maxKernelNameLength] = {};
-    getDisplayKernelName(context, display);
     // 同一次 launch 的所有任务与 Node 记录共用 itemId。
-    const uint64_t itemId = brokerApi()->str2Id(display, std::strlen(display));
+    const uint64_t itemId = registerKernelName(*api, context);
     const uint32_t threadId = context.submitThreadId;
     // Node@launch 失败就不再报 ccu_task_info：否则会出现有身份、无耗时的孤儿记录。
     if (!reportNodeApi(context, threadId, itemId)) {

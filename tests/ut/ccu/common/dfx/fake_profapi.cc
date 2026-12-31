@@ -44,6 +44,10 @@ std::mutex gMutex;
 ProfCommandHandle gCallback = nullptr;
 std::vector<Event> gEvents;
 int32_t gRegisterTypeResult = 0;
+uint64_t gItemId = 12345U;
+uint64_t gNextCycle = 67890U;
+uint64_t gCycleStep = 0U;
+uint32_t gFailedTask = UINT32_MAX;
 int32_t gRegisterCallbackResult = 0;
 uint32_t failType = UINT32_MAX;
 uint32_t failures = 0;
@@ -119,6 +123,29 @@ __attribute__((visibility("default"))) void FakeProfApiReset(int32_t registerTyp
     gCallback = nullptr;
     gEvents.clear();
     gRegisterTypeResult = registerTypeResult;
+    gItemId = 12345U;
+    gNextCycle = 67890U;
+    gCycleStep = 0U;
+    gFailedTask = UINT32_MAX;
+}
+
+__attribute__((visibility("default"))) void FakeProfApiSetItemId(uint64_t id)
+{
+    std::lock_guard<std::mutex> lock(gMutex);
+    gItemId = id;
+}
+
+__attribute__((visibility("default"))) void FakeProfApiSetClock(uint64_t start, uint64_t step)
+{
+    std::lock_guard<std::mutex> lock(gMutex);
+    gNextCycle = start;
+    gCycleStep = step;
+}
+
+__attribute__((visibility("default"))) void FakeProfApiFailTaskReport(uint32_t task)
+{
+    std::lock_guard<std::mutex> lock(gMutex);
+    gFailedTask = task;
 }
 
 __attribute__((visibility("default"))) void FakeProfApiSetRegisterTypeResult(int32_t result)
@@ -324,6 +351,7 @@ MsprofReportAdditionalInfo(uint32_t nonPersistent, const VOID_PTR data, uint32_t
         if (info->type == 14U && info->dataLen == 48U) {
             // Decode the wire offsets independently of the production struct.
             const auto* bytes = reinterpret_cast<const uint8_t*>(info->data);
+            std::memcpy(&event.itemId, bytes + 8, sizeof(event.itemId));
             std::memcpy(&event.stream, bytes + 32, sizeof(event.stream));
             std::memcpy(&event.task, bytes + 36, sizeof(event.task));
             event.die = bytes[40];
@@ -331,8 +359,11 @@ MsprofReportAdditionalInfo(uint32_t nonPersistent, const VOID_PTR data, uint32_t
             std::memcpy(&event.instr, bytes + 42, sizeof(event.instr));
         }
     }
+    const bool fail = gFailedTask != UINT32_MAX && event.task == gFailedTask;
+    if (fail)
+        event.kind = "failed_additional";
     gEvents.push_back(std::move(event));
-    return 0;
+    return fail ? -1 : 0;
 }
 
 __attribute__((visibility("default"))) int32_t MsprofReportApi(uint32_t nonPersistent, const MsprofApi* data)
@@ -391,9 +422,11 @@ __attribute__((visibility("default"))) uint64_t MsprofStr2Id(const char* text, s
     Event event;
     event.kind = "str2id";
     event.number = static_cast<uint32_t>(length);
-    event.text = text == nullptr ? "" : text;
+    if (text != nullptr) {
+        event.text.assign(text, length);
+    }
     gEvents.push_back(std::move(event));
-    return 12345U;
+    return gItemId;
 }
 
 __attribute__((visibility("default"))) uint64_t MsprofSysCycleTime()
@@ -402,6 +435,8 @@ __attribute__((visibility("default"))) uint64_t MsprofSysCycleTime()
     Event event;
     event.kind = "sys_cycle";
     gEvents.push_back(std::move(event));
-    return 67890U;
+    const uint64_t cycle = gNextCycle;
+    gNextCycle += gCycleStep;
+    return cycle;
 }
 } // extern "C"

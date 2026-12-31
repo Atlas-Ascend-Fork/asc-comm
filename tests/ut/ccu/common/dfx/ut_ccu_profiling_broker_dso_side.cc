@@ -25,6 +25,11 @@ DSO_API int DsoBrokerAttach()
     return asc::ccu_profiling::common::ProfilingBroker::instance().attach("dso-side", DsoSubscriber) ? 0 : 1;
 }
 
+DSO_API bool DsoAttachSubscriber(ProfCommandHandle subscriber)
+{
+    return asc::ccu_profiling::common::ProfilingBroker::instance().attach("test-subscriber", subscriber);
+}
+
 DSO_API int DsoBrokerAvailable() { return asc::ccu_profiling::common::ProfilingBroker::instance().available() ? 1 : 0; }
 
 DSO_API const void* DsoBrokerInstanceAddress() { return &asc::ccu_profiling::common::ProfilingBroker::instance(); }

@@ -19,9 +19,6 @@ namespace ccu::runtime::profiling {
 // 一次 launch 中 runtime 采集到的信息，由 ccu_runtime.cpp 填充。
 // kernelName 借用运行时持有的 ELF 资源名称，读取范围由 kernelNameLength 限定。
 struct LaunchContext {
-    static constexpr uint32_t maxKernelNameLength = 128U;
-    static constexpr uint32_t maxKernelNameCopyLength = maxKernelNameLength - 1U;
-
     struct Task {
         uint32_t id;
         uint32_t stream;

@@ -13,12 +13,14 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <future>
 #include <thread>
 #include "ccu_launch_profiling.h"
 #include "profiling/aprof_pub.h"
 #include "runtime/rt_external_base.h"
 
 extern "C" {
+bool DsoAttachSubscriber(ProfCommandHandle subscriber);
 uint64_t DsoDataSession(uint32_t device);
 void DsoDataReport(uint32_t device, uint64_t session);
 void FakeDeviceCommand(uint32_t type, uint64_t mask, uint32_t device);
@@ -48,7 +50,7 @@ void Start(uint32_t device = UINT32_MAX, uint64_t mask = PROF_TASK_TIME_L1_MASK)
 
 void Stop(uint32_t device = UINT32_MAX) { FakeDeviceCommand(PROF_COMMANDHANDLE_TYPE_STOP, 0, device); }
 
-void ReportLaunch(uint32_t device, uint64_t session)
+void ReportLaunchTask(uint32_t device, uint64_t session, uint32_t task)
 {
     launch::LaunchContext ctx{};
     ctx.device = device;
@@ -59,10 +61,12 @@ void ReportLaunch(uint32_t device, uint64_t session)
     ctx.kernelNameLength = 1;
     ctx.beginTime = 1;
     ctx.endTime = 2;
-    FakeRuntimeSetLastTask(22, 2);
+    FakeRuntimeSetLastTask(task, 2);
     ctx.captureTask(0U, 0U, 0U);
     launch::reportLaunchAfterSubmit(ctx);
 }
+
+void ReportLaunch(uint32_t device, uint64_t session) { ReportLaunchTask(device, session, 22); }
 
 size_t Count(const char* name, uint32_t type = UINT32_MAX)
 {
@@ -303,6 +307,70 @@ TEST(MixedProfiling, ConcurrentLaunchScopes)
         first.join();
         second.join();
         EXPECT_EQ(Count("report_additional", 14), 2U);
+    });
+}
+
+TEST(MixedProfiling, LateAttachDuringLaunchReplaysOnlyStart)
+{
+    RunIsolated([] {
+        static std::atomic<unsigned> commands{0};
+        const auto subscriber = [](uint32_t type, void* data, uint32_t length) -> int32_t {
+            if (type != RT_PROF_CTRL_SWITCH || !data || length < sizeof(rtProfCommandHandle_t)) {
+                ADD_FAILURE() << "Invalid profiling command";
+                return 1;
+            }
+            const auto& cmd = *static_cast<const rtProfCommandHandle_t*>(data);
+            EXPECT_EQ(cmd.devNums, 1U);
+            EXPECT_EQ(cmd.devIdList[0], 0U);
+            const bool first = commands.fetch_add(1) == 0;
+            EXPECT_EQ(cmd.type, first ? PROF_COMMANDHANDLE_TYPE_START : PROF_COMMANDHANDLE_TYPE_STOP);
+            EXPECT_EQ(cmd.profSwitch, first ? static_cast<uint64_t>(PROF_TASK_TIME_L1_MASK) : 0U);
+            return 0;
+        };
+
+        launch::currentSession(0);
+        Start(0);
+        const auto session = launch::currentSession(0);
+        ASSERT_NE(session, 0U);
+        ReportLaunchTask(0, session, 21);
+        ASSERT_EQ(Count("report_api", MSPROF_REPORT_NODE_LAUNCH_TYPE), 1U);
+        ASSERT_EQ(Count("report_additional", 14), 1U);
+
+        // Block the second Node before the fake records it. Bound the wait for
+        // attach so we can release the reporter even if attach waits for it.
+        FakeBlockReport(true);
+        std::thread reporter(ReportLaunchTask, 0, session, 22);
+        const bool entered = FakeWaitForReport();
+        auto attach = std::async(std::launch::async, DsoAttachSubscriber, subscriber);
+        const bool ready = attach.wait_for(std::chrono::seconds(3)) == std::future_status::ready;
+        if (entered && ready) {
+            EXPECT_EQ(commands.load(), 1U);
+            EXPECT_EQ(Count("report_api", MSPROF_REPORT_NODE_LAUNCH_TYPE), 1U);
+            EXPECT_EQ(Count("report_additional", 14), 1U);
+        }
+        FakeBlockReport(false);
+        reporter.join();
+        ASSERT_TRUE(attach.get());
+        ASSERT_TRUE(entered);
+        ASSERT_TRUE(ready);
+        EXPECT_EQ(launch::currentSession(0), session);
+        EXPECT_EQ(Count("register_callback"), 1U);
+        EXPECT_EQ(Count("register_type", 14), 1U);
+        EXPECT_EQ(Count("report_api", MSPROF_REPORT_NODE_LAUNCH_TYPE), 2U);
+        EXPECT_EQ(Count("report_additional", 14), 2U);
+        uint32_t expectedTask = 21;
+        for (size_t i = 0; i < FakeProfApiEventCount(); ++i) {
+            if (std::strcmp(FakeProfApiEvent(i), "report_additional") == 0 && FakeProfApiEventType(i) == 14) {
+                EXPECT_EQ(FakeProfApiTask(i), expectedTask);
+                ++expectedTask;
+            }
+        }
+        Stop(0);
+        EXPECT_EQ(launch::currentSession(0), 0U);
+        ReportLaunchTask(0, session, 23);
+        EXPECT_EQ(Count("report_api", MSPROF_REPORT_NODE_LAUNCH_TYPE), 2U);
+        EXPECT_EQ(Count("report_additional", 14), 2U);
+        EXPECT_EQ(commands.load(), 2U);
     });
 }
 
