@@ -269,7 +269,7 @@ aclError aclrtDeviceTaskAbort(int32_t, uint32_t) { std::abort(); }
 aclError aclrtStreamQuery(aclrtStream, aclrtStreamStatus*) { std::abort(); }
 aclError aclrtStreamAbort(aclrtStream) { std::abort(); }
 const char* aclGetRecentErrMsg() { std::abort(); }
-ccu_result asccomm_ccu_variable_reserved(void*, uint8_t, uint32_t, ccu_variable_handle* handle)
+ccu_result asccomm_ccu_variable_reserved(CcuInsHandle, uint8_t, uint32_t, ccu_variable_handle* handle)
 {
     *handle = kHandle;
     return ccu_result::CCU_SUCCESS;
@@ -279,7 +279,7 @@ ccu_result asccomm_ccu_variable_get_addr(ccu_variable_handle, uint32_t, uint64_t
     *address = kAddress;
     return ccu_result::CCU_SUCCESS;
 }
-ccu_result asccomm_ccu_event_reserved(void*, uint8_t, uint32_t, ccu_event_handle*) { std::abort(); }
+ccu_result asccomm_ccu_event_reserved(CcuInsHandle, uint8_t, uint32_t, ccu_event_handle*) { std::abort(); }
 ccu_result asccomm_ccu_event_get_addr(ccu_event_handle, uint32_t, uint64_t*) { std::abort(); }
 }
 
