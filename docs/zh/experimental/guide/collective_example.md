@@ -38,7 +38,9 @@ if (status == CCU_STATUS_SUCCESS)
 ## 接口关系示例
 
 kernel使用编译器提供的channel资源。`__ccu_channels[index]`表示一个对端，
-`__ccu_channel_xns[index]`保存该对端交换的地址和token。
+`__ccu_channel_vars[index]`读取该channel关联的变量槽位。槽位值由对端通过
+`__ccu_write_variable_with_notify`写入；本端等待notify后读取。槽位用途须由通信双方约定，
+详见[Channel资源](../api/resource_allocation_operation/channel.md)。
 
 以下示例展示本地拷贝的接口关系：
 

@@ -91,8 +91,8 @@ __ccu_channel_t peer = __ccu_channels[0];
 
 // 2. 使用通信双方约定的槽位构造远端地址。以下示例约定 [1] 为远端地址，
 //    [2] 为对应 token。
-__ccu_addr_t remote = __ccu_addr(__ccu_channel_xns[0][1],
-                                 __ccu_channel_xns[0][2]);
+__ccu_addr_t remote = __ccu_addr(__ccu_channel_vars[0][1],
+                                 __ccu_channel_vars[0][2]);
 
 // 3. 声明完成事件。
 __ccu_event_t done;

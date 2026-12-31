@@ -36,6 +36,7 @@ CCU API分为Host控制面和CCU kernel数据面两类。控制面负责通信�
 
 - [Host控制面API](host/README.md)
 - [编译接口](compiler.md)
+- [ccuc编译器支持的kernel标记与JIT参数](kernel_markers_and_jit.md)
 
 ## 头文件
 

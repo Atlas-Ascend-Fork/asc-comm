@@ -9,3 +9,4 @@ Host控制面负责准备通信内存信息、提交kernel和限时等待。
 - [Instance与资源](instance.md)
 - [Kernel启动](launch.md)
 - [同步、超时与清理](synchronize.md)
+- [通算融合接口](compute_communication_fusion.md)

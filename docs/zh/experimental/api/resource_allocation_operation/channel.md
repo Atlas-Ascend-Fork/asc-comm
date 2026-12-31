@@ -23,29 +23,39 @@
 
 ## 功能说明
 
-编译器提供以下资源数组，分别表示逻辑对端channel和channel关联的变量资源槽位：
+CCU kernel中有两个内置索引数组：`__ccu_channels[i]`表示当前rank的第`i`个peer channel；`__ccu_channel_vars[i][j]`表示与该channel关联的第`j`个本端变量槽位：
 
 ```cpp
 __ccu_channels[channel_index]
-__ccu_channel_xns[channel_index][xn_index]
+__ccu_channel_vars[channel_index][var_index]
 ```
 
-channel下标和变量资源槽位下标必须是编译期常量。`channel_index`的有效范围由
-`rankSize - 1`决定。`__ccu_channels`数组大小为126；`CCU_CHANNEL_MAX`表示平台总channel上限。
-`xn_index`的有效取值为0~3。
+## 下标含义
 
-## 约束说明
+| 表达式 | 含义 |
+| --- | --- |
+| `__ccu_channels[i]` | 当前rank的第`i`个peer channel |
+| `__ccu_channel_vars[i][j]` | 该channel对应的第`j`个本端变量槽位 |
 
-- 变量资源槽位含义由通信双方约定。
-- 显式传入channel时，`channelList`为channel句柄数组，`channelSize`为数组元素个数。
-- 未显式传入channel时，`channelSize`填`0`，`channelList`填空指针。
+`i`和`j`必须是编译期常量；`i`的范围是`0`到`rankSize - 2`，`j`的范围是`0`到`3`。runtime按channel顺序和HComm预留的槽位完成绑定。
 
 ## 调用示例
 
+发送端通过[`__ccu_write_variable_with_notify`](../synchronization/write_variable_with_notify.md)把值写入对端指定的变量槽位，并同时设置对端notify信号。接收端先通过[`__ccu_notify_wait`](../synchronization/notify_wait.md)等待对应信号，再读取同一槽位。编译器不会自动填充槽位；通信双方必须约定每个槽位保存什么值，并使用匹配的channel、槽位和notify编号。
+
 ```cpp
-__ccu_event_t done;
-__ccu_addr_t remote = __ccu_addr(__ccu_channel_xns[0][1],
-                                 __ccu_channel_xns[0][2]);
-__ccu_write_nb(__ccu_channels[0], remote, local_src, bytes, done, 1);
-__ccu_event_wait(done, 1);
+constexpr uint16_t READY_MASK = 1;
+
+// 发送端：把output_address写入peer channel的变量槽位1，并通知对端。
+__ccu_write_variable_with_notify(__ccu_channels[peer_index], output_address,
+                                 1, 0, READY_MASK);
+
+// 接收端：peer channel的本地下标可能与发送端不同；等待后读取本端槽位1。
+__ccu_notify_wait(__ccu_channels[peer_index], 0, READY_MASK);
+__ccu_var_t peer_address = __ccu_channel_vars[peer_index][1];
 ```
+
+## 约束说明
+
+- 通信双方必须约定相同的槽位用途，并保证读取前对应通知已到达。
+- kernel不接收物理channel ID或设备变量资源编号。

@@ -85,24 +85,9 @@ ccuc -std=c++17 allgather_host.cc allgather_kernel.o -o allgather
 | `-x ccu` | 将输入文件按CCU源文件解析 |
 | `--ccu-only`、`--host-only` | 分别只编译CCU侧、Host侧 |
 
-## 声明rankSize特例化
-
-在kernel定义前使用`__ccu_rank_sizes__`声明当前kernel支持的rankSize。编译器为每个
-rankSize生成一份特例化kernel，运行时根据`HcomCcuSchd.rankSize`选择对应的kernel。
-
-```cpp
-__ccu_rank_sizes__(2, 4, 8, 16)
-__global__ __ccu__ void allgather_kernel(...) {
-  // kernel实现
-}
-```
-
-`__ccu_rank_sizes__(2, 4, 8, 16)`表示当前kernel支持rankSize为2、4、8、16的通信域；
-Host启动时传入的`schd.rankSize`必须等于其中一个值。`rankSize`当前仅支持2、4、8、16。
-
 ## 编译约束
 
-- kernel必须使用`__global__ __ccu__`定义。
 - 任务参数顺序和类型必须与kernel形参一致。
-- rankSize特例化由`__ccu_rank_sizes__`声明，并由launch调度信息中的`rankSize`选择。
 - CCU kernel不支持STL、异常、RTTI、动态内存分配和Host指针。
+
+kernel声明标记、rank-size和JIT参数规则见[ccuc编译器支持的kernel标记与JIT参数](kernel_markers_and_jit.md)。

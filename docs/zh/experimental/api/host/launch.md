@@ -76,6 +76,8 @@ schd.rankSize = world;
 
 `cacheTag` 非零时，重复提交会复用该 instance 中已注册的 kernel，任务参数仍按每次提交更新。同一 tag 必须对应相同的 kernel image、rank 配置和 channel 列表；不一致时返回 `CCU_STATUS_INVALID_ARGUMENT`。缓存随 instance 的 runtime context 保留，进程内没有单独的缓存清理接口。
 
+带JIT参数的kernel还会将JIT参数下标和值用于缓存匹配。同一tag和同一组JIT值可复用注册结果；JIT值不同会保留为另一份注册版本。
+
 ## 参数说明
 
 | 项 | 输入/输出 | 类型 | 说明 |
@@ -102,7 +104,7 @@ schd.rankSize = world;
 
 - 一个设备可能包含多个IO Die，不同IO Die包含不同的网络设备。实际组网中，不同的网络设备可能与不同的其他设备互联。一个CCU不能跨Die使用另一个IO Die的网络设备进行通信。
 - 一个Kernel对应一个任务，当前单个Die仅支持一个任务，因此执行配置`schd`中的`missionNum`当前仅支持1。
-- `schd.rankSize`必须等于kernel定义前`__ccu_rank_sizes__`声明的任意一个rankSize。
+- `schd.rankSize`必须匹配kernel编译时声明的rank-size版本，声明方式见[ccuc编译器支持的kernel标记与JIT参数](../kernel_markers_and_jit.md)。
 - 同一个instance在前一个kernel任务完成或失败清理完成前，不能再次启动新的kernel任务。
 - `channelSize`/`channelList`只有在应用显式传递channel时才设置。
 

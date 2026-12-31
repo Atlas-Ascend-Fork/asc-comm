@@ -16,6 +16,7 @@
 3. [Host控制面API](api/host/README.md)
 4. [CCU数据面API](api/README.md)
 5. [集合通信样例](guide/collective_example.md)
+6. [ccuc编译器支持的kernel标记与JIT参数](api/kernel_markers_and_jit.md)
 
 ## 适用范围
 
